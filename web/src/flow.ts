@@ -231,10 +231,10 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
 
     async startRun() {
       if (flow.step !== "setup" || flow.starting) return;
-      const { setup } = flow;
+      const { setup, unsure } = flow;
       if (!chosen(setup).length) return set({ ...flow, error: "Choose at least one tool to compare." });
       const signal = begin();
-      set({ step: "setup", setup, starting: true });
+      set({ step: "setup", setup, starting: true, unsure });
       try {
         // Sent once only. A run spends money, so it is never sent again without being asked.
         const run = await api.startRun(toRequest(setup), signal);
@@ -250,7 +250,8 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
           step: "setup",
           setup,
           starting: false,
-          unsure: !refused,
+          // A refusal now says nothing about an earlier start that got no answer.
+          unsure: unsure || !refused,
           error: refused ? `The run did not start. ${words(error)}` : undefined,
         });
       }

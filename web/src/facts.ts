@@ -341,5 +341,6 @@ export function vendorCurrencies(plan: Plan): string[] {
 /** A number as people type it: 5, 1,200 or $7.50. Null for anything else, so junk never becomes 0. */
 export function parseNumber(text: string): number | null {
   const found = /^\$?\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)$/.exec(text.trim());
-  return found && Number(found[1].replaceAll(",", ""));
+  const value = found ? Number(found[1].replaceAll(",", "")) : NaN;
+  return Number.isFinite(value) ? value : null;
 }

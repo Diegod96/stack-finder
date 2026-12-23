@@ -153,6 +153,17 @@ test("a start with no clear answer warns that a run may be going, also after an 
   }
 });
 
+test("a refused retry keeps the warning about the first start", async () => {
+  const answers = [new TypeError("Failed to fetch"), problem(422, "Too many.")];
+  const { flow } = world({ startRun: async () => Promise.reject(answers.shift()) });
+  await flow.readProject("words");
+  await flow.startRun();
+  await flow.startRun();
+  const now = at(flow, "setup");
+  assert.equal(now.unsure, true);
+  assert.match(now.error!, /Too many\./);
+});
+
 test("an empty box leaves a run alone", async () => {
   const { flow } = world({}, [run({ status: "stopped_at_limit" })]);
   await flow.resume("r1");

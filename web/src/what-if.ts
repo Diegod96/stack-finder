@@ -18,6 +18,13 @@ export function rangeOf(metric: Metric, size: Size, start: Size): { low: number;
   return { low: Math.min(low, value), high: Math.max(high, value) };
 }
 
+/** Compared one by one, since the same amounts can arrive in another order. */
+export function sameAmounts(a: Size, b: Size): boolean {
+  return (Object.keys(a.usage) as Metric[]).every((m) =>
+    (["value", "low", "high"] as const).every((k) => a.usage[m][k] === b.usage[m][k]),
+  );
+}
+
 /** The same inputs, but only one amount is unsure, and only on one side. The API's `flip` is
  *  then the nearest change on that side. */
 export function oneSide(
@@ -42,11 +49,12 @@ export function withLevel(inputs: DecisionInputs, id: string, level: Need["level
   return { ...inputs, needs };
 }
 
-/** Where on the slider the current answer holds, in percent. */
-export function holds({ low, high, below, above }: Zone): { left: number; width: number } {
+/** Where on a slider from `low` to `high` the current answer holds, in percent. */
+export function holds(zone: Zone, { low, high }: { low: number; high: number } = zone): { left: number; width: number } {
+  const { below, above } = zone;
   const at = (v: number) => ((v - low) / (high - low || 1)) * 100;
-  const left = below ? at(below.to_value) : 0;
-  const right = above ? at(above.to_value) : 100;
+  const left = at(below ? below.to_value : zone.low);
+  const right = at(above ? above.to_value : zone.high);
   return { left, width: right - left };
 }
 

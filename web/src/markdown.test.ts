@@ -149,5 +149,5 @@ test("typed numbers are read, and junk is refused instead of becoming 0", () => 
   for (const [text, value] of [["5", 5], [" $1,200.50 ", 1200.5], [".5", 0.5], ["0", 0]] as const) {
     assert.equal(parseNumber(text), value);
   }
-  for (const text of ["", "$", ",", ".", "1,2", "-3", "5 GB", "NaN"]) assert.equal(parseNumber(text), null);
+  for (const text of ["", "$", ",", ".", "1,2", "-3", "5 GB", "NaN", "9".repeat(309)]) assert.equal(parseNumber(text), null);
 });

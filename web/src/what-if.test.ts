@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Decision, DecisionInputs, Report } from "./api";
-import { askWhatIf, holds, oneSide } from "./what-if.ts";
+import { askWhatIf, holds, oneSide, sameAmounts } from "./what-if.ts";
 
 const report: Report = JSON.parse(
   readFileSync(new URL("../../api/src/stack_finder/sample/report.json", import.meta.url), "utf8"),
@@ -38,6 +38,16 @@ test("the blue stretch ends at the API's own number", () => {
   assert.equal(left, 0);
   assert.ok(Math.abs(width - ((26.6 - 2) / 28) * 100) < 1e-9);
   assert.deepEqual(holds({ low: 2, high: 30, below: null, above: null }), { left: 0, width: 100 });
+  // The slider can be wider than what was asked. The rest is left unmarked.
+  assert.deepEqual(holds({ low: 0, high: 30, below: null, above: null }, { low: 0, high: 60 }), { left: 0, width: 50 });
+});
+
+test("the same amounts in another order are not an edit", () => {
+  const usage = Object.fromEntries(
+    Object.entries(start.usage).reverse().map(([m, { value, low, high }]) => [m, { high, low, value }]),
+  ) as typeof start.usage;
+  assert.ok(sameAmounts(start, { ...start, usage }));
+  assert.ok(!sameAmounts(start, { ...start, usage: { ...usage, vcpu: { ...usage.vcpu, low: 0.01 } } }));
 });
 
 test("questions, other sizes and the budget are all answered by the API", async () => {

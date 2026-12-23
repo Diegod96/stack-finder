@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { Decision, GrowthStep, Limit, Plan, Report, Size } from "@/api";
 import { amount, amountCell, findPlan, headline, METRICS, money, planName, result } from "@/facts";
-import { SLIDERS, type WhatIf } from "@/what-if";
+import { sameAmounts, SLIDERS, type WhatIf } from "@/what-if";
 
 const NEXT = {
   cutoff: "It stops there.",
@@ -65,7 +65,7 @@ export function Growth(props: {
           const step = (best && result(best, id).growth.find((g) => g.size === starting.size)) ?? starting;
           const size = best ? best.inputs.size : report.sizes.find((s) => s.name === step.size);
           const mine = props.sizes.find((s) => s.name === step.size);
-          if (!best && JSON.stringify(mine) !== JSON.stringify(size)) {
+          if (!best && mine && size && !sameAmounts(mine, size)) {
             return (
               <li key={step.size}>
                 <h3>{size?.label ?? step.size}</h3>

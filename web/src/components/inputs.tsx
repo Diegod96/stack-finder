@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Category, Decision, Flip, Metric, Need, Product, Size } from "@/api";
 import {
   amount,
@@ -9,7 +10,7 @@ import {
   planName,
   SOURCES,
 } from "@/facts";
-import { holds, rangeOf, SLIDERS, type WhatIf, type Zone } from "@/what-if";
+import { holds, rangeOf, sameAmounts, SLIDERS, type WhatIf, type Zone } from "@/what-if";
 import { Choice, Icon, NumberBox, Out, type IconName } from "./ui";
 
 const SOURCE_ICONS: Record<Need["source"], IconName> = {
@@ -219,7 +220,7 @@ export function Amounts(props: {
   onReset: () => void;
 }) {
   const { size, start, known } = props;
-  const edited = JSON.stringify(size) !== JSON.stringify(start);
+  const edited = !sameAmounts(size, start);
   const unit = (m: Metric) => (m === "transfer_gb" ? "GB / mo" : m === "vcpu" ? "" : m === "active_hours" ? "hours / mo" : "GB");
   return (
     <section className="card pad" aria-labelledby="amounts">
@@ -298,10 +299,15 @@ function Slider(props: {
 }) {
   const { metric, size, start, known, onChange } = props;
   const { value } = size.usage[metric];
-  const { low, high } = rangeOf(metric, size, start);
+  // The ends stay put while the handle is in use, so a drag can always go back.
+  const [held, setHeld] = useState<{ low: number; high: number }>();
+  const now = rangeOf(metric, size, start);
+  const low = Math.min(now.low, held?.low ?? now.low);
+  const high = Math.max(now.high, held?.high ?? now.high);
   const zone = known?.whatIf?.zones[metric];
 
   function drag(to: number) {
+    setHeld({ low, high });
     const span = high - low;
     const round = span > 100 ? 1 : span > 5 ? 10 : 100;
     onChange(Math.min(high, Math.max(low, Math.round(to * round) / round)), true);
@@ -321,7 +327,7 @@ function Slider(props: {
       </div>
       <div className="slider">
         <span className="track">
-          {zone && <Holds zone={zone} none={known.decision.outcome === "no_verified_fit"} />}
+          {zone && <Holds zone={zone} ends={{ low, high }} none={known.decision.outcome === "no_verified_fit"} />}
         </span>
         <input
           type="range"
@@ -333,6 +339,7 @@ function Slider(props: {
           aria-valuetext={amount(metric, value)}
           aria-describedby={`${metric}-range`}
           onChange={(e) => drag(Number(e.target.value))}
+          onBlur={() => setHeld(undefined)}
         />
       </div>
       <div className="ends" aria-hidden="true">
@@ -346,8 +353,8 @@ function Slider(props: {
   );
 }
 
-function Holds({ zone, none }: { zone: Zone; none: boolean }) {
-  const { left, width } = holds(zone);
+function Holds({ zone, ends, none }: { zone: Zone; ends: { low: number; high: number }; none: boolean }) {
+  const { left, width } = holds(zone, ends);
   return <i className={none ? "none" : undefined} style={{ left: `${left}%`, width: `${width}%` }} />;
 }
 
