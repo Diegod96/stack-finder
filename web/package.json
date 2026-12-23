@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint --max-warnings 0",
     "typecheck": "next typegen && tsc --noEmit",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test src/*.test.ts",
     "openapi": "uv run --project ../api stack-finder openapi .openapi.json",
     "types": "pnpm openapi && openapi-typescript .openapi.json -o src/api-types.ts",
     "types:check": "pnpm openapi && openapi-typescript .openapi.json -o src/api-types.ts --check"
