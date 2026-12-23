@@ -109,11 +109,14 @@ class Fact[T](Shape):
 
 
 class Money(Shape):
-    """The vendor's own price. `usd` is what the rules compare."""
+    """The vendor's own price. `usd` is what the rules compare, never rounded.
+
+    Without an exchange rate `usd` is None, and any bill that needs it is unknown.
+    """
 
     amount: Amount
     currency: str = Field(pattern="^[A-Z]{3}$")
-    usd: Amount
+    usd: Amount | None
     usd_rate: Annotated[Number, Field(gt=0)] | None = Field(
         default=None, description="Dollars for one unit of `currency`. None when it is USD"
     )
@@ -124,10 +127,12 @@ class Money(Shape):
         if self.currency == "USD":
             if self.usd != self.amount or self.usd_rate or self.usd_rate_date:
                 raise ValueError("a USD price needs no exchange rate")
-        elif self.usd_rate is None or self.usd_rate_date is None:
+        elif not (self.usd is None) == (self.usd_rate is None) == (self.usd_rate_date is None):
             raise ValueError("a converted price needs its exchange rate and date")
-        elif abs(self.usd - self.amount * self.usd_rate) > Decimal("0.01"):
-            raise ValueError("usd does not match amount times usd_rate")
+        elif self.usd is not None and self.usd_rate is not None:
+            exact = self.amount * self.usd_rate
+            if abs(self.usd - exact) > exact * Decimal("1e-9"):
+                raise ValueError("usd is amount times usd_rate, not rounded")
         return self
 
 
@@ -156,7 +161,8 @@ AnyFact = MoneyFact | NumberFact | YesNoFact | PastLimitFact
 class Price(Shape):
     """One line of a bill.
 
-    Monthly bill = max(minimums, fixed + usage - credits), never below 0.
+    Monthly bill = max(minimums, fixed + usage - credits), never below 0 and never rounded.
+    When a vendor gives an hourly price and a monthly cap, `price` is the monthly cap.
 
     usage: `price` x `units` x how much of `metric` is used past the plan's
     `pay_as_you_go` limit for that metric, or all of it if there is no such limit.
@@ -176,12 +182,24 @@ class Price(Shape):
         description="Vendor units this plan uses, e.g. 0.25 when a price is per compute unit "
         "and this plan is a quarter of one. Keeps `price` equal to the quote",
     )
+    offsets: str | None = Field(
+        default=None,
+        description="Credits only: the one price id this lowers, to 0 at most. "
+        "None lowers the whole bill",
+    )
+    per_process: bool = Field(
+        default=False,
+        description="App hosting: charged for each running process. Counted twice "
+        "when `background_workers` is a must, for the web app and one worker",
+    )
     price: MoneyFact
 
     @model_validator(mode="after")
     def _metric_matches_kind(self) -> Self:
         if (self.metric is not None) != (self.kind == "usage"):
             raise ValueError("usage prices, and only usage prices, name a metric")
+        if self.offsets is not None and self.kind != "credit":
+            raise ValueError("only a credit offsets a price")
         return self
 
 
@@ -192,6 +210,10 @@ class Limit(Shape):
     and a ceiling that is `cutoff` or `pause`. memory_gb and vcpu are the size of the
     machine, so `past_limit` is None for them. An amount above a ceiling does not fit.
     An amount above a limit whose `past_limit` is unknown means the bill is unknown.
+
+    active_hours is always the project's busy hours. An allowance in vendor units is divided
+    by the plan's units first: 100 compute-unit hours is 400 hours on a quarter-unit plan.
+    The quote stays as the vendor wrote it.
     """
 
     metric: Metric
@@ -212,7 +234,11 @@ class Plan(Shape):
     name: str = Field(description="As the vendor writes it")
     region: str | None = Field(default=None, description="Set when the price depends on it")
     is_free: bool = False
-    prices: list[Price]
+    prices: list[Price] = Field(
+        min_length=1,
+        description="A free plan has a fixed price of $0 with its quote. "
+        "A price that could not be read is still listed, as unknown or failed",
+    )
     limits: list[Limit]
     features: dict[Feature, YesNoFact] = Field(
         default={}, description="A feature that is not listed is unknown"
@@ -449,6 +475,12 @@ class Flip(Shape):
 
 
 class Decision(Shape):
+    """Among plans that fit: lowest bill, then already used, then most room to grow.
+
+    A plan's room to grow is its smallest limit / usage, over every limit it lists.
+    Plans still level are a tie, and `preferred_plan_id` settles it.
+    """
+
     inputs: DecisionInputs
     outcome: Literal["pick", "tie", "no_verified_fit"]
     pick: str | None = Field(description="Plan id")
@@ -578,8 +610,8 @@ class Page(Shape):
     def _ok_or_failed(self) -> Self:
         if (self.failure is not None) != (self.status == "failed"):
             raise ValueError("a failed page, and only a failed page, says why")
-        if bool(self.sections) != (self.status == "ok"):
-            raise ValueError("a page that loaded, and only that, has sections")
+        if any(s.text.strip() for s in self.sections) != (self.status == "ok"):
+            raise ValueError("a page that loaded, and only that, has text")
         return self
 
 

@@ -1,9 +1,11 @@
 # Every checkout gets its own ports and database, worked out from its folder.
-N := $(shell printf '%s' '$(CURDIR)' | cksum | awk '{print $$1 % 9000}')
+# If a port is taken, pass another number: make check N=123
+ID := $(shell printf '%s' '$(CURDIR)' | cksum | cut -d' ' -f1)
+N := $(shell expr $(ID) % 9000)
 export DB_PORT := $(shell expr 20000 + $(N))
 export API_PORT := $(shell expr 30000 + $(N))
 export WEB_PORT := $(shell expr 40000 + $(N))
-export COMPOSE_PROJECT_NAME := stack-finder-$(N)
+export COMPOSE_PROJECT_NAME := stack-finder-$(ID)
 export DATABASE_URL := postgresql://stack:stack@127.0.0.1:$(DB_PORT)/stack
 export API_URL := http://127.0.0.1:$(API_PORT)
 export NEXT_TELEMETRY_DISABLED := 1

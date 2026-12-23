@@ -189,6 +189,8 @@
        "metric": null,
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -372,6 +374,8 @@
        "metric": null,
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -400,6 +404,8 @@
        "metric": "storage_gb",
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -428,6 +434,8 @@
        "metric": "transfer_gb",
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -592,6 +600,8 @@
        "metric": null,
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -620,6 +630,8 @@
        "metric": "storage_gb",
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -648,6 +660,8 @@
        "metric": "transfer_gb",
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -843,6 +857,8 @@
        "metric": null,
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -871,6 +887,8 @@
        "metric": "storage_gb",
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -899,6 +917,8 @@
        "metric": "transfer_gb",
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -1038,6 +1058,8 @@
        "metric": null,
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -1066,6 +1088,8 @@
        "metric": "storage_gb",
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -1094,6 +1118,8 @@
        "metric": "transfer_gb",
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -1233,6 +1259,8 @@
        "metric": null,
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -1261,6 +1289,8 @@
        "metric": "storage_gb",
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -1289,6 +1319,8 @@
        "metric": "transfer_gb",
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -1392,15 +1424,9 @@
        "note": null
       },
       "backups": {
-       "status": "conflict",
-       "value": null,
+       "status": "verified",
+       "value": true,
        "evidence": [
-        {
-         "quote": "Daily backups on every plan",
-         "url": "https://harbor-postgres.example.com/pricing",
-         "section": "Compare plans",
-         "checked_at": "2026-12-22T15:00:00Z"
-        },
         {
          "quote": "Backups are available from the 4 GB plan.",
          "url": "https://harbor-postgres.example.com/docs",
@@ -1409,7 +1435,7 @@
         }
        ],
        "failure": null,
-       "note": "The pricing page and the docs disagree."
+       "note": null
       }
      },
      "first_paid_price": null,
@@ -1459,6 +1485,8 @@
        "metric": null,
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -1654,6 +1682,8 @@
        "metric": null,
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -1814,6 +1844,8 @@
        "metric": null,
        "per": "month",
        "units": 1.0,
+       "offsets": null,
+       "per_process": false,
        "price": {
         "status": "verified",
         "value": {
@@ -2965,16 +2997,10 @@
      },
      {
       "need_id": "backups",
-      "status": "unknown",
-      "reason": "Automatic backups: no proof either way.",
-      "fact_status": "conflict",
+      "status": "pass",
+      "reason": "Automatic backups: supported.",
+      "fact_status": "verified",
       "evidence": [
-       {
-        "quote": "Daily backups on every plan",
-        "url": "https://harbor-postgres.example.com/pricing",
-        "section": "Compare plans",
-        "checked_at": "2026-12-22T15:00:00Z"
-       },
        {
         "quote": "Backups are available from the 4 GB plan.",
         "url": "https://harbor-postgres.example.com/docs",
@@ -3115,8 +3141,8 @@
       "best_buy": false
      },
      "needs_met": {
-      "gets": 2.0,
-      "extra_usd": 56.0,
+      "gets": 3.0,
+      "extra_usd": 51.35,
       "best_buy": false
      }
     },
@@ -3622,9 +3648,9 @@
   "flip": {
    "metric": "transfer_gb",
    "from_value": 8.0,
-   "to_value": 26.61,
+   "to_value": 26.6,
    "new_pick": "juniper-postgres/pro-1gb",
-   "sentence": "At 26.61 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB."
+   "sentence": "At 26.6 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB."
   },
   "summary": "Harbor 1 GB costs the least of the plans that fit: $20.35 a month."
  },

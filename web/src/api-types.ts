@@ -260,7 +260,13 @@ export interface components {
             report_id: string;
             inputs: components["schemas"]["DecisionInputs"];
         };
-        /** Decision */
+        /**
+         * Decision
+         * @description Among plans that fit: lowest bill, then already used, then most room to grow.
+         *
+         *     A plan's room to grow is its smallest limit / usage, over every limit it lists.
+         *     Plans still level are a tie, and `preferred_plan_id` settles it.
+         */
         Decision: {
             inputs: components["schemas"]["DecisionInputs"];
             /**
@@ -434,6 +440,10 @@ export interface components {
          *     and a ceiling that is `cutoff` or `pause`. memory_gb and vcpu are the size of the
          *     machine, so `past_limit` is None for them. An amount above a ceiling does not fit.
          *     An amount above a limit whose `past_limit` is unknown means the bill is unknown.
+         *
+         *     active_hours is always the project's busy hours. An allowance in vendor units is divided
+         *     by the plan's units first: 100 compute-unit hours is 400 hours on a quarter-unit plan.
+         *     The quote stays as the vendor wrote it.
          */
         Limit: {
             /**
@@ -446,7 +456,9 @@ export interface components {
         };
         /**
          * Money
-         * @description The vendor's own price. `usd` is what the rules compare.
+         * @description The vendor's own price. `usd` is what the rules compare, never rounded.
+         *
+         *     Without an exchange rate `usd` is None, and any bill that needs it is unknown.
          */
         Money: {
             /** Amount */
@@ -454,7 +466,7 @@ export interface components {
             /** Currency */
             currency: string;
             /** Usd */
-            usd: number;
+            usd: number | null;
             /**
              * Usd Rate
              * @description Dollars for one unit of `currency`. None when it is USD
@@ -584,7 +596,10 @@ export interface components {
              * @default false
              */
             is_free: boolean;
-            /** Prices */
+            /**
+             * Prices
+             * @description A free plan has a fixed price of $0 with its quote. A price that could not be read is still listed, as unknown or failed
+             */
             prices: components["schemas"]["Price"][];
             /** Limits */
             limits: components["schemas"]["Limit"][];
@@ -652,7 +667,8 @@ export interface components {
          * Price
          * @description One line of a bill.
          *
-         *     Monthly bill = max(minimums, fixed + usage - credits), never below 0.
+         *     Monthly bill = max(minimums, fixed + usage - credits), never below 0 and never rounded.
+         *     When a vendor gives an hourly price and a monthly cap, `price` is the monthly cap.
          *
          *     usage: `price` x `units` x how much of `metric` is used past the plan's
          *     `pay_as_you_go` limit for that metric, or all of it if there is no such limit.
@@ -685,6 +701,17 @@ export interface components {
              * @default 1
              */
             units: number;
+            /**
+             * Offsets
+             * @description Credits only: the one price id this lowers, to 0 at most. None lowers the whole bill
+             */
+            offsets?: string | null;
+            /**
+             * Per Process
+             * @description App hosting: charged for each running process. Counted twice when `background_workers` is a must, for the web app and one worker
+             * @default false
+             */
+            per_process: boolean;
             price: components["schemas"]["MoneyFact"];
         };
         /**

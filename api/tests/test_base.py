@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from stack_finder.app import app
 from stack_finder.db import Conn, migrate
 from stack_finder.sample import sample_decisions, sample_report
-from stack_finder.shapes import Evidence, Fact, Money, Report
+from stack_finder.shapes import Evidence, Fact, Money, Page, ReaderSettings, Report, Section
 
 SAMPLE_PROJECT = Path(__file__).parent / "fixtures" / "sample-project"
 QUOTE = Evidence(
@@ -36,9 +36,25 @@ def test_a_fact_cannot_be_a_guess(bad: dict[str, Any]) -> None:
         Fact[int](**bad)
 
 
-def test_other_currencies_need_a_rate_and_date() -> None:
+def test_other_currencies_keep_an_exact_rate() -> None:
+    small, rate, today = Decimal("0.004"), Decimal("1.17"), datetime.now(UTC).date()
+    Money(amount=small, currency="EUR", usd=None)
+    Money(amount=small, currency="EUR", usd=small * rate, usd_rate=rate, usd_rate_date=today)
     with pytest.raises(ValidationError):
-        Money(amount=Decimal(6), currency="EUR", usd=Decimal(7))
+        Money(amount=small, currency="EUR", usd=Decimal(0), usd_rate=rate, usd_rate_date=today)
+    with pytest.raises(ValidationError):
+        Money(amount=small, currency="EUR", usd=small * rate)
+
+
+def test_an_empty_page_did_not_load() -> None:
+    with pytest.raises(ValidationError):
+        Page(
+            url="https://a.example.com",
+            settings=ReaderSettings(),
+            status="ok",
+            sections=[Section(heading=None, text=" ")],
+            fetched_at=datetime.now(UTC),
+        )
 
 
 def test_sample_survives_json_exactly() -> None:
