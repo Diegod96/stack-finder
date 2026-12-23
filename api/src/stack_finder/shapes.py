@@ -286,6 +286,7 @@ class Product(Shape):
     vendor: str
     category: Category
     url: str
+    logo_url: str | None = Field(default=None, pattern=r"^/logos/[a-z0-9-]+\.(png|svg|webp|ico)$")
     sources: list[Source]
     plans: list[Plan]
 

@@ -738,6 +738,8 @@ export interface components {
             category: "database" | "app_hosting" | "server";
             /** Url */
             url: string;
+            /** Logo Url */
+            logo_url?: string | null;
             /** Sources */
             sources: components["schemas"]["Source"][];
             /** Plans */
