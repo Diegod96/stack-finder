@@ -138,10 +138,14 @@ async def _search(http: httpx.AsyncClient, product: Product) -> list[Story]:
 
 
 def _story(hit: dict[str, Any], product_id: str) -> Story:
+    title = hit["title"]
+    if "\0" in title:
+        raise ValueError("Postgres cannot store this title")
     url = hit.get("url") or ""
-    if not re.match(r"https?://[^/\s]", url, re.I):  # Ask HN and other text posts
+    if not _is_link(url):  # Ask HN and other text posts
         url = f"https://news.ycombinator.com/item?id={int(hit['objectID'])}"
-    if (seconds := hit.get("created_at_i")) is not None:
+    seconds = hit.get("created_at_i")
+    if isinstance(seconds, int) and not isinstance(seconds, bool):
         published = datetime.fromtimestamp(seconds, UTC)
     else:
         published = datetime.fromisoformat(hit["created_at"])
@@ -150,23 +154,42 @@ def _story(hit: dict[str, Any], product_id: str) -> Story:
     return Story(
         product_id=product_id,
         source="hacker_news",
-        title=hit["title"],
+        title=title,
         url=url,
         published_at=published.astimezone(UTC),
-        has_referral=has_referral_link(url, html.unescape(hit.get("story_text") or "")),
+        has_referral=has_referral_link(
+            url, f"{title}\n{html.unescape(hit.get('story_text') or '')}"
+        ),
     )
+
+
+def _is_link(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+        return (
+            parsed.scheme in ("http", "https")
+            and bool(parsed.hostname)
+            and not re.search(r"[\x00-\x20]", url)
+        )
+    except ValueError:  # such as "https://[broken"
+        return False
 
 
 def _is_about(product: Product, story: Story) -> bool:
     """The title or link names the product. An everyday word needs its site or context."""
-    if generic := _GENERIC.get(product.name.lower()):
+    first, *rest = product.name.split()
+    if generic := _GENERIC.get(first.lower()):
         host = urlparse(story.url).hostname or ""
-        return (
-            any(host == site or host.endswith(f".{site}") for site in generic.sites)
-            or any(_has_word(site, story.title.lower()) for site in generic.sites)
-            # Case matters: "Render", not "how to render".
-            or (_has_word(product.name, story.title) and bool(generic.context.search(story.title)))
+        on_site = any(
+            host == site or host.endswith(f".{site}") or _has_word(site, story.title.lower())
+            for site in generic.sites
         )
+        # Case matters: "Render", not "how to render". "Render Postgres" has its own context.
+        named = _has_word(first, story.title) and (rest or generic.context.search(story.title))
+        if not (on_site or named):
+            return False
+        if not rest:
+            return True
     text = f"{story.title} {story.url}".lower().replace("postgresql", "postgres")
     words = product.name.lower().replace("postgresql", "postgres").split()
     return all(_has_word(word, text) for word in words if word != "for")

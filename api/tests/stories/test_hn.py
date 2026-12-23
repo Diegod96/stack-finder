@@ -83,6 +83,22 @@ async def test_a_story_has_a_link_a_date_and_its_source(db: Conn) -> None:
     assert request.url.params["query"] == "Supabase"
 
 
+@pytest.mark.parametrize("url", ["https://[broken", "https://?q=no-host", "ftp://a.example", "a b"])
+async def test_a_broken_link_becomes_the_hacker_news_page(db: Conn, url: str) -> None:
+    [story] = await fetch_hn(db, [SUPABASE], now=NOW, client=hits(hit(url=url)))
+    assert story.url == "https://news.ycombinator.com/item?id=123"
+
+
+async def test_a_story_without_a_real_date_or_title_is_left_out(db: Conn) -> None:
+    client = hits(
+        hit("Supabase, no date", created_at_i=False, created_at=None),
+        hit("Supabase\0 release"),
+        hit(),
+    )
+    stories = await fetch_hn(db, [SUPABASE], now=NOW, client=client)
+    assert [s.title for s in stories] == ["Moving to Supabase"]
+
+
 # --- 2. Referral links ---
 
 
@@ -161,6 +177,9 @@ async def test_stories_carry_the_flag(db: Conn) -> None:
     )
     stories = await fetch_hn(db, [SUPABASE], now=NOW, client=client)
     assert [s.has_referral for s in stories] == [False, True, True]
+    client = hits(hit("Supabase review (sponsored by Supabase)"))
+    [titled] = await fetch_hn(db, [SUPABASE], now=NOW + timedelta(days=2), client=client)
+    assert titled.has_referral
 
 
 # --- 3. The cache ---
@@ -252,6 +271,10 @@ async def test_one_failure_or_bad_hit_does_not_lose_the_rest(db: Conn) -> None:
         (product("Render", "app_hosting"), "Heroku vs. Render", "https://a.example", True),
         (product("Render", "app_hosting"), "How to render text", "https://a.example", False),
         (product("Render", "app_hosting"), "Render a map", "https://notrender.com", False),
+        (product("Render Postgres"), "Render Postgres review", "https://a.example", True),
+        (product("Render Postgres"), "Postgres PITR", "https://render.com/blog/pitr", True),
+        (product("Render Postgres"), "How to render Postgres plans", "https://a.example", False),
+        (product("Render Postgres"), "Render cron jobs", "https://render.com/cron", False),
         (product("Neon"), "Neon Postgres vs. Aurora", "https://a.example", True),
         (product("Neon"), "Neon is GA", "https://neon.tech/blog/neon-ga", True),
         (product("Neon"), "Neon Genesis Evangelion", "https://a.example", False),
