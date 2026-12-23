@@ -195,6 +195,19 @@ Webhooks are included on every plan. Audit logs are not on all plans.
 """
 
 
+async def _judge(
+    conn: Conn, ai: Claude, text: str, plan: str | None, question: str, quote: str, value: str
+) -> AnyFact:
+    amount, _, currency = value.partition(" ")
+    kinds: dict[str, Kind] = {"yes": "yes_no", "no": "yes_no", "maybe": "yes_no"}
+    kinds |= dict.fromkeys(("pause", "pay_as_you_go", "unknown"), "past_limit")
+    kind = "money" if currency else kinds.get(amount, "number")
+    ai.replies = [reply(answer(quote, amount, currency or None))]
+    ask = FactAsk(id="a", plan_name=plan, question=question, answer=kind)
+    others = [*asks("money", "Pro", "b"), *asks("money", "Team", "c")]
+    return (await find(conn, [page(text)], [ask, *others]))["a"]
+
+
 @pytest.mark.parametrize(
     ("question", "quote", "value", "ok"),
     [
@@ -257,13 +270,7 @@ Webhooks are included on every plan. Audit logs are not on all plans.
 async def test_the_quote_must_prove_the_value(
     conn: Conn, ai: Claude, question: str, quote: str, value: str, ok: bool
 ) -> None:
-    amount, _, currency = value.partition(" ")
-    kinds: dict[str, Kind] = {"yes": "yes_no", "no": "yes_no", "maybe": "yes_no"}
-    kinds |= dict.fromkeys(("pause", "pay_as_you_go", "unknown"), "past_limit")
-    kind = "money" if currency else kinds.get(amount, "number")
-    ai.replies = [reply(answer(quote, amount, currency or None))]
-    ask = FactAsk(id="a", plan_name="Pro", question=question, answer=kind)
-    fact = (await find(conn, [page(PROOF)], [ask, *asks("money", "Team", "b")]))["a"]
+    fact = await _judge(conn, ai, PROOF, "Pro", question, quote, value)
     assert fact.status == ("verified" if ok else "unknown")
 
 
@@ -285,6 +292,148 @@ async def test_a_fact_about_every_plan_needs_more_than_one_plan(
     questions = [ask, *asks("money", "Pro", "b"), *asks("money", "Team", "c")]
     fact = (await find(conn, [page(PROOF)], questions))["a"]
     assert fact.status == ("verified" if ok else "unknown")
+
+
+@pytest.mark.parametrize(
+    ("text", "question", "quote", "value", "ok"),
+    [
+        ("Pro costs $25/month, Team costs $50/month.", "Monthly price?", "$50/month", "50 USD", 0),
+        ("Pro costs $25/month or $240/year.", "Monthly price?", "$240/year", "240 USD", 0),
+        ("Pro costs $25/month or $240/year.", "Monthly price?", "$240", "240 USD", 0),
+        ("Pro costs $25/month or $240/year.", "Yearly price?", "$240/year", "240 USD", 1),
+        ("Pro costs $25/month or $240/year.", "Monthly price?", "$25/month", "25 USD", 1),
+        (
+            "Backups are free, storage is billed. Pro costs $25/month.",
+            "Storage price per GB?",
+            "storage is billed",
+            "0 USD",
+            0,
+        ),
+        (
+            "Backups are free, storage is billed. Pro costs $25/month.",
+            "Backups price?",
+            "Backups are free",
+            "0 USD",
+            1,
+        ),
+        (
+            "Extra storage is $0.10/GB, egress $0.05/GB.",
+            "Egress price per GB?",
+            "$0.05/GB",
+            "0.05 USD",
+            1,
+        ),
+        (
+            "Extra storage is $0.10/GB, egress $0.05/GB.",
+            "Egress price per GB?",
+            "$0.10/GB",
+            "0.1 USD",
+            0,
+        ),
+        (
+            "Storage: 1 GB per user, up to 10 users.",
+            "Storage in GB per user?",
+            "Storage: 1 GB per user, up to 10 users",
+            "10",
+            0,
+        ),
+        (
+            "Storage: 1 GB per user, up to 10 users.",
+            "Storage in GB per user?",
+            "Storage: 1 GB per user",
+            "1",
+            1,
+        ),
+        ("2 GB RAM, 50 GB disk.", "Memory in GB?", "2 GB RAM, 50 GB disk", "50", 0),
+        ("2 GB RAM, 50 GB disk.", "Memory in GB?", "2 GB RAM, 50 GB disk", "2", 1),
+        ("2 GB RAM, 50 GB disk.", "Storage in GB?", "50 GB disk", "50", 1),
+        (
+            "| Size | RAM | Egress |\n|---|---|---|\n| Pro | 2 GB | 50 GB |",
+            "Memory in GB?",
+            "50 GB",
+            "50",
+            0,
+        ),
+        (
+            "| Size | RAM | Egress |\n|---|---|---|\n| Pro | 2 GB | 50 GB |",
+            "Memory in GB?",
+            "2 GB",
+            "2",
+            1,
+        ),
+        ("Storage: 512 MiB.", "Storage in GiB?", "512 MiB", "0.512", 0),
+        ("Storage: 512 MiB.", "Storage in GiB?", "512 MiB", "0.5", 1),
+        (
+            "Weekly backups are included.",
+            "Are daily backups included?",
+            "Weekly backups are included",
+            "yes",
+            0,
+        ),
+        (
+            "Daily backups cost an additional $5/month.",
+            "Are daily backups included?",
+            "Daily backups cost an additional $5/month",
+            "yes",
+            0,
+        ),
+        ("Daily backups cost $5/month.", "Are daily backups included?", "Daily backups", "yes", 0),
+        (
+            "Backups are included with no retention limit.",
+            "Are backups included?",
+            "Backups are included with no retention limit",
+            "no",
+            0,
+        ),
+        ("There are no backups.", "Are backups included?", "There are no backups", "no", 1),
+        (
+            "Backups aren't included.",
+            "Are backups included?",
+            "Backups aren't included",
+            "no",
+            1,
+        ),
+        ("Overages are free.", "Past the limit?", "Overages are free", "pay_as_you_go", 0),
+        ("Overages are billed.", "Past the limit?", "Overages are billed", "pay_as_you_go", 1),
+        (
+            "9.99 EUR per month, excl. VAT.",
+            "Monthly price?",
+            "9.99 EUR per month, excl. VAT",
+            "9.99 EUR",
+            1,
+        ),
+        ("Backups. Are not included.", "Are backups included?", "Backups. Are", "yes", 0),
+    ],
+)
+async def test_true_words_about_something_else_prove_nothing(
+    conn: Conn, ai: Claude, text: str, question: str, quote: str, value: str, ok: int
+) -> None:
+    fact = await _judge(conn, ai, f"# Pricing\n\n## Pro\n\n{text}\n", "Pro", question, quote, value)
+    assert fact.status == ("verified" if ok else "unknown")
+
+
+@pytest.mark.parametrize(
+    ("text", "question", "quote", "value"),
+    [
+        (
+            "All plans include backups, while only Pro includes 50 GB storage.",
+            "Storage in GB?",
+            "Pro includes 50 GB storage",
+            "50",
+        ),
+        (
+            "## Pro\n\nBackups are included.\n\n## Team\n\nBackups are not included.",
+            "Are backups included?",
+            "Backups",
+            "no",
+        ),
+    ],
+)
+async def test_one_plan_never_answers_for_every_plan(
+    conn: Conn, ai: Claude, text: str, question: str, quote: str, value: str
+) -> None:
+    fact = await _judge(conn, ai, f"# Pricing\n\n{text}\n", None, question, quote, value)
+    assert fact.status == "unknown"
 
 
 async def test_a_second_try_cannot_hide_a_conflict(conn: Conn, ai: Claude) -> None:

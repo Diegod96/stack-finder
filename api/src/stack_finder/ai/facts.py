@@ -1,7 +1,6 @@
 """Finds facts on vendor pages. The AI says where to look; code decides if it is proven."""
 
 import json
-import re
 from typing import Any, NamedTuple
 
 from pydantic import BaseModel, ValidationError
@@ -20,7 +19,7 @@ from ..shapes import (
     YesNoFact,
 )
 from .claude import CHEAP, STRONG, WARM, ask
-from .proof import proves
+from .proof import names_another_plan, proves
 
 ASKS_PER_CALL = 20
 
@@ -239,7 +238,7 @@ def _prove(x: _Answer, a: FactAsk, pages: list[Page], plans: set[str]) -> _Prove
         return None
     page = pages[x.page - 1]
     check = check_quote(x.quote, page, a.plan_name)
-    if not check.ok or (a.plan_name and _names_another_plan(x.quote, a.plan_name, plans)):
+    if not check.ok or (a.plan_name and names_another_plan(x.quote, a.plan_name, plans)):
         return None
     value = proves(x.quote, x.value, x.currency, a, page, check.section, plans)
     if value is None:
@@ -248,11 +247,3 @@ def _prove(x: _Answer, a: FactAsk, pages: list[Page], plans: set[str]) -> _Prove
         value,
         Evidence(quote=x.quote, url=page.url, section=check.section, checked_at=page.fetched_at),
     )
-
-
-def _names_another_plan(quote: str, plan: str, plans: set[str]) -> bool:
-    """ "Pro costs $25 and Team costs $599" proves nothing about Pro. "Scale to zero" is fine."""
-    names = "|".join(re.escape(n) for n in sorted(plans | {plan}, key=len, reverse=True))
-    after = r"plan|tier|is|has|costs?|includes?|gets?|adds?|offers?|starts?"
-    found = re.findall(rf"(?<!\w)({names})(?!\w)(?=\s*(?:$|[^\w\s]|\d|(?:{after})\b))", quote)
-    return any(name != plan for name in found)
