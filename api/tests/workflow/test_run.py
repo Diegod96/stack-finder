@@ -1,0 +1,241 @@
+import asyncio
+from decimal import Decimal
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from stack_finder import workflow
+from stack_finder.ai import AIError
+from stack_finder.app import app
+from stack_finder.db import Conn
+from stack_finder.shapes import MoneyFact, NumberFact, YesNoFact
+from stack_finder.workflow.missing import Missing, with_found
+
+from .conftest import COST, World, finished, limit_error, product, proof, request, two_days_ago, yes
+
+
+async def test_a_whole_run_over_http(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        body = request().model_dump(mode="json")
+        created = await client.post("/api/runs", json=body)
+        assert created.status_code == 202
+        first = created.json()
+        assert first["status"] == "running" and first["limit_usd"] == 0.5
+        run = await finished(db, first["id"])
+        assert (await client.get(f"/api/runs/{run.id}")).json() == run.model_dump(mode="json")
+        report = (await client.get(f"/api/reports/{run.id}")).json()
+
+    assert run.status == "done" and run.error is None and run.report
+    assert report == run.report.model_dump(mode="json")
+    assert run.report.decision.pick == "beta/small"
+    assert run.report.decision.runner_up == "gamma/small"
+    assert run.report.explanation and not run.report.recorded
+    assert all(p.plans[0].features["postgres"].value for p in run.report.products)
+    # Three tools and the explanation.
+    assert run.report.research_cost_usd == run.cost_usd == 4 * COST
+
+    assert [e.seq for e in run.events] == [*range(1, len(run.events) + 1)]
+    steps = list(dict.fromkeys(e.step for e in run.events))
+    assert steps == ["first_tool", "other_tools", "rechecking", "deciding", "explaining"]
+    costs = [e.cost_usd for e in run.events]
+    assert costs == sorted(costs) and costs[-1] == run.cost_usd
+    assert [e for e in run.events if e.step == "first_tool"][-1].cost_usd == COST
+    assert {a.question for a in world.asks} == {"Does the Small plan support Postgres?"}
+
+
+async def test_known_facts_cost_nothing(db: Conn, db_url: str, world: World) -> None:
+    for p in world.products:
+        p.plans[0].features["postgres"] = yes()
+    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await finished(db, run.id)
+    assert run.status == "done" and not world.asked
+    assert run.events[0].step == "first_tool" and run.events[0].cost_usd == 0
+    assert run.cost_usd == COST  # only the explanation
+
+
+async def test_a_run_continues_where_it_stopped(db: Conn, db_url: str, world: World) -> None:
+    world.hang_on = {"beta"}
+    started = await workflow.start_run(db, request(), db_url=db_url)
+    async with asyncio.timeout(20):
+        await world.hanging.wait()
+        await _saved(db, "gamma/small")
+    await workflow.stop_background_runs()
+    stopped = await workflow.get_run(db, started.id)
+    await db.commit()
+    assert stopped and stopped.status == "running" and stopped.report is None
+
+    world.hang_on = set()
+    assert await workflow.resume_unfinished_runs(db_url) == [started.id]
+    assert await workflow.resume_unfinished_runs(db_url) == []  # it is already on its way
+    run = await finished(db, started.id)
+    assert run.status == "done" and run.report
+    assert run.report.decision.pick == "beta/small"
+    # Tools that were done are not checked or paid for again, only the one that was cut off.
+    assert world.asked == {"alpha": 1, "beta": 2, "gamma": 1}
+    assert run.cost_usd == 4 * COST
+    assert len({(e.step, e.message, e.product_id) for e in run.events}) == len(run.events)
+    count = await (await db.execute("select count(*) from reports")).fetchone()
+    assert count == (1,)
+    assert await workflow.resume_unfinished_runs(db_url) == []
+
+
+async def _saved(db: Conn, plan_id: str) -> None:
+    """Wait until what was found about this plan is in a checkpoint."""
+    while True:
+        rows = await db.execute(
+            "select 1 from checkpoint_writes "
+            "where channel = 'found' and position(convert_to(%s, 'UTF8') in blob) > 0",
+            [plan_id],
+        )
+        found = await rows.fetchone()
+        await db.commit()
+        if found:
+            return
+        await asyncio.sleep(0.02)
+
+
+async def test_the_spending_limit_stops_a_run(db: Conn, db_url: str, world: World) -> None:
+    # Enough for the first tool and one more.
+    run = await workflow.start_run(db, request(), limit_usd=2 * COST, db_url=db_url)
+    run = await finished(db, run.id)
+    assert run.status == "stopped_at_limit"
+    assert run.error is None and run.report is None
+    assert run.cost_usd == run.limit_usd == 2 * COST
+    assert run.events[-1].step == "other_tools" or run.events[-2].step == "other_tools"
+    assert any("spending limit" in e.message for e in run.events)
+    assert not world.explained
+    assert await workflow.resume_unfinished_runs(db_url) == []
+
+
+async def test_the_limit_can_stop_the_first_tool(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STACK_FINDER_RUN_LIMIT_USD", "0.001")
+    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await finished(db, run.id)
+    assert run.status == "stopped_at_limit" and run.limit_usd == Decimal("0.001")
+    assert run.cost_usd == 0 and world.asked == {"alpha": 1}
+
+
+async def test_old_prices_of_the_top_two_are_read_again(
+    db: Conn, db_url: str, world: World
+) -> None:
+    for p in world.products:
+        p.plans[0].prices_checked_at = two_days_ago()
+    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await finished(db, run.id)
+    assert world.refreshed == [["beta", "gamma"]]
+    assert run.status == "done" and run.report
+    # What the AI found is still there after the prices were loaded again.
+    assert run.report.decision.pick == "beta/small"
+
+
+async def test_new_prices_are_not_read_again(db: Conn, db_url: str, world: World) -> None:
+    world.products[0].plans[0].prices_checked_at = two_days_ago()  # not in the top two
+    run = await workflow.start_run(db, request(), db_url=db_url)
+    assert (await finished(db, run.id)).status == "done"
+    assert world.refreshed == []
+
+
+async def test_prices_too_old_to_trust_get_a_second_chance(
+    db: Conn, db_url: str, world: World
+) -> None:
+    for p in world.products:
+        p.plans[0].prices_checked_at = two_days_ago().replace(year=2020)
+    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await finished(db, run.id)
+    assert world.refreshed == [["beta", "gamma"]]
+    assert run.report and run.report.decision.pick == "beta/small"
+
+
+async def test_a_failed_recheck_keeps_the_last_prices(db: Conn, db_url: str, world: World) -> None:
+    world.products[1].plans[0].prices_checked_at = two_days_ago()
+    world.refresh_error = RuntimeError("no page reader")
+    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await finished(db, run.id)
+    assert run.status == "done" and run.report
+    assert run.report.decision.pick == "beta/small"
+    assert any("kept the last good ones: Beta" in e.message for e in run.events)
+
+
+@pytest.mark.parametrize("error", [AIError("no key"), limit_error()])
+async def test_a_decision_stands_without_an_explanation(
+    db: Conn, db_url: str, world: World, error: Exception
+) -> None:
+    world.explain_error = error
+    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await finished(db, run.id)
+    assert run.status == "done" and run.report
+    assert run.report.decision.pick == "beta/small"
+    assert run.report.explanation is None
+    assert "No written explanation" in run.events[-1].message
+
+
+async def test_without_the_ai_missing_facts_stay_unknown(
+    db: Conn, db_url: str, world: World
+) -> None:
+    world.facts_error = AIError("no key")
+    world.products[2].plans[0].features["postgres"] = yes()
+    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await finished(db, run.id)
+    assert run.status == "done" and run.report
+    assert run.report.decision.pick == "gamma/small"
+
+
+@pytest.mark.parametrize(
+    ("ids", "error"), [(["alpha", "nope"], "nope"), ([], "Choose at least one")]
+)
+async def test_a_run_without_real_tools_fails_plainly(
+    db: Conn, db_url: str, world: World, ids: list[str], error: str
+) -> None:
+    run = await workflow.start_run(db, request(product_ids=ids), db_url=db_url)
+    run = await finished(db, run.id)
+    assert run.status == "failed" and run.error and error in run.error
+
+
+async def test_an_unexpected_error_fails_the_run(db: Conn, db_url: str, world: World) -> None:
+    world.facts_error = KeyError("secret detail")
+    run = await workflow.start_run(db, request(product_ids=["alpha"]), db_url=db_url)
+    run = await finished(db, run.id)
+    assert run.status == "failed" and run.error and "secret" not in run.error
+
+
+async def test_runs_can_start_together(db: Conn, db_url: str, world: World) -> None:
+    runs = [await workflow.start_run(db, request(), db_url=db_url) for _ in range(4)]
+    assert {(await finished(db, r.id)).status for r in runs} == {"done"}
+
+
+async def test_an_unknown_run_is_none(db: Conn) -> None:
+    assert await workflow.get_run(db, "nope") is None
+
+
+def test_only_missing_facts_are_asked_and_filled() -> None:
+    p = product("alpha", 20)
+    plan = p.plans[0]
+    plan.prices[0].price = MoneyFact(status="unknown")
+    plan.limits[0].value = NumberFact(status="unknown")
+    plan.features["postgres"] = YesNoFact(status="conflict", evidence=proof() * 2)
+    missing = Missing(p, request())
+    # Two pages that disagree are not asked about again, but what the bill needs is.
+    assert [(a.plan_name, a.question, a.answer) for a in missing.asks] == [
+        ("Small", "What is the price of: Small? Per month.", "money"),
+        ("Small", "Storage in GB?", "number"),
+    ]
+    storage = NumberFact(status="verified", value=Decimal(5), evidence=proof())
+    failed = MoneyFact(status="failed", failure="blocked")
+    filled = with_found(p, missing.found({"q0": failed, "q1": storage}))
+    assert filled.plans[0].limits[0].value == storage
+    assert filled.plans[0].prices[0].price.status == "unknown"
+    assert plan.limits[0].value.status == "unknown"  # the original is untouched
+
+
+def test_sizes_that_share_a_name_are_not_mixed_up() -> None:
+    p = product("alpha", 20)
+    p.plans[0].prices[0].price = MoneyFact(status="unknown")
+    p.plans.append(p.plans[0].model_copy(update={"id": "alpha/large"}, deep=True))
+    missing = Missing(p, request())
+    assert [a.answer for a in missing.asks] == ["yes_no"]  # one question fills both
+    assert missing.found({"q0": yes()}).keys() == {"alpha/small", "alpha/large"}

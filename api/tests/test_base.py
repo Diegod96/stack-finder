@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
+from stack_finder import workflow
 from stack_finder.app import app
 from stack_finder.db import Conn, migrate
 from stack_finder.sample import sample_decisions, sample_report
@@ -173,7 +174,10 @@ async def test_api_serves_the_sample(db_url: str, monkeypatch: pytest.MonkeyPatc
             "category": "database",
             "size": report["sizes"][0],
         }
-        assert (await client.post("/api/runs", json=run_req)).status_code == 501
+        try:
+            assert (await client.post("/api/runs", json=run_req)).status_code == 202
+        finally:
+            await workflow.stop_background_runs()
 
 
 def test_tests_are_offline() -> None:

@@ -1,0 +1,202 @@
+"""Starts, resumes, stops and reads runs. Each one works in the background of this process."""
+
+import asyncio
+import logging
+import os
+from decimal import Decimal
+from uuid import uuid4
+
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langsmith import tracing_context
+from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
+
+from .. import ai
+from ..db import Conn, database_url
+from ..shapes import Report, Run, RunEvent, RunRequest
+from ..sizes import SIZES
+from .steps import CannotRun, State, Steps, connect, products_of
+
+DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
+TOOLS_AT_ONCE = 4
+
+log = logging.getLogger(__name__)
+_tasks: dict[str, asyncio.Task[None]] = {}
+
+
+async def start_run(
+    conn: Conn,
+    request: RunRequest,
+    *,
+    limit_usd: Decimal | None = None,
+    db_url: str | None = None,
+) -> Run:
+    """Create a run row, schedule background execution, and return the initial Run.
+
+    `limit_usd` defaults to `STACK_FINDER_RUN_LIMIT_USD` or `DEFAULT_RUN_LIMIT_USD`.
+    """
+    if limit_usd is None:
+        limit_usd = Decimal(os.environ.get("STACK_FINDER_RUN_LIMIT_USD") or DEFAULT_RUN_LIMIT_USD)
+    url = db_url or database_url()
+    run_id = uuid4().hex
+    await conn.execute(
+        "insert into runs (id, request, status) values (%s, %s, 'running')",
+        [run_id, Jsonb(request.model_dump(mode="json"))],
+    )
+    await ai.set_limit(conn, run_id, limit_usd)  # commits both
+    _start(run_id, url)
+    return Run(
+        id=run_id,
+        status="running",
+        events=[],
+        cost_usd=Decimal(0),
+        limit_usd=limit_usd,
+        report=None,
+    )
+
+
+async def get_run(conn: Conn, run_id: str) -> Run | None:
+    """Return the current Run (events, spend, and report when done), or None if unknown."""
+    found = await conn.execute(
+        "select r.status, r.error, l.limit_usd from runs r "
+        "join spend_limits l on l.scope = r.id where r.id = %s",
+        [run_id],
+    )
+    row = await found.fetchone()
+    if row is None:
+        return None
+    status, error, limit_usd = row
+    events = await conn.execute(
+        "select event from run_events where run_id = %s order by seq", [run_id]
+    )
+    saved = await conn.execute("select report from reports where run_id = %s", [run_id])
+    report = await saved.fetchone() if status == "done" else None
+    return Run(
+        id=run_id,
+        status=status,
+        events=[RunEvent.model_validate(event) for (event,) in await events.fetchall()],
+        cost_usd=await ai.spent(conn, run_id),
+        limit_usd=limit_usd,
+        report=Report.model_validate(report[0]) if report else None,
+        error=error,
+    )
+
+
+async def resume_unfinished_runs(db_url: str) -> list[str]:
+    """Resume every run still marked `running` on app startup. Returns resumed run ids."""
+    async with connect(db_url) as conn:
+        rows = await conn.execute(
+            "select id from runs where status = 'running' order by created_at"
+        )
+        ids = [id for (id,) in await rows.fetchall() if id not in _tasks]
+    for id in ids:
+        _start(id, db_url)
+    return ids
+
+
+async def stop_background_runs() -> None:
+    """Cancel and await any background run tasks started in this process."""
+    tasks = [*_tasks.values()]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def _start(run_id: str, db_url: str) -> None:
+    task = asyncio.create_task(_run(run_id, db_url), name=f"run {run_id}")
+    _tasks[run_id] = task
+    task.add_done_callback(lambda _: _tasks.pop(run_id, None))
+
+
+async def _run(run_id: str, db_url: str) -> None:
+    """Work until the run is over. When cancelled it stays `running`, and is resumed later."""
+    try:
+        await _work(run_id, db_url)
+    except Exception as error:
+        log.exception("run %s failed", run_id)
+        why = f"Something went wrong ({type(error).__name__}). Start a new run to try again."
+        if isinstance(error, CannotRun):
+            why = str(error)
+        async with connect(db_url) as conn:
+            await _finish(conn, run_id, "failed", why)
+
+
+async def _work(run_id: str, db_url: str) -> None:
+    async with AsyncPostgresSaver.from_conn_string(db_url) as saver:
+        assert isinstance(saver.conn, AsyncConnection)
+        await _lock(saver.conn, "checkpoint tables")
+        await saver.setup()
+        await saver.conn.execute("select pg_advisory_unlock_all()")
+        # Another process may still be working on this run, such as one that is being replaced.
+        await _lock(saver.conn, run_id)
+
+        async with connect(db_url) as conn:
+            rows = await conn.execute("select request, status from runs where id = %s", [run_id])
+            row = await rows.fetchone()
+        if row is None or row[1] != "running":
+            return
+        request = RunRequest.model_validate(row[0])
+        graph = Steps(run_id, request, db_url).graph(saver)
+        config: RunnableConfig = {
+            "configurable": {"thread_id": run_id},
+            "max_concurrency": TOOLS_AT_ONCE,
+        }
+        saved = await graph.aget_state(config)
+        if not saved.values or saved.next:
+            # Nothing about a project goes to LangSmith, whatever this machine's settings are.
+            with tracing_context(enabled=False):
+                await graph.ainvoke(
+                    None if saved.values else {"found": {}, "stopped": False},
+                    config,
+                    durability="sync",
+                )
+            saved = await graph.aget_state(config)
+        await _save(run_id, request, State(**saved.values), db_url)
+
+
+async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> None:
+    async with connect(db_url) as conn:
+        if state.get("stopped"):
+            await _finish(conn, run_id, "stopped_at_limit")
+            return
+        report = Report.model_validate(
+            {
+                "id": run_id,
+                "recorded": False,
+                "created_at": state.get("decided_at"),
+                "project": request.project,
+                "products": products_of(state),
+                "sizes": SIZES,
+                "decision": state.get("decision"),
+                "explanation": state.get("explanation"),
+                "stories": [],
+                "research_cost_usd": await ai.spent(conn, run_id),
+            }
+        )
+        await conn.execute(
+            "insert into reports (id, run_id, report) values (%s, %s, %s)",
+            [run_id, run_id, Jsonb(report.model_dump(mode="json"))],
+        )
+        await _finish(conn, run_id, "done")  # in the same transaction as the report
+
+
+async def _finish(conn: Conn, run_id: str, status: str, error: str | None = None) -> None:
+    await conn.execute(
+        "update runs set status = %s, error = %s, finished_at = now() "
+        "where id = %s and status = 'running'",
+        [status, error, run_id],
+    )
+
+
+async def _lock(conn: AsyncConnection[dict[str, object]], name: str) -> None:
+    """Held until the connection closes. Asking again and again, because a statement that waits
+    in Postgres would block the index build in `setup`."""
+    while True:
+        rows = await conn.execute(
+            "select pg_try_advisory_lock(hashtextextended(%s, 0)) as mine", [name]
+        )
+        row = await rows.fetchone()
+        if row and row["mine"]:
+            return
+        await asyncio.sleep(0.1)
