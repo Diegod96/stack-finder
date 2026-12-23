@@ -60,6 +60,22 @@ async def test_the_reader_is_stopped_also_when_something_breaks(
     assert "FIRECRAWL_LOCAL_URL" not in os.environ
 
 
+async def test_a_reader_that_is_already_running_is_used_and_tested(
+    db: Conn, web: Web, reader: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FIRECRAWL_LOCAL_URL", "http://reader:3002")
+    async with cli.page_reader(db):
+        assert web.read == [cli.JS_PAGE.url]
+        assert os.environ["FIRECRAWL_LOCAL_URL"] == "http://reader:3002"
+    assert os.environ["FIRECRAWL_LOCAL_URL"] == "http://reader:3002"
+    web.pages[cli.JS_PAGE.url] = "Please turn on JavaScript"
+    with pytest.raises(cli.CommandError, match="test page"):
+        async with cli.page_reader(db):
+            pytest.fail("the job must not start")
+    with pytest.raises(FileNotFoundError):  # our own was never started
+        how(reader)
+
+
 async def test_a_reader_that_cannot_run_javascript_stops_the_job(
     db: Conn, web: Web, reader: Path
 ) -> None:

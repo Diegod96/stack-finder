@@ -10,7 +10,9 @@ export DATABASE_URL := postgresql://stack:stack@127.0.0.1:$(DB_PORT)/stack
 export API_URL := http://127.0.0.1:$(API_PORT)
 export NEXT_TELEMETRY_DISABLED := 1
 
-.PHONY: check setup db api web cli types ports clean setup-api setup-web check-lint check-types check-tests check-web
+APP := docker compose -f compose.yaml -f compose.app.yaml
+
+.PHONY: check setup db api web cli types ports up down clean setup-api setup-web check-lint check-types check-tests check-web bench
 
 check: setup ## Set up and run every check. Start here
 	@$(MAKE) -j4 check-lint check-types check-tests check-web
@@ -50,5 +52,19 @@ types: ## Write web/src/api-types.ts from api/src/stack_finder/shapes.py
 ports:
 	@echo "page http://localhost:$(WEB_PORT)  api $(API_URL)  database $(DATABASE_URL)"
 
-clean: ## Delete this checkout's database
-	docker compose down --volumes
+up: export READER_TOKEN := $(shell openssl rand -hex 32)
+up: ## Run the API and the page reader in containers. Uses the same port as `make api`
+	$(APP) up --build --wait
+	@echo "api $(API_URL)"
+
+down clean: export READER_TOKEN := none
+down: ## Stop those containers. The database keeps running
+	$(APP) rm --stop --force api reader
+
+clean: ## Delete this checkout's database, containers and images
+	$(APP) down --volumes --rmi local
+
+bench: export READER_TOKEN := none
+bench: setup ## Time the containers against this Mac. See bench/run.py
+	$(APP) build --quiet
+	api/.venv/bin/python bench/run.py $(ARGS)

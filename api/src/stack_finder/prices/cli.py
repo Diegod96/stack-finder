@@ -193,6 +193,29 @@ def _in_file(listing: Listing, plan_id: str, slot: Slot) -> AnyFact:
 
 @asynccontextmanager
 async def page_reader(conn: Conn) -> AsyncIterator[None]:
+    """A reader that passed its test page: the one in FIRECRAWL_LOCAL_URL, or else our own."""
+    if os.environ.get("FIRECRAWL_LOCAL_URL"):
+        await _test_page(conn)
+        yield
+        return
+    async with _own_reader():
+        await _test_page(conn)
+        yield
+
+
+async def _test_page(conn: Conn) -> None:
+    key = os.environ.pop("FIRECRAWL_API_KEY", None)  # so the backup cannot pass this test
+    try:
+        page = (await read_pages(conn, [JS_PAGE], max_age_hours=0))[0]
+    finally:
+        if key is not None:
+            os.environ["FIRECRAWL_API_KEY"] = key
+    if not any(JS_TEXT in section.text for section in page.sections):
+        raise CommandError(f"The page reader failed its test page: {page.failure or 'no text'}")
+
+
+@asynccontextmanager
+async def _own_reader() -> AsyncIterator[None]:
     """Runs firecrawl-local on a free port, and stops it whatever happens."""
     binary = shutil.which("firecrawl-local") or str(Path.home() / ".cargo/bin/firecrawl-local")
     with socket.socket() as s:
@@ -212,24 +235,12 @@ async def page_reader(conn: Conn) -> AsyncIterator[None]:
         )
     except OSError as error:
         raise CommandError(f"firecrawl-local could not be started: {error}") from None
-    before = os.environ.get("FIRECRAWL_LOCAL_URL")
     os.environ["FIRECRAWL_LOCAL_URL"] = f"http://127.0.0.1:{port}"
     try:
         await _until_open(port, server)
-        key = os.environ.pop("FIRECRAWL_API_KEY", None)  # so the backup cannot pass this test
-        try:
-            page = (await read_pages(conn, [JS_PAGE], max_age_hours=0))[0]
-        finally:
-            if key is not None:
-                os.environ["FIRECRAWL_API_KEY"] = key
-        if not any(JS_TEXT in section.text for section in page.sections):
-            raise CommandError(f"The page reader failed its test page: {page.failure or 'no text'}")
         yield
     finally:
-        if before is None:
-            del os.environ["FIRECRAWL_LOCAL_URL"]
-        else:
-            os.environ["FIRECRAWL_LOCAL_URL"] = before
+        del os.environ["FIRECRAWL_LOCAL_URL"]
         if server.returncode is None:
             server.terminate()
             try:

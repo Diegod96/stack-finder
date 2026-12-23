@@ -211,10 +211,13 @@ async def test_backup_is_used_only_with_a_key_and_only_it_sees_the_key(
     assert not backup.asked
 
     monkeypatch.setenv("FIRECRAWL_API_KEY", "fc-made-up")
+    monkeypatch.setenv("FIRECRAWL_LOCAL_TOKEN", "for-the-reader")
     result = await read_pages(db, ask(walled, private, both))
     assert [p.failure for p in result] == [None, "error", "blocked"]
     assert {body["url"] for body in backup.asked} == {walled, both}
     assert all(body["maxAge"] == 0 for body in backup.asked)
     assert all("authorization: bearer fc-made-up" in head for head in backup.headers)
     assert not any("fc-made-up" in head for head in reader.headers)
+    assert all("authorization: bearer for-the-reader" in head for head in reader.headers[1:])
+    assert not any("for-the-reader" in head for head in [reader.headers[0], *backup.headers])
     server.close()

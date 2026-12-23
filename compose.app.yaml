@@ -1,0 +1,54 @@
+# The API and the page reader in containers, on top of compose.yaml. Started by `make up`.
+services:
+  api:
+    build: api
+    command: sh -c "stack-finder migrate && exec uvicorn stack_finder.app:app --host 0.0.0.0 --port 8000"
+    environment:
+      DATABASE_URL: postgresql://stack:stack@db:5432/stack
+      FIRECRAWL_LOCAL_URL: http://reader:3002
+      FIRECRAWL_LOCAL_TOKEN: ${READER_TOKEN:?run this through make}
+      NO_PROXY: reader # the token must not pass through a proxy
+    ports:
+      - "127.0.0.1:${API_PORT:?run this through make}:8000"
+    networks: [default, reader]
+    depends_on:
+      db: { condition: service_healthy }
+      reader: { condition: service_healthy }
+    healthcheck: # reads the database too
+      test: python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/products')"
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${API_MEMORY:-512m}
+    memswap_limit: ${API_MEMORY:-512m}
+    pids_limit: 256
+
+  reader: # only the API can call it, and it cannot reach the database
+    build: docker/reader
+    environment:
+      FIRECRAWL_LOCAL_TOKEN: ${READER_TOKEN:?run this through make}
+    networks: [reader]
+    restart: on-failure # the health check stops it when Chrome has crashed
+    healthcheck:
+      test: healthcheck.sh
+      interval: 10s
+      start_period: 30s
+      start_interval: 1s
+    init: true
+    read_only: true
+    tmpfs: [/tmp, "/home/reader:uid=10001"]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=docker/reader/chromium-seccomp.json
+    mem_limit: ${READER_MEMORY:-1536m}
+    memswap_limit: ${READER_MEMORY:-1536m}
+    pids_limit: 1024
+
+networks:
+  reader:

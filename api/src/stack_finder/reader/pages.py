@@ -152,7 +152,9 @@ async def _scrape(http: httpx.AsyncClient, request: PageRequest, *, backup_key: 
     else:
         # Read now, not at import: the daily job picks a free port just before calling.
         base = os.environ.get("FIRECRAWL_LOCAL_URL") or "http://127.0.0.1:3002"
-        url, headers = f"{base.rstrip('/')}/v2/scrape", {}
+        token = os.environ.get("FIRECRAWL_LOCAL_TOKEN")  # only for this address, never the backup
+        url = f"{base.rstrip('/')}/v2/scrape"
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
 
     seconds = settings.timeout_ms / 1000
     try:
