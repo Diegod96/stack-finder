@@ -118,6 +118,8 @@ BOT_WALL = "Please enable JS and disable any ad blocker"
         (scraped("# Sign in to Example", title="Sign in to Example"), "blocked"),
         (scraped("Email\n\nPassword", final_url="https://a.example.com/login?to=x"), "blocked"),
         (scraped("Terms. " * 500, final_url="https://a.example.com/login"), "blocked"),
+        (scraped("Email\nPassword", final_url="https://a.example.com/auth?next=/x"), "blocked"),
+        (scraped("  ## Sign in\nEmail\nPassword", title="Example"), "blocked"),
         (scraped("# Sign in to continue\nEmail\nPassword", title="Example Account"), "blocked"),
         (scraped("Page not found", 404), "error"),
         (scraped(" \n![](https://a.example.com/logo.png)"), "empty"),

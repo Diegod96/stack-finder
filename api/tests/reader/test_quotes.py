@@ -190,6 +190,19 @@ def test_sections_know_their_headings_and_ignore_code() -> None:
     [
         ("## Pro\n$10/month. Pro Plus costs $50/month.", "$50/month", "Pro"),
         ("## Pro\n$10/month\n### Business\n$99/month", "$99/month", "Pro"),
+        ("## Pro\n$10/month. Pro Plus costs\n$50/month.", "$50/month", "Pro"),
+        ("## Pro\n### Business pricing\n$99/month", "$99/month", "Pro"),
+        ("## Pro\n| Metric | Team | Big |\n|---|---|---|\n| Price | $9 | $99 |", "$99", "Pro"),
+        (
+            "| Fee | Plan | Price | Notes |\n|---|---|---|---|\n| Free | Big | $99 | |",
+            "$99",
+            "Free",
+        ),
+        (
+            '{"name":"Pro","monthly":10,"upgrade":{"tier":"Plus","monthly":50}}',
+            '"monthly":50',
+            "Pro",
+        ),
         ("## Pro\n| Plan | Price |\n|---|---|\n| Business | $99 |", "$99", "Pro"),
         ("## Pro\n| | Team | Business |\n|---|---|---|\n| Price | $9 | $99 |", "$99", "Pro"),
         ("| Setup fee | Plan | Price |\n|---|---|---|\n| Free | Business | $99 |", "$99", "Free"),
@@ -204,3 +217,8 @@ def test_sections_know_their_headings_and_ignore_code() -> None:
 def test_another_plan_nearby_is_not_this_plan(text: str, quote: str, plan: str) -> None:
     assert check_quote(quote, page(text), None).ok
     assert check_quote(quote, page(text), plan).problem == "wrong_plan"
+
+
+def test_a_subheading_that_only_describes_the_plan_still_counts() -> None:
+    text = "## Pro\n\n### What's included\n\n- 5 seats\n- 10 GB\n"
+    assert check_quote("10 GB", page(text), "Pro").ok
