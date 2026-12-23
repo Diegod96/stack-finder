@@ -151,6 +151,8 @@ def timed_out(request: httpx.Request) -> httpx.Response:
         lambda _: httpx.Response(200, json=[]),
         lambda _: httpx.Response(200, json={"items": {}}),
         lambda _: httpx.Response(200, json={"items": [video("") | {"id": {"videoId": None}}]}),
+        lambda _: videos(video(" ")),
+        lambda _: videos(video("a") | {"snippet": video("a")["snippet"] | {"description": {}}}),
         timed_out,
     ],
     ids=[
@@ -161,6 +163,8 @@ def timed_out(request: httpx.Request) -> httpx.Response:
         "odd shape",
         "no list",
         "no id",
+        "blank id",
+        "odd description",
         "timeout",
     ],
 )

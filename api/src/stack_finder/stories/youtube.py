@@ -139,8 +139,10 @@ async def _search(
 
 def _story(product_id: str, item: dict[str, Any]) -> Story:
     snippet, video_id = item["snippet"], item["id"]["videoId"]
-    if not (isinstance(video_id, str) and video_id):
+    if not (isinstance(video_id, str) and video_id.strip()):
         raise ValueError("no video id")
+    if not isinstance(snippet["description"], str):
+        raise TypeError("description is not text")
     title = html.unescape(snippet["title"])
     description = html.unescape(snippet["description"])
     url = f"https://www.youtube.com/watch?v={video_id}"
