@@ -1,0 +1,18 @@
+# Started by `make`, which gives each checkout its own name and port.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: stack
+      POSTGRES_PASSWORD: stack
+      POSTGRES_DB: stack
+    ports:
+      - "127.0.0.1:${DB_PORT:?run this through make}:5432"
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: pg_isready -U stack -h 127.0.0.1
+      interval: 1s
+      retries: 30
+volumes:
+  db:

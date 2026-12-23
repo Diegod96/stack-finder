@@ -1,0 +1,3600 @@
+{
+ "id": "sample",
+ "recorded": true,
+ "created_at": "2026-12-22T15:00:00Z",
+ "project": {
+  "id": "sample",
+  "source": {
+   "kind": "github",
+   "text": "https://github.com/example/invoice-bell"
+  },
+  "name": "invoice-bell",
+  "commit": "4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345",
+  "summary": "Sends a reminder when an invoice is late. A web app and a background worker share one Postgres database.",
+  "needs": [
+   {
+    "id": "postgres",
+    "label": "Postgres",
+    "categories": [
+     "database"
+    ],
+    "test": {
+     "type": "feature",
+     "feature": "postgres"
+    },
+    "level": "must",
+    "source": "code",
+    "evidence": [
+     {
+      "path": "package.json",
+      "line": 12,
+      "snippet": "\"pg\": \"^8.16.0\"",
+      "url": "https://github.com/example/invoice-bell/blob/4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345/package.json#L12"
+     }
+    ],
+    "why": "The app connects with the pg package.",
+    "question": null
+   },
+   {
+    "id": "session-locks",
+    "label": "Locks held for a whole session",
+    "categories": [
+     "database"
+    ],
+    "test": {
+     "type": "feature",
+     "feature": "session_locks"
+    },
+    "level": "must",
+    "source": "code",
+    "evidence": [
+     {
+      "path": "src/worker.ts",
+      "line": 9,
+      "snippet": "await client.query(\"SELECT pg_advisory_lock($1)\", [LOCK_ID]);",
+      "url": "https://github.com/example/invoice-bell/blob/4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345/src/worker.ts#L9"
+     }
+    ],
+    "why": "The worker takes a Postgres lock so only one copy sends reminders.",
+    "question": null
+   },
+   {
+    "id": "backups",
+    "label": "Automatic backups",
+    "categories": [
+     "database"
+    ],
+    "test": {
+     "type": "feature",
+     "feature": "backups"
+    },
+    "level": "nice",
+    "source": "guess",
+    "evidence": [],
+    "why": "Invoices are hard to replace, but nothing in the code asks for backups.",
+    "question": "Would losing a day of data be a serious problem?"
+   },
+   {
+    "id": "budget",
+    "label": "Monthly budget",
+    "categories": [
+     "database",
+     "app_hosting",
+     "server"
+    ],
+    "test": {
+     "type": "budget",
+     "max_usd_per_month": 50.0
+    },
+    "level": "unknown",
+    "source": "guess",
+    "evidence": [],
+    "why": "No budget was given.",
+    "question": "What is the most you would pay each month?"
+   },
+   {
+    "id": "docker",
+    "label": "Runs a Dockerfile",
+    "categories": [
+     "app_hosting",
+     "server"
+    ],
+    "test": {
+     "type": "feature",
+     "feature": "docker"
+    },
+    "level": "must",
+    "source": "code",
+    "evidence": [
+     {
+      "path": "Dockerfile",
+      "line": 1,
+      "snippet": "FROM node:22-slim",
+      "url": "https://github.com/example/invoice-bell/blob/4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345/Dockerfile#L1"
+     }
+    ],
+    "why": "The project ships with a Dockerfile.",
+    "question": null
+   },
+   {
+    "id": "background-workers",
+    "label": "A second process that is always running",
+    "categories": [
+     "app_hosting"
+    ],
+    "test": {
+     "type": "feature",
+     "feature": "background_workers"
+    },
+    "level": "must",
+    "source": "code",
+    "evidence": [
+     {
+      "path": "docker-compose.yml",
+      "line": 6,
+      "snippet": "command: npm run worker",
+      "url": "https://github.com/example/invoice-bell/blob/4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345/docker-compose.yml#L6"
+     }
+    ],
+    "why": "Reminders are sent by a separate worker.",
+    "question": null
+   }
+  ],
+  "uses": [],
+  "unknowns": [
+   "How much data the project stores and sends"
+  ],
+  "read_at": "2026-12-22T15:00:00Z"
+ },
+ "products": [
+  {
+   "id": "juniper-postgres",
+   "name": "Juniper Postgres",
+   "vendor": "Juniper",
+   "category": "database",
+   "url": "https://juniper-postgres.example.com",
+   "sources": [
+    {
+     "url": "https://juniper-postgres.example.com/pricing",
+     "kind": "page",
+     "covers": "prices",
+     "settings": {
+      "browser": "auto",
+      "main_content_only": true,
+      "timeout_ms": 30000
+     }
+    },
+    {
+     "url": "https://juniper-postgres.example.com/docs",
+     "kind": "page",
+     "covers": "docs",
+     "settings": {
+      "browser": "auto",
+      "main_content_only": true,
+      "timeout_ms": 30000
+     }
+    }
+   ],
+   "plans": [
+    {
+     "id": "juniper-postgres/free",
+     "name": "Free",
+     "region": null,
+     "is_free": true,
+     "prices": [
+      {
+       "id": "base",
+       "label": "Free plan",
+       "kind": "fixed",
+       "metric": null,
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 0.0,
+         "currency": "USD",
+         "usd": 0.0,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "$0 per month",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Free",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "limits": [
+      {
+       "metric": "memory_gb",
+       "value": {
+        "status": "verified",
+        "value": 0.5,
+        "evidence": [
+         {
+          "quote": "512 MB memory",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Free",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": null
+      },
+      {
+       "metric": "storage_gb",
+       "value": {
+        "status": "verified",
+        "value": 0.5,
+        "evidence": [
+         {
+          "quote": "500 MB storage",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Free",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "cutoff",
+        "evidence": [
+         {
+          "quote": "Free databases become read-only at the storage limit.",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Free",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "metric": "transfer_gb",
+       "value": {
+        "status": "verified",
+        "value": 5.0,
+        "evidence": [
+         {
+          "quote": "5 GB data transfer",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Free",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "cutoff",
+        "evidence": [
+         {
+          "quote": "Free databases stop at the transfer limit.",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Free",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "features": {
+      "postgres": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Every database runs Postgres 17.",
+         "url": "https://juniper-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "session_locks": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Direct connections support session-level advisory locks.",
+         "url": "https://juniper-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "backups": {
+       "status": "verified",
+       "value": false,
+       "evidence": [
+        {
+         "quote": "Free databases are not backed up.",
+         "url": "https://juniper-postgres.example.com/docs",
+         "section": "Backups",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      }
+     },
+     "first_paid_price": {
+      "status": "verified",
+      "value": {
+       "amount": 25.0,
+       "currency": "USD",
+       "usd": 25.0,
+       "usd_rate": null,
+       "usd_rate_date": null
+      },
+      "evidence": [
+       {
+        "quote": "Pro 1 GB: $25 per month",
+        "url": "https://juniper-postgres.example.com/pricing",
+        "section": "Pro",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ],
+      "failure": null,
+      "note": null
+     },
+     "prices_checked_at": "2026-12-22T15:00:00Z"
+    },
+    {
+     "id": "juniper-postgres/pro-1gb",
+     "name": "Pro 1 GB",
+     "region": null,
+     "is_free": false,
+     "prices": [
+      {
+       "id": "base",
+       "label": "Pro 1 GB",
+       "kind": "fixed",
+       "metric": null,
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 25.0,
+         "currency": "USD",
+         "usd": 25.0,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "Pro 1 GB: $25 per month",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "id": "storage_gb",
+       "label": "Extra storage",
+       "kind": "usage",
+       "metric": "storage_gb",
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 0.125,
+         "currency": "USD",
+         "usd": 0.125,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "then $0.125 per GB",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "id": "transfer_gb",
+       "label": "Extra data transfer",
+       "kind": "usage",
+       "metric": "transfer_gb",
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 0.09,
+         "currency": "USD",
+         "usd": 0.09,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "then $0.09 per GB",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "limits": [
+      {
+       "metric": "memory_gb",
+       "value": {
+        "status": "verified",
+        "value": 1.0,
+        "evidence": [
+         {
+          "quote": "Pro 1 GB: 1 GB memory",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": null
+      },
+      {
+       "metric": "storage_gb",
+       "value": {
+        "status": "verified",
+        "value": 8.0,
+        "evidence": [
+         {
+          "quote": "8 GB storage included",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "pay_as_you_go",
+        "evidence": [
+         {
+          "quote": "then $0.125 per GB",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "metric": "transfer_gb",
+       "value": {
+        "status": "verified",
+        "value": 250.0,
+        "evidence": [
+         {
+          "quote": "250 GB data transfer included",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "pay_as_you_go",
+        "evidence": [
+         {
+          "quote": "then $0.09 per GB",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "features": {
+      "postgres": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Every database runs Postgres 17.",
+         "url": "https://juniper-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "session_locks": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Direct connections support session-level advisory locks.",
+         "url": "https://juniper-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "backups": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Pro databases are backed up every day.",
+         "url": "https://juniper-postgres.example.com/docs",
+         "section": "Backups",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      }
+     },
+     "first_paid_price": null,
+     "prices_checked_at": "2026-12-22T15:00:00Z"
+    },
+    {
+     "id": "juniper-postgres/pro-2gb",
+     "name": "Pro 2 GB",
+     "region": null,
+     "is_free": false,
+     "prices": [
+      {
+       "id": "base",
+       "label": "Pro 2 GB",
+       "kind": "fixed",
+       "metric": null,
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 40.0,
+         "currency": "USD",
+         "usd": 40.0,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "Pro 2 GB: $40 per month",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "id": "storage_gb",
+       "label": "Extra storage",
+       "kind": "usage",
+       "metric": "storage_gb",
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 0.125,
+         "currency": "USD",
+         "usd": 0.125,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "then $0.125 per GB",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "id": "transfer_gb",
+       "label": "Extra data transfer",
+       "kind": "usage",
+       "metric": "transfer_gb",
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 0.09,
+         "currency": "USD",
+         "usd": 0.09,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "then $0.09 per GB",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "limits": [
+      {
+       "metric": "memory_gb",
+       "value": {
+        "status": "verified",
+        "value": 2.0,
+        "evidence": [
+         {
+          "quote": "Pro 2 GB: 2 GB memory",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": null
+      },
+      {
+       "metric": "storage_gb",
+       "value": {
+        "status": "verified",
+        "value": 8.0,
+        "evidence": [
+         {
+          "quote": "8 GB storage included",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "pay_as_you_go",
+        "evidence": [
+         {
+          "quote": "then $0.125 per GB",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "metric": "transfer_gb",
+       "value": {
+        "status": "verified",
+        "value": 250.0,
+        "evidence": [
+         {
+          "quote": "250 GB data transfer included",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "pay_as_you_go",
+        "evidence": [
+         {
+          "quote": "then $0.09 per GB",
+          "url": "https://juniper-postgres.example.com/pricing",
+          "section": "Pro",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "features": {
+      "postgres": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Every database runs Postgres 17.",
+         "url": "https://juniper-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "session_locks": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Direct connections support session-level advisory locks.",
+         "url": "https://juniper-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "backups": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Pro databases are backed up every day.",
+         "url": "https://juniper-postgres.example.com/docs",
+         "section": "Backups",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      }
+     },
+     "first_paid_price": null,
+     "prices_checked_at": "2026-12-22T15:00:00Z"
+    }
+   ]
+  },
+  {
+   "id": "harbor-postgres",
+   "name": "Harbor Postgres",
+   "vendor": "Harbor",
+   "category": "database",
+   "url": "https://harbor-postgres.example.com",
+   "sources": [
+    {
+     "url": "https://harbor-postgres.example.com/pricing",
+     "kind": "page",
+     "covers": "prices",
+     "settings": {
+      "browser": "auto",
+      "main_content_only": true,
+      "timeout_ms": 30000
+     }
+    },
+    {
+     "url": "https://harbor-postgres.example.com/docs",
+     "kind": "page",
+     "covers": "docs",
+     "settings": {
+      "browser": "auto",
+      "main_content_only": true,
+      "timeout_ms": 30000
+     }
+    }
+   ],
+   "plans": [
+    {
+     "id": "harbor-postgres/1gb",
+     "name": "Harbor 1 GB",
+     "region": null,
+     "is_free": false,
+     "prices": [
+      {
+       "id": "base",
+       "label": "Harbor 1 GB plan",
+       "kind": "fixed",
+       "metric": null,
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 19.0,
+         "currency": "USD",
+         "usd": 19.0,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "$19 / month",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Harbor 1 GB",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "id": "storage_gb",
+       "label": "Storage",
+       "kind": "usage",
+       "metric": "storage_gb",
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 0.3,
+         "currency": "USD",
+         "usd": 0.3,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "Storage is $0.30 per GB each month.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "id": "transfer_gb",
+       "label": "Extra data transfer",
+       "kind": "usage",
+       "metric": "transfer_gb",
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 0.25,
+         "currency": "USD",
+         "usd": 0.25,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "After that, $0.25 per GB.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "limits": [
+      {
+       "metric": "memory_gb",
+       "value": {
+        "status": "verified",
+        "value": 1.0,
+        "evidence": [
+         {
+          "quote": "1 GB RAM",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Harbor 1 GB",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": null
+      },
+      {
+       "metric": "transfer_gb",
+       "value": {
+        "status": "verified",
+        "value": 5.0,
+        "evidence": [
+         {
+          "quote": "Every plan includes 5 GB of data transfer.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "pay_as_you_go",
+        "evidence": [
+         {
+          "quote": "After that, $0.25 per GB.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "features": {
+      "postgres": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Harbor runs standard Postgres.",
+         "url": "https://harbor-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "session_locks": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "All Postgres lock functions work, including pg_advisory_lock.",
+         "url": "https://harbor-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "backups": {
+       "status": "conflict",
+       "value": null,
+       "evidence": [
+        {
+         "quote": "Daily backups on every plan",
+         "url": "https://harbor-postgres.example.com/pricing",
+         "section": "Compare plans",
+         "checked_at": "2026-12-22T15:00:00Z"
+        },
+        {
+         "quote": "Backups are available from the 4 GB plan.",
+         "url": "https://harbor-postgres.example.com/docs",
+         "section": "Backups",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": "The pricing page and the docs disagree."
+      }
+     },
+     "first_paid_price": null,
+     "prices_checked_at": "2026-12-22T15:00:00Z"
+    },
+    {
+     "id": "harbor-postgres/2gb",
+     "name": "Harbor 2 GB",
+     "region": null,
+     "is_free": false,
+     "prices": [
+      {
+       "id": "base",
+       "label": "Harbor 2 GB plan",
+       "kind": "fixed",
+       "metric": null,
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 40.0,
+         "currency": "USD",
+         "usd": 40.0,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "$40 / month",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Harbor 2 GB",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "id": "storage_gb",
+       "label": "Storage",
+       "kind": "usage",
+       "metric": "storage_gb",
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 0.3,
+         "currency": "USD",
+         "usd": 0.3,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "Storage is $0.30 per GB each month.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "id": "transfer_gb",
+       "label": "Extra data transfer",
+       "kind": "usage",
+       "metric": "transfer_gb",
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 0.25,
+         "currency": "USD",
+         "usd": 0.25,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "After that, $0.25 per GB.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "limits": [
+      {
+       "metric": "memory_gb",
+       "value": {
+        "status": "verified",
+        "value": 2.0,
+        "evidence": [
+         {
+          "quote": "2 GB RAM",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Harbor 2 GB",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": null
+      },
+      {
+       "metric": "transfer_gb",
+       "value": {
+        "status": "verified",
+        "value": 5.0,
+        "evidence": [
+         {
+          "quote": "Every plan includes 5 GB of data transfer.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "pay_as_you_go",
+        "evidence": [
+         {
+          "quote": "After that, $0.25 per GB.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "features": {
+      "postgres": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Harbor runs standard Postgres.",
+         "url": "https://harbor-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "session_locks": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "All Postgres lock functions work, including pg_advisory_lock.",
+         "url": "https://harbor-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "backups": {
+       "status": "conflict",
+       "value": null,
+       "evidence": [
+        {
+         "quote": "Daily backups on every plan",
+         "url": "https://harbor-postgres.example.com/pricing",
+         "section": "Compare plans",
+         "checked_at": "2026-12-22T15:00:00Z"
+        },
+        {
+         "quote": "Backups are available from the 4 GB plan.",
+         "url": "https://harbor-postgres.example.com/docs",
+         "section": "Backups",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": "The pricing page and the docs disagree."
+      }
+     },
+     "first_paid_price": null,
+     "prices_checked_at": "2026-12-22T15:00:00Z"
+    },
+    {
+     "id": "harbor-postgres/4gb",
+     "name": "Harbor 4 GB",
+     "region": null,
+     "is_free": false,
+     "prices": [
+      {
+       "id": "base",
+       "label": "Harbor 4 GB plan",
+       "kind": "fixed",
+       "metric": null,
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 75.0,
+         "currency": "USD",
+         "usd": 75.0,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "$75 / month",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Harbor 4 GB",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "id": "storage_gb",
+       "label": "Storage",
+       "kind": "usage",
+       "metric": "storage_gb",
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 0.3,
+         "currency": "USD",
+         "usd": 0.3,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "Storage is $0.30 per GB each month.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "id": "transfer_gb",
+       "label": "Extra data transfer",
+       "kind": "usage",
+       "metric": "transfer_gb",
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 0.25,
+         "currency": "USD",
+         "usd": 0.25,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "After that, $0.25 per GB.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "limits": [
+      {
+       "metric": "memory_gb",
+       "value": {
+        "status": "verified",
+        "value": 4.0,
+        "evidence": [
+         {
+          "quote": "4 GB RAM",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Harbor 4 GB",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": null
+      },
+      {
+       "metric": "transfer_gb",
+       "value": {
+        "status": "verified",
+        "value": 5.0,
+        "evidence": [
+         {
+          "quote": "Every plan includes 5 GB of data transfer.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "pay_as_you_go",
+        "evidence": [
+         {
+          "quote": "After that, $0.25 per GB.",
+          "url": "https://harbor-postgres.example.com/pricing",
+          "section": "Storage and transfer",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "features": {
+      "postgres": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Harbor runs standard Postgres.",
+         "url": "https://harbor-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "session_locks": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "All Postgres lock functions work, including pg_advisory_lock.",
+         "url": "https://harbor-postgres.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "backups": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Backups are available from the 4 GB plan.",
+         "url": "https://harbor-postgres.example.com/docs",
+         "section": "Backups",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      }
+     },
+     "first_paid_price": null,
+     "prices_checked_at": "2026-12-22T15:00:00Z"
+    }
+   ]
+  },
+  {
+   "id": "quarry-db",
+   "name": "Quarry DB",
+   "vendor": "Quarry",
+   "category": "database",
+   "url": "https://quarry-db.example.com",
+   "sources": [
+    {
+     "url": "https://quarry-db.example.com/pricing",
+     "kind": "page",
+     "covers": "prices",
+     "settings": {
+      "browser": "auto",
+      "main_content_only": true,
+      "timeout_ms": 30000
+     }
+    },
+    {
+     "url": "https://quarry-db.example.com/docs",
+     "kind": "page",
+     "covers": "docs",
+     "settings": {
+      "browser": "auto",
+      "main_content_only": true,
+      "timeout_ms": 30000
+     }
+    }
+   ],
+   "plans": [
+    {
+     "id": "quarry-db/starter",
+     "name": "Starter",
+     "region": null,
+     "is_free": false,
+     "prices": [
+      {
+       "id": "base",
+       "label": "Starter plan",
+       "kind": "fixed",
+       "metric": null,
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 5.0,
+         "currency": "USD",
+         "usd": 5.0,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "$5 a month",
+          "url": "https://quarry-db.example.com/pricing",
+          "section": "Starter",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "limits": [
+      {
+       "metric": "memory_gb",
+       "value": {
+        "status": "verified",
+        "value": 1.0,
+        "evidence": [
+         {
+          "quote": "1 GB memory",
+          "url": "https://quarry-db.example.com/pricing",
+          "section": "Starter",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": null
+      },
+      {
+       "metric": "storage_gb",
+       "value": {
+        "status": "verified",
+        "value": 10.0,
+        "evidence": [
+         {
+          "quote": "10 GB storage",
+          "url": "https://quarry-db.example.com/pricing",
+          "section": "Starter",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "cutoff",
+        "evidence": [
+         {
+          "quote": "Writes stop at 10 GB.",
+          "url": "https://quarry-db.example.com/pricing",
+          "section": "Starter",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "metric": "transfer_gb",
+       "value": {
+        "status": "verified",
+        "value": 100.0,
+        "evidence": [
+         {
+          "quote": "100 GB transfer",
+          "url": "https://quarry-db.example.com/pricing",
+          "section": "Starter",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "cutoff",
+        "evidence": [
+         {
+          "quote": "Reads stop at 100 GB.",
+          "url": "https://quarry-db.example.com/pricing",
+          "section": "Starter",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "features": {
+      "postgres": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Quarry speaks the Postgres protocol.",
+         "url": "https://quarry-db.example.com/docs",
+         "section": "Compatibility",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "session_locks": {
+       "status": "verified",
+       "value": false,
+       "evidence": [
+        {
+         "quote": "Session-level advisory locks are not supported. All connections are pooled.",
+         "url": "https://quarry-db.example.com/docs",
+         "section": "Compatibility",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "backups": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Backups run nightly.",
+         "url": "https://quarry-db.example.com/docs",
+         "section": "Backups",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      }
+     },
+     "first_paid_price": null,
+     "prices_checked_at": "2026-12-22T15:00:00Z"
+    }
+   ]
+  },
+  {
+   "id": "fjord-data",
+   "name": "Fjord Data",
+   "vendor": "Fjord",
+   "category": "database",
+   "url": "https://fjord-data.example.com",
+   "sources": [
+    {
+     "url": "https://fjord-data.example.com/pricing",
+     "kind": "page",
+     "covers": "prices",
+     "settings": {
+      "browser": "auto",
+      "main_content_only": true,
+      "timeout_ms": 30000
+     }
+    },
+    {
+     "url": "https://fjord-data.example.com/docs",
+     "kind": "page",
+     "covers": "docs",
+     "settings": {
+      "browser": "auto",
+      "main_content_only": true,
+      "timeout_ms": 30000
+     }
+    }
+   ],
+   "plans": [
+    {
+     "id": "fjord-data/solo",
+     "name": "Solo",
+     "region": "Finland",
+     "is_free": false,
+     "prices": [
+      {
+       "id": "base",
+       "label": "Solo plan",
+       "kind": "fixed",
+       "metric": null,
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 6.0,
+         "currency": "EUR",
+         "usd": 7.02,
+         "usd_rate": 1.17,
+         "usd_rate_date": "2026-12-22"
+        },
+        "evidence": [
+         {
+          "quote": "€6 per month",
+          "url": "https://fjord-data.example.com/pricing",
+          "section": "Solo",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "limits": [
+      {
+       "metric": "memory_gb",
+       "value": {
+        "status": "verified",
+        "value": 1.0,
+        "evidence": [
+         {
+          "quote": "1 GB RAM",
+          "url": "https://fjord-data.example.com/pricing",
+          "section": "Solo",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": null
+      },
+      {
+       "metric": "storage_gb",
+       "value": {
+        "status": "verified",
+        "value": 10.0,
+        "evidence": [
+         {
+          "quote": "10 GB disk",
+          "url": "https://fjord-data.example.com/pricing",
+          "section": "Solo",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "cutoff",
+        "evidence": [
+         {
+          "quote": "Disks have a fixed size.",
+          "url": "https://fjord-data.example.com/pricing",
+          "section": "Solo",
+          "checked_at": "2026-12-22T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "metric": "transfer_gb",
+       "value": {
+        "status": "unknown",
+        "value": null,
+        "evidence": [],
+        "failure": null,
+        "note": "The pricing page does not mention data transfer."
+       },
+       "past_limit": {
+        "status": "unknown",
+        "value": null,
+        "evidence": [],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "features": {
+      "postgres": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Managed Postgres 16 and 17.",
+         "url": "https://fjord-data.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "session_locks": {
+       "status": "failed",
+       "value": null,
+       "evidence": [],
+       "failure": "timed_out",
+       "note": "The docs page did not load."
+      }
+     },
+     "first_paid_price": null,
+     "prices_checked_at": "2026-12-22T15:00:00Z"
+    }
+   ]
+  },
+  {
+   "id": "tidepool",
+   "name": "Tidepool",
+   "vendor": "Tidepool",
+   "category": "database",
+   "url": "https://tidepool.example.com",
+   "sources": [
+    {
+     "url": "https://tidepool.example.com/pricing",
+     "kind": "page",
+     "covers": "prices",
+     "settings": {
+      "browser": "auto",
+      "main_content_only": true,
+      "timeout_ms": 30000
+     }
+    },
+    {
+     "url": "https://tidepool.example.com/docs",
+     "kind": "page",
+     "covers": "docs",
+     "settings": {
+      "browser": "auto",
+      "main_content_only": true,
+      "timeout_ms": 30000
+     }
+    }
+   ],
+   "plans": [
+    {
+     "id": "tidepool/basic",
+     "name": "Basic",
+     "region": null,
+     "is_free": false,
+     "prices": [
+      {
+       "id": "base",
+       "label": "Basic plan",
+       "kind": "fixed",
+       "metric": null,
+       "per": "month",
+       "units": 1.0,
+       "offsets": null,
+       "per_process": false,
+       "price": {
+        "status": "verified",
+        "value": {
+         "amount": 9.0,
+         "currency": "USD",
+         "usd": 9.0,
+         "usd_rate": null,
+         "usd_rate_date": null
+        },
+        "evidence": [
+         {
+          "quote": "$9/mo",
+          "url": "https://tidepool.example.com/pricing",
+          "section": "Basic",
+          "checked_at": "2026-11-11T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "limits": [
+      {
+       "metric": "memory_gb",
+       "value": {
+        "status": "verified",
+        "value": 1.0,
+        "evidence": [
+         {
+          "quote": "1 GB memory",
+          "url": "https://tidepool.example.com/pricing",
+          "section": "Basic",
+          "checked_at": "2026-11-11T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": null
+      },
+      {
+       "metric": "storage_gb",
+       "value": {
+        "status": "verified",
+        "value": 10.0,
+        "evidence": [
+         {
+          "quote": "10 GB storage",
+          "url": "https://tidepool.example.com/pricing",
+          "section": "Basic",
+          "checked_at": "2026-11-11T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "cutoff",
+        "evidence": [
+         {
+          "quote": "Storage is capped at 10 GB.",
+          "url": "https://tidepool.example.com/pricing",
+          "section": "Basic",
+          "checked_at": "2026-11-11T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      },
+      {
+       "metric": "transfer_gb",
+       "value": {
+        "status": "verified",
+        "value": 50.0,
+        "evidence": [
+         {
+          "quote": "50 GB transfer",
+          "url": "https://tidepool.example.com/pricing",
+          "section": "Basic",
+          "checked_at": "2026-11-11T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       },
+       "past_limit": {
+        "status": "verified",
+        "value": "cutoff",
+        "evidence": [
+         {
+          "quote": "Transfer is capped at 50 GB.",
+          "url": "https://tidepool.example.com/pricing",
+          "section": "Basic",
+          "checked_at": "2026-11-11T15:00:00Z"
+         }
+        ],
+        "failure": null,
+        "note": null
+       }
+      }
+     ],
+     "features": {
+      "postgres": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Fully managed Postgres.",
+         "url": "https://tidepool.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "session_locks": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Advisory locks work on direct connections.",
+         "url": "https://tidepool.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      },
+      "backups": {
+       "status": "verified",
+       "value": true,
+       "evidence": [
+        {
+         "quote": "Seven days of backups.",
+         "url": "https://tidepool.example.com/docs",
+         "section": "Postgres features",
+         "checked_at": "2026-12-22T15:00:00Z"
+        }
+       ],
+       "failure": null,
+       "note": null
+      }
+     },
+     "first_paid_price": null,
+     "prices_checked_at": "2026-11-11T15:00:00Z"
+    }
+   ]
+  }
+ ],
+ "sizes": [
+  {
+   "name": "demo",
+   "label": "Demo",
+   "usage": {
+    "memory_gb": {
+     "value": 0.25,
+     "low": 0.25,
+     "high": 0.5
+    },
+    "vcpu": {
+     "value": 0.05,
+     "low": 0.01,
+     "high": 0.1
+    },
+    "storage_gb": {
+     "value": 0.3,
+     "low": 0.1,
+     "high": 1.0
+    },
+    "transfer_gb": {
+     "value": 1.0,
+     "low": 0.2,
+     "high": 3.0
+    },
+    "active_hours": {
+     "value": 90.0,
+     "low": 30.0,
+     "high": 200.0
+    }
+   }
+  },
+  {
+   "name": "side_project",
+   "label": "Side project",
+   "usage": {
+    "memory_gb": {
+     "value": 0.5,
+     "low": 0.5,
+     "high": 1.0
+    },
+    "vcpu": {
+     "value": 0.1,
+     "low": 0.05,
+     "high": 0.25
+    },
+    "storage_gb": {
+     "value": 2.0,
+     "low": 0.5,
+     "high": 8.0
+    },
+    "transfer_gb": {
+     "value": 8.0,
+     "low": 2.0,
+     "high": 30.0
+    },
+    "active_hours": {
+     "value": 270.0,
+     "low": 100.0,
+     "high": 730.0
+    }
+   }
+  },
+  {
+   "name": "launch",
+   "label": "Launch",
+   "usage": {
+    "memory_gb": {
+     "value": 2.0,
+     "low": 1.0,
+     "high": 4.0
+    },
+    "vcpu": {
+     "value": 0.5,
+     "low": 0.25,
+     "high": 1.0
+    },
+    "storage_gb": {
+     "value": 20.0,
+     "low": 5.0,
+     "high": 60.0
+    },
+    "transfer_gb": {
+     "value": 150.0,
+     "low": 40.0,
+     "high": 600.0
+    },
+    "active_hours": {
+     "value": 730.0,
+     "low": 500.0,
+     "high": 730.0
+    }
+   }
+  }
+ ],
+ "decision": {
+  "inputs": {
+   "category": "database",
+   "needs": [
+    {
+     "id": "postgres",
+     "label": "Postgres",
+     "categories": [
+      "database"
+     ],
+     "test": {
+      "type": "feature",
+      "feature": "postgres"
+     },
+     "level": "must",
+     "source": "code",
+     "evidence": [
+      {
+       "path": "package.json",
+       "line": 12,
+       "snippet": "\"pg\": \"^8.16.0\"",
+       "url": "https://github.com/example/invoice-bell/blob/4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345/package.json#L12"
+      }
+     ],
+     "why": "The app connects with the pg package.",
+     "question": null
+    },
+    {
+     "id": "session-locks",
+     "label": "Locks held for a whole session",
+     "categories": [
+      "database"
+     ],
+     "test": {
+      "type": "feature",
+      "feature": "session_locks"
+     },
+     "level": "must",
+     "source": "code",
+     "evidence": [
+      {
+       "path": "src/worker.ts",
+       "line": 9,
+       "snippet": "await client.query(\"SELECT pg_advisory_lock($1)\", [LOCK_ID]);",
+       "url": "https://github.com/example/invoice-bell/blob/4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345/src/worker.ts#L9"
+      }
+     ],
+     "why": "The worker takes a Postgres lock so only one copy sends reminders.",
+     "question": null
+    },
+    {
+     "id": "backups",
+     "label": "Automatic backups",
+     "categories": [
+      "database"
+     ],
+     "test": {
+      "type": "feature",
+      "feature": "backups"
+     },
+     "level": "nice",
+     "source": "guess",
+     "evidence": [],
+     "why": "Invoices are hard to replace, but nothing in the code asks for backups.",
+     "question": "Would losing a day of data be a serious problem?"
+    },
+    {
+     "id": "budget",
+     "label": "Monthly budget",
+     "categories": [
+      "database",
+      "app_hosting",
+      "server"
+     ],
+     "test": {
+      "type": "budget",
+      "max_usd_per_month": 50.0
+     },
+     "level": "unknown",
+     "source": "guess",
+     "evidence": [],
+     "why": "No budget was given.",
+     "question": "What is the most you would pay each month?"
+    },
+    {
+     "id": "docker",
+     "label": "Runs a Dockerfile",
+     "categories": [
+      "app_hosting",
+      "server"
+     ],
+     "test": {
+      "type": "feature",
+      "feature": "docker"
+     },
+     "level": "must",
+     "source": "code",
+     "evidence": [
+      {
+       "path": "Dockerfile",
+       "line": 1,
+       "snippet": "FROM node:22-slim",
+       "url": "https://github.com/example/invoice-bell/blob/4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345/Dockerfile#L1"
+      }
+     ],
+     "why": "The project ships with a Dockerfile.",
+     "question": null
+    },
+    {
+     "id": "background-workers",
+     "label": "A second process that is always running",
+     "categories": [
+      "app_hosting"
+     ],
+     "test": {
+      "type": "feature",
+      "feature": "background_workers"
+     },
+     "level": "must",
+     "source": "code",
+     "evidence": [
+      {
+       "path": "docker-compose.yml",
+       "line": 6,
+       "snippet": "command: npm run worker",
+       "url": "https://github.com/example/invoice-bell/blob/4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345/docker-compose.yml#L6"
+      }
+     ],
+     "why": "Reminders are sent by a separate worker.",
+     "question": null
+    }
+   ],
+   "size": {
+    "name": "side_project",
+    "label": "Side project",
+    "usage": {
+     "memory_gb": {
+      "value": 0.5,
+      "low": 0.5,
+      "high": 1.0
+     },
+     "vcpu": {
+      "value": 0.1,
+      "low": 0.05,
+      "high": 0.25
+     },
+     "storage_gb": {
+      "value": 2.0,
+      "low": 0.5,
+      "high": 8.0
+     },
+     "transfer_gb": {
+      "value": 8.0,
+      "low": 2.0,
+      "high": 30.0
+     },
+     "active_hours": {
+      "value": 270.0,
+      "low": 100.0,
+      "high": 730.0
+     }
+    }
+   },
+   "uses": [],
+   "preferred_plan_id": null
+  },
+  "outcome": "pick",
+  "pick": "harbor-postgres/1gb",
+  "runner_up": "juniper-postgres/pro-1gb",
+  "tied": [],
+  "decided_by": "cost",
+  "results": [
+   {
+    "plan_id": "harbor-postgres/1gb",
+    "product_id": "harbor-postgres",
+    "status": "fits",
+    "reasons": [],
+    "checks": [
+     {
+      "need_id": "postgres",
+      "status": "pass",
+      "reason": "Postgres: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Harbor runs standard Postgres.",
+        "url": "https://harbor-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "session-locks",
+      "status": "pass",
+      "reason": "Locks held for a whole session: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "All Postgres lock functions work, including pg_advisory_lock.",
+        "url": "https://harbor-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "backups",
+      "status": "unknown",
+      "reason": "Automatic backups: no proof either way.",
+      "fact_status": "conflict",
+      "evidence": [
+       {
+        "quote": "Daily backups on every plan",
+        "url": "https://harbor-postgres.example.com/pricing",
+        "section": "Compare plans",
+        "checked_at": "2026-12-22T15:00:00Z"
+       },
+       {
+        "quote": "Backups are available from the 4 GB plan.",
+        "url": "https://harbor-postgres.example.com/docs",
+        "section": "Backups",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "budget",
+      "status": "unknown",
+      "reason": "No budget was given.",
+      "fact_status": null,
+      "evidence": []
+     }
+    ],
+    "bill": {
+     "usd": 20.35,
+     "lines": [
+      {
+       "price_id": "base",
+       "label": "Harbor 1 GB plan",
+       "usd": 19.0
+      },
+      {
+       "price_id": "storage_gb",
+       "label": "Storage",
+       "usd": 0.6
+      },
+      {
+       "price_id": "transfer_gb",
+       "label": "Extra data transfer",
+       "usd": 0.75
+      }
+     ],
+     "missing": []
+    },
+    "breaks_first": {
+     "metric": "transfer_gb",
+     "limit": 5.0,
+     "usage": 8.0,
+     "past_limit": "pay_as_you_go"
+    },
+    "growth": [
+     {
+      "size": "demo",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": {
+       "usd": 19.09,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Harbor 1 GB plan",
+         "usd": 19.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Storage",
+         "usd": 0.09
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "side_project",
+      "breaks_first": {
+       "metric": "transfer_gb",
+       "limit": 5.0,
+       "usage": 8.0,
+       "past_limit": "pay_as_you_go"
+      },
+      "moves_to": null,
+      "bill": {
+       "usd": 20.35,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Harbor 1 GB plan",
+         "usd": 19.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Storage",
+         "usd": 0.6
+        },
+        {
+         "price_id": "transfer_gb",
+         "label": "Extra data transfer",
+         "usd": 0.75
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "launch",
+      "breaks_first": {
+       "metric": "transfer_gb",
+       "limit": 5.0,
+       "usage": 150.0,
+       "past_limit": "pay_as_you_go"
+      },
+      "moves_to": "harbor-postgres/2gb",
+      "bill": {
+       "usd": 82.25,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Harbor 2 GB plan",
+         "usd": 40.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Storage",
+         "usd": 6.0
+        },
+        {
+         "price_id": "transfer_gb",
+         "label": "Extra data transfer",
+         "usd": 36.25
+        }
+       ],
+       "missing": []
+      }
+     }
+    ],
+    "chart": {
+     "memory_gb": {
+      "gets": 1.0,
+      "extra_usd": 0.0,
+      "best_buy": true
+     },
+     "transfer_gb": {
+      "gets": 5.0,
+      "extra_usd": 0.0,
+      "best_buy": true
+     },
+     "needs_met": {
+      "gets": 2.0,
+      "extra_usd": 0.0,
+      "best_buy": true
+     }
+    },
+    "price_age_days": 0,
+    "price_warning": false
+   },
+   {
+    "plan_id": "juniper-postgres/pro-1gb",
+    "product_id": "juniper-postgres",
+    "status": "fits",
+    "reasons": [],
+    "checks": [
+     {
+      "need_id": "postgres",
+      "status": "pass",
+      "reason": "Postgres: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Every database runs Postgres 17.",
+        "url": "https://juniper-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "session-locks",
+      "status": "pass",
+      "reason": "Locks held for a whole session: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Direct connections support session-level advisory locks.",
+        "url": "https://juniper-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "backups",
+      "status": "pass",
+      "reason": "Automatic backups: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Pro databases are backed up every day.",
+        "url": "https://juniper-postgres.example.com/docs",
+        "section": "Backups",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "budget",
+      "status": "unknown",
+      "reason": "No budget was given.",
+      "fact_status": null,
+      "evidence": []
+     }
+    ],
+    "bill": {
+     "usd": 25.0,
+     "lines": [
+      {
+       "price_id": "base",
+       "label": "Pro 1 GB",
+       "usd": 25.0
+      }
+     ],
+     "missing": []
+    },
+    "breaks_first": null,
+    "growth": [
+     {
+      "size": "demo",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": {
+       "usd": 25.0,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Pro 1 GB",
+         "usd": 25.0
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "side_project",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": {
+       "usd": 25.0,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Pro 1 GB",
+         "usd": 25.0
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "launch",
+      "breaks_first": {
+       "metric": "storage_gb",
+       "limit": 8.0,
+       "usage": 20.0,
+       "past_limit": "pay_as_you_go"
+      },
+      "moves_to": "juniper-postgres/pro-2gb",
+      "bill": {
+       "usd": 41.5,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Pro 2 GB",
+         "usd": 40.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Extra storage",
+         "usd": 1.5
+        }
+       ],
+       "missing": []
+      }
+     }
+    ],
+    "chart": {
+     "memory_gb": {
+      "gets": 1.0,
+      "extra_usd": 4.65,
+      "best_buy": false
+     },
+     "storage_gb": {
+      "gets": 8.0,
+      "extra_usd": 0.0,
+      "best_buy": true
+     },
+     "transfer_gb": {
+      "gets": 250.0,
+      "extra_usd": 0.0,
+      "best_buy": true
+     },
+     "needs_met": {
+      "gets": 3.0,
+      "extra_usd": 0.0,
+      "best_buy": true
+     }
+    },
+    "price_age_days": 0,
+    "price_warning": false
+   },
+   {
+    "plan_id": "juniper-postgres/pro-2gb",
+    "product_id": "juniper-postgres",
+    "status": "fits",
+    "reasons": [],
+    "checks": [
+     {
+      "need_id": "postgres",
+      "status": "pass",
+      "reason": "Postgres: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Every database runs Postgres 17.",
+        "url": "https://juniper-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "session-locks",
+      "status": "pass",
+      "reason": "Locks held for a whole session: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Direct connections support session-level advisory locks.",
+        "url": "https://juniper-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "backups",
+      "status": "pass",
+      "reason": "Automatic backups: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Pro databases are backed up every day.",
+        "url": "https://juniper-postgres.example.com/docs",
+        "section": "Backups",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "budget",
+      "status": "unknown",
+      "reason": "No budget was given.",
+      "fact_status": null,
+      "evidence": []
+     }
+    ],
+    "bill": {
+     "usd": 40.0,
+     "lines": [
+      {
+       "price_id": "base",
+       "label": "Pro 2 GB",
+       "usd": 40.0
+      }
+     ],
+     "missing": []
+    },
+    "breaks_first": null,
+    "growth": [
+     {
+      "size": "demo",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": {
+       "usd": 40.0,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Pro 2 GB",
+         "usd": 40.0
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "side_project",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": {
+       "usd": 40.0,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Pro 2 GB",
+         "usd": 40.0
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "launch",
+      "breaks_first": {
+       "metric": "storage_gb",
+       "limit": 8.0,
+       "usage": 20.0,
+       "past_limit": "pay_as_you_go"
+      },
+      "moves_to": null,
+      "bill": {
+       "usd": 41.5,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Pro 2 GB",
+         "usd": 40.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Extra storage",
+         "usd": 1.5
+        }
+       ],
+       "missing": []
+      }
+     }
+    ],
+    "chart": {
+     "memory_gb": {
+      "gets": 2.0,
+      "extra_usd": 0.0,
+      "best_buy": true
+     },
+     "storage_gb": {
+      "gets": 8.0,
+      "extra_usd": 15.0,
+      "best_buy": false
+     },
+     "transfer_gb": {
+      "gets": 250.0,
+      "extra_usd": 15.0,
+      "best_buy": false
+     },
+     "needs_met": {
+      "gets": 3.0,
+      "extra_usd": 15.0,
+      "best_buy": false
+     }
+    },
+    "price_age_days": 0,
+    "price_warning": false
+   },
+   {
+    "plan_id": "harbor-postgres/2gb",
+    "product_id": "harbor-postgres",
+    "status": "fits",
+    "reasons": [],
+    "checks": [
+     {
+      "need_id": "postgres",
+      "status": "pass",
+      "reason": "Postgres: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Harbor runs standard Postgres.",
+        "url": "https://harbor-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "session-locks",
+      "status": "pass",
+      "reason": "Locks held for a whole session: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "All Postgres lock functions work, including pg_advisory_lock.",
+        "url": "https://harbor-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "backups",
+      "status": "unknown",
+      "reason": "Automatic backups: no proof either way.",
+      "fact_status": "conflict",
+      "evidence": [
+       {
+        "quote": "Daily backups on every plan",
+        "url": "https://harbor-postgres.example.com/pricing",
+        "section": "Compare plans",
+        "checked_at": "2026-12-22T15:00:00Z"
+       },
+       {
+        "quote": "Backups are available from the 4 GB plan.",
+        "url": "https://harbor-postgres.example.com/docs",
+        "section": "Backups",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "budget",
+      "status": "unknown",
+      "reason": "No budget was given.",
+      "fact_status": null,
+      "evidence": []
+     }
+    ],
+    "bill": {
+     "usd": 41.35,
+     "lines": [
+      {
+       "price_id": "base",
+       "label": "Harbor 2 GB plan",
+       "usd": 40.0
+      },
+      {
+       "price_id": "storage_gb",
+       "label": "Storage",
+       "usd": 0.6
+      },
+      {
+       "price_id": "transfer_gb",
+       "label": "Extra data transfer",
+       "usd": 0.75
+      }
+     ],
+     "missing": []
+    },
+    "breaks_first": {
+     "metric": "transfer_gb",
+     "limit": 5.0,
+     "usage": 8.0,
+     "past_limit": "pay_as_you_go"
+    },
+    "growth": [
+     {
+      "size": "demo",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": {
+       "usd": 40.09,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Harbor 2 GB plan",
+         "usd": 40.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Storage",
+         "usd": 0.09
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "side_project",
+      "breaks_first": {
+       "metric": "transfer_gb",
+       "limit": 5.0,
+       "usage": 8.0,
+       "past_limit": "pay_as_you_go"
+      },
+      "moves_to": null,
+      "bill": {
+       "usd": 41.35,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Harbor 2 GB plan",
+         "usd": 40.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Storage",
+         "usd": 0.6
+        },
+        {
+         "price_id": "transfer_gb",
+         "label": "Extra data transfer",
+         "usd": 0.75
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "launch",
+      "breaks_first": {
+       "metric": "transfer_gb",
+       "limit": 5.0,
+       "usage": 150.0,
+       "past_limit": "pay_as_you_go"
+      },
+      "moves_to": null,
+      "bill": {
+       "usd": 82.25,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Harbor 2 GB plan",
+         "usd": 40.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Storage",
+         "usd": 6.0
+        },
+        {
+         "price_id": "transfer_gb",
+         "label": "Extra data transfer",
+         "usd": 36.25
+        }
+       ],
+       "missing": []
+      }
+     }
+    ],
+    "chart": {
+     "memory_gb": {
+      "gets": 2.0,
+      "extra_usd": 1.35,
+      "best_buy": false
+     },
+     "transfer_gb": {
+      "gets": 5.0,
+      "extra_usd": 21.0,
+      "best_buy": false
+     },
+     "needs_met": {
+      "gets": 2.0,
+      "extra_usd": 21.0,
+      "best_buy": false
+     }
+    },
+    "price_age_days": 0,
+    "price_warning": false
+   },
+   {
+    "plan_id": "harbor-postgres/4gb",
+    "product_id": "harbor-postgres",
+    "status": "fits",
+    "reasons": [],
+    "checks": [
+     {
+      "need_id": "postgres",
+      "status": "pass",
+      "reason": "Postgres: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Harbor runs standard Postgres.",
+        "url": "https://harbor-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "session-locks",
+      "status": "pass",
+      "reason": "Locks held for a whole session: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "All Postgres lock functions work, including pg_advisory_lock.",
+        "url": "https://harbor-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "backups",
+      "status": "pass",
+      "reason": "Automatic backups: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Backups are available from the 4 GB plan.",
+        "url": "https://harbor-postgres.example.com/docs",
+        "section": "Backups",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "budget",
+      "status": "unknown",
+      "reason": "No budget was given.",
+      "fact_status": null,
+      "evidence": []
+     }
+    ],
+    "bill": {
+     "usd": 76.35,
+     "lines": [
+      {
+       "price_id": "base",
+       "label": "Harbor 4 GB plan",
+       "usd": 75.0
+      },
+      {
+       "price_id": "storage_gb",
+       "label": "Storage",
+       "usd": 0.6
+      },
+      {
+       "price_id": "transfer_gb",
+       "label": "Extra data transfer",
+       "usd": 0.75
+      }
+     ],
+     "missing": []
+    },
+    "breaks_first": {
+     "metric": "transfer_gb",
+     "limit": 5.0,
+     "usage": 8.0,
+     "past_limit": "pay_as_you_go"
+    },
+    "growth": [
+     {
+      "size": "demo",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": {
+       "usd": 75.09,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Harbor 4 GB plan",
+         "usd": 75.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Storage",
+         "usd": 0.09
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "side_project",
+      "breaks_first": {
+       "metric": "transfer_gb",
+       "limit": 5.0,
+       "usage": 8.0,
+       "past_limit": "pay_as_you_go"
+      },
+      "moves_to": null,
+      "bill": {
+       "usd": 76.35,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Harbor 4 GB plan",
+         "usd": 75.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Storage",
+         "usd": 0.6
+        },
+        {
+         "price_id": "transfer_gb",
+         "label": "Extra data transfer",
+         "usd": 0.75
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "launch",
+      "breaks_first": {
+       "metric": "transfer_gb",
+       "limit": 5.0,
+       "usage": 150.0,
+       "past_limit": "pay_as_you_go"
+      },
+      "moves_to": null,
+      "bill": {
+       "usd": 117.25,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Harbor 4 GB plan",
+         "usd": 75.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Storage",
+         "usd": 6.0
+        },
+        {
+         "price_id": "transfer_gb",
+         "label": "Extra data transfer",
+         "usd": 36.25
+        }
+       ],
+       "missing": []
+      }
+     }
+    ],
+    "chart": {
+     "memory_gb": {
+      "gets": 4.0,
+      "extra_usd": 0.0,
+      "best_buy": true
+     },
+     "transfer_gb": {
+      "gets": 5.0,
+      "extra_usd": 56.0,
+      "best_buy": false
+     },
+     "needs_met": {
+      "gets": 3.0,
+      "extra_usd": 51.35,
+      "best_buy": false
+     }
+    },
+    "price_age_days": 0,
+    "price_warning": false
+   },
+   {
+    "plan_id": "tidepool/basic",
+    "product_id": "tidepool",
+    "status": "price_too_old",
+    "reasons": [
+     "Prices were last checked 41 days ago."
+    ],
+    "checks": [
+     {
+      "need_id": "postgres",
+      "status": "pass",
+      "reason": "Postgres: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Fully managed Postgres.",
+        "url": "https://tidepool.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "session-locks",
+      "status": "pass",
+      "reason": "Locks held for a whole session: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Advisory locks work on direct connections.",
+        "url": "https://tidepool.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "backups",
+      "status": "pass",
+      "reason": "Automatic backups: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Seven days of backups.",
+        "url": "https://tidepool.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "budget",
+      "status": "unknown",
+      "reason": "No budget was given.",
+      "fact_status": null,
+      "evidence": []
+     }
+    ],
+    "bill": {
+     "usd": 9.0,
+     "lines": [
+      {
+       "price_id": "base",
+       "label": "Basic plan",
+       "usd": 9.0
+      }
+     ],
+     "missing": []
+    },
+    "breaks_first": null,
+    "growth": [
+     {
+      "size": "demo",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": null
+     },
+     {
+      "size": "side_project",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": null
+     },
+     {
+      "size": "launch",
+      "breaks_first": {
+       "metric": "transfer_gb",
+       "limit": 50.0,
+       "usage": 150.0,
+       "past_limit": "cutoff"
+      },
+      "moves_to": null,
+      "bill": null
+     }
+    ],
+    "chart": {},
+    "price_age_days": 41,
+    "price_warning": true
+   },
+   {
+    "plan_id": "fjord-data/solo",
+    "product_id": "fjord-data",
+    "status": "missing_proof",
+    "reasons": [
+     "Locks held for a whole session: no proof either way.",
+     "Data transfer limit is not stated."
+    ],
+    "checks": [
+     {
+      "need_id": "postgres",
+      "status": "pass",
+      "reason": "Postgres: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Managed Postgres 16 and 17.",
+        "url": "https://fjord-data.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "session-locks",
+      "status": "unknown",
+      "reason": "Locks held for a whole session: no proof either way.",
+      "fact_status": "failed",
+      "evidence": []
+     },
+     {
+      "need_id": "backups",
+      "status": "unknown",
+      "reason": "Automatic backups: no proof either way.",
+      "fact_status": "unknown",
+      "evidence": []
+     },
+     {
+      "need_id": "budget",
+      "status": "unknown",
+      "reason": "No budget was given.",
+      "fact_status": null,
+      "evidence": []
+     }
+    ],
+    "bill": {
+     "usd": null,
+     "lines": [
+      {
+       "price_id": "base",
+       "label": "Solo plan",
+       "usd": 7.02
+      }
+     ],
+     "missing": [
+      "Data transfer limit is not stated"
+     ]
+    },
+    "breaks_first": null,
+    "growth": [
+     {
+      "size": "demo",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": null
+     },
+     {
+      "size": "side_project",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": null
+     },
+     {
+      "size": "launch",
+      "breaks_first": {
+       "metric": "memory_gb",
+       "limit": 1.0,
+       "usage": 2.0,
+       "past_limit": "cutoff"
+      },
+      "moves_to": null,
+      "bill": null
+     }
+    ],
+    "chart": {},
+    "price_age_days": 0,
+    "price_warning": false
+   },
+   {
+    "plan_id": "juniper-postgres/free",
+    "product_id": "juniper-postgres",
+    "status": "fails",
+    "reasons": [
+     "Needs 2 GB storage. This plan stops at 0.5 GB.",
+     "Needs 8 GB data transfer. This plan stops at 5 GB."
+    ],
+    "checks": [
+     {
+      "need_id": "postgres",
+      "status": "pass",
+      "reason": "Postgres: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Every database runs Postgres 17.",
+        "url": "https://juniper-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "session-locks",
+      "status": "pass",
+      "reason": "Locks held for a whole session: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Direct connections support session-level advisory locks.",
+        "url": "https://juniper-postgres.example.com/docs",
+        "section": "Postgres features",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "backups",
+      "status": "fail",
+      "reason": "Automatic backups: not supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Free databases are not backed up.",
+        "url": "https://juniper-postgres.example.com/docs",
+        "section": "Backups",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "budget",
+      "status": "unknown",
+      "reason": "No budget was given.",
+      "fact_status": null,
+      "evidence": []
+     }
+    ],
+    "bill": {
+     "usd": 0.0,
+     "lines": [
+      {
+       "price_id": "base",
+       "label": "Free plan",
+       "usd": 0.0
+      }
+     ],
+     "missing": []
+    },
+    "breaks_first": {
+     "metric": "storage_gb",
+     "limit": 0.5,
+     "usage": 2.0,
+     "past_limit": "cutoff"
+    },
+    "growth": [
+     {
+      "size": "demo",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": {
+       "usd": 0.0,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Free plan",
+         "usd": 0.0
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "side_project",
+      "breaks_first": {
+       "metric": "storage_gb",
+       "limit": 0.5,
+       "usage": 2.0,
+       "past_limit": "cutoff"
+      },
+      "moves_to": "juniper-postgres/pro-1gb",
+      "bill": {
+       "usd": 25.0,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Pro 1 GB",
+         "usd": 25.0
+        }
+       ],
+       "missing": []
+      }
+     },
+     {
+      "size": "launch",
+      "breaks_first": {
+       "metric": "storage_gb",
+       "limit": 0.5,
+       "usage": 20.0,
+       "past_limit": "cutoff"
+      },
+      "moves_to": "juniper-postgres/pro-2gb",
+      "bill": {
+       "usd": 41.5,
+       "lines": [
+        {
+         "price_id": "base",
+         "label": "Pro 2 GB",
+         "usd": 40.0
+        },
+        {
+         "price_id": "storage_gb",
+         "label": "Extra storage",
+         "usd": 1.5
+        }
+       ],
+       "missing": []
+      }
+     }
+    ],
+    "chart": {},
+    "price_age_days": 0,
+    "price_warning": false
+   },
+   {
+    "plan_id": "quarry-db/starter",
+    "product_id": "quarry-db",
+    "status": "fails",
+    "reasons": [
+     "Locks held for a whole session: not supported."
+    ],
+    "checks": [
+     {
+      "need_id": "postgres",
+      "status": "pass",
+      "reason": "Postgres: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Quarry speaks the Postgres protocol.",
+        "url": "https://quarry-db.example.com/docs",
+        "section": "Compatibility",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "session-locks",
+      "status": "fail",
+      "reason": "Locks held for a whole session: not supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Session-level advisory locks are not supported. All connections are pooled.",
+        "url": "https://quarry-db.example.com/docs",
+        "section": "Compatibility",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "backups",
+      "status": "pass",
+      "reason": "Automatic backups: supported.",
+      "fact_status": "verified",
+      "evidence": [
+       {
+        "quote": "Backups run nightly.",
+        "url": "https://quarry-db.example.com/docs",
+        "section": "Backups",
+        "checked_at": "2026-12-22T15:00:00Z"
+       }
+      ]
+     },
+     {
+      "need_id": "budget",
+      "status": "unknown",
+      "reason": "No budget was given.",
+      "fact_status": null,
+      "evidence": []
+     }
+    ],
+    "bill": {
+     "usd": 5.0,
+     "lines": [
+      {
+       "price_id": "base",
+       "label": "Starter plan",
+       "usd": 5.0
+      }
+     ],
+     "missing": []
+    },
+    "breaks_first": null,
+    "growth": [
+     {
+      "size": "demo",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": null
+     },
+     {
+      "size": "side_project",
+      "breaks_first": null,
+      "moves_to": null,
+      "bill": null
+     },
+     {
+      "size": "launch",
+      "breaks_first": {
+       "metric": "memory_gb",
+       "limit": 1.0,
+       "usage": 2.0,
+       "past_limit": "cutoff"
+      },
+      "moves_to": null,
+      "bill": null
+     }
+    ],
+    "chart": {},
+    "price_age_days": 0,
+    "price_warning": false
+   }
+  ],
+  "flip": {
+   "metric": "transfer_gb",
+   "from_value": 8.0,
+   "to_value": 26.6,
+   "new_pick": "juniper-postgres/pro-1gb",
+   "sentence": "At 26.6 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB."
+  },
+  "summary": "Harbor 1 GB costs the least of the plans that fit: $20.35 a month."
+ },
+ "explanation": {
+  "why": "Your worker holds a lock while it sends reminders, so the database must keep one connection open for the whole job. Harbor allows that and costs the least at this size.",
+  "setup_tip": "Give the worker its own direct connection, separate from the web app.",
+  "setup_tip_url": null
+ },
+ "stories": [],
+ "research_cost_usd": 0.0
+}

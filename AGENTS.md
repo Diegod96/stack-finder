@@ -29,3 +29,14 @@ The full plan is private and not in git: `/Users/diegodelgado/Developer/Personal
 
 ## Keep it small
 Build what the plan asks for. No extra layers, settings or features "for later".
+
+## Commands
+- `make check` sets up a fresh checkout and runs every check. Run it before every push.
+- `make api`, `make web`, `make ports`, `make cli ARGS="..."`, `make clean`. Each checkout gets its own ports and database. Run Python through `make`, or set `DATABASE_URL` from `make ports`.
+
+## Where things live
+- `api/src/stack_finder/shapes.py`: every shape that crosses a folder. Run `make types` after a change so the page's types match.
+- `api/src/stack_finder/migrations/`: tables. Add a new numbered file; never edit one that is on `main`.
+- `reader/`, `ai/`, `prices/`, `rules/`, `projects/`: one job each. Other folders import only from the folder's `__init__.py`, which holds its agreed functions.
+- `api/src/stack_finder/sample/`: a made-up report the page and tests use. Its vendors are invented.
+- `web/`: the page.

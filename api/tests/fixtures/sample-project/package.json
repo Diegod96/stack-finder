@@ -1,0 +1,14 @@
+{
+  "name": "invoice-bell",
+  "description": "Sends a reminder when an invoice is late",
+  "private": true,
+  "scripts": {
+    "postinstall": "node danger.js",
+    "start": "node dist/server.js",
+    "worker": "node dist/worker.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "pg": "^8.16.0"
+  }
+}

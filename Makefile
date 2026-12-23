@@ -1,0 +1,54 @@
+# Every checkout gets its own ports and database, worked out from its folder.
+# If a port is taken, pass another number: make check N=123
+ID := $(shell printf '%s' '$(CURDIR)' | cksum | cut -d' ' -f1)
+N := $(shell expr $(ID) % 9000)
+export DB_PORT := $(shell expr 20000 + $(N))
+export API_PORT := $(shell expr 30000 + $(N))
+export WEB_PORT := $(shell expr 40000 + $(N))
+export COMPOSE_PROJECT_NAME := stack-finder-$(ID)
+export DATABASE_URL := postgresql://stack:stack@127.0.0.1:$(DB_PORT)/stack
+export API_URL := http://127.0.0.1:$(API_PORT)
+export NEXT_TELEMETRY_DISABLED := 1
+
+.PHONY: check setup db api web cli types ports clean setup-api setup-web check-lint check-types check-tests check-web
+
+check: setup ## Set up and run every check. Start here
+	@$(MAKE) -j4 check-lint check-types check-tests check-web
+
+setup: ## Everything except the checks
+	@$(MAKE) -j3 db setup-api setup-web
+	@cd api && uv run stack-finder migrate
+
+db:
+	docker compose up --wait --quiet-pull
+setup-api:
+	cd api && uv sync --locked --quiet
+setup-web:
+	cd web && pnpm install --frozen-lockfile --silent
+
+check-lint:
+	cd api && uv run ruff format --check . && uv run ruff check .
+check-types:
+	cd api && uv run pyright
+check-tests:
+	cd api && uv run pytest -q
+check-web:
+	cd web && pnpm types:check && pnpm lint && pnpm typecheck && pnpm build
+
+api: ## Run the API
+	cd api && uv run uvicorn stack_finder.app:app --reload --port $(API_PORT)
+
+web: ## Run the page
+	cd web && pnpm dev --port $(WEB_PORT)
+
+cli: ## make cli ARGS="migrate"
+	cd api && uv run stack-finder $(ARGS)
+
+types: ## Write web/src/api-types.ts from api/src/stack_finder/shapes.py
+	cd web && pnpm types
+
+ports:
+	@echo "page http://localhost:$(WEB_PORT)  api $(API_URL)  database $(DATABASE_URL)"
+
+clean: ## Delete this checkout's database
+	docker compose down --volumes

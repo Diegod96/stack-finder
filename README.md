@@ -6,4 +6,15 @@ Give it a public GitHub link, a live site or a description. It works out what th
 
 The first version covers databases, app hosting and servers.
 
-Status: just started. Nothing works yet.
+Status: just started. The page shows a made-up sample.
+
+## Run it
+
+You need Docker, [uv](https://docs.astral.sh/uv/), Node 22 and pnpm.
+
+```
+make check   # set up and run every check
+make api     # then, in another terminal:
+make web
+make ports   # where to open it
+```
