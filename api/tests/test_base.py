@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from stack_finder.app import app
 from stack_finder.db import Conn, migrate
 from stack_finder.sample import sample_decisions, sample_report
-from stack_finder.shapes import Evidence, Fact, Money, Page, ReaderSettings, Report, Section
+from stack_finder.shapes import Evidence, Fact, Money, Page, Plan, ReaderSettings, Report, Section
 
 SAMPLE_PROJECT = Path(__file__).parent / "fixtures" / "sample-project"
 QUOTE = Evidence(
@@ -44,6 +44,20 @@ def test_other_currencies_keep_an_exact_rate() -> None:
         Money(amount=small, currency="EUR", usd=Decimal(0), usd_rate=rate, usd_rate_date=today)
     with pytest.raises(ValidationError):
         Money(amount=small, currency="EUR", usd=small * rate)
+
+
+def test_a_plan_has_a_real_price() -> None:
+    plan = sample_report().products[0].plans[1].model_dump()
+    credit = plan["prices"][0] | {"id": "credit", "kind": "credit"}
+    for prices in (
+        [],
+        [credit],
+        [*plan["prices"], credit | {"offsets": "nope"}],
+        [*plan["prices"], credit | {"id": "base"}],
+    ):
+        with pytest.raises(ValidationError):
+            Plan.model_validate(plan | {"prices": prices})
+    Plan.model_validate(plan | {"prices": [*plan["prices"], credit | {"offsets": "base"}]})
 
 
 def test_an_empty_page_did_not_load() -> None:

@@ -410,7 +410,7 @@ export interface components {
         };
         /**
          * GrowthStep
-         * @description What happens to one plan at one size.
+         * @description What happens to one plan at one size. "Fits" means PlanResult.status is `fits`.
          */
         GrowthStep: {
             /**
@@ -421,7 +421,7 @@ export interface components {
             breaks_first: components["schemas"]["Break"] | null;
             /**
              * Moves To
-             * @description When this plan no longer fits: the cheapest plan of the same product that does
+             * @description When this plan does not fit: the cheapest plan of the same product that does
              */
             moves_to: string | null;
             /** @description For `moves_to` when set. None when no plan of this product fits */

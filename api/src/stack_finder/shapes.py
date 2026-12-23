@@ -133,6 +133,7 @@ class Money(Shape):
             exact = self.amount * self.usd_rate
             if abs(self.usd - exact) > exact * Decimal("1e-9"):
                 raise ValueError("usd is amount times usd_rate, not rounded")
+            self.usd = exact
         return self
 
 
@@ -249,6 +250,17 @@ class Plan(Shape):
     prices_checked_at: AwareDatetime | None = Field(
         description="Last time the price page was read and matched. None if never"
     )
+
+    @model_validator(mode="after")
+    def _prices_add_up(self) -> Self:
+        charges = {p.id for p in self.prices if p.kind != "credit"}
+        if not charges:
+            raise ValueError("a plan needs a price that is not a credit")
+        if len({p.id for p in self.prices}) != len(self.prices):
+            raise ValueError("price ids are unique within a plan")
+        if any(p.offsets is not None and p.offsets not in charges for p in self.prices):
+            raise ValueError("a credit offsets a price on the same plan")
+        return self
 
 
 class ReaderSettings(Shape):
@@ -419,12 +431,12 @@ class Break(Shape):
 
 
 class GrowthStep(Shape):
-    """What happens to one plan at one size."""
+    """What happens to one plan at one size. "Fits" means PlanResult.status is `fits`."""
 
     size: SizeName
     breaks_first: Break | None
     moves_to: str | None = Field(
-        description="When this plan no longer fits: the cheapest plan of the same product that does"
+        description="When this plan does not fit: the cheapest plan of the same product that does"
     )
     bill: Bill | None = Field(
         description="For `moves_to` when set. None when no plan of this product fits"

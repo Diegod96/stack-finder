@@ -1256,33 +1256,13 @@
      "size": "demo",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 9.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Basic plan",
-        "usd": 9.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "side_project",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 9.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Basic plan",
-        "usd": 9.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "launch",
@@ -1364,37 +1344,13 @@
      "size": "demo",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": null,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Solo plan",
-        "usd": 7.02
-       }
-      ],
-      "missing": [
-       "Data transfer limit is not stated"
-      ]
-     }
+     "bill": null
     },
     {
      "size": "side_project",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": null,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Solo plan",
-        "usd": 7.02
-       }
-      ],
-      "missing": [
-       "Data transfer limit is not stated"
-      ]
-     }
+     "bill": null
     },
     {
      "size": "launch",
@@ -1487,33 +1443,13 @@
      "size": "demo",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 5.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Starter plan",
-        "usd": 5.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "side_project",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 5.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Starter plan",
-        "usd": 5.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "launch",
@@ -2670,33 +2606,13 @@
      "size": "demo",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 9.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Basic plan",
-        "usd": 9.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "side_project",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 9.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Basic plan",
-        "usd": 9.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "launch",
@@ -2778,37 +2694,13 @@
      "size": "demo",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": null,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Solo plan",
-        "usd": 7.02
-       }
-      ],
-      "missing": [
-       "Data transfer limit is not stated"
-      ]
-     }
+     "bill": null
     },
     {
      "size": "side_project",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": null,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Solo plan",
-        "usd": 7.02
-       }
-      ],
-      "missing": [
-       "Data transfer limit is not stated"
-      ]
-     }
+     "bill": null
     },
     {
      "size": "launch",
@@ -3046,33 +2938,13 @@
      "size": "demo",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 5.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Starter plan",
-        "usd": 5.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "side_project",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 5.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Starter plan",
-        "usd": 5.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "launch",
@@ -4046,33 +3918,13 @@
      "size": "demo",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 5.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Starter plan",
-        "usd": 5.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "side_project",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 5.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Starter plan",
-        "usd": 5.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "launch",
@@ -4172,33 +4024,13 @@
      "size": "demo",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 9.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Basic plan",
-        "usd": 9.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "side_project",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": 9.0,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Basic plan",
-        "usd": 9.0
-       }
-      ],
-      "missing": []
-     }
+     "bill": null
     },
     {
      "size": "launch",
@@ -4609,37 +4441,13 @@
      "size": "demo",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": null,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Solo plan",
-        "usd": 7.02
-       }
-      ],
-      "missing": [
-       "Data transfer limit is not stated"
-      ]
-     }
+     "bill": null
     },
     {
      "size": "side_project",
      "breaks_first": null,
      "moves_to": null,
-     "bill": {
-      "usd": null,
-      "lines": [
-       {
-        "price_id": "base",
-        "label": "Solo plan",
-        "usd": 7.02
-       }
-      ],
-      "missing": [
-       "Data transfer limit is not stated"
-      ]
-     }
+     "bill": null
     },
     {
      "size": "launch",
