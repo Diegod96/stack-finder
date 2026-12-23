@@ -20,11 +20,11 @@ import psycopg
 
 from ..db import Conn, database_url
 from ..reader import check_quote, read_pages
-from ..shapes import Evidence, MoneyFact, PageRequest
+from ..shapes import AnyFact, Evidence, MoneyFact, PageRequest
 from . import store
 from .job import refresh_rates, run
-from .read import says
-from .vendors import Slot, facts, listings, money, shown, with_facts
+from .read import says, where_it_was
+from .vendors import Listing, Slot, facts, listings, money, shown, with_facts
 
 # Its text is only there after JavaScript has run. The site exists for tests like this one.
 JS_PAGE = PageRequest(url="https://quotes.toscrape.com/js/")
@@ -152,6 +152,10 @@ async def _correct(args: argparse.Namespace) -> None:
         page = (await read_pages(conn, [request], max_age_hours=0))[0]
         if page.status == "failed":
             raise CommandError(f"The page could not be read: {page.failure}")
+        # Where this price was before, as two products on one page can have the same plan names.
+        for e in (old if old.evidence else _in_file(listing, args.plan, slot)).evidence:
+            if e.url == page.url:
+                page = where_it_was(page, e)
         found = check_quote(args.quote, page, listing.under.get((args.plan, slot)))
         if not found.ok:
             raise CommandError(f"The quote does not prove it: {found.problem}")
@@ -169,6 +173,10 @@ async def _correct(args: argparse.Namespace) -> None:
         if not await store.publish(conn, plan, replacing=version, by_person=True):
             raise CommandError("The plan changed in the meantime. Try again")
     print(f"{args.plan}: {args.price} is now {args.amount} {args.currency}")
+
+
+def _in_file(listing: Listing, plan_id: str, slot: Slot) -> AnyFact:
+    return dict(facts(next(p for p in listing.product.plans if p.id == plan_id)))[slot]
 
 
 # --- The page reader ----------------------------------------------------------

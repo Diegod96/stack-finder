@@ -112,11 +112,16 @@ async def test_the_commands(
     assert (await command("reject", "acme-db/small"))[0] == 1
     assert await amount() == 40
 
+    # Another product on the page has a plan with the same name.
+    web.pages[PRICES] += (
+        "# Apps\n| Plan | Size | Price |\n|---|---|---|\n| Small | XL | $90 / month |\n"
+    )
     where = ["correct", "acme-db/small", "base", "90", "usd", "--url", PRICES]
     for quote, problem in {
         "$91 / month": "does not say 90 USD",
         "€90 / month": "does not say 90 USD",
         "$90 / year": "not_on_page",
+        "| Small | XL | $90 / month |": "does not prove it",
     }.items():
         code, said = await command(*where, "--quote", quote)
         assert (code, problem in said) == (1, True)

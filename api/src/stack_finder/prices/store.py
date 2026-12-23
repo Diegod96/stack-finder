@@ -14,6 +14,7 @@ class Version(NamedTuple):
     id: int
     plan: Plan
     set_by_person: bool
+    since: datetime
 
 
 class Held(NamedTuple):
@@ -25,13 +26,14 @@ class Held(NamedTuple):
 
 async def published(conn: Conn, product_id: str | None = None) -> dict[str, Version]:
     rows = await conn.execute(
-        "select plan_id, id, plan, set_by_person from plan_versions where state = 'published' "
+        "select plan_id, id, plan, set_by_person, coalesce(decided_at, created_at) "
+        "from plan_versions where state = 'published' "
         "and product_id = coalesce(%s, product_id)",
         [product_id],
     )
     return {
-        plan_id: Version(id, Plan.model_validate(plan), by_person)
-        for plan_id, id, plan, by_person in await rows.fetchall()
+        plan_id: Version(id, Plan.model_validate(plan), by_person, since)
+        for plan_id, id, plan, by_person, since in await rows.fetchall()
     }
 
 
@@ -64,18 +66,19 @@ async def list_products(conn: Conn, category: Category | None = None) -> list[Pr
 
 
 def _from_file(listing: Listing, plan: Plan, saved: Version | None) -> Plan | None:
-    """The file's plan, when it is new or was edited after the job last read the plan."""
-    at = saved.plan.prices_checked_at if saved else None
-    if saved is None or at is None:
+    """The file's plan, when it is new or was edited after the saved plan was published."""
+    if saved is None:
         return plan
-    if listing.checked <= at:
+    if listing.checked <= saved.since:
         return None
     if not saved.set_by_person:
         return plan
     # A person set these prices, so they stay.
     slots = dict(facts(plan))
     prices = {s: f for s, f in facts(saved.plan) if s.part == "price" and s in slots}
-    return with_facts(plan, prices)
+    plan = with_facts(plan, prices)
+    plan.prices_checked_at = saved.plan.prices_checked_at  # nobody read them again
+    return plan
 
 
 async def adopt_file(conn: Conn, listing: Listing) -> None:
@@ -160,10 +163,9 @@ async def approve(conn: Conn, plan_id: str) -> Plan | None:
         if waiting is None:
             return None
         plan = Plan.model_validate(waiting[1])
-        # A corrected price stays protected until a person approves another one.
-        by_person = (
-            old is not None and old[2] and _prices(plan) == _prices(Plan.model_validate(old[1]))
-        )
+        # It is not saved which price was corrected, so the plan stays protected until a person
+        # has approved another value for each of its prices.
+        by_person = bool(old and old[2] and _prices(plan) & _prices(Plan.model_validate(old[1])))
         if old:
             await conn.execute(
                 "update plan_versions set state = 'replaced', decided_at = now() where id = %s",
@@ -177,11 +179,9 @@ async def approve(conn: Conn, plan_id: str) -> Plan | None:
     return plan
 
 
-def _prices(plan: Plan) -> list[object]:
-    return [
-        (p.id, p.price.value and (p.price.value.amount, p.price.value.currency))
-        for p in plan.prices
-    ]
+def _prices(plan: Plan) -> set[object]:
+    values = {p.id: p.price.value for p in plan.prices}
+    return {(id, v and (v.amount, v.currency)) for id, v in values.items()}
 
 
 async def reject(conn: Conn, plan_id: str) -> bool:

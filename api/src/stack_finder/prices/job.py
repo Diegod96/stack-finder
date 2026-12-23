@@ -36,17 +36,17 @@ RATES_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 
 log = logging.getLogger(__name__)
 
+# Short on purpose: the AI's quote must hold at least half of a question's own words.
 _METRIC_WORDS: dict[Metric, str] = {
-    "memory_gb": "memory (RAM), in GB",
-    "vcpu": "processors (vCPU)",
-    "storage_gb": "storage, in GB",
-    "transfer_gb": "outbound data transfer each month, in GB",
-    "active_hours": "running hours each month",
+    "memory_gb": "memory in GB",
+    "vcpu": "vCPU",
+    "storage_gb": "storage in GB",
+    "transfer_gb": "outbound transfer in GB per month",
+    "active_hours": "running hours per month",
 }
 _FEATURE_WORDS = {
-    "session_locks": "session-level advisory locks, on at least one kind of connection",
-    "listen_notify": "LISTEN/NOTIFY, on at least one kind of connection",
-    "always_on": "running all the time, without sleeping when idle",
+    "session_locks": "session-level advisory locks",
+    "listen_notify": "LISTEN/NOTIFY",
     "us_region": "a region in the United States",
     "eu_region": "a region in the European Union",
 }
@@ -119,8 +119,15 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     price_urls = {s.url for s in x.product.sources if s.covers == "prices"}
     holds = await store.held(conn)
     versions = await store.published(conn, id)
-    plans = {p.id: versions[p.id] for p in x.product.plans}
     in_file = {p.id: dict(facts(p)) for p in x.product.plans}
+    failed = {p.url for p in pages if p.failure}
+    # What is held came from a page that failed today: wait until it can be read again.
+    waiting = {
+        plan_id
+        for plan_id in holds.keys() & in_file
+        if _held_from(versions[plan_id], holds[plan_id], in_file[plan_id]) & failed
+    }
+    plans = {plan_id: versions[plan_id] for plan_id in in_file if plan_id not in waiting}
     for version in plans.values():
         rates = _saved_rates(version.plan) | rates
 
@@ -129,7 +136,6 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     lost: list[_Lost] = []
     decided: dict[str, list[_Lost]] = {}
     for plan_id, version in plans.items():
-        gone: list[_Lost] = []
         for slot, fact in facts(version.plan):
             # A price that was approved as unknown can come back: look for its last known quote.
             last = fact if fact.evidence else in_file[plan_id].get(slot, fact)
@@ -137,21 +143,16 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
                 continue
             if now := read.still_there(last, good, x.under.get((plan_id, slot))):
                 new[plan_id][slot] = now
+            elif not _urls(last) & changed:
+                # The page is as it was when this was held, and perhaps rejected. Do not ask again.
+                decided.setdefault(plan_id, []).append(_Lost(version.plan, slot, fact, last))
+            elif now := read.new_price(last, good, x.under.get((plan_id, slot)), rates):
+                new[plan_id][slot] = now
             else:
-                gone.append(_Lost(version.plan, slot, fact, last))
-        if gone and not any(_urls(item.last) & changed for item in gone):
-            # The page is as it was when this was held, and perhaps rejected. Nothing new to ask.
-            decided[plan_id] = gone
-            continue
-        for item in gone:
-            under = x.under.get((plan_id, item.slot))
-            if now := read.new_price(item.last, good, under, rates):
-                new[plan_id][item.slot] = now
-            else:
-                lost.append(item)
+                lost.append(_Lost(version.plan, slot, fact, last))
 
     problems: dict[str, list[str]] = {}
-    unanswered: set[str] = set()
+    unanswered = set(waiting)
     missing = {
         item.plan.id for item in lost if item.slot.part == "price" and _is_gone(x, item, good)
     }
@@ -189,7 +190,15 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
         if proof and proof <= set(good) - doubted:
             plan.prices_checked_at = min(good[url].fetched_at for url in proof)
         moved = _moved(old, plan)
-        why = problems.get(plan_id, []) + _odd_prices(old, plan)
+        why = problems.get(plan_id, [])
+        if (moved or why) and plan_id in holds and plan_id in decided:
+            # Something else changed. What was held already stays in the new version to decide on.
+            before = dict(facts(holds[plan_id].plan))
+            slots = [i.slot for i in decided[plan_id] if i.slot in before]
+            plan = with_facts(plan, {slot: before[slot] for slot in slots})
+            why = [*why, *holds[plan_id].because.split("; ")]
+            moved = _moved(old, plan)
+        why = why + _odd_prices(old, plan)
         if moved and version.set_by_person:
             why.insert(0, "a person set this plan")
         if why:
@@ -211,6 +220,17 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
         await _save_check(conn, id, page, None if unanswered else _fingerprint(page, x, after))
     await conn.commit()
     return said
+
+
+def _held_from(version: store.Version, hold: store.Held, in_file: dict[Slot, AnyFact]) -> set[str]:
+    """The pages of the facts that a person has to decide on."""
+    waiting = dict(facts(hold.plan))
+    return {
+        url
+        for slot, fact in facts(version.plan)
+        if slot in waiting and _amount(fact) != _amount(waiting[slot])
+        for url in _urls(fact if fact.evidence else in_file.get(slot, fact))
+    }
 
 
 def _urls(fact: AnyFact) -> set[str]:
@@ -315,21 +335,24 @@ async def _ask(
 def _question(plan: Plan, slot: Slot) -> str:
     if slot.part == "price":
         price = next(p for p in plan.prices if p.id == slot.key)
-        what = f"What is the price of: {price.label}?"
         where = f" In {plan.region}." if plan.region else ""
-        return what + where + (f" Per {price.per}." if price.kind != "usage" else "")
+        # The label of a plan's only fixed price is the plan's name, which is asked for already.
+        if price.kind != "usage" and sum(p.kind != "usage" for p in plan.prices) == 1:
+            return f"What is the price per {price.per}?{where}"
+        per = f" Per {price.per}." if price.kind != "usage" else ""
+        return f"What is the price of: {price.label}?{where}{per}"
     if slot.part == "first_paid":
         return "What is the monthly price of the cheapest paid plan?"
     if slot.part == "feature":
         return f"Does it offer {_FEATURE_WORDS.get(slot.key, slot.key.replace('_', ' '))}?"
     limit = plan.limits[int(slot.key)]
     words = _METRIC_WORDS[limit.metric]
+    if slot.part == "past":
+        return f"What happens past the limit of {words}?"
     # A plan can have an included amount and a ceiling for the same thing.
     if limit.past_limit and limit.past_limit.value in ("cutoff", "pause"):
-        words = f"the most it can ever have of {words}"
-    if slot.part == "past":
-        return f"What happens when a project goes past this limit: {words}?"
-    return f"How much does the plan give: {words}?"
+        return f"What is the maximum {words}?"
+    return f"How much {words} is included?"
 
 
 # --- Publish or hold? ---------------------------------------------------------

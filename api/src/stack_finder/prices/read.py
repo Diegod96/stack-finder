@@ -16,6 +16,8 @@ _PRICE = re.compile(
 )
 _SIGNS = {"$": "USD", "€": "EUR", "£": "GBP"}
 _CODE = re.compile(r"\b(?:USD|EUR|GBP)\b")
+_CODE_FIRST = re.compile(rf"\b(USD|EUR|GBP)\s*({_NUMBER})")
+_CODE_LAST = re.compile(rf"({_NUMBER})\s*(USD|EUR|GBP)\b")
 _WORD = re.compile(r"\w+|[^\w\s]")
 _NOT_TEXT = re.compile(r"[*`|#~\\]|^\s*[-+•]\s+|^[\s|:-]+$", re.MULTILINE)
 _LINK = re.compile(r"!?\[([^\[\]]*)\]\([^()\s]*\)")
@@ -40,7 +42,7 @@ def still_there(fact: AnyFact, pages: dict[str, Page], under: str | None) -> Any
     evidence: list[Evidence] = []
     for old in fact.evidence:
         if page := pages.get(old.url):
-            found = check_quote(old.quote, _where_it_was(page, old), under)
+            found = check_quote(old.quote, where_it_was(page, old), under)
             if not found.ok:
                 return None
             old = Evidence(
@@ -50,7 +52,7 @@ def still_there(fact: AnyFact, pages: dict[str, Page], under: str | None) -> Any
     return fact.model_copy(update={"evidence": evidence})
 
 
-def _where_it_was(page: Page, old: Evidence) -> Page:
+def where_it_was(page: Page, old: Evidence) -> Page:
     """Only the old quote's section, when the page still has it. One page can sell two products
     whose plans have the same names."""
     same = [s for s in page.sections if s.heading == old.section]
@@ -85,7 +87,7 @@ def new_price(
         )
     )
     found: dict[tuple[str, ...], AnyFact] = {}
-    page = _where_it_was(page, old)
+    page = where_it_was(page, old)
     for match in (m for s in page.sections for m in pattern.finditer(_plain(s))):
         numbers = iter(match.groups())
         quote = "".join(next(numbers) if p.is_price else p.text for p in parts)
@@ -104,11 +106,16 @@ def new_price(
 
 
 def says(quote: str, amount: Decimal, currency: str) -> bool:
-    """Does the quote give this amount, in this currency? Data feeds often leave the sign out."""
-    prices = [_amount(p.text) for p in _split(quote) if p.is_price]
-    signs = {_SIGNS[c] for c in quote if c in _SIGNS} | set(_CODE.findall(quote))
-    numbers = prices or [_amount(n) for n in re.findall(_NUMBER, quote)]
-    return amount in numbers and (currency in signs if signs else currency == "USD")
+    """Does the quote give this amount, in this currency?"""
+    codes = set(_CODE.findall(quote))
+    found = {(_amount(n), code) for code, n in _CODE_FIRST.findall(quote)}
+    found |= {(_amount(n), code) for n, code in _CODE_LAST.findall(quote)}
+    for price in _PRICE.finditer(quote):
+        # A price field in JSON has no sign. It is in dollars unless the quote names a currency.
+        sign = _SIGNS.get(price["mark"][0])
+        if sign or len(codes) < 2:
+            found.add((_amount(price["n"]), sign or next(iter(codes), "USD")))
+    return (amount, currency) in found
 
 
 def _amount(number: str) -> Decimal:

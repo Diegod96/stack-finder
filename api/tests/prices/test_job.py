@@ -226,25 +226,84 @@ async def test_an_edited_file_keeps_a_corrected_price(
     edited = vendors.parse(text)
     for module in (job, store):
         monkeypatch.setattr(module, "listings", lambda: edited)
+    # Published before the edit. The database has the real time, not the test's.
+    await db.execute("update plan_versions set created_at = '2026-12-02'")
     web.edit("1 GB", "2 GB")
+    assert (await price(db)).amount == 23
+    assert (await plan(db, "Small")).prices_checked_at == web.now  # not the file's date
+    web.tomorrow()
     await refresh(db)
     assert (await price(db)).amount == 23
+    assert (await plan(db, "Small")).prices_checked_at != web.now  # the page says 20
     assert (await plan(db, "Small")).limits[0].value.value == 2
     assert (await store.published(db))["acme-db/small"].set_by_person
 
 
+async def test_a_held_price_survives_a_failed_page(db: Conn, web: Web) -> None:
+    await refresh(db)
+    web.edit("$20", "$40")
+    await refresh(db)
+    web.failing[PRICES] = "blocked"
+    web.pages[DOCS] = "# Connecting\nSession locks are gone."
+    await refresh(db)
+    assert (await store.held(db))["acme-db/small"].plan.prices[0].price.value != await price(db)
+
+    web.failing.clear()
+    await refresh(db)  # now both changes wait for one decision
+    waiting = (await store.held(db))["acme-db/small"]
+    assert "moved more than 25%" in waiting.because and "session_locks" in waiting.because
+
+
+async def test_a_change_in_the_docs_does_not_ask_about_prices_again(db: Conn, web: Web) -> None:
+    await refresh(db)
+    web.edit("$20 / month", "Contact us")
+    await refresh(db)
+    await store.reject(db, "acme-db/small")
+    web.asked.clear()
+    web.pages[DOCS] = "# Connecting\nSession locks are gone."
+    await db.execute("update source_checks set last_checked_at = now() - interval '8 days'")
+    await refresh(db)
+    assert [a.answer for a in web.asked] == ["yes_no"]
+
+
+async def test_approving_one_price_keeps_the_others_protected(db: Conn, web: Web) -> None:
+    await refresh(db)
+    version = (await store.published(db))["acme-db/small"]
+    extra = version.plan.prices[0].model_copy(update={"id": "extra", "price": answer("1")})
+    old = version.plan.model_copy(update={"prices": [*version.plan.prices, extra]})
+    await store.publish(db, old, replacing=version, by_person=True)
+    version = (await store.published(db))["acme-db/small"]
+    new = vendors.with_facts(old, {vendors.Slot("price", "extra"): answer("2")})
+    await store.hold(db, new, "a person set this plan", instead_of=version)
+    assert await store.approve(db, "acme-db/small")
+    assert (await store.published(db))["acme-db/small"].set_by_person
+
+
+@pytest.mark.parametrize(
+    ("quote", "amount", "currency", "ok"),
+    [
+        ("$9 or €8", "9", "USD", True),
+        ("$9 or €8", "9", "EUR", False),
+        ("10 GB of storage", "10", "USD", False),
+        ('"monthly": 12.0', "12", "USD", True),
+        ("Price: 12 EUR", "12", "EUR", True),
+    ],
+)
+def test_a_quote_must_say_the_amount(quote: str, amount: str, currency: str, ok: bool) -> None:
+    assert read.says(quote, Decimal(amount), currency) is ok
+
+
 async def test_an_allowance_and_a_ceiling_are_different_questions(db: Conn, web: Web) -> None:
     small = await plan(db, "Small")
-    ceiling = small.limits[0].model_copy(
-        update={
-            "past_limit": PastLimitFact(
-                status="verified", value="cutoff", evidence=small.limits[0].value.evidence
-            )
-        }
+    cutoff = PastLimitFact(
+        status="verified", value="cutoff", evidence=small.limits[1].value.evidence
     )
-    small.limits = [small.limits[0], ceiling]
-    questions = {job._question(small, vendors.Slot("limit", str(i))) for i in range(2)}  # pyright: ignore[reportPrivateUsage]
-    assert len(questions) == 2
+    small.limits.append(small.limits[1].model_copy(update={"past_limit": cutoff}))
+    questions = [job._question(small, vendors.Slot("limit", i)) for i in "12"]  # pyright: ignore[reportPrivateUsage]
+    assert questions == [
+        "How much storage in GB is included?",
+        "What is the maximum storage in GB?",
+    ]
 
 
 async def test_two_products_on_one_page_do_not_share_a_quote(db: Conn, web: Web) -> None:
