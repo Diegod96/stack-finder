@@ -1,0 +1,244 @@
+"""Commands for the price list. The daily job is `prices run`.
+
+It is not scheduled anywhere. To run it at 6:15 every morning on this Mac, from the repo's folder:
+
+    (crontab -l; echo "15 6 * * * cd $PWD && PATH=$PATH make cli ARGS='prices run'") | crontab -
+"""
+
+import argparse
+import asyncio
+import os
+import shutil
+import signal
+import socket
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+import psycopg
+
+from ..db import Conn, database_url
+from ..reader import check_quote, read_pages
+from ..shapes import AnyFact, Evidence, MoneyFact, PageRequest
+from . import store
+from .job import refresh_rates, run
+from .read import says, where_it_was
+from .vendors import Listing, Slot, facts, listings, money, shown, with_facts
+
+# Its text is only there after JavaScript has run. The site exists for tests like this one.
+JS_PAGE = PageRequest(url="https://quotes.toscrape.com/js/")
+JS_TEXT = "Albert Einstein"
+START_SECONDS = 20
+
+
+class CommandError(Exception):
+    """What went wrong, for the person at the command line."""
+
+
+def add_commands(parser: argparse.ArgumentParser) -> None:
+    """Adds run, held, approve, reject and correct. `args.run(args)` returns the exit code."""
+    commands = parser.add_subparsers(dest="prices_command", required=True)
+
+    def add(name: str, help: str, work: Callable[[argparse.Namespace], Awaitable[None]]):
+        command = commands.add_parser(name, help=help)
+        command.set_defaults(run=lambda args: _main(work(args)))
+        return command
+
+    daily = add("run", "read every price again and shut the page reader down", _run)
+    daily.add_argument("product", nargs="*", help="only these tools, such as neon")
+    add("held", "list the plans that wait for a decision", _held)
+    add("approve", "publish a held plan", _approve).add_argument("plan", help="such as neon/free")
+    add("reject", "keep the published plan", _reject).add_argument("plan")
+    fix = add("correct", "set a price by hand, with a quote that proves it", _correct)
+    fix.add_argument("plan")
+    fix.add_argument("price", help="the price's id, such as base")
+    fix.add_argument("amount", type=_decimal)
+    fix.add_argument("currency", type=str.upper, help="such as USD")
+    fix.add_argument("--quote", required=True, help="copied from the page")
+    fix.add_argument("--url", required=True, help="one of the tool's pages in vendors.toml")
+
+
+def _decimal(text: str) -> Decimal:
+    try:
+        number = Decimal(text)
+    except InvalidOperation:
+        number = Decimal("NaN")
+    if not number.is_finite() or number < 0:
+        raise argparse.ArgumentTypeError(f"not an amount: {text}")
+    return number
+
+
+def _main(work: Awaitable[None]) -> int:
+    async def until_done() -> None:
+        task = asyncio.ensure_future(work)
+        # So that the page reader is also stopped when the job is told to stop.
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
+        await task
+
+    try:
+        asyncio.run(until_done())
+    except CommandError as error:
+        print(error)
+        return 1
+    except asyncio.CancelledError:
+        print("Stopped.")
+        return 1
+    return 0
+
+
+@asynccontextmanager
+async def _database() -> AsyncIterator[Conn]:
+    async with await psycopg.AsyncConnection.connect(database_url()) as conn:
+        yield conn
+
+
+async def _run(args: argparse.Namespace) -> None:
+    if unknown := set(args.product) - set(listings()):
+        raise CommandError(f"Not on the price list: {', '.join(sorted(unknown))}")
+    async with _database() as conn, page_reader(conn):
+        for line in await run(conn, args.product or None):
+            print(line)
+        print(f"Done. {len(await store.held(conn))} plans wait for a decision.")
+
+
+async def _held(args: argparse.Namespace) -> None:
+    async with _database() as conn:
+        waiting = await store.held(conn)
+        for plan_id, version in waiting.items():
+            print(f"{plan_id}, since {version.since:%Y-%m-%d}: {version.because}")
+            for slot, fact in facts(version.plan):
+                if isinstance(fact, MoneyFact):
+                    print(f"    {slot.key or 'first paid price'}: {shown(fact)}")
+                    for e in fact.evidence:
+                        print(f'        "{e.quote}" {e.url}')
+        if not waiting:
+            print("Nothing is held.")
+
+
+async def _approve(args: argparse.Namespace) -> None:
+    async with _database() as conn:
+        plan = await store.approve(conn, args.plan)
+        if not plan:
+            raise CommandError(f"{args.plan} is not held")
+    prices = ", ".join(f"{p.id} {shown(p.price)}" for p in plan.prices)
+    print(f"{args.plan}: published with {prices}")
+
+
+async def _reject(args: argparse.Namespace) -> None:
+    async with _database() as conn:
+        if not await store.reject(conn, args.plan):
+            raise CommandError(f"{args.plan} is not held")
+    print(f"{args.plan}: rejected, the published plan stays")
+
+
+async def _correct(args: argparse.Namespace) -> None:
+    listing = listings().get(args.plan.split("/")[0])
+    source = (
+        next((s for s in listing.product.sources if s.url == args.url), None) if listing else None
+    )
+    if not listing or not source:
+        raise CommandError("The plan and the page must both be in vendors.toml")
+    async with _database() as conn, page_reader(conn):
+        await store.adopt_file(conn, listing)
+        version = (await store.published(conn, listing.product.id)).get(args.plan)
+        slot = Slot("price", args.price)
+        old = dict(facts(version.plan)).get(slot) if version else None
+        if not version or not isinstance(old, MoneyFact):
+            raise CommandError(f"There is no price {args.price} on {args.plan}")
+        if not says(args.quote, args.amount, args.currency):
+            raise CommandError(f"The quote does not say {args.amount} {args.currency}")
+        request = PageRequest(url=source.url, settings=source.settings)
+        page = (await read_pages(conn, [request], max_age_hours=0))[0]
+        if page.status == "failed":
+            raise CommandError(f"The page could not be read: {page.failure}")
+        # Where this price was before, as two products on one page can have the same plan names.
+        for e in (old if old.evidence else _in_file(listing, args.plan, slot)).evidence:
+            if e.url == page.url:
+                page = where_it_was(page, e)
+        found = check_quote(args.quote, page, listing.under.get((args.plan, slot)))
+        if not found.ok:
+            raise CommandError(f"The quote does not prove it: {found.problem}")
+        rates = {} if args.currency == "USD" else await refresh_rates(conn)
+        proof = Evidence(
+            quote=args.quote, url=page.url, section=found.section, checked_at=page.fetched_at
+        )
+        fact = MoneyFact(
+            status="verified",
+            value=money(args.amount, args.currency, rates),
+            evidence=[proof],
+            note=old.note,
+        )
+        plan = with_facts(version.plan, {slot: fact})
+        if not await store.publish(conn, plan, replacing=version, by_person=True):
+            raise CommandError("The plan changed in the meantime. Try again")
+    print(f"{args.plan}: {args.price} is now {args.amount} {args.currency}")
+
+
+def _in_file(listing: Listing, plan_id: str, slot: Slot) -> AnyFact:
+    return dict(facts(next(p for p in listing.product.plans if p.id == plan_id)))[slot]
+
+
+# --- The page reader ----------------------------------------------------------
+
+
+@asynccontextmanager
+async def page_reader(conn: Conn) -> AsyncIterator[None]:
+    """Runs firecrawl-local on a free port, and stops it whatever happens."""
+    binary = shutil.which("firecrawl-local") or str(Path.home() / ".cargo/bin/firecrawl-local")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    # Off, or it would use Firecrawl's paid cloud when it finds a key or a saved login.
+    env = {k: v for k, v in os.environ.items() if k != "FIRECRAWL_API_KEY"}
+    try:
+        server = await asyncio.create_subprocess_exec(
+            binary,
+            "serve",
+            "--port",
+            str(port),
+            env=env | {"FIRECRAWL_CLOUD": "off"},
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    except OSError as error:
+        raise CommandError(f"firecrawl-local could not be started: {error}") from None
+    before = os.environ.get("FIRECRAWL_LOCAL_URL")
+    os.environ["FIRECRAWL_LOCAL_URL"] = f"http://127.0.0.1:{port}"
+    try:
+        await _until_open(port, server)
+        key = os.environ.pop("FIRECRAWL_API_KEY", None)  # so the backup cannot pass this test
+        try:
+            page = (await read_pages(conn, [JS_PAGE], max_age_hours=0))[0]
+        finally:
+            if key is not None:
+                os.environ["FIRECRAWL_API_KEY"] = key
+        if not any(JS_TEXT in section.text for section in page.sections):
+            raise CommandError(f"The page reader failed its test page: {page.failure or 'no text'}")
+        yield
+    finally:
+        if before is None:
+            del os.environ["FIRECRAWL_LOCAL_URL"]
+        else:
+            os.environ["FIRECRAWL_LOCAL_URL"] = before
+        if server.returncode is None:
+            server.terminate()
+            try:
+                await asyncio.wait_for(server.wait(), 5)
+            except TimeoutError:
+                server.kill()
+                await server.wait()
+
+
+async def _until_open(port: int, server: asyncio.subprocess.Process) -> None:
+    for _ in range(START_SECONDS * 10):
+        if server.returncode is not None:
+            break
+        try:
+            _, writer = await asyncio.open_connection("127.0.0.1", port)
+        except OSError:
+            await asyncio.sleep(0.1)
+            continue
+        writer.close()
+        return
+    raise CommandError("firecrawl-local did not start")

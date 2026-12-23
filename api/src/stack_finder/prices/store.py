@@ -1,0 +1,218 @@
+"""The plan_versions table: what is published, what waits for a person, and the history."""
+
+from datetime import datetime
+from typing import NamedTuple
+
+from psycopg.types.json import Jsonb
+
+from ..db import Conn
+from ..shapes import Category, Plan, Product
+from .vendors import Listing, facts, listings, with_facts
+
+
+class Version(NamedTuple):
+    id: int
+    plan: Plan
+    set_by_person: bool
+    since: datetime
+
+
+class Held(NamedTuple):
+    id: int
+    plan: Plan
+    because: str
+    since: datetime
+
+
+async def published(conn: Conn, product_id: str | None = None) -> dict[str, Version]:
+    rows = await conn.execute(
+        "select plan_id, id, plan, set_by_person, coalesce(decided_at, created_at) "
+        "from plan_versions where state = 'published' "
+        "and product_id = coalesce(%s, product_id)",
+        [product_id],
+    )
+    return {
+        plan_id: Version(id, Plan.model_validate(plan), by_person, since)
+        for plan_id, id, plan, by_person, since in await rows.fetchall()
+    }
+
+
+async def held(conn: Conn) -> dict[str, Held]:
+    rows = await conn.execute(
+        "select plan_id, id, plan, held_because, created_at from plan_versions "
+        "where state = 'held' order by created_at, plan_id"
+    )
+    return {
+        plan_id: Held(id, Plan.model_validate(plan), because, since)
+        for plan_id, id, plan, because, since in await rows.fetchall()
+    }
+
+
+async def list_products(conn: Conn, category: Category | None = None) -> list[Product]:
+    """The hand-kept tools with their published plans and facts."""
+    saved = await published(conn)
+    return [
+        x.product.model_copy(
+            update={
+                "plans": [
+                    _from_file(x, plan, saved.get(plan.id)) or saved[plan.id].plan
+                    for plan in x.product.plans
+                ]
+            }
+        )
+        for x in listings().values()
+        if category in (None, x.product.category)
+    ]
+
+
+def _from_file(listing: Listing, plan: Plan, saved: Version | None) -> Plan | None:
+    """The file's plan, when it is new or was edited after the saved plan was published."""
+    if saved is None:
+        return plan
+    if listing.checked <= saved.since:
+        return None
+    if not saved.set_by_person:
+        return plan
+    # A person set these prices, so they stay.
+    slots = dict(facts(plan))
+    prices = {s: f for s, f in facts(saved.plan) if s.part == "price" and s in slots}
+    plan = with_facts(plan, prices)
+    plan.prices_checked_at = saved.plan.prices_checked_at  # nobody read them again
+    return plan
+
+
+async def adopt_file(conn: Conn, listing: Listing) -> None:
+    """Save the file's plans as published versions, where they are new or were edited."""
+    saved = await published(conn, listing.product.id)
+    adopted = False
+    for plan in listing.product.plans:
+        old = saved.get(plan.id)
+        if new := _from_file(listing, plan, old):
+            by_person = old is not None and old.set_by_person
+            adopted |= await publish(conn, new, replacing=old, by_person=by_person)
+    if adopted:  # look at every page again, also for plans that were held
+        await conn.execute(
+            "update source_checks set content_hash = null where product_id = %s",
+            [listing.product.id],
+        )
+    await conn.commit()
+
+
+async def publish(
+    conn: Conn, plan: Plan, *, replacing: Version | None, by_person: bool = False
+) -> bool:
+    """False, and nothing is saved, when someone else changed the plan since it was read."""
+    async with conn.transaction():
+        if replacing and not await _lock(conn, replacing):
+            return False
+        await conn.execute(
+            "update plan_versions set state = 'replaced', decided_at = now() "
+            "where plan_id = %s and state in ('published', 'held')",
+            [plan.id],
+        )
+        await _insert(conn, plan, "published", by_person=by_person)
+    return True
+
+
+async def hold(conn: Conn, plan: Plan, because: str, *, instead_of: Version) -> bool:
+    async with conn.transaction():
+        if not await _lock(conn, instead_of):
+            return False
+        await _drop_hold(conn, plan.id)
+        await _insert(conn, plan, "held", because=because)
+    return True
+
+
+async def save_dates(conn: Conn, version: Version, plan: Plan, *, drop_hold: bool) -> bool:
+    """The same facts, read again. No new version."""
+    async with conn.transaction():
+        if not await _lock(conn, version):
+            return False
+        await conn.execute(
+            "update plan_versions set plan = %s where id = %s",
+            [Jsonb(plan.model_dump(mode="json")), version.id],
+        )
+        if drop_hold:
+            await _drop_hold(conn, plan.id)
+    return True
+
+
+async def _drop_hold(conn: Conn, plan_id: str) -> None:
+    await conn.execute(
+        "update plan_versions set state = 'replaced', decided_at = now() "
+        "where plan_id = %s and state = 'held'",
+        [plan_id],
+    )
+
+
+async def approve(conn: Conn, plan_id: str) -> Plan | None:
+    """The plan that is now published, or None when nothing was held."""
+    async with conn.transaction():
+        # The published row first, as everywhere, so that two people cannot block each other.
+        rows = await conn.execute(
+            "select id, plan, set_by_person from plan_versions "
+            "where plan_id = %s and state = 'published' for update",
+            [plan_id],
+        )
+        old = await rows.fetchone()
+        rows = await conn.execute(
+            "select id, plan from plan_versions where plan_id = %s and state = 'held' for update",
+            [plan_id],
+        )
+        waiting = await rows.fetchone()
+        if waiting is None:
+            return None
+        plan = Plan.model_validate(waiting[1])
+        # It is not saved which price was corrected, so the plan stays protected until a person
+        # has approved another value for each of its prices.
+        by_person = bool(old and old[2] and _prices(plan) & _prices(Plan.model_validate(old[1])))
+        if old:
+            await conn.execute(
+                "update plan_versions set state = 'replaced', decided_at = now() where id = %s",
+                [old[0]],
+            )
+        await conn.execute(
+            "update plan_versions set state = 'published', set_by_person = %s, "
+            "decided_at = now() where id = %s",
+            [by_person, waiting[0]],
+        )
+    return plan
+
+
+def _prices(plan: Plan) -> set[object]:
+    values = {p.id: p.price.value for p in plan.prices}
+    return {(id, v and (v.amount, v.currency)) for id, v in values.items()}
+
+
+async def reject(conn: Conn, plan_id: str) -> bool:
+    done = await conn.execute(
+        "update plan_versions set state = 'rejected', decided_at = now() "
+        "where plan_id = %s and state = 'held'",
+        [plan_id],
+    )
+    return done.rowcount == 1
+
+
+async def _lock(conn: Conn, version: Version) -> bool:
+    row = await conn.execute(
+        "select 1 from plan_versions where id = %s and state = 'published' for update",
+        [version.id],
+    )
+    return await row.fetchone() is not None
+
+
+async def _insert(
+    conn: Conn, plan: Plan, state: str, *, because: str | None = None, by_person: bool = False
+) -> None:
+    await conn.execute(
+        "insert into plan_versions (plan_id, product_id, plan, state, held_because, set_by_person) "
+        "values (%s, %s, %s, %s, %s, %s)",
+        [
+            plan.id,
+            plan.id.split("/")[0],
+            Jsonb(plan.model_dump(mode="json")),
+            state,
+            because,
+            by_person,
+        ],
+    )
