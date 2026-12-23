@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 
 from stack_finder.db import Conn
-from stack_finder.prices import cli, job, read, store, vendors
+from stack_finder.prices import cli, job, store, vendors
 from stack_finder.shapes import (
     AnyFact,
     FactAsk,
@@ -18,7 +18,6 @@ from stack_finder.shapes import (
     PageRequest,
     PastLimitFact,
     Product,
-    QuoteCheck,
     Section,
     YesNoFact,
 )
@@ -82,19 +81,6 @@ $20 / month
 """
 
 
-def _squash(text: str) -> str:
-    return " ".join(text.split())
-
-
-def check_quote(quote: str, page: Page, plan_name: str | None) -> QuoteCheck:
-    """A simple version of the reader's: the quote is under the plan's own heading."""
-    there = [s for s in page.sections if _squash(quote) in _squash(s.text)]
-    for section in there:
-        if plan_name in (None, section.heading):
-            return QuoteCheck(ok=True, section=section.heading)
-    return QuoteCheck(ok=False, problem="wrong_plan" if there else "not_on_page")
-
-
 @dataclass
 class Web:
     """What the next run will find online, and what it did."""
@@ -123,7 +109,8 @@ class Web:
         for part in [] if failure else ("\n" + self.pages[request.url]).split("\n# "):
             heading = part.split("\n")[0] or None
             if part.strip():
-                sections.append(Section(heading=heading, text=part))
+                text = f"# {part}" if heading else part
+                sections.append(Section(heading=heading, text=text))
         return Page(
             url=request.url,
             settings=request.settings,
@@ -173,8 +160,6 @@ def web(monkeypatch: pytest.MonkeyPatch) -> Web:
         monkeypatch.setattr(module, "listings", lambda: list_)
     for module in (job, cli):
         monkeypatch.setattr(module, "read_pages", web.read_pages)
-    for module in (job, read, cli):
-        monkeypatch.setattr(module, "check_quote", check_quote)
     monkeypatch.setattr(job.ai, "find_facts", web.find_facts)
     monkeypatch.setattr(job.ai, "set_limit", web.set_limit)
     return web
