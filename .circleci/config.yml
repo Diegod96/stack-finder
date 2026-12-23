@@ -1,0 +1,40 @@
+version: 2.1
+
+jobs:
+  check:
+    machine:
+      image: ubuntu-2404:2026.11.1
+    resource_class: medium
+    environment:
+      UV_VERSION: 0.14.0
+      UV_SHA256: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+      UV_MANAGED_PYTHON: "1"
+      NODE_VERSION: 22.24.0
+      NODE_SHA256: 041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463
+    steps:
+      - checkout
+      - run:
+          name: Install uv, Node and pnpm
+          command: |
+            fetch() { # url, sha256, folder
+              curl -fsSL --retry 3 -o /tmp/tool.tar.gz "$1"
+              echo "$2  /tmp/tool.tar.gz" | sha256sum -c -
+              mkdir -p "$3"
+              tar -xzf /tmp/tool.tar.gz --strip-components=1 -C "$3"
+            }
+            fetch "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz" "$UV_SHA256" "$HOME/tools/uv"
+            fetch "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.gz" "$NODE_SHA256" "$HOME/tools/node"
+            echo 'export PATH="$HOME/tools/uv:$HOME/tools/node/bin:$PATH"' >> "$BASH_ENV"
+            source "$BASH_ENV"
+            corepack enable pnpm
+            cd web
+            corepack install # the version in web/package.json
+            uv --version
+            node --version
+            pnpm --version
+      - run: make check
+
+workflows:
+  check:
+    jobs:
+      - check
