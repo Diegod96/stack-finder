@@ -17,6 +17,8 @@ import os, socket, sys, time
 from pathlib import Path
 Path(__file__).with_name("seen").write_text(
     f"{{os.getpid()}} {{os.environ['FIRECRAWL_CLOUD']}} {{'FIRECRAWL_API_KEY' in os.environ}}"
+    f" {{'DATABASE_URL' in os.environ}} {{'ANTHROPIC_API_KEY' in os.environ}}"
+    f" {{'FIRECRAWL_LOCAL_ALLOW_PRIVATE' in os.environ}}"
 )
 with socket.create_server(("127.0.0.1", int(sys.argv[3]))) as s:
     time.sleep(60)
@@ -48,15 +50,20 @@ def is_running(seen: Path) -> bool:
 
 
 async def test_the_reader_is_stopped_also_when_something_breaks(
-    db: Conn, web: Web, reader: Path
+    db: Conn, web: Web, reader: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    monkeypatch.setenv("FIRECRAWL_LOCAL_ALLOW_PRIVATE", "true")
+    monkeypatch.setenv("FIRECRAWL_LOCAL_TOKEN", "preexisting")
     with pytest.raises(ZeroDivisionError):
         async with cli.page_reader(db):
             assert is_running(reader)
             assert os.environ["FIRECRAWL_LOCAL_URL"].startswith("http://127.0.0.1:")
+            assert os.environ["FIRECRAWL_LOCAL_TOKEN"] not in ("", "preexisting")
             raise ZeroDivisionError
     assert not is_running(reader)
-    assert how(reader)[1:] == ["off", "False"]  # never the paid cloud
+    assert how(reader)[1:] == ["off", "False", "False", "False", "False"]
+    assert os.environ["FIRECRAWL_LOCAL_TOKEN"] == "preexisting"
     assert "FIRECRAWL_LOCAL_URL" not in os.environ
 
 

@@ -221,26 +221,34 @@ async def _own_reader() -> AsyncIterator[None]:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    # Off, or it would use Firecrawl's paid cloud when it finds a key or a saved login.
-    env = {k: v for k, v in os.environ.items() if k != "FIRECRAWL_API_KEY"}
+    # The reader and its browser do not need the database or any provider credentials.
+    names = ("PATH", "HOME", "TMPDIR", "FIRECRAWL_CHROME_PATH", "FIRECRAWL_LOCAL_BROWSER")
+    env = {name: os.environ[name] for name in names if name in os.environ}
+    token = os.urandom(32).hex()
     try:
         server = await asyncio.create_subprocess_exec(
             binary,
             "serve",
             "--port",
             str(port),
-            env=env | {"FIRECRAWL_CLOUD": "off"},
+            env=env | {"FIRECRAWL_CLOUD": "off", "FIRECRAWL_LOCAL_TOKEN": token},
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )
     except OSError as error:
         raise CommandError(f"firecrawl-local could not be started: {error}") from None
+    previous_token = os.environ.get("FIRECRAWL_LOCAL_TOKEN")
+    os.environ["FIRECRAWL_LOCAL_TOKEN"] = token
     os.environ["FIRECRAWL_LOCAL_URL"] = f"http://127.0.0.1:{port}"
     try:
         await _until_open(port, server)
         yield
     finally:
         del os.environ["FIRECRAWL_LOCAL_URL"]
+        if previous_token is None:
+            del os.environ["FIRECRAWL_LOCAL_TOKEN"]
+        else:
+            os.environ["FIRECRAWL_LOCAL_TOKEN"] = previous_token
         if server.returncode is None:
             server.terminate()
             try:
