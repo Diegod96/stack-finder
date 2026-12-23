@@ -1,7 +1,22 @@
 #!/bin/bash
 # firecrawl-local 0.1.0 starts Chrome once and never again. After a crash, pages that need
 # JavaScript would quietly come back without their text. So stop it, and Docker starts it afresh.
-exec 3<>/dev/tcp/127.0.0.1/3002 || exit 1
-chrome=$(readlink /tmp/firecrawl-local-chrome-*/SingletonLock) || exit 0 # not started yet
-read -rd '' running < "/proc/${chrome##*-}/cmdline"
-[[ $running ]] || kill -9 $(< /proc/1/task/1/children)
+exec 3<> /dev/tcp/127.0.0.1/3002 || exit 1
+printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer %s\r\nConnection: close\r\n\r\n' \
+    "$FIRECRAWL_LOCAL_TOKEN" >&3
+read -rt 5 _ status _ <&3
+[[ $status == 200 ]] || exit 1
+
+shopt -s nullglob
+profiles=(/tmp/firecrawl-local-chrome-*) # made just before Chrome starts, and kept when it crashes
+chrome_runs() {
+    local lock command
+    for lock in "${profiles[@]/%//SingletonLock}"; do
+        command=
+        lock=$(readlink "$lock") && read -rd '' command < "/proc/${lock##*-}/cmdline"
+        [[ $command ]] && return
+    done
+    return 1
+} 2> /dev/null
+[[ ${#profiles[@]} == 0 ]] || chrome_runs || { sleep 5 && chrome_runs; } ||
+    kill -9 $(< /proc/1/task/1/children)

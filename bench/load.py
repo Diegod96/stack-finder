@@ -44,9 +44,13 @@ async def inputs() -> dict[str, Any]:
         raw = {url: (await http.get(url)).raise_for_status().content for url in INPUTS}
     quotes: dict[str, list[str]] = {}
     for static, js in zip(PAGES["static"], PAGES["js"], strict=True):
-        found = re.search(r"var data = (\[.*?\n\]);", raw[js].decode(), re.DOTALL)
+        page = raw[js].decode()
+        found = re.search(r"var data = (\[.*?\n\]);", page, re.DOTALL)
         assert found, f"no quotes in {js}"
         quotes[static] = quotes[js] = [words(q["text"]) for q in json.loads(found[1])]
+        # They are only in the script, so whoever returns them has run the JavaScript.
+        shown = words(re.sub(r"<script.*?</script>", "", page, flags=re.DOTALL))
+        assert not any(q in shown for q in quotes[js]), f"{js} does not need JavaScript"
     return {"sha256": {url: sha(body) for url, body in raw.items()}, "quotes": quotes}
 
 
@@ -112,8 +116,6 @@ async def main(phases: list[str], quotes: dict[str, Any]) -> None:
             case "idle":
                 await asyncio.sleep(60)
                 await read("after 60s idle", js[:1], 1, quotes)
-            case "unrendered":  # proof that the quotes on these pages need JavaScript
-                await read("js without a browser", js[:1], 1, quotes, browser="never")
             case "heavy":  # what four tools at once ask for, in real vendor pages
                 pages = {
                     s.url: None

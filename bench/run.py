@@ -10,10 +10,12 @@ import argparse
 import asyncio
 import fcntl
 import json
+import math
 import os
 import re
 import shutil
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -66,6 +68,8 @@ class Watch:
     def __init__(self) -> None:
         self.seen: list[dict[str, Any]] = []
         self.stopped = threading.Event()
+        self.broken = False
+        self.whole_cpu: dict[str, float] = {}  # from macOS, once the processes have ended
         self.children: list[subprocess.Popen[str]] = []
         self.threads: list[threading.Thread] = []
 
@@ -117,6 +121,8 @@ class Watch:
 
     def stop(self) -> None:
         self.stopped.set()
+        # A container that restarted takes its look along, and its numbers with it.
+        self.broken = any(child.poll() is not None for child in self.children)
         for child in self.children:
             child.kill()
         for thread in self.threads:
@@ -124,26 +130,31 @@ class Watch:
 
     def between(self, began: float, ended: float) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
-        for part in ("api", "reader"):
-            mine = [s for s in self.seen if s["part"] == part]
-            inside = [s for s in mine if began - TICK <= s["at"] <= ended + TICK]
-            cpu = [s["cpu"] for s in inside if "cpu" in s]
+        near = [s for s in self.seen if began - TICK <= s["at"] <= ended + TICK]
+        for part in dict.fromkeys(s["part"] for s in self.seen):
+            mine = [s for s in near if s["part"] == part]
             out[part] = {
-                k: max((s[k] for s in inside if k in s), default=0)
+                k: max((s[k] for s in mine if k in s), default=None)
                 for k in ("rss", "used", "own", "oom")
-            } | {"cpu": max(cpu) - min(cpu) if cpu else 0}
-        both: dict[int, dict[str, dict[str, float]]] = defaultdict(lambda: defaultdict(dict))
-        for s in self.seen:
-            if began - TICK <= s["at"] <= ended + TICK:
-                for k in ("rss", "used"):
-                    if k in s:
-                        both[int(s["at"])][k][s["part"]] = max(
-                            s[k], both[int(s["at"])][k].get(s["part"], 0)
-                        )
-        out["both"] = {
-            k: max((sum(b[k].values()) for b in both.values()), default=0) for k in ("rss", "used")
-        }
+            } | {"cpu": self._cpu(part, ended) - self._cpu(part, began)}
+        out["both"] = {k: self._together(near, k) for k in ("rss", "used")}
         return out
+
+    def _cpu(self, part: str, at: float) -> float:
+        """CPU seconds used up to a moment, drawn as a line between the two nearest looks."""
+        looks = [(s["at"], s["cpu"]) for s in self.seen if s["part"] == part and "cpu" in s]
+        before = max((x for x in looks if x[0] <= at), default=looks[0])
+        after = min((x for x in looks if x[0] >= at), default=looks[-1])
+        if after[0] <= before[0]:
+            return before[1]
+        return before[1] + (after[1] - before[1]) * (at - before[0]) / (after[0] - before[0])
+
+    def _together(self, near: list[dict[str, Any]], what: str) -> int | None:
+        """The most that both used at once: each look at the reader, and the app's nearest look."""
+        app, reader = ([s for s in near if s["part"] == p and what in s] for p in ("api", "reader"))
+        if not app or not reader:
+            return None
+        return max(r[what] + min(app, key=lambda a: abs(a["at"] - r["at"]))[what] for r in reader)
 
 
 def trees(roots: dict[str, list[int]]) -> dict[str, dict[int, tuple[float, int]]]:
@@ -225,12 +236,20 @@ def ready(url: str, seconds: float = 60) -> None:
 @contextmanager
 def native(reader: str) -> Iterator[Running]:
     port, reader_port = int(os.environ["API_PORT"]), int(os.environ["API_PORT"]) + 1
-    env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
-    env |= {"FIRECRAWL_CLOUD": "off", "FIRECRAWL_LOCAL_TOKEN": "bench"}
-    env |= {"FIRECRAWL_LOCAL_URL": f"http://127.0.0.1:{reader_port}"}
+    # The reader gets no more than it does in its container.
+    names = ("PATH", "HOME", "TMPDIR", "FIRECRAWL_CHROME_PATH")
+    base = {k: os.environ[k] for k in names if k in os.environ}
+    base |= {"FIRECRAWL_LOCAL_TOKEN": os.urandom(16).hex()}
+    env = base | {"FIRECRAWL_LOCAL_URL": f"http://127.0.0.1:{reader_port}"}
+    env |= {"DATABASE_URL": os.environ["DATABASE_URL"]}
     bin = REPO / "api/.venv/bin"
     quiet: dict[str, Any] = dict(env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    children = [subprocess.Popen([reader, "serve", "--port", str(reader_port)], **quiet)]
+    children = [
+        subprocess.Popen(
+            [reader, "serve", "--port", str(reader_port)],
+            **quiet | {"env": base | {"FIRECRAWL_CLOUD": "off"}},
+        )
+    ]
     watch = Watch()
     try:
         until = time.time() + 20
@@ -249,12 +268,13 @@ def native(reader: str) -> Iterator[Running]:
         yield running
     finally:
         watch.stop()
-        for child in children[::-1]:
+        for part, child in [*zip(("reader", "api"), children, strict=False)][::-1]:
             child.send_signal(signal.SIGTERM)
-            try:
-                child.wait(10)
-            except subprocess.TimeoutExpired:
-                child.kill()
+            giving_up = threading.Timer(10, child.kill)
+            giving_up.start()
+            used = os.wait4(child.pid, 0)[2]  # with every child it waited for
+            giving_up.cancel()
+            watch.whole_cpu[part] = used.ru_utime + used.ru_stime
 
 
 def httpx_status(url: str) -> int | None:
@@ -337,19 +357,57 @@ async def ask_api(base: str) -> list[dict[str, Any]]:
     return lines
 
 
+def power() -> str:
+    """macOS may slow the processor on battery, so sessions only compare in the same state."""
+    said = [
+        subprocess.run(["pmset", "-g", what], capture_output=True, text=True).stdout
+        for what in ("batt", "live", "therm")
+    ]
+    source = re.search(r"'(.+?)'", said[0])
+    mode = re.search(r"(?:lowpowermode|powermode)\s+(\d)", said[1])
+    limit = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", said[2])
+    return (
+        f"{source[1] if source else 'unknown'}, power mode {mode[1] if mode else 'unknown'}, "
+        f"CPU limit {limit[1] if limit else 'none'}"
+    )
+
+
+def free(port: int) -> None:
+    """Otherwise what is already there would be timed, or stopped at the end."""
+    try:
+        socket.create_connection(("127.0.0.1", port), 1).close()
+    except OSError:
+        return
+    raise SystemExit(f"Port {port} is in use. Stop `make up` or `make api` first.")
+
+
 def session(target: str, phases: str, quotes: str, reader: str) -> dict[str, Any]:
     caps = CAPS[target]
+    for port in (0, 1):
+        free(int(os.environ["API_PORT"]) + port)
     before = time.time()
     with native(reader) if caps is None else docker(caps) as running:
         start = time.time() - before
         time.sleep(3)  # so that the start itself is not in the first numbers
-        lines = asyncio.run(ask_api(running.api)) if "warm" in phases else []
+        lines: list[dict[str, Any]] = [dict(phase="nothing", began=time.time(), at_once=0)]
+        time.sleep(3)  # what being looked at costs
+        lines[0] |= {"ended": time.time(), "pages": 0}
+        lines += asyncio.run(ask_api(running.api)) if "warm" in phases else []
         for phase in phases.split(","):
             lines += running.run(phase, quotes)
+        time.sleep(TICK * 2)
+        watch = running.watch
         for line in lines:
             if "began" in line:
-                line["use"] = running.watch.between(line["began"], line["ended"])
-        return {"target": target, "start": start, "at": before, "lines": lines}
+                line["use"] = watch.between(line["began"], line["ended"])
+        looked = {
+            part: max(s["cpu"] for s in watch.seen if s["part"] == part and "cpu" in s)
+            for part in ("api", "reader")
+        }
+    if watch.broken:
+        raise SystemExit(f"{target}: a container restarted, so this session does not count")
+    out = {"target": target, "start": start, "at": before, "lines": lines, "seen": watch.seen}
+    return out | {"cpu_looked": looked, "cpu_whole": watch.whole_cpu}
 
 
 # --- What it adds up to -------------------------------------------------------
@@ -367,6 +425,7 @@ def summary(sessions: list[dict[str, Any]]) -> str:
             took = sorted(x["seconds"] for x in lines if "seconds" in x)
             if not took:
                 continue
+            nearest = math.ceil(0.95 * len(took)) - 1
             bad = sum(bool(x.get("failure") or x.get("missing")) for x in lines)
             runs = [x for x in lines if "began" in x]
             rate = cpu = "-"
@@ -375,10 +434,9 @@ def summary(sessions: list[dict[str, Any]]) -> str:
                 rate = f"{pages / sum(x['ended'] - x['began'] for x in runs):.2f}"
                 spent = sum(x["use"][p]["cpu"] for x in runs for p in ("api", "reader"))
                 cpu = f"{spent / pages:.3f}"
-            p95 = took[min(len(took) - 1, int(len(took) * 0.95))]
             out.append(
                 f"| {phase} | {target} | {len(took)} | {statistics.median(took):.3f} "
-                f"| {p95:.3f} | {rate} | {cpu} | {bad} |"
+                f"| {took[nearest]:.3f} | {rate} | {cpu} | {bad} |"
             )
     out += ["", "| Peak memory, MiB | Target | App | Reader | Both | App RSS | Reader RSS |"]
     out += ["|---|---|--:|--:|--:|--:|--:|"]
@@ -391,10 +449,10 @@ def summary(sessions: list[dict[str, Any]]) -> str:
                 for x in s["lines"]
                 if x["phase"] == phase and "use" in x
             ]
-            if uses and " x" in phase:
+            if uses:
                 columns = ["api used", "reader used", "both used", "api rss", "reader rss"]
                 peak = [
-                    round(max(u[part][k] for u in uses) / 2**20)
+                    round(max(u[part][k] or 0 for u in uses) / 2**20)
                     for part, k in (c.split() for c in columns)
                 ]
                 out.append(f"| {phase} | {target} | {' | '.join(map(str, peak))} |")
@@ -402,25 +460,35 @@ def summary(sessions: list[dict[str, Any]]) -> str:
     for target in targets:
         mine = [s for s in sessions if s["target"] == target]
         kills = sum(
-            max((x["use"][p]["oom"] for x in s["lines"] if "use" in x), default=0)
+            max((x["use"][p]["oom"] or 0 for x in s["lines"] if "use" in x), default=0)
             for s in mine
             for p in ("api", "reader")
         )
         starts = ", ".join(f"{s['start']:.1f}" for s in mine)
         out.append(f"| {target} | {len(mine)} | {starts} | {kills} |")
-    return "\n".join([*out, "", parity(sessions)])
+    states = {s["power"] for s in sessions}
+    warning = "DIFFERENT, do not compare: " if len(states) > 1 else ""
+    return "\n".join([*out, "", f"Power: {warning}{'; '.join(sorted(states))}", parity(sessions)])
 
 
 def parity(sessions: list[dict[str, Any]]) -> str:
-    """Whether every target gave the same text for the same page."""
+    """Whether every target gave the same whole text for the same page, each time."""
+    if len({json.dumps(s["inputs"], sort_keys=True) for s in sessions}) > 1:
+        return "Not compared: the test pages were not the same in every session."
     texts: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for s in sessions:
         for x in s["lines"]:
-            fixed = x.get("url") in load.INPUTS or "missing" not in x
-            if fixed and "sha256" in x and not x["failure"]:
-                texts[x["url"]][s["target"]].add(x["sha256"])
-    differ = [u for u, by in texts.items() if len(set[str]().union(*by.values())) > 1]
-    return f"Same output everywhere: {len(texts) - len(differ)} of {len(texts)}. Not: {differ}"
+            if "sha256" in x and not x["phase"].startswith("heavy"):  # those change by themselves
+                good = not x["failure"] and not x.get("missing")
+                texts[x["url"]][s["target"]].add(x["sha256"] if good else "failed")
+    targets = {s["target"] for s in sessions}
+    odd = {
+        url: {target: sorted(found)[:2] for target, found in by.items()}
+        for url, by in texts.items()
+        if set(by) != targets or len(set[str]().union(*by.values())) > 1 or "failed" in str(by)
+    }
+    same = f"{len(texts) - len(odd)} of {len(texts)}"
+    return f"Same output from {', '.join(sorted(targets))}: {same}. Not: {odd}"
 
 
 def main() -> None:
@@ -432,19 +500,19 @@ def main() -> None:
     parser.add_argument("--reader", default=shutil.which("firecrawl-local"), help="for native")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    before = asyncio.run(load.inputs()) if args.target else None
     for _ in range(args.sessions):
         for target in args.target:
             with open(LOCK, "w") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                assert before
+                before, state = asyncio.run(load.inputs()), power()
                 done = session(target, args.phases, json.dumps(before["quotes"]), args.reader)
-            done |= {"load": os.getloadavg(), "inputs": before["sha256"]}
+                if asyncio.run(load.inputs()) != before:
+                    raise SystemExit("The test pages changed, so this session does not count")
+            state = " / ".join(dict.fromkeys([state, power()]))
+            done |= {"load": os.getloadavg(), "inputs": before["sha256"], "power": state}
             (args.out / f"{int(done['at'])}-{target}.json").write_text(json.dumps(done))
             print(f"{target}: done in {time.time() - done['at']:.0f} s", file=sys.stderr)
             time.sleep(2)  # lets another copy of this program take its turn
-    if before and asyncio.run(load.inputs()) != before:
-        print("WARNING: the test pages changed during the run", file=sys.stderr)
     files = sorted(args.out.glob("*.json"))
     print(summary([json.loads(f.read_text()) for f in files]))
 
