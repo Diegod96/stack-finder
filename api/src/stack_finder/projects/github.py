@@ -1,0 +1,160 @@
+"""Reads chosen files of a public GitHub repo, all at one commit. Nothing is cloned or run."""
+
+import asyncio
+import os
+import re
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import quote
+from uuid import uuid4
+
+import httpx
+
+from ..shapes import Project, ProjectSource
+from .code import Repo, analyse, kind_of, reading_order
+from .needs import FEATURES, build_needs
+from .net import ProjectNotReadable, read_limited
+
+API = "https://api.github.com"
+# Public files at a commit. Needs no login, and does not use up the 60 free API calls an hour.
+RAW = "https://raw.githubusercontent.com"
+MAX_FILES = {"manifest": 20, "config": 20, "database": 40, "source": 150}
+MAX_FILE_BYTES = 200_000
+AT_ONCE = 16
+TIMEOUT_S = 60
+
+_LINK = re.compile(
+    r"(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9-]+)/([\w.-]+?)(?:\.git)?(/[^?#]*)?(?:[?#].*)?",
+    re.I,
+)
+
+
+async def read_github(source: ProjectSource) -> Project:
+    match = _LINK.fullmatch(source.text.strip())
+    if not match or match[2] in (".", ".."):
+        raise ProjectNotReadable("That is not a link to a GitHub project.")
+    unknowns: list[str] = []
+    if (match[3] or "/").strip("/"):
+        unknowns.append("The link points inside the project. Its main branch was read instead")
+    try:
+        async with (
+            asyncio.timeout(TIMEOUT_S),
+            httpx.AsyncClient(timeout=20, trust_env=False) as client,
+        ):
+            about = (await _api(client, f"/repos/{match[1]}/{match[2]}")).json()
+            if about["private"]:
+                raise ProjectNotReadable("That project is private. Only public ones can be read.")
+            full_name = str(about["full_name"])
+            head = f"/repos/{full_name}/commits/HEAD"
+            commit = (await _api(client, head, "application/vnd.github.sha")).text.strip()
+            if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+                raise ValueError("not a commit")
+            tree = (await _api(client, f"/repos/{full_name}/git/trees/{commit}?recursive=1")).json()
+            if tree["truncated"]:
+                unknowns.append("The project is too big for GitHub to list, so files were missed")
+            files, left_out = await _read_files(client, full_name, commit, tree["tree"])
+    except TimeoutError as error:
+        raise ProjectNotReadable("GitHub took too long to answer.") from error
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        raise ProjectNotReadable("GitHub could not be read. Try again later.") from error
+
+    findings = await asyncio.to_thread(analyse, Repo(full_name, commit, files))
+    needs, notes = build_needs(findings.clues)
+    unknowns += [*left_out, *findings.unknowns, *notes]
+    if not files:
+        unknowns.append("No files that show how the project is built were found")
+    unknowns.append("How much data the project stores and sends")
+    found = [label for name, (label, _) in FEATURES.items() if name in findings.clues]
+    about_line = " ".join(str(about.get("description") or "").split())[:300].rstrip(".")
+    in_code = f"Found in the code: {', '.join(found)}." if found else ""
+    return Project(
+        id=uuid4().hex,
+        source=source,
+        name=full_name.partition("/")[2],
+        commit=commit,
+        summary=" ".join(filter(None, [about_line and f"{about_line}.", in_code]))
+        or "The project does not say what it does.",
+        needs=needs,
+        uses=findings.uses,
+        unknowns=unknowns,
+        read_at=datetime.now(UTC),
+    )
+
+
+async def _api(
+    client: httpx.AsyncClient, path: str, accept: str = "application/vnd.github+json"
+) -> httpx.Response:
+    headers = {"Accept": accept, "User-Agent": "stack-finder"}
+    if token := os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = f"Bearer {token}"
+    response = await client.get(f"{API}{path}", headers=headers)
+    if response.has_redirect_location:  # The project was renamed.
+        target = response.headers["location"]
+        if not target.startswith(f"{API}/"):
+            raise ProjectNotReadable("GitHub sent an answer that could not be followed.")
+        response = await client.get(target, headers=headers)
+    if response.status_code == 200:
+        return response
+    if response.status_code in (404, 451):
+        raise ProjectNotReadable("That project is private or does not exist.")
+    if response.status_code == 409:
+        raise ProjectNotReadable("That project is empty.")
+    if response.status_code == 401:
+        raise ProjectNotReadable("GitHub did not accept the saved GITHUB_TOKEN.")
+    if response.status_code in (403, 429):
+        raise ProjectNotReadable("GitHub is limiting requests right now. Try again in an hour.")
+    raise ProjectNotReadable("GitHub could not be read. Try again later.")
+
+
+async def _read_files(
+    client: httpx.AsyncClient, full_name: str, commit: str, tree: list[dict[str, Any]]
+) -> tuple[dict[str, str], list[str]]:
+    """The chosen files, and a plain note for everything that was left out."""
+    groups: dict[str, list[str]] = {kind: [] for kind in MAX_FILES}
+    too_big: list[str] = []
+    for entry in tree:
+        path = str(entry["path"])
+        # 120000 is a link to another file, which GitHub serves as the link's text.
+        kind = kind_of(path) if entry["type"] == "blob" and entry["mode"] != "120000" else None
+        if kind and entry["size"] > MAX_FILE_BYTES:
+            too_big.append(path)
+        elif kind:
+            groups[kind].append(path)
+
+    chosen: list[str] = []
+    notes: list[str] = []
+    for kind, paths in groups.items():
+        by_depth = kind in ("manifest", "config")
+        paths.sort(key=lambda p: (p.count("/"), p) if by_depth else reading_order(p))
+        chosen += paths[: MAX_FILES[kind]]
+        if skipped := len(paths) - MAX_FILES[kind]:
+            if skipped > 0:
+                what = "code" if kind == "source" else kind
+                notes.append(f"{skipped} of {len(paths)} {what} files were not read, to stay quick")
+    if too_big:
+        notes.append(f"Too big to read: {_some(too_big)}")
+
+    gate = asyncio.Semaphore(AT_ONCE)
+
+    async def read(path: str) -> str | None:
+        async with gate:
+            try:
+                url = f"{RAW}/{full_name}/{commit}/{quote(path)}"
+                async with client.stream("GET", url) as response:
+                    if response.status_code != 200:
+                        return None
+                    body = await read_limited(response, MAX_FILE_BYTES)
+            except httpx.HTTPError:
+                return None
+        return body.decode("utf-8", "replace") if len(body) <= MAX_FILE_BYTES else None
+
+    texts = await asyncio.gather(*(read(path) for path in chosen))
+    files = {path: text for path, text in zip(chosen, texts, strict=True) if text is not None}
+    if failed := [path for path in chosen if path not in files]:
+        notes.append(f"Could not be read: {_some(failed)}")
+    return files, notes
+
+
+def _some(paths: list[str]) -> str:
+    more = f" and {len(paths) - 3} more" if len(paths) > 3 else ""
+    return ", ".join(paths[:3]) + more

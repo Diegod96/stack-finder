@@ -1,0 +1,51 @@
+from decimal import Decimal
+
+import pytest
+
+from stack_finder.projects import read_project
+from stack_finder.shapes import BudgetTest, Need, ProjectSource
+
+
+async def needs(text: str) -> dict[str, Need]:
+    project = await read_project(ProjectSource(kind="description", text=text))
+    assert 5 <= len(project.needs) <= 8
+    return {need.id: need for need in project.needs}
+
+
+async def test_what_is_said_is_kept_and_the_rest_is_unknown() -> None:
+    found = await needs(
+        "A booking app for dentists. It uses Postgres and an advisory lock. "
+        "We don't need Docker. Our budget is $25 a month."
+    )
+    assert {i: (n.level, n.source) for i, n in found.items()} == {
+        "postgres": ("must", "person"),
+        "session-locks": ("must", "person"),
+        "docker": ("not_needed", "person"),
+        "budget": ("must", "person"),
+        "background-workers": ("unknown", "guess"),
+        "backups": ("nice", "guess"),
+        "always-on": ("unknown", "guess"),
+    }
+    assert found["budget"].test == BudgetTest(max_usd_per_month=Decimal(25))
+
+
+@pytest.mark.parametrize(
+    ("text", "need", "level"),
+    [
+        ("A blog.", "session-locks", "unknown"),
+        ("Moving from MySQL to Postgres.", "mysql", "not_needed"),
+        ("Moving from MySQL to Postgres.", "postgres", "must"),
+        ("Postgres or MySQL.", "postgres", "unknown"),
+        ("Maybe with Docker.", "docker", "unknown"),
+        ("Docker is not needed.", "docker", "unknown"),
+        ("We don't want Redis, websockets or Docker.", "docker", "unknown"),
+        ("Customers pay $20 per month.", "budget", "unknown"),
+        ("Our budget is €20 per month.", "budget", "unknown"),
+        ("Our budget is $500 per year.", "budget", "unknown"),
+    ],
+)
+async def test_plain_rules(text: str, need: str, level: str) -> None:
+    found = (await needs(text))[need]
+    assert found.level == level
+    if level == "unknown":
+        assert found.question
