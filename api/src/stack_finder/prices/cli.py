@@ -23,6 +23,7 @@ from ..reader import check_quote, read_pages
 from ..shapes import AnyFact, Evidence, MoneyFact, PageRequest
 from . import store
 from .job import refresh_rates, run
+from .logos import save_logos
 from .read import says, where_it_was
 from .vendors import Listing, Slot, facts, listings, money, shown, with_facts
 
@@ -37,7 +38,7 @@ class CommandError(Exception):
 
 
 def add_commands(parser: argparse.ArgumentParser) -> None:
-    """Adds run, held, approve, reject and correct. `args.run(args)` returns the exit code."""
+    """Adds run, held, approve, reject, correct, logos. `args.run(args)` returns the exit code."""
     commands = parser.add_subparsers(dest="prices_command", required=True)
 
     def add(name: str, help: str, work: Callable[[argparse.Namespace], Awaitable[None]]):
@@ -57,6 +58,7 @@ def add_commands(parser: argparse.ArgumentParser) -> None:
     fix.add_argument("currency", type=str.upper, help="such as USD")
     fix.add_argument("--quote", required=True, help="copied from the page")
     fix.add_argument("--url", required=True, help="one of the tool's pages in vendors.toml")
+    add("logos", "download the logos in vendors.toml again", _logos)
 
 
 def _decimal(text: str) -> Decimal:
@@ -173,6 +175,13 @@ async def _correct(args: argparse.Namespace) -> None:
         if not await store.publish(conn, plan, replacing=version, by_person=True):
             raise CommandError("The plan changed in the meantime. Try again")
     print(f"{args.plan}: {args.price} is now {args.amount} {args.currency}")
+
+
+async def _logos(args: argparse.Namespace) -> None:
+    said = await save_logos(listings().values())
+    print("\n".join(said))
+    if any(": failed," in line for line in said):
+        raise CommandError("Some logos could not be downloaded")
 
 
 def _in_file(listing: Listing, plan_id: str, slot: Slot) -> AnyFact:

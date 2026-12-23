@@ -11,6 +11,11 @@
 # `under` is the name the page puts the quote under, when it is not the plan's own name.
 # `under = ""` means the quote is not under a plan: it is true of all, or names the plan itself.
 # Features under [product.features] have `under = ""` already.
+#
+# A logo: the file in web/public/logos, and the official image it came from. Products of one vendor
+#   can share it. PNG or ICO, never SVG. No logo is fine: the page then shows its own mark.
+#   herokucdn.com and awsstatic.com are Heroku's and Amazon's own, linked from their pages.
+#   After an edit here, run `make cli ARGS="prices logos"`, look at the image and commit it.
 
 # Dollars for one unit, from the European Central Bank's daily list.
 [rates.EUR]
@@ -25,6 +30,7 @@ name = "Neon"
 vendor = "Neon"
 category = "database"
 url = "https://neon.com"
+logo = { file = "neon.png", from = "https://neon.com/apple-touch-icon.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -116,6 +122,7 @@ name = "Supabase"
 vendor = "Supabase"
 category = "database"
 url = "https://supabase.com"
+logo = { file = "supabase.png", from = "https://supabase.com/favicon/apple-icon-180x180.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -220,6 +227,7 @@ name = "PlanetScale Postgres"
 vendor = "PlanetScale"
 category = "database"
 url = "https://planetscale.com"
+logo = { file = "planetscale.png", from = "https://planetscale.com/docs/mintlify-assets/_mintlify/favicons/planetscale-2/_bFyi8IG4CeLblEd/_generated/favicon/android-chrome-192x192.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -312,6 +320,7 @@ name = "Render Postgres"
 vendor = "Render"
 category = "database"
 url = "https://render.com"
+logo = { file = "render.png", from = "https://dashboard.render.com/favicon-light.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -424,6 +433,7 @@ name = "DigitalOcean Managed PostgreSQL"
 vendor = "DigitalOcean"
 category = "database"
 url = "https://www.digitalocean.com/products/managed-databases-postgresql"
+logo = { file = "digitalocean.png", from = "https://cloud.digitalocean.com/apple-touch-icon.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -492,6 +502,7 @@ name = "Aiven for PostgreSQL"
 vendor = "Aiven"
 category = "database"
 url = "https://aiven.io/postgresql"
+logo = { file = "aiven.png", from = "https://aiven.io/favicons/apple-touch-icon.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -590,6 +601,7 @@ name = "CockroachDB"
 vendor = "Cockroach Labs"
 category = "database"
 url = "https://www.cockroachlabs.com"
+logo = { file = "cockroachdb.png", from = "https://www.cockroachlabs.com/icon1.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -629,6 +641,7 @@ name = "Render"
 vendor = "Render"
 category = "app_hosting"
 url = "https://render.com"
+logo = { file = "render.png", from = "https://dashboard.render.com/favicon-light.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -730,6 +743,7 @@ name = "Railway"
 vendor = "Railway"
 category = "app_hosting"
 url = "https://railway.com"
+logo = { file = "railway.png", from = "https://railway.com/apple-touch-icon.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -787,6 +801,7 @@ name = "Fly.io"
 vendor = "Fly.io"
 category = "app_hosting"
 url = "https://fly.io"
+logo = { file = "fly-io.ico", from = "https://fly.io/favicon.ico" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -864,6 +879,7 @@ name = "DigitalOcean App Platform"
 vendor = "DigitalOcean"
 category = "app_hosting"
 url = "https://www.digitalocean.com/products/app-platform"
+logo = { file = "digitalocean.png", from = "https://cloud.digitalocean.com/apple-touch-icon.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -940,6 +956,7 @@ name = "Heroku"
 vendor = "Salesforce"
 category = "app_hosting"
 url = "https://www.heroku.com"
+logo = { file = "heroku.png", from = "https://www.herokucdn.com/favicons/apple-touch-icon-180x180.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -1021,6 +1038,7 @@ name = "Northflank"
 vendor = "Northflank"
 category = "app_hosting"
 url = "https://northflank.com"
+logo = { file = "northflank.ico", from = "https://northflank.com/favicon.ico" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -1083,6 +1101,7 @@ name = "Hetzner Cloud"
 vendor = "Hetzner"
 category = "server"
 url = "https://www.hetzner.com/cloud"
+logo = { file = "hetzner.ico", from = "https://www.hetzner.com/favicon.ico" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -1151,6 +1170,7 @@ name = "DigitalOcean Droplets"
 vendor = "DigitalOcean"
 category = "server"
 url = "https://www.digitalocean.com/products/droplets"
+logo = { file = "digitalocean.png", from = "https://cloud.digitalocean.com/apple-touch-icon.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -1232,6 +1252,7 @@ name = "Linode"
 vendor = "Akamai"
 category = "server"
 url = "https://www.linode.com"
+logo = { file = "linode.png", from = "https://assets.linode.com/icons/apple-touch-icon.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -1298,6 +1319,7 @@ name = "Vultr Cloud Compute"
 vendor = "Vultr"
 category = "server"
 url = "https://www.vultr.com/products/cloud-compute/"
+logo = { file = "vultr.png", from = "https://www.vultr.com/apple-touch-icon.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
@@ -1361,6 +1383,7 @@ name = "Amazon Lightsail"
 vendor = "Amazon"
 category = "server"
 url = "https://aws.amazon.com/lightsail/"
+logo = { file = "aws.png", from = "https://a0.awsstatic.com/libra-css/images/site/touch-icon-ipad-144-smile.png" }
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
