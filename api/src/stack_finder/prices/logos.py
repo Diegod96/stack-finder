@@ -5,6 +5,8 @@ Run by hand with `prices logos`. A logo that cannot be fetched keeps its last go
 
 import asyncio
 import os
+import struct
+import zlib
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -55,14 +57,38 @@ def _save(path: Path, data: bytes) -> None:
 
 
 def kind(data: bytes) -> str | None:
-    """From the bytes, not the name. SVG is left out on purpose: it can hold scripts."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB`\x82"):
+    """From the bytes, not the name, and only when the image is whole.
+
+    SVG is left out on purpose: it can hold scripts.
+    """
+    if _is_png(data):
         return ".png"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ".webp"
-    if data.startswith(b"\x00\x00\x01\x00") and len(data) > 22:
-        return ".ico"
-    return None
+    return ".ico" if _is_ico(data) else None
+
+
+def _is_png(data: bytes) -> bool:
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return False
+    names: list[bytes] = []
+    at = 8
+    while at < len(data):  # each part: length, name, content, checksum
+        end = at + 8 + int.from_bytes(data[at : at + 4])
+        if zlib.crc32(data[at + 4 : end]).to_bytes(4) != data[end : end + 4]:
+            return False
+        names.append(data[at + 4 : at + 8])
+        at = end + 4
+    return names[:1] == [b"IHDR"] and b"IDAT" in names and names[-1] == b"IEND"
+
+
+def _is_ico(data: bytes) -> bool:
+    """A list of images: each entry ends with the size and place of its image."""
+    if not data.startswith(b"\x00\x00\x01\x00"):
+        return False
+    start = 6 + 16 * int.from_bytes(data[4:6], "little")
+    if not 6 < start < len(data):
+        return False
+    images = [struct.unpack("<II", data[at + 8 : at + 16]) for at in range(6, start, 16)]
+    return all(size and start <= place <= len(data) - size for size, place in images)
 
 
 async def _download(url: str) -> bytes:
@@ -76,7 +102,7 @@ async def _download(url: str) -> bytes:
         for _ in range(MAX_REDIRECTS + 1):
             parsed, addresses = await check(url)
             if parsed.scheme != "https" or parsed.host != host:
-                raise BadLogo(f"{parsed} is not on https://{host}")
+                raise BadLogo(f"{parsed.scheme}://{parsed.host} is not https://{host}")
             # Ask the checked address itself, so a changed DNS answer cannot redirect us.
             request = client.build_request(
                 "GET",

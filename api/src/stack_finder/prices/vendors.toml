@@ -13,7 +13,7 @@
 # Features under [product.features] have `under = ""` already.
 #
 # A logo: the file in web/public/logos, and the official image it came from. Products of one vendor
-#   can share it. PNG, WebP or ICO, never SVG. No logo is fine: the page then shows its own mark.
+#   can share it. PNG or ICO, never SVG. No logo is fine: the page then shows its own mark.
 #   herokucdn.com and awsstatic.com are Heroku's and Amazon's own, linked from their pages.
 #   After an edit here, run `make cli ARGS="prices logos"`, look at the image and commit it.
 

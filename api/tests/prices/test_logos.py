@@ -1,24 +1,29 @@
 """Where the logos come from, and that a bad download never replaces a good one."""
 
 import argparse
-import json
+import asyncio
+import socket
 from collections.abc import Callable
+from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 
 import httpx
 import pytest
 
+from stack_finder import ai, prices, reader, stories, workflow
 from stack_finder.db import Conn
 from stack_finder.prices import add_commands, list_products, logos, store, vendors
-from stack_finder.projects import ProjectNotReadable
-from stack_finder.shapes import Report
+from stack_finder.shapes import Category, Project, ProjectSource, Report, RunRequest
+from stack_finder.sizes import SIZES
 
 from .conftest import VENDORS
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"new" + b"IEND\xaeB`\x82"
-OLD = PNG.replace(b"new", b"old")
+PNG = (logos.FOLDER / "neon.png").read_bytes()
+OLD = (logos.FOLDER / "vultr.png").read_bytes()
+ICO = (logos.FOLDER / "northflank.ico").read_bytes()
 LOGO = "https://acme.example.com/icon.png"
+PUBLIC = "93.184.216.34"
 
 type Answer = Callable[[httpx.Request], httpx.Response]
 
@@ -32,14 +37,20 @@ def acme(source: str = LOGO) -> list[vendors.Listing]:
     return [*vendors.parse(VENDORS.replace("checked =", logo, 1)).values()]
 
 
+def resolve(monkeypatch: pytest.MonkeyPatch, *addresses: str) -> None:
+    """What each next DNS lookup finds. The last one stays."""
+    left = [*addresses]
+
+    def getaddrinfo(*args: object, **kwargs: object) -> object:
+        address = left.pop(0) if len(left) > 1 else left[0]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+
+
 @pytest.fixture
 def online(monkeypatch: pytest.MonkeyPatch) -> Callable[[Answer], list[httpx.Request]]:
     """Answers downloads, and returns the requests that were made."""
-
-    async def check(url: str) -> tuple[httpx.URL, list[str]]:
-        if "private" in url:
-            raise ProjectNotReadable("private address")
-        return httpx.URL(url), ["93.184.216.34"]
 
     def start(answer: Answer) -> list[httpx.Request]:
         seen: list[httpx.Request] = []
@@ -57,7 +68,7 @@ def online(monkeypatch: pytest.MonkeyPatch) -> Callable[[Answer], list[httpx.Req
         monkeypatch.setattr(logos.httpx, "AsyncClient", client)
         return seen
 
-    monkeypatch.setattr(logos, "check", check)
+    resolve(monkeypatch, PUBLIC)
     return start
 
 
@@ -76,7 +87,7 @@ async def test_a_logo_is_saved_from_the_address_that_was_checked(
     seen = online(answer)
     folder = tmp_path / "logos"
     assert await logos.save_logos(acme(), folder) == ["acme.png: saved"]
-    assert [r.url.host for r in seen] == ["93.184.216.34"] * 2
+    assert [r.url.host for r in seen] == [PUBLIC] * 2
     assert {r.headers["host"] for r in seen} == {"acme.example.com"}
     assert {r.extensions["sni_hostname"] for r in seen} == {"acme.example.com"}
     assert await logos.save_logos(acme(), folder) == ["acme.png: unchanged"]
@@ -99,13 +110,10 @@ def moved(to: str) -> Answer:
         lambda _: body(b""),
         lambda _: body(b"<html>Blocked</html>"),
         lambda _: body(b"<svg onload='alert(1)'/>"),
-        lambda _: body(b"\x00\x00\x01\x00" + bytes(40)),  # an ICO, not the PNG that was named
-        lambda _: body(PNG[:-4]),
-        lambda _: body(PNG[:8] + bytes(logos.MAX_BYTES) + PNG[8:]),
-        moved("https://tracker.example.net/icon.png"),
-        moved("http://acme.example.com/icon.png"),
-        moved("https://private.example.com/icon.png"),
-        moved(LOGO),
+        lambda _: body(ICO),  # not the PNG that was named
+        lambda _: body(PNG[:-1]),
+        lambda _: body(PNG + bytes(logos.MAX_BYTES)),
+        moved("/again.png"),
     ],
 )
 async def test_a_failed_download_keeps_the_last_good_logo(
@@ -116,6 +124,45 @@ async def test_a_failed_download_keeps_the_last_good_logo(
     (said,) = await logos.save_logos(acme(), tmp_path)
     assert said.startswith("acme.png: failed, kept the last one: ")
     assert saved(tmp_path) == {"acme.png": OLD}
+
+
+@pytest.mark.parametrize(
+    "to",
+    ["https://tracker.example.net/x.png?signature=abc", "http://acme.example.com/x.png"],
+)
+async def test_a_redirect_elsewhere_is_not_followed(
+    online: Callable[[Answer], list[httpx.Request]], tmp_path: Path, to: str
+) -> None:
+    seen = online(moved(to))
+    (said,) = await logos.save_logos(acme(), tmp_path)
+    assert said.endswith(" is not https://acme.example.com")
+    assert "signature" not in said
+    assert len(seen) == 1
+
+
+async def test_a_redirect_is_not_followed_when_the_name_now_points_inside(
+    online: Callable[[Answer], list[httpx.Request]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = online(moved("/new.png"))
+    resolve(monkeypatch, PUBLIC, "10.0.0.1")
+    (said,) = await logos.save_logos(acme(), tmp_path)
+    assert "private address" in said
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("name", ["neon.png", "railway.png", "fly-io.ico", "northflank.ico"])
+def test_only_whole_images_count(name: str) -> None:
+    data = (logos.FOLDER / name).read_bytes()
+    assert logos.kind(data) == Path(name).suffix
+    assert not any(logos.kind(data[:end]) for end in range(0, len(data), 7))
+    assert logos.kind(data[:-1]) is None
+
+
+def test_a_png_needs_a_picture() -> None:
+    start, end = PNG.index(b"IDAT") - 4, PNG.index(b"IEND") - 4
+    assert logos.kind(PNG[:start] + PNG[end:]) is None
 
 
 async def test_a_private_address_is_never_asked(tmp_path: Path) -> None:
@@ -187,15 +234,54 @@ def test_every_product_has_a_saved_logo_from_its_vendor() -> None:
     assert {p.name for p in logos.FOLDER.iterdir()} == {u.split("/")[-1] for u in sources}
 
 
-async def test_logos_reach_the_catalog_and_reports(db: Conn) -> None:
-    expected = {id: x.product.logo_url for id, x in vendors.listings().items()}
+def test_invented_vendors_have_no_logo() -> None:
+    sample = Report.model_validate_json((files("stack_finder.sample") / "report.json").read_text())
+    assert all(p.logo_url is None for p in sample.products)
+
+
+async def test_logos_reach_the_catalog(db: Conn) -> None:
     for x in vendors.listings().values():  # also when the plans come from the database
         await store.adopt_file(db, x)
-    products = await list_products(db)
-    assert {p.id: p.logo_url for p in products} == expected
+    listed = {p.id: p.logo_url for p in await list_products(db)}
+    assert listed == {id: x.product.logo_url for id, x in vendors.listings().items()}
 
-    sample = Report.model_validate_json((files("stack_finder.sample") / "report.json").read_text())
-    assert all(p.logo_url is None for p in sample.products)  # invented vendors
-    data = json.loads(sample.model_copy(update={"products": products}).model_dump_json())
-    report = Report.model_validate(data)
-    assert {p.id: p.logo_url for p in report.products} == expected
+
+@pytest.mark.parametrize("category", ["database", "app_hosting", "server"])
+async def test_logos_reach_a_saved_report(
+    db: Conn, db_url: str, monkeypatch: pytest.MonkeyPatch, category: Category
+) -> None:
+    async def nothing(*args: object, **kwargs: object) -> list[object]:
+        return []
+
+    async def no_ai(*args: object, **kwargs: object) -> None:
+        raise ai.AIError("offline")
+
+    monkeypatch.setattr(prices, "refresh", nothing)
+    monkeypatch.setattr(reader, "read_pages", nothing)
+    monkeypatch.setattr(stories, "fetch_stories", nothing)
+    monkeypatch.setattr(ai, "find_facts", no_ai)
+    monkeypatch.setattr(ai, "explain", no_ai)
+    project = Project(
+        id="p1",
+        source=ProjectSource(kind="description", text="An app"),
+        name="App",
+        summary="An app",
+        needs=[],
+        read_at=datetime.now(UTC),
+    )
+    request = RunRequest(project=project, category=category, size=SIZES[1])
+    try:
+        run = await workflow.start_run(db, request, db_url=db_url)
+        async with asyncio.timeout(20):
+            while run.status == "running":
+                await asyncio.sleep(0.02)
+                run = await workflow.get_run(db, run.id) or run
+                await db.commit()
+    finally:
+        await workflow.stop_background_runs()
+    assert run.report, run.error
+    assert {p.id: p.logo_url for p in run.report.products} == {
+        id: x.product.logo_url
+        for id, x in vendors.listings().items()
+        if x.product.category == category
+    }
