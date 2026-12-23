@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Decision, Report } from "./api";
 import {
+  parseNumber,
   amountCell,
   explanationFor,
   findPlan,
   needCell,
+  planName,
   priceWords,
   result,
   vendorPrice,
@@ -112,4 +114,40 @@ test("a check without its own proof uses the plan's saved fact", () => {
   row.checks[0].evidence = [];
   const cell = needCell(row, findPlan(copy.products, row.plan_id).plan, copy.project.needs[0]);
   assert.deepEqual([cell.status, cell.quotes.length], ["verified", 1]);
+});
+
+test("stories keep their date, their link and their referral flag", () => {
+  const story = {
+    product_id: "harbor-postgres",
+    source: "hacker_news" as const,
+    title: "Moving to [Harbor]",
+    url: "https://news.example.com/item?id=1",
+    published_at: "2026-11-02T10:00:00Z",
+    has_referral: true,
+  };
+  const file = decisionMarkdown({ ...report, stories: [story, { ...story, title: "Plain", has_referral: false }] }, report.decision);
+  assert.match(file, /Harbor Postgres: \[Moving to \\\[Harbor\\\]\]\(https:\/\/news\S+\), Hacker News, 2 Nov 2026\. \*\*Has a referral link\*\*/);
+  assert.match(file, /\[Plain\]\(\S+\), Hacker News, 2 Nov 2026\n/);
+  assert.ok(!decisionMarkdown({ ...report, stories: [] }, report.decision).includes("What people say"));
+});
+
+test("sizes sold under one plan name are told apart", () => {
+  const products = structuredClone(report.products);
+  const neon = products[0];
+  neon.name = neon.vendor = "Neon";
+  neon.plans = neon.plans.slice(0, 2).map((p, i) => ({ ...p, name: "Launch", id: `neon/launch-${i}cu` }));
+  assert.equal(planName(products, "neon/launch-1cu"), "Neon Launch (1cu)");
+  const linode = products[1];
+  Object.assign(linode, { name: "Linode", vendor: "Akamai" });
+  linode.plans[0].name = "Linode 2GB";
+  assert.equal(planName(products, linode.plans[0].id), "Linode 2GB");
+  linode.plans[0].name = "Nanode 1GB";
+  assert.equal(planName(products, linode.plans[0].id), "Linode Nanode 1GB");
+});
+
+test("typed numbers are read, and junk is refused instead of becoming 0", () => {
+  for (const [text, value] of [["5", 5], [" $1,200.50 ", 1200.5], [".5", 0.5], ["0", 0]] as const) {
+    assert.equal(parseNumber(text), value);
+  }
+  for (const text of ["", "$", ",", ".", "1,2", "-3", "5 GB", "NaN", "9".repeat(309)]) assert.equal(parseNumber(text), null);
 });

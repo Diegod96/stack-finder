@@ -12,6 +12,7 @@ import type {
   Price,
   Product,
   Report,
+  Story,
 } from "./api";
 
 export const METRICS: Record<Metric, { name: string; unit: string }> = {
@@ -24,11 +25,18 @@ export const METRICS: Record<Metric, { name: string; unit: string }> = {
 export const METRIC_NAMES = Object.keys(METRICS) as Metric[];
 
 export const CATEGORIES = { database: "database", app_hosting: "app host", server: "server" };
+export const CATEGORY_TITLES = { database: "Database", app_hosting: "App hosting", server: "Server" };
 export const LEVELS: Record<Need["level"], string> = {
   must: "Must have",
   nice: "Nice to have",
   not_needed: "Not needed",
   unknown: "Not sure",
+};
+export const STORY_SOURCES: Record<Story["source"], string> = {
+  hacker_news: "Hacker News",
+  youtube: "YouTube",
+  x: "X",
+  reddit: "Reddit",
 };
 export const SOURCES: Record<Need["source"], string> = {
   code: "Found in code",
@@ -99,9 +107,31 @@ export function findPlan(products: Product[], id: string): { product: Product; p
   throw new Error(`The report has no plan called ${id}`);
 }
 
+/** The plan's own words, without the tool's name at the front. Sizes sold under one name are told
+ *  apart by their id: "Launch (0.25cu)". */
+export function planLabel(product: Product, plan: Plan): string {
+  const [first, ...rest] = plan.name.split(" ");
+  const repeats = first === product.name.split(" ")[0] || first === product.vendor;
+  const name = repeats && rest.length ? rest.join(" ") : plan.name;
+  if (product.plans.filter((p) => p.name === plan.name).length < 2) return name;
+  const id = plan.id.slice(plan.id.indexOf("/") + 1);
+  const start = `${plan.name.toLowerCase().replace(/\W+/g, "-")}-`;
+  return `${name} (${id.startsWith(start) ? id.slice(start.length) : id})`;
+}
+
 export function planName(products: Product[], id: string): string {
   const { product, plan } = findPlan(products, id);
-  return plan.name.startsWith(product.vendor) ? plan.name : `${product.name} ${plan.name}`;
+  const label = planLabel(product, plan);
+  const repeats = label !== plan.name && !label.startsWith(`${plan.name} (`);
+  return `${repeats ? plan.name.split(" ")[0] : product.name} ${label}`;
+}
+
+/** What the answer says in a few words, for "before and after" and for each size. */
+export function headline(decision: Decision, products: Product[]): string {
+  if (decision.outcome === "tie") return "a tie";
+  if (!decision.pick) return "no verified fit";
+  const { usd } = result(decision, decision.pick).bill;
+  return planName(products, decision.pick) + (usd === null ? "" : `, ${money(usd)}`);
 }
 
 export function result(decision: Decision, planId: string): PlanResult {
@@ -306,4 +336,11 @@ export function oldPrice(row: PlanResult): string | null {
 export function vendorCurrencies(plan: Plan): string[] {
   const all = plan.prices.flatMap((p) => p.price.value?.currency ?? []);
   return unique(all).filter((c) => c !== "USD");
+}
+
+/** A number as people type it: 5, 1,200 or $7.50. Null for anything else, so junk never becomes 0. */
+export function parseNumber(text: string): number | null {
+  const found = /^\$?\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)$/.exec(text.trim());
+  const value = found ? Number(found[1].replaceAll(",", "")) : NaN;
+  return Number.isFinite(value) ? value : null;
 }
