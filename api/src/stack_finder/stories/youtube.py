@@ -8,7 +8,7 @@ import html
 import logging
 import os
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from psycopg.types.json import Jsonb
@@ -22,6 +22,21 @@ SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
 YOUTUBE_TTL = timedelta(days=29)
 
 log = logging.getLogger(__name__)
+
+
+def _hide_key(record: logging.LogRecord) -> bool:
+    """httpx logs every link it asks for, and ours has the key in it."""
+    if isinstance(record.args, tuple):
+        record.args = tuple(
+            arg.copy_set_param("key", "hidden")
+            if isinstance(arg, httpx.URL) and "key" in arg.params
+            else arg
+            for arg in record.args
+        )
+    return True
+
+
+logging.getLogger("httpx").addFilter(_hide_key)
 
 
 async def fetch_youtube(
@@ -109,7 +124,10 @@ async def _search(
             follow_redirects=False,  # The key goes to Google only.
         )
         response.raise_for_status()
-        return [_story(product.id, item) for item in response.json()["items"]]
+        items = response.json()["items"]
+        if not isinstance(items, list):
+            raise TypeError("items is not a list")
+        return [_story(product.id, item) for item in cast(list[dict[str, Any]], items)]
     except httpx.HTTPStatusError as error:
         # Never log the error itself: its text has the link, and the link has the key.
         reason = f"HTTP {error.response.status_code}"
@@ -120,10 +138,12 @@ async def _search(
 
 
 def _story(product_id: str, item: dict[str, Any]) -> Story:
-    snippet = item["snippet"]
+    snippet, video_id = item["snippet"], item["id"]["videoId"]
+    if not (isinstance(video_id, str) and video_id):
+        raise ValueError("no video id")
     title = html.unescape(snippet["title"])
     description = html.unescape(snippet["description"])
-    url = f"https://www.youtube.com/watch?v={item['id']['videoId']}"
+    url = f"https://www.youtube.com/watch?v={video_id}"
     return Story(
         product_id=product_id,
         source="youtube",

@@ -149,9 +149,20 @@ def timed_out(request: httpx.Request) -> httpx.Response:
         lambda _: httpx.Response(200, text="not json"),
         lambda _: httpx.Response(200, json={"items": [{"id": {}}]}),
         lambda _: httpx.Response(200, json=[]),
+        lambda _: httpx.Response(200, json={"items": {}}),
+        lambda _: httpx.Response(200, json={"items": [video("") | {"id": {"videoId": None}}]}),
         timed_out,
     ],
-    ids=["quota", "server error", "not json", "odd item", "odd shape", "timeout"],
+    ids=[
+        "quota",
+        "server error",
+        "not json",
+        "odd item",
+        "odd shape",
+        "no list",
+        "no id",
+        "timeout",
+    ],
 )
 async def test_a_failed_search_gives_nothing_and_is_not_saved(
     db: Conn,
@@ -160,7 +171,7 @@ async def test_a_failed_search_gives_nothing_and_is_not_saved(
     caplog: pytest.LogCaptureFixture,
     failure: Callable[[httpx.Request], httpx.Response],
 ) -> None:
-    caplog.set_level(logging.WARNING)
+    caplog.set_level(logging.DEBUG)
     products = [product("acme"), product("fine")]
     await fetch_youtube(db, products[:1], now=NOW, client=youtube.client)
 
@@ -172,6 +183,7 @@ async def test_a_failed_search_gives_nothing_and_is_not_saved(
     stories = await fetch_youtube(db, products, now=later, client=youtube.client)
     assert [s.product_id for s in stories] == ["fine"]
     assert "no YouTube videos for acme" in caplog.text
+    assert "key=hidden" in caplog.text  # httpx logs the link of every answer
     assert KEY not in caplog.text
     async with await Conn.connect(db_url) as other:  # The old videos are gone for everyone.
         assert await saved(other) == {("fine", "youtube")}
