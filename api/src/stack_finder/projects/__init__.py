@@ -1,15 +1,20 @@
 """Works out what a project needs. Owner: worker D. Other folders import only from here."""
 
 from ..shapes import Project, ProjectSource
+from .describe import read_description, read_site
+from .github import read_github
+from .net import ProjectNotReadable, check
 
-
-class ProjectNotReadable(Exception):
-    """The link is private, missing, blocked or not allowed. The message is safe to show."""
+__all__ = ["ProjectNotReadable", "check_public_url", "read_project"]
 
 
 async def read_project(source: ProjectSource) -> Project:
     """Read a GitHub link, a site or a description. Never clones or runs the project."""
-    raise NotImplementedError
+    if source.kind == "github":
+        return await read_github(source)
+    if source.kind == "site":
+        return await read_site(source)
+    return read_description(source)
 
 
 async def check_public_url(url: str) -> str:
@@ -17,4 +22,5 @@ async def check_public_url(url: str) -> str:
 
     Raises ProjectNotReadable otherwise. Use it for every link a person enters.
     """
-    raise NotImplementedError
+    parsed, _ = await check(url)
+    return str(parsed)

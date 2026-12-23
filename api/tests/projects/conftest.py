@@ -1,0 +1,87 @@
+import json
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import httpx
+import pytest
+
+SAMPLE = Path(__file__).parents[1] / "fixtures" / "sample-project"
+COMMIT = "4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345"
+
+
+class Body(httpx.AsyncByteStream):
+    """Arrives in pieces, as it does from a real server."""
+
+    def __init__(self, content: bytes, piece: int = 1000) -> None:
+        self.content = content
+        self.piece = piece
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for start in range(0, len(self.content), self.piece):
+            yield self.content[start : start + self.piece]
+
+
+@dataclass
+class Web:
+    """Stands in for the internet. Records every request that would have left this machine."""
+
+    answer: Callable[[httpx.Request], httpx.Response]
+    requests: list[httpx.Request] = field(default_factory=list[httpx.Request])
+
+    @property
+    def urls(self) -> list[str]:
+        return [str(request.url) for request in self.requests]
+
+
+@pytest.fixture
+def web(monkeypatch: pytest.MonkeyPatch) -> Web:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    fake = Web(lambda request: httpx.Response(404))
+
+    async def handle(_: object, request: httpx.Request) -> httpx.Response:
+        fake.requests.append(request)
+        response = fake.answer(request)
+        return httpx.Response(
+            response.status_code, headers=response.headers, stream=Body(response.content)
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    return fake
+
+
+def github(files: dict[str, str], **about: object) -> Callable[[httpx.Request], httpx.Response]:
+    """A fake GitHub that holds one repo, example/invoice-bell."""
+    repo = "/repos/example/invoice-bell"
+    info = {
+        "full_name": "example/invoice-bell",
+        "private": False,
+        "description": "Sends a reminder when an invoice is late",
+        **about,
+    }
+    tree = [{"path": p, "type": "blob", "mode": "100644", "size": len(t)} for p, t in files.items()]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        host, path = request.url.host, request.url.path
+        if host == "raw.githubusercontent.com":
+            name = path.removeprefix(f"/example/invoice-bell/{COMMIT}/")
+            return httpx.Response(200, text=files[name]) if name in files else httpx.Response(404)
+        assert host == "api.github.com"
+        if path == repo:
+            return httpx.Response(200, text=json.dumps(info))
+        if path == f"{repo}/commits/HEAD":
+            return httpx.Response(200, text=COMMIT)
+        if path == f"{repo}/git/trees/{COMMIT}":
+            return httpx.Response(200, json={"truncated": False, "tree": tree})
+        return httpx.Response(404)
+
+    return answer
+
+
+@pytest.fixture
+def sample_files() -> dict[str, str]:
+    return {
+        str(path.relative_to(SAMPLE)): path.read_text()
+        for path in SAMPLE.rglob("*")
+        if path.is_file()
+    }
