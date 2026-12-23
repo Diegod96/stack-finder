@@ -1,0 +1,280 @@
+"""The steps of one run, as a LangGraph graph. Its progress is saved in Postgres after each step.
+
+What passes between steps is plain JSON, so an older saved run can still be read.
+"""
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from operator import or_
+from typing import Annotated, Any, TypedDict
+
+import psycopg
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Send
+
+from .. import ai, prices, reader, rules
+from ..db import Conn
+from ..shapes import (
+    Decision,
+    DecisionInputs,
+    PageRequest,
+    Product,
+    RunRequest,
+    RunStep,
+    SpendLimitReached,
+)
+from ..sizes import SIZES
+from .events import add_event
+from .missing import Found, Missing, with_found
+
+FRESH_FOR = timedelta(hours=24)
+STOPPED = "Stopped: the spending limit was reached"  # also tells a restart not to go on
+
+log = logging.getLogger(__name__)
+
+
+class CannotRun(Exception):
+    """The request cannot be answered. The message is shown to the person."""
+
+
+class State(TypedDict, total=False):
+    products: list[dict[str, Any]]  # from the price list, without what this run found
+    found: Annotated[Found, or_]
+    stopped: Annotated[bool, or_]  # the spending limit was reached
+    decision: dict[str, Any]
+    decided_at: str
+    explanation: dict[str, Any] | None
+
+
+class OneTool(TypedDict):
+    product: dict[str, Any]
+
+
+@asynccontextmanager
+async def connect(url: str) -> AsyncIterator[Conn]:
+    async with await psycopg.AsyncConnection.connect(url) as conn:
+        yield conn
+
+
+def products_of(state: State) -> list[Product]:
+    """The products with every fact this run has found."""
+    found = state.get("found", {})
+    return [with_found(Product.model_validate(p), found) for p in state.get("products", [])]
+
+
+class Steps:
+    def __init__(self, run_id: str, request: RunRequest, db_url: str) -> None:
+        self.run_id = run_id
+        self.request = request
+        self.db_url = db_url
+        self._stopped = False
+
+    def graph(self, saver: BaseCheckpointSaver[Any]) -> CompiledStateGraph[Any, Any, Any, Any]:
+        graph = StateGraph(State)
+        graph.add_node("first_tool", self.first_tool)
+        graph.add_node("other_tool", self.other_tool)
+        graph.add_node("rechecking", self.recheck)
+        graph.add_node("deciding", self.decide)
+        graph.add_node("explaining", self.explain)
+        graph.add_edge(START, "first_tool")
+        graph.add_conditional_edges("first_tool", self._others, ["other_tool", "rechecking"])
+        graph.add_edge("other_tool", "rechecking")
+        graph.add_conditional_edges(
+            "rechecking",
+            lambda state: END if state.get("stopped") else "deciding",
+            ["deciding", END],
+        )
+        graph.add_edge("deciding", "explaining")
+        graph.add_edge("explaining", END)
+        return graph.compile(checkpointer=saver)
+
+    async def _say(
+        self, conn: Conn, step: RunStep, message: str, product_id: str | None = None
+    ) -> None:
+        await add_event(conn, self.run_id, step, message, product_id)
+
+    # --- Fill the table ---------------------------------------------------------
+
+    async def first_tool(self, state: State) -> State:
+        """One tool alone, to see what it costs and to warm up the AI's cache for the rest."""
+        async with connect(self.db_url) as conn:
+            products = await self._chosen(conn)
+        found = await self._check("first_tool", products[0])
+        return {"products": [p.model_dump(mode="json") for p in products], **found}
+
+    async def _chosen(self, conn: Conn) -> list[Product]:
+        listed = await prices.list_products(conn, category=self.request.category)
+        wanted = self.request.product_ids
+        if wanted is None:
+            chosen = listed
+        else:
+            if unknown := sorted(set(wanted) - {p.id for p in listed}):
+                kind = self.request.category.replace("_", " ")
+                raise CannotRun(f"Not on the {kind} list: {', '.join(unknown)}")
+            chosen = [p for p in listed if p.id in wanted]
+        if not chosen:
+            raise CannotRun("There are no tools to compare. Choose at least one.")
+        return chosen
+
+    def _others(self, state: State) -> list[Send] | str:
+        rest = [] if state.get("stopped") else state.get("products", [])[1:]
+        return [Send("other_tool", OneTool(product=p)) for p in rest] or "rechecking"
+
+    async def other_tool(self, state: OneTool) -> State:
+        """Runs once for each tool, several at a time. Each is saved as soon as it is done."""
+        if self._stopped:
+            return {"stopped": True}
+        return await self._check("other_tools", Product.model_validate(state["product"]))
+
+    async def _check(self, step: RunStep, product: Product) -> State:
+        """Ask the AI for the facts that are missing. Its own connection, as `ai` commits it."""
+        missing = Missing(product, self.request)
+        async with connect(self.db_url) as conn:
+            if not missing.asks:
+                done = f"{product.name}: every needed fact is already checked"
+                await self._say(conn, step, done, product.id)
+                return {}
+            count = len(missing.asks)
+            looking = f"{product.name}: reading its pages for {_facts(count)}"
+            await self._say(conn, step, looking, product.id)
+            pages = await reader.read_pages(
+                conn,
+                [
+                    PageRequest(url=s.url, settings=s.settings)
+                    for s in product.sources
+                    # Price feeds are long and never describe features.
+                    if not (missing.only_features and s.kind == "data" and s.covers == "prices")
+                ],
+            )
+            await conn.commit()
+            if self._stopped:  # by another tool, while the pages were read
+                return {"stopped": True}
+            try:
+                answers = await ai.find_facts(conn, self.run_id, product, pages, missing.asks)
+            except SpendLimitReached:
+                self._stopped = True
+                await self._say(conn, step, STOPPED)
+                return {"stopped": True}
+            except ai.AIError as error:
+                log.warning("run %s: no AI for %s: %s", self.run_id, product.id, error)
+                why = f"{product.name}: the AI could not be used, so {_facts(count)} stay unknown"
+                await self._say(conn, step, why, product.id)
+                return {}
+            proven = sum(fact.status == "verified" for fact in answers.values())
+            done = f"{product.name}: found proof for {proven} of {_facts(count)}"
+            await self._say(conn, step, done, product.id)
+            return {"found": missing.found(answers)}
+
+    # --- Pick, and put it into words --------------------------------------------
+
+    def _decide(self, products: list[Product], now: datetime) -> Decision:
+        request = self.request
+        inputs = DecisionInputs(
+            category=request.category,
+            needs=request.project.needs,
+            size=request.size,
+            uses=[used.product_id for used in request.project.uses],
+        )
+        return rules.decide(products, inputs, SIZES, now)
+
+    async def recheck(self, state: State) -> State:
+        """Read the prices of the likely winner and the runner-up again if they are a day old."""
+        if state.get("stopped"):
+            return {}
+        now = datetime.now(UTC)
+        products = products_of(state)
+        lead = self._decide(_as_if_checked(products, now), now)
+        stale = _stale(products, lead, now)
+        async with connect(self.db_url) as conn:
+            if not stale:
+                await self._say(conn, "rechecking", "The top prices were checked in the last day")
+                return {}
+            names = " and ".join(p.name for p in products if p.id in stale)
+            await self._say(conn, "rechecking", f"Reading prices again: {names}")
+            try:
+                await prices.refresh(conn, [*stale])
+            except Exception:  # the last good prices still stand
+                log.exception("run %s: could not read prices again", self.run_id)
+                await conn.rollback()
+            listed = await prices.list_products(conn, category=self.request.category)
+            fresh = {p.id: p for p in listed if p.id in stale}
+            old = [
+                p.name
+                for p in fresh.values()
+                if any(
+                    _is_old(plan.prices_checked_at, now)
+                    for plan in p.plans
+                    if plan.id in stale[p.id]
+                )
+            ]
+            done = (
+                f"Could not check every price again, kept the last good ones: {', '.join(old)}"
+                if old
+                else f"Prices checked again: {names}"
+            )
+            await self._say(conn, "rechecking", done)
+        return {
+            "products": [
+                fresh[p["id"]].model_dump(mode="json") if p["id"] in fresh else p
+                for p in state.get("products", [])
+            ]
+        }
+
+    async def decide(self, state: State) -> State:
+        now = datetime.now(UTC)
+        decision = self._decide(products_of(state), now)
+        async with connect(self.db_url) as conn:
+            await self._say(conn, "deciding", decision.summary)
+        return {"decision": decision.model_dump(mode="json"), "decided_at": now.isoformat()}
+
+    async def explain(self, state: State) -> State:
+        decision = Decision.model_validate(state.get("decision"))
+        async with connect(self.db_url) as conn:
+            try:
+                explanation = await ai.explain(
+                    conn, self.run_id, self.request.project, products_of(state), decision
+                )
+            except (ai.AIError, SpendLimitReached) as error:
+                log.warning("run %s: no explanation: %s", self.run_id, error)
+                why = "the spending limit was reached"
+                if isinstance(error, ai.AIError):
+                    why = "the AI could not be used"
+                await self._say(
+                    conn, "explaining", f"No written explanation, {why}. The decision stands"
+                )
+                return {"explanation": None}
+            await self._say(conn, "explaining", "Wrote the explanation")
+        return {"explanation": explanation.model_dump(mode="json")}
+
+
+def _facts(count: int) -> str:
+    return f"{count} missing fact{'' if count == 1 else 's'}"
+
+
+def _is_old(checked: datetime | None, now: datetime) -> bool:
+    return checked is None or now - checked > FRESH_FOR
+
+
+def _stale(products: list[Product], lead: Decision, now: datetime) -> dict[str, list[str]]:
+    """Old plans in the lead, by product id: the pick or the tied plans, and the runner-up."""
+    ids = {*lead.tied, lead.pick, lead.runner_up}
+    stale: dict[str, list[str]] = {}
+    for product in products:
+        for plan in product.plans:
+            if plan.id in ids and _is_old(plan.prices_checked_at, now):
+                stale.setdefault(product.id, []).append(plan.id)
+    return stale
+
+
+def _as_if_checked(products: list[Product], now: datetime) -> list[Product]:
+    """Otherwise a plan whose prices are too old, or were never checked, is not in the lead."""
+    return [
+        p.model_copy(
+            update={"plans": [x.model_copy(update={"prices_checked_at": now}) for x in p.plans]}
+        )
+        for p in products
+    ]
