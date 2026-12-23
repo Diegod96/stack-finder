@@ -33,7 +33,7 @@ check-types:
 check-tests:
 	cd api && uv run pytest -q
 check-web:
-	cd web && pnpm types:check && pnpm lint && pnpm typecheck && pnpm build
+	cd web && pnpm types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 
 api: ## Run the API
 	cd api && uv run uvicorn stack_finder.app:app --reload --port $(API_PORT)
