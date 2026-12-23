@@ -1,0 +1,176 @@
+"""Hacker News stories, from its public search. No key needed."""
+
+import asyncio
+import html
+import logging
+import re
+from contextlib import AsyncExitStack
+from datetime import UTC, datetime, timedelta
+from typing import Any, NamedTuple
+from urllib.parse import urlparse
+
+import httpx
+from psycopg.types.json import Jsonb
+
+from ..db import Conn
+from ..shapes import Product, Story
+from .referrals import has_referral_link
+
+log = logging.getLogger(__name__)
+
+SEARCH_URL = "https://hn.algolia.com/api/v1/search"
+KEEP_FOR = timedelta(hours=24)
+TIMEOUT_S = 10
+AT_ONCE = 5
+
+
+class Generic(NamedTuple):
+    """A name that is also an everyday word. The name alone proves nothing."""
+
+    query: str
+    sites: tuple[str, ...]
+    context: re.Pattern[str]
+    """One of these beside the name in a title means the product."""
+
+
+_HOSTING = re.compile(r"\b(?:heroku|hosting|paas|vercel|netlify|fly\.io)\b", re.I)
+_GENERIC = {
+    "neon": Generic(
+        "Neon Postgres",
+        ("neon.com", "neon.tech"),
+        re.compile(r"\b(?:postgres(?:ql)?|databases?)\b", re.I),
+    ),
+    "render": Generic("render.com", ("render.com",), _HOSTING),
+    "railway": Generic("railway.com", ("railway.com",), _HOSTING),
+}
+
+
+async def fetch_hn(
+    conn: Conn,
+    products: list[Product],
+    *,
+    now: datetime | None = None,
+    client: httpx.AsyncClient | None = None,
+    limit_per_product: int = 3,
+) -> list[Story]:
+    """Stories for each product, in the order of `products`. A failed search gives none."""
+    now = now or datetime.now(UTC)
+    async with conn.transaction():
+        rows = await conn.execute(
+            "select product_id, stories from stories_cache "
+            "where source = 'hacker_news' and product_id = any(%s) and expires_at > %s",
+            [[p.id for p in products], now],
+        )
+        found = {id: [Story.model_validate(s) for s in saved] async for id, saved in rows}
+
+    missing = [p for p in products if p.id not in found]
+    if missing:
+        fresh = await _search_all(missing, client)
+        async with conn.transaction():
+            for id, stories in sorted(fresh.items()):  # one order, so two runs never deadlock
+                await conn.execute(
+                    "insert into stories_cache "
+                    "(product_id, source, stories, fetched_at, expires_at) "
+                    "values (%s, 'hacker_news', %s, %s, %s) "
+                    "on conflict (product_id, source) do update set stories = excluded.stories, "
+                    "fetched_at = excluded.fetched_at, expires_at = excluded.expires_at",
+                    [id, Jsonb([s.model_dump(mode="json") for s in stories]), now, now + KEEP_FOR],
+                )
+        found |= fresh
+    return [s for p in products for s in found.get(p.id, [])[:limit_per_product]]
+
+
+async def _search_all(
+    products: list[Product], client: httpx.AsyncClient | None
+) -> dict[str, list[Story]]:
+    """Every relevant story by product id. A product whose search failed is left out."""
+    slots = asyncio.Semaphore(AT_ONCE)
+    async with AsyncExitStack() as stack:
+        http = client or await stack.enter_async_context(httpx.AsyncClient())
+
+        async def one(product: Product) -> list[Story] | None:
+            async with slots:
+                try:
+                    async with asyncio.timeout(TIMEOUT_S):
+                        return await _search(http, product)
+                except (httpx.HTTPError, TimeoutError, ValueError) as error:
+                    log.warning("Hacker News search failed for %s: %r", product.id, error)
+                    return None
+
+        results = await asyncio.gather(*map(one, products))
+    return {p.id: r for p, r in zip(products, results, strict=True) if r is not None}
+
+
+async def _search(http: httpx.AsyncClient, product: Product) -> list[Story]:
+    """Raises ValueError when the answer is not a list of stories."""
+    generic = _GENERIC.get(product.name.lower())
+    response = await http.get(
+        SEARCH_URL,
+        params={
+            "query": generic.query if generic else product.name,
+            "tags": "story",
+            "restrictSearchableAttributes": "title,url",
+            "hitsPerPage": 30,
+        },
+    )
+    response.raise_for_status()
+    body = response.json()
+    hits = body.get("hits") if isinstance(body, dict) else None
+    if not isinstance(hits, list):
+        raise ValueError("no list of hits")
+
+    stories: list[Story] = []
+    seen: set[str] = set()
+    unreadable = 0
+    for hit in hits:
+        try:
+            story = _story(hit, product.id)
+        except (AttributeError, KeyError, OverflowError, OSError, TypeError, ValueError):
+            unreadable += 1
+            continue
+        same = {story.url, story.title.lower()}  # people post the same link again
+        if _is_about(product, story) and not seen & same:
+            stories.append(story)
+            seen |= same
+    if hits and unreadable == len(hits):
+        raise ValueError("no hit could be read")
+    return stories
+
+
+def _story(hit: dict[str, Any], product_id: str) -> Story:
+    url = hit.get("url") or ""
+    if not re.match(r"https?://[^/\s]", url, re.I):  # Ask HN and other text posts
+        url = f"https://news.ycombinator.com/item?id={int(hit['objectID'])}"
+    if (seconds := hit.get("created_at_i")) is not None:
+        published = datetime.fromtimestamp(seconds, UTC)
+    else:
+        published = datetime.fromisoformat(hit["created_at"])
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=UTC)
+    return Story(
+        product_id=product_id,
+        source="hacker_news",
+        title=hit["title"],
+        url=url,
+        published_at=published.astimezone(UTC),
+        has_referral=has_referral_link(url, html.unescape(hit.get("story_text") or "")),
+    )
+
+
+def _is_about(product: Product, story: Story) -> bool:
+    """The title or link names the product. An everyday word needs its site or context."""
+    if generic := _GENERIC.get(product.name.lower()):
+        host = urlparse(story.url).hostname or ""
+        return (
+            any(host == site or host.endswith(f".{site}") for site in generic.sites)
+            or any(_has_word(site, story.title.lower()) for site in generic.sites)
+            # Case matters: "Render", not "how to render".
+            or (_has_word(product.name, story.title) and bool(generic.context.search(story.title)))
+        )
+    text = f"{story.title} {story.url}".lower().replace("postgresql", "postgres")
+    words = product.name.lower().replace("postgresql", "postgres").split()
+    return all(_has_word(word, text) for word in words if word != "for")
+
+
+def _has_word(word: str, text: str) -> bool:
+    return bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(word)}(?![A-Za-z0-9])", text))
