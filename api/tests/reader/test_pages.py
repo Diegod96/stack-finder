@@ -211,7 +211,7 @@ async def test_backup_is_used_only_with_a_key_and_only_it_sees_the_key(
     assert not backup.asked
 
     monkeypatch.setenv("FIRECRAWL_API_KEY", "fc-made-up")
-    monkeypatch.setenv("FIRECRAWL_LOCAL_TOKEN", "for-the-reader")
+    monkeypatch.setenv("FIRECRAWL_LOCAL_TOKEN", "for-the-\nreader\n")
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # nothing for the reader goes there
     monkeypatch.setenv("NO_PROXY", f"127.0.0.1:{port}")
     result = await read_pages(db, ask(walled, private, both))

@@ -69,7 +69,7 @@ class Watch:
         self.seen: list[dict[str, Any]] = []
         self.stopped = threading.Event()
         self.broken = False
-        self.whole_cpu: dict[str, float] = {}  # from macOS, once the processes have ended
+        self.whole_cpu: dict[str, float] = {}  # from macOS at the end. The api's is without load.py
         self.children: list[subprocess.Popen[str]] = []
         self.threads: list[threading.Thread] = []
 
@@ -272,9 +272,12 @@ def native(reader: str) -> Iterator[Running]:
             child.send_signal(signal.SIGTERM)
             giving_up = threading.Timer(10, child.kill)
             giving_up.start()
-            used = os.wait4(child.pid, 0)[2]  # with every child it waited for
+            try:
+                used = os.wait4(child.pid, 0)[2]  # with every child it waited for
+                watch.whole_cpu[part] = used.ru_utime + used.ru_stime
+            except ChildProcessError:  # it had already ended by itself
+                pass
             giving_up.cancel()
-            watch.whole_cpu[part] = used.ru_utime + used.ru_stime
 
 
 def httpx_status(url: str) -> int | None:
@@ -301,6 +304,8 @@ def docker(caps: dict[str, Any]) -> Iterator[Running]:
         for name in (REPO / "compose.yaml", REPO / "compose.app.yaml", file.name):
             compose += ["-f", str(name)]
         go: dict[str, Any] = dict(env=env, check=True, capture_output=True, text=True)
+        if subprocess.run([*compose, "ps", "-aq", "api", "reader"], **go).stdout.strip():
+            raise SystemExit("The containers of `make up` are still there. Run `make down` first.")
         try:
             subprocess.run([*compose, "up", "-d", "--force-recreate", "api", "reader"], **go)
             ready(f"http://127.0.0.1:{port}/api/products")
@@ -451,19 +456,20 @@ def summary(sessions: list[dict[str, Any]]) -> str:
             ]
             if uses:
                 columns = ["api used", "reader used", "both used", "api rss", "reader rss"]
-                peak = [
-                    round(max(u[part][k] or 0 for u in uses) / 2**20)
-                    for part, k in (c.split() for c in columns)
-                ]
+                peak: list[Any] = []
+                for part, k in (c.split() for c in columns):
+                    known = [u[part][k] for u in uses if u[part][k] is not None]
+                    peak.append(round(max(known) / 2**20) if known else "—")
                 out.append(f"| {phase} | {target} | {' | '.join(map(str, peak))} |")
     out += ["", "| Target | Sessions | Start, s | Out-of-memory kills |", "|---|--:|--:|--:|"]
     for target in targets:
         mine = [s for s in sessions if s["target"] == target]
-        kills = sum(
+        counts = [
             max((x["use"][p]["oom"] or 0 for x in s["lines"] if "use" in x), default=0)
             for s in mine
             for p in ("api", "reader")
-        )
+        ]
+        kills = "—" if CAPS[target] is None else sum(counts)
         starts = ", ".join(f"{s['start']:.1f}" for s in mine)
         out.append(f"| {target} | {len(mine)} | {starts} | {kills} |")
     states = {s["power"] for s in sessions}
