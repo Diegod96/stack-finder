@@ -40,6 +40,8 @@ class Listing(NamedTuple):
     checked: datetime
     under: dict[tuple[str, Slot], str | None]
     """The name the page gives the plan, for each fact. None checks the whole page."""
+    logo_from: str | None
+    """The vendor's own link to the image behind `logo_url`."""
 
 
 def money(amount: Decimal, currency: str, rates: Rates) -> Money:
@@ -190,9 +192,11 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
             prices_checked_at=checked,
         )
 
+    logo = raw.get("logo")
     product = Product(
         **{k: raw[k] for k in ("id", "name", "vendor", "category", "url")},
+        logo_url=f"/logos/{logo['file']}" if logo else None,
         sources=list(sources.values()),
         plans=[plan(p) for p in raw["plans"]],
     )
-    return Listing(product, checked, under)
+    return Listing(product, checked, under, logo["from"] if logo else None)

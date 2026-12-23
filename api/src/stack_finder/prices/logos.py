@@ -1,0 +1,102 @@
+"""Downloads the logos named in vendors.toml into web/public/logos, where the page serves them.
+
+Run by hand with `prices logos`. A logo that cannot be fetched keeps its last good file.
+"""
+
+import asyncio
+import os
+from collections.abc import Iterable
+from pathlib import Path
+
+import httpx
+
+from ..projects import ProjectNotReadable, check
+from .vendors import Listing
+
+FOLDER = Path(__file__).parents[4] / "web/public/logos"
+MAX_BYTES = 200_000
+MAX_REDIRECTS = 5
+TIMEOUT_S = 20
+
+
+class BadLogo(Exception):
+    """Why a logo was not saved."""
+
+
+async def save_logos(chosen: Iterable[Listing], folder: Path = FOLDER) -> list[str]:
+    """Says what happened, a line for each logo. Products can share one."""
+    said: list[str] = []
+    logos = {x.product.logo_url: x.logo_from for x in chosen}
+    for logo_url, source in logos.items():
+        if not logo_url or not source:
+            continue
+        path = folder / logo_url.removeprefix("/logos/")
+        try:
+            data = await _download(source)
+            if kind(data) != path.suffix:
+                raise BadLogo(f"it is not a {path.suffix} image")
+        except (BadLogo, ProjectNotReadable, httpx.HTTPError, TimeoutError) as error:
+            kept = "kept the last one" if path.exists() else "there is no earlier one"
+            said.append(f"{path.name}: failed, {kept}: {error or type(error).__name__}")
+            continue
+        if path.exists() and path.read_bytes() == data:
+            said.append(f"{path.name}: unchanged")
+            continue
+        _save(path, data)
+        said.append(f"{path.name}: saved")
+    return said
+
+
+def _save(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_suffix(".new")
+    new.write_bytes(data)
+    os.replace(new, path)  # never a half-written logo
+
+
+def kind(data: bytes) -> str | None:
+    """From the bytes, not the name. SVG is left out on purpose: it can hold scripts."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB`\x82"):
+        return ".png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    if data.startswith(b"\x00\x00\x01\x00") and len(data) > 22:
+        return ".ico"
+    return None
+
+
+async def _download(url: str) -> bytes:
+    """Only from the host named in vendors.toml, also after a redirect, on a public address."""
+    host = httpx.URL(url).host
+    # trust_env=False: a proxy would look the name up again.
+    async with (
+        asyncio.timeout(TIMEOUT_S),
+        httpx.AsyncClient(trust_env=False, timeout=TIMEOUT_S) as client,
+    ):
+        for _ in range(MAX_REDIRECTS + 1):
+            parsed, addresses = await check(url)
+            if parsed.scheme != "https" or parsed.host != host:
+                raise BadLogo(f"{parsed} is not on https://{host}")
+            # Ask the checked address itself, so a changed DNS answer cannot redirect us.
+            request = client.build_request(
+                "GET",
+                parsed.copy_with(host=addresses[0]),
+                headers={"Host": parsed.netloc.decode("ascii"), "Accept-Encoding": "identity"},
+                extensions={"sni_hostname": parsed.raw_host.decode("ascii")},
+            )
+            response = await client.send(request, stream=True)
+            try:
+                if response.has_redirect_location:
+                    url = str(parsed.join(response.headers["location"]))
+                    continue
+                if response.status_code != 200:
+                    raise BadLogo(f"the site answered with error {response.status_code}")
+                data = b""
+                async for chunk in response.aiter_raw():
+                    data += chunk
+                    if len(data) > MAX_BYTES:
+                        raise BadLogo(f"it is larger than {MAX_BYTES} bytes")
+                return data
+            finally:
+                await response.aclose()
+        raise BadLogo("the site redirects too many times")
