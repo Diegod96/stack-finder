@@ -33,6 +33,7 @@ Build what the plan asks for. No extra layers, settings or features "for later".
 ## Commands
 - `make check` sets up a fresh checkout and runs every check. Run it before every push.
 - `make api`, `make web`, `make ports`, `make cli ARGS="..."`, `make clean`. Each checkout gets its own ports and database. Run Python through `make`, or set `DATABASE_URL` from `make ports`.
+- `make up` and `make down` run the API and page reader in containers instead. No other command needs their images.
 
 ## Where things live
 - `api/src/stack_finder/shapes.py`: every shape that crosses a folder. Run `make types` after a change so the page's types match.
@@ -40,3 +41,4 @@ Build what the plan asks for. No extra layers, settings or features "for later".
 - `reader/`, `ai/`, `prices/`, `rules/`, `projects/`: one job each. Other folders import only from the folder's `__init__.py`, which holds its agreed functions.
 - `api/src/stack_finder/sample/`: a made-up report the page and tests use. Its vendors are invented.
 - `web/`: the page.
+- `compose.app.yaml`, `api/Dockerfile`, `docker/reader/`: the containers. `bench/`: times them.

@@ -54,7 +54,8 @@ async def read_pages(
     """
     pages = [_bad_address(r) or await _cached(conn, r, max_age_hours) for r in requests]
     slots = asyncio.Semaphore(AT_ONCE)
-    async with httpx.AsyncClient(timeout=None) as http:
+    # Never through a proxy from the environment, which would see the reader's token.
+    async with httpx.AsyncClient(timeout=None, trust_env=False) as http:
 
         async def fetch(request: PageRequest) -> Page:
             async with slots:
@@ -107,7 +108,8 @@ async def _fetch(http: httpx.AsyncClient, request: PageRequest) -> Page:
             if not key or not failed.try_backup:
                 raise
             try:
-                return await _scrape(http, request, backup_key=key)
+                async with httpx.AsyncClient(timeout=None) as online:
+                    return await _scrape(online, request, backup_key=key)
             except _Failed as second:
                 # The reader's own reason says more about the page than the backup's.
                 raise _Failed(failed.reason, f"{failed}. Backup: {second}") from None
@@ -151,8 +153,12 @@ async def _scrape(http: httpx.AsyncClient, request: PageRequest, *, backup_key: 
         url, headers = BACKUP_URL, {"Authorization": f"Bearer {backup_key}"}
     else:
         # Read now, not at import: the daily job picks a free port just before calling.
-        base = os.environ.get("FIRECRAWL_LOCAL_URL") or "http://127.0.0.1:3002"
-        url, headers = f"{base.rstrip('/')}/v2/scrape", {}
+        base = os.environ.get("FIRECRAWL_LOCAL_URL")
+        # Only for that address. Without one, whatever listens on the usual port gets no token.
+        # Without spaces or line ends, which would make the HTTP library quote it in an error.
+        token = "".join(os.environ.get("FIRECRAWL_LOCAL_TOKEN", "").split()) if base else ""
+        url = f"{(base or 'http://127.0.0.1:3002').rstrip('/')}/v2/scrape"
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
 
     seconds = settings.timeout_ms / 1000
     try:
