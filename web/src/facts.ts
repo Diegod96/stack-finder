@@ -66,8 +66,8 @@ export function money(amount: number, currency = "USD", maximumFractionDigits = 
   }).format(amount);
 }
 
-export function number(value: number): string {
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(value);
+export function number(value: number, maximumFractionDigits = 4): string {
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits }).format(value);
 }
 
 export function amount(metric: Metric, value: number): string {
@@ -176,7 +176,7 @@ function perWords(price: Price): string {
   const words = [price.metric ? `per ${PER[price.metric]}` : "", total ? "" : PERIOD[price.per]];
   return (
     words.filter(Boolean).join(" ") +
-    (price.units === 1 ? "" : `, times ${number(price.units)} vendor units`) +
+    (price.units === 1 ? "" : `, times ${number(price.units, 20)} vendor units`) +
     (price.per_process ? ", for each process" : "")
   );
 }

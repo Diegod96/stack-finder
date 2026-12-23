@@ -101,6 +101,8 @@ test("a price keeps its period, its units and its small amounts", () => {
   storage.metric = "active_hours";
   storage.units = 0.25;
   assert.equal(priceWords(storage), "$0.0000001 per busy hour, times 0.25 vendor units");
+  storage.units = 0.00001;
+  assert.equal(priceWords(storage), "$0.0000001 per busy hour, times 0.00001 vendor units");
 });
 
 test("a check without its own proof uses the plan's saved fact", () => {

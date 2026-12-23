@@ -83,13 +83,11 @@ function NeedRow(props: { need: Need; original?: Need; onChange: (need: Need) =>
           onChange={(e) => edit({ level: e.target.value as Need["level"] })}
         >
           {Object.entries(LEVELS).map(([value, label]) => (
-            // A budget needs an amount from the person before it can count.
+            // A budget that is not set stays that way until the person types an amount.
             <option
               key={value}
               value={value}
-              disabled={
-                budget !== null && need.level === "unknown" && (value === "must" || value === "nice")
-              }
+              disabled={budget !== null && need.level === "unknown" && value !== "unknown"}
             >
               {label}
             </option>
@@ -107,7 +105,7 @@ function NeedRow(props: { need: Need; original?: Need; onChange: (need: Need) =>
                 edit({
                   test: { type: "budget", max_usd_per_month: value },
                   level: need.level === "unknown" ? "must" : need.level,
-                  why: "You set this limit.",
+                  why: "You edited this budget.",
                 })
               }
             />
