@@ -1,0 +1,124 @@
+import argparse
+import asyncio
+import os
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from stack_finder.db import Conn
+from stack_finder.prices import add_commands, cli, list_products, refresh, store
+
+from .conftest import PRICES, Web
+
+SERVER = f"""#!{sys.executable}
+import os, socket, sys, time
+from pathlib import Path
+Path(__file__).with_name("seen").write_text(
+    f"{{os.getpid()}} {{os.environ['FIRECRAWL_CLOUD']}} {{'FIRECRAWL_API_KEY' in os.environ}}"
+)
+with socket.create_server(("127.0.0.1", int(sys.argv[3]))) as s:
+    time.sleep(60)
+"""
+
+
+@pytest.fixture
+def reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A stand-in for firecrawl-local. `seen` says how it was started."""
+    program = tmp_path / "firecrawl-local"
+    program.write_text(SERVER)
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "not-a-key")
+    monkeypatch.delenv("FIRECRAWL_LOCAL_URL", raising=False)
+    return tmp_path / "seen"
+
+
+def how(seen: Path) -> list[str]:
+    return seen.read_text().split()
+
+
+def is_running(seen: Path) -> bool:
+    try:
+        os.kill(int(how(seen)[0]), 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+async def test_the_reader_is_stopped_also_when_something_breaks(
+    db: Conn, web: Web, reader: Path
+) -> None:
+    with pytest.raises(ZeroDivisionError):
+        async with cli.page_reader(db):
+            assert is_running(reader)
+            assert os.environ["FIRECRAWL_LOCAL_URL"].startswith("http://127.0.0.1:")
+            raise ZeroDivisionError
+    assert not is_running(reader)
+    assert how(reader)[1:] == ["off", "False"]  # never the paid cloud
+    assert "FIRECRAWL_LOCAL_URL" not in os.environ
+
+
+async def test_a_reader_that_cannot_run_javascript_stops_the_job(
+    db: Conn, web: Web, reader: Path
+) -> None:
+    web.pages[cli.JS_PAGE.url] = "Please turn on JavaScript"
+    with pytest.raises(cli.CommandError, match="test page"):
+        async with cli.page_reader(db):
+            pytest.fail("the job must not start")
+    assert not is_running(reader)
+
+
+async def test_the_commands(
+    db: Conn,
+    db_url: str,
+    web: Web,
+    reader: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    # The commands run in a thread here, and only the main one may handle signals.
+    monkeypatch.setattr(asyncio.SelectorEventLoop, "add_signal_handler", lambda *_: None)
+    parser = argparse.ArgumentParser()
+    add_commands(parser)
+
+    async def command(*words: str) -> tuple[int, str]:
+        args = parser.parse_args(words)
+        code = await asyncio.to_thread(args.run, args)
+        return code, capsys.readouterr().out
+
+    async def amount() -> Decimal:
+        await db.rollback()
+        value = (await list_products(db))[0].plans[0].prices[0].price.value
+        assert value
+        return value.amount
+
+    assert await command("run") == (0, "Done. 0 plans wait for a decision.\n")
+    assert not is_running(reader)
+    assert await command("held") == (0, "Nothing is held.\n")
+    assert (await command("run", "nope"))[0] == 1
+
+    web.edit("$20", "$40")
+    assert "1 plans wait" in (await command("run", "acme-db"))[1]
+    assert '"$40 / month"' in (await command("held"))[1]
+    assert (await command("approve", "acme-db/small"))[0] == 0
+    assert await amount() == 40
+
+    web.edit("$40", "$90")
+    await command("run")
+    assert (await command("reject", "acme-db/small"))[0] == 0
+    assert (await command("reject", "acme-db/small"))[0] == 1
+    assert await amount() == 40
+
+    where = ["correct", "acme-db/small", "base", "90", "usd", "--url", PRICES]
+    code, said = await command(*where, "--quote", "$91 / month")
+    assert (code, "not_on_page" in said) == (1, True)
+    assert await amount() == 40
+    assert (await command(*where, "--quote", "$90 / month"))[0] == 0
+    assert await amount() == 90
+    await db.rollback()
+    assert (await store.published(db))["acme-db/small"].set_by_person
+    await refresh(db)
+    assert await amount() == 90
