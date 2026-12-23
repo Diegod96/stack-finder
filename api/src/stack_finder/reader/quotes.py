@@ -20,7 +20,14 @@ _AFTER_SUBJECT = (
     | _AFTER_NAME
     | set("is costs includes has starts offers gives gets comes supports".split())
 )
-# Columns that can name what a row is about, besides the first one.
+# A smaller heading under a plan's own is still about that plan only if it has one of these.
+_DESCRIBES = set(
+    "limits limit features feature included includes include pricing price prices cost costs "
+    "storage compute memory transfer bandwidth network backups support details overview specs "
+    "usage resources quotas billing overages regions".split()
+)
+_PLAN_COLUMN = {"plan", "plans", "tier"}
+# Columns that can name what a row is about, besides the first one, when none says "Plan".
 _NAME_COLUMNS = set("id name plan tier type sku instance size model server product".split())
 _NAME_KEYS = {"id", "name", "label", "title", "slug", "plan", "sku", "displayname", "display_name"}
 _JSON_PART = re.compile(r'"((?:[^"\\]|\\.)*)"|[{}\[\],:]')
@@ -77,21 +84,44 @@ def _under_plan(section: Section, want: Tokens, plan: Tokens) -> bool:
     if section.heading is None and is_json(section.text):
         return any(_has(tokens(part), want) for part in _json_objects(section.text, plan))
     # The closest heading that mentions the plan decides.
-    headings = [section.heading, *reversed(section.parents)]
-    answers = (_names(tokens(h), plan) for h in headings if h)
-    under_heading = next((a for a in answers if a is not None), False)
+    under_heading = False
+    for heading in [section.heading, *reversed(section.parents)]:
+        words = tokens(heading or "")
+        named = _names(words, plan)
+        if named is not None or not _DESCRIBES & set(words):
+            under_heading = bool(named)
+            break
 
     prose, tables = _split_tables(section.text)
     if any(_in_table(table, want, plan, under_heading) for table in tables):
         return True
-    if under_heading:
-        return any(_has(tokens(block), want) for block in prose)
-    return _is_about(want, plan) and any(
-        i == 0 or line[i - 1] in ".!?;:"
-        for block in prose
-        for line in map(tokens, block.splitlines())
-        for i in _find(line, want)
+    return (under_heading or _is_about(want, plan)) and any(
+        _in_prose(block, want, plan, under_heading) for block in prose
     )
+
+
+def _in_prose(block: str, want: Tokens, plan: Tokens, under_heading: bool) -> bool:
+    words = [(word, n) for n, line in enumerate(block.splitlines()) for word in tokens(line)]
+    text = tuple(word for word, _ in words)
+
+    def new_sentence(i: int) -> bool:
+        return i in (0, len(text)) or text[i - 1] in ".!?" or words[i - 1][1] != words[i][1]
+
+    for start in _find(text, want):
+        end = start + len(want)
+        if not (under_heading or new_sentence(start) or text[start - 1] in ";:"):
+            continue
+        while not new_sentence(start):
+            start -= 1
+        while not new_sentence(end):
+            end += 1
+        # "Pro Plus costs $50" can be in the text about Pro.
+        after = {
+            text[i + len(plan)] for i in _find(text[:end], plan) if start <= i < end - len(plan)
+        }
+        if all(word in _AFTER_SUBJECT | _DESCRIBES or word in ".!?,;" for word in after):
+            return True
+    return False
 
 
 def _is_about(want: Tokens, plan: Tokens) -> bool:
@@ -111,14 +141,22 @@ def _in_table(rows: list[list[Tokens]], want: Tokens, plan: Tokens, under_headin
                 continue  # a merged cell can shift the row, so its columns prove nothing
             for i in columns:
                 cell = row[i] if i < len(row) else ()
-                if cell and (_has(cell, want) or (i and _has(row[0] + cell, want))):
+                label = row[0] if i else ()
+                # The label alone proves nothing: "Backups" can be there with a "No".
+                if cell and any(j + len(want) > len(label) for j in _find(label + cell, want)):
                     return True
         return False
     named = [row for row in rows[1:] if _row_names(row, header, plan)]
     if named:
         return any(_has(sum(row, ()), want) for row in named)
-    if any(_names(cell, plan) is False for cell in [*header, *(row[0] for row in rows)]):
-        return False  # the table is about "Pro Plus", not "Pro"
+    titles = {word for cell in header for word in cell}
+    compares = len(header) > 2 and header[0] in ((), ("feature",), ("features",))
+    if (
+        compares
+        or titles & _PLAN_COLUMN
+        or any(_names(cell, plan) is False for cell in [*header, *(row[0] for row in rows)])
+    ):
+        return False  # the table is about other plans, whatever the heading above it says
     return under_heading and _has(sum((cell for row in rows for cell in row), ()), want)
 
 
@@ -128,11 +166,14 @@ def _row_names(row: list[Tokens], header: list[Tokens], plan: Tokens) -> bool:
     shift = 0
     while shift < len(row) and not row[-1 - shift]:
         shift += 1
+    plan_columns = [i for i, title in enumerate(header) if _PLAN_COLUMN & set(title)]
     for i in range(len(row)):
+        if plan_columns and not {i, i + shift} & set(plan_columns):
+            continue
         titles = {t for j in (i, i + shift) if j < len(header) for t in header[j]}
         # With no header, only a code like "2c-8g" is clearly a name. "Free" can be a price.
         code = not any(header) and len(plan) > 3 and _has_digit([plan])
-        if i and not titles & _NAME_COLUMNS and not code:
+        if i and not plan_columns and not titles & _NAME_COLUMNS and not code:
             continue
         if _names(row[i], plan):
             return True
@@ -175,29 +216,48 @@ def _cells(line: str) -> list[Tokens]:
     return [tokens(cell) for cell in re.split(r"(?<!\\)\|", line)]
 
 
+class _Object:
+    def __init__(self, start: int, ours: bool) -> None:
+        self.start = start
+        self.ours = ours
+        self.named = False
+        self.others: list[tuple[int, int]] = []  # objects inside it with a name of their own
+
+
 def _json_objects(text: str, plan: Tokens) -> list[str]:
-    """The source text of every object that is named after the plan, or stored under its name."""
+    """The source text of every object that is named after the plan, or stored under its name.
+
+    Objects inside it that have another name are left out, such as a region or an upgrade.
+    """
     found: list[str] = []
-    stack: list[tuple[int, bool]] = []  # where it opened, and whether it is this plan
+    stack: list[_Object] = []
     word, key = "", ""
     for part in _JSON_PART.finditer(text):
         mark = part[0]
         if mark == ":":
             key = word
         elif mark in "{[":
-            stack.append((part.start(), mark == "{" and _is_plan(key, plan)))
+            stack.append(_Object(part.start(), mark == "{" and _is_plan(key, plan)))
             key = ""
         elif mark in "}]":
-            start, ours = stack.pop()
-            if ours:
-                found.append(text[start : part.end()])
+            closed = stack.pop()
+            if closed.ours:
+                start = closed.start
+                for other_start, other_end in [*closed.others, (part.end(), 0)]:
+                    found.append(text[start:other_start])
+                    start = other_end
+            if stack and closed.named and not closed.ours:
+                stack[-1].others.append((closed.start, part.end()))
+            elif stack:
+                stack[-1].others += closed.others
             key = ""
         elif mark == ",":
             key = ""
         else:
             word = part[1]
-            if key.casefold() in _NAME_KEYS and _is_plan(word, plan):
-                stack[-1] = (stack[-1][0], True)
+            if key.casefold() in _NAME_KEYS:
+                stack[-1].named = True
+                stack[-1].ours = stack[-1].ours or _is_plan(word, plan)
     return found
 
 

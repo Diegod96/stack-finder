@@ -117,6 +117,8 @@ BOT_WALL = "Please enable JS and disable any ad blocker"
         (scraped("Too many requests", 429), "blocked"),
         (scraped("# Sign in to Example", title="Sign in to Example"), "blocked"),
         (scraped("Email\n\nPassword", final_url="https://a.example.com/login?to=x"), "blocked"),
+        (scraped("Terms. " * 500, final_url="https://a.example.com/login"), "blocked"),
+        (scraped("# Sign in to continue\nEmail\nPassword", title="Example Account"), "blocked"),
         (scraped("Page not found", 404), "error"),
         (scraped(" \n![](https://a.example.com/logo.png)"), "empty"),
         ((408, {"success": False, "code": "SCRAPE_TIMEOUT", "error": "Timed out"}), "timed_out"),
@@ -142,6 +144,16 @@ async def test_a_long_page_may_mention_captchas_and_signing_in(db: Conn, reader:
     text = "Sign in with one click. No captcha. " * 200
     reader.replies["https://a.example.com"] = scraped(text, title="Sign in with Example")
     assert (await read_pages(db, ask("https://a.example.com")))[0].status == "ok"
+
+
+async def test_an_address_the_database_refuses_does_not_lose_the_rest(
+    db: Conn, reader: Reader
+) -> None:
+    good = "https://a.example.com"
+    reader.replies[good] = scraped("$5")
+    bad = [f"{good}/?q={'x' * 4_000}", f"{good}/\x00", f"{good}/\ud800"]
+    result = await read_pages(db, ask(*bad, good))
+    assert [p.failure for p in result] == ["error", "error", "error", None]
 
 
 async def test_a_reader_that_is_not_running_fails_the_page(

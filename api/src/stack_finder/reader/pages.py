@@ -32,8 +32,10 @@ _WALL = re.compile(
     re.IGNORECASE,
 )
 _LOGIN_TITLE = re.compile(r"\W*(sign|log)[ -]?in\b", re.IGNORECASE)
-_LOGIN_PATH = re.compile(r"/(log-?in|sign[-_]?in|sso|auth)(/|$)", re.IGNORECASE)
+_LOGIN_HEADING = re.compile(r"^#+\W*(sign|log)[ -]?in\b", re.IGNORECASE | re.MULTILINE)
+_LOGIN_PATH = re.compile(r"/(log-?in|sign[-_]?in|sso)(/|$)", re.IGNORECASE)
 _WALL_LENGTH = 2_000  # a real page that mentions a captcha is longer than this
+_LONGEST_URL = 2_000  # more than this does not fit in the cache's index
 
 
 class _Failed(Exception):
@@ -50,7 +52,7 @@ async def read_pages(
 
     Pages are fetched one at a time, at most 5 at once. `max_age_hours=0` skips the cache.
     """
-    pages = [await _cached(conn, r, max_age_hours) for r in requests]
+    pages = [_bad_address(r) or await _cached(conn, r, max_age_hours) for r in requests]
     slots = asyncio.Semaphore(AT_ONCE)
     async with httpx.AsyncClient(timeout=None) as http:
 
@@ -113,6 +115,17 @@ async def _fetch(http: httpx.AsyncClient, request: PageRequest) -> Page:
         reason, detail = failed.reason, str(failed)
     except Exception as error:  # one odd page must not lose the others
         reason, detail = "error", f"{type(error).__name__}: {error}"
+    return _failed_page(request, reason, detail)
+
+
+def _bad_address(request: PageRequest) -> Page | None:
+    """Postgres would refuse these, and one refusal would lose every page."""
+    if request.url.isprintable() and len(request.url.encode()) <= _LONGEST_URL:
+        return None
+    return _failed_page(request, "error", "The address is too long or has odd characters")
+
+
+def _failed_page(request: PageRequest, reason: FailureReason, detail: str) -> Page:
     return Page(
         url=request.url,
         settings=request.settings,
@@ -192,14 +205,16 @@ def _check_content(
         raise _Failed("error", f"The site answered HTTP {status}", try_backup=status >= 500)
     text = " ".join(plain(markdown).split())
     title = str(metadata.get("title") or "")
-    if len(text) < _WALL_LENGTH:
-        if _WALL.search(f"{title} {text}"):
-            raise _Failed("blocked", "The site showed a bot check")
-        moved_to = urlsplit(str(metadata.get("url") or "")).path
-        sent_to_login = _LOGIN_PATH.search(moved_to) and not _LOGIN_PATH.search(
-            urlsplit(request.url).path
-        )
-        if sent_to_login or _LOGIN_TITLE.match(title):
-            raise _Failed("blocked", "The site showed a login page")
+    if len(text) < _WALL_LENGTH and _WALL.search(f"{title} {text}"):
+        raise _Failed("blocked", "The site showed a bot check")
+    came_from, moved_to = (
+        _LOGIN_PATH.search(urlsplit(url).path)
+        for url in (request.url, str(metadata.get("url") or ""))
+    )
+    asks_password = _LOGIN_HEADING.search(markdown) and "password" in text.casefold()
+    if (moved_to and not came_from) or (
+        len(text) < _WALL_LENGTH and (_LOGIN_TITLE.match(title) or asks_password)
+    ):
+        raise _Failed("blocked", "The site showed a login page")
     if not text:
         raise _Failed("empty", "The page had no text")
