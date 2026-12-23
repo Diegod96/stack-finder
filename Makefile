@@ -56,6 +56,7 @@ up: export READER_TOKEN := $(shell openssl rand -hex 32)
 up: ## Run the API and the page reader in containers. Uses the same port as `make api`
 	$(APP) up --build --wait
 	@echo "api $(API_URL)"
+	@echo "price job: docker exec $(COMPOSE_PROJECT_NAME)-api-1 stack-finder prices run"
 
 down clean: export READER_TOKEN := none
 down: ## Stop those containers. The database keeps running
