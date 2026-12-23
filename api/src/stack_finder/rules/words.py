@@ -1,6 +1,6 @@
 """How numbers and facts read in sentences. The only place anything is rounded."""
 
-from decimal import Decimal
+from decimal import Context, Decimal
 from fractions import Fraction
 from typing import Any
 
@@ -22,8 +22,12 @@ _UNITS: dict[Metric, tuple[str, str]] = {
 }
 
 
+# Enough digits to be exact for any real price. A third of a cent still has to stop somewhere.
+_DIGITS = Context(prec=50)
+
+
 def to_decimal(value: Fraction) -> Decimal:
-    return Decimal(value.numerator) / Decimal(value.denominator)
+    return _DIGITS.divide(Decimal(value.numerator), Decimal(value.denominator))
 
 
 def dollars(value: Fraction) -> str:

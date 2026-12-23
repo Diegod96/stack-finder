@@ -107,6 +107,9 @@ def _changes(
     budget = [] if rules.budget is None else [(low, high, rules.budget, Fraction(0))]
     for plan in plans:
         yield from limits[plan.id]
+        # Where a credit runs out or a minimum stops mattering, an unknown credit starts to.
+        yield from _credits_run_out(rules, plan, metric)
+        yield from _crossings(bills[plan.id], bills[plan.id])
         yield from _crossings(bills[plan.id], budget)
         for rival in rivals:
             yield from _crossings(bills[plan.id], bills[rival.id])
@@ -124,13 +127,11 @@ def _stretches(
     bends |= set(_credits_run_out(rules, plan, metric))
     edges = sorted({low, high} | {b for b in bends if low < b < high})
     for left, right in pairwise(edges):
-        # Two points inside the stretch, because a bill can become unknown at its edge.
+        # Unknown bills count too: an extra point costs a check, a missed one is a wrong answer.
         a, b = left + (right - left) / 3, right - (right - left) / 3
         at_a, at_b = (
             cost(plan, _at(usage, metric, x), rules.category, rules.processes) for x in (a, b)
         )
-        if at_a.total is None or at_b.total is None:
-            continue
         slope = (at_b.before_minimum - at_a.before_minimum) / (b - a)
         yield left, right, at_a.before_minimum - slope * a, slope
         yield left, right, at_a.minimum, Fraction(0)

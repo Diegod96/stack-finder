@@ -91,8 +91,9 @@ def _missing_limits(
         missing: list[str] = []
         limits, use = limits_on(plan, metric), usage[metric]
         prices = [p for p in plan.prices if p.metric == metric]
-        if not limits and not prices and metric in KEY_METRICS[category]:
-            missing.append(f"{name} limit is not stated")
+        priced = any(monthly(p, processes) is not None for p in prices)
+        if not limits and not priced and metric in KEY_METRICS[category]:
+            missing += [_missing_price(p) for p in prices] or [f"{name} limit is not stated"]
         for limit in limits:
             value = amount(limit)
             if value is None:
@@ -136,31 +137,48 @@ def cost(plan: Plan, usage: Usage, category: Category, processes: int) -> Cost:
             lines.append((price.id, price.label, each * used))
     missing += [what for whats in missing_limits.values() for what in whats]
 
-    whole_bill: list[tuple[Price, Fraction]] = []
-    for price in plan.prices:
-        if price.kind != "credit":
+    credits = [(p, monthly(p, processes)) for p in plan.prices if p.kind == "credit"]
+    left = sum(charges.values(), Fraction(0))
+    for price, credit in credits:
+        if credit is None or price.offsets is None:
             continue
         group = minimums if price.offsets in minimums else charges
-        if price.offsets is not None and not group.get(price.offsets):
-            continue  # Nothing to lower
-        credit = monthly(price, processes)
-        if credit is None:
-            missing.append(_missing_price(price))
-        elif price.offsets is None:
-            whole_bill.append((price, credit))
-        else:
-            lowered = min(credit, group[price.offsets])
+        lowered = min(credit, group.get(price.offsets, Fraction(0)))
+        if lowered:
             group[price.offsets] -= lowered
-            if group is charges and lowered:
+            if group is charges:
+                left -= lowered
                 lines.append((price.id, price.label, -lowered))
-
-    total = left = sum(charges.values(), Fraction(0))
-    for price, credit in whole_bill:
-        total -= credit
-        if lowered := min(credit, left):
-            left -= lowered
-            lines.append((price.id, price.label, -lowered))
+    total, whole_bill = left, Fraction(0)
+    for price, credit in credits:
+        if credit is not None and price.offsets is None:
+            whole_bill += credit
+            if lowered := min(credit, left):
+                left -= lowered
+                lines.append((price.id, price.label, -lowered))
+    total -= whole_bill
     minimum = max(minimums.values(), default=Fraction(0))
+    missing += _credits_that_matter(credits, charges, minimums, whole_bill)
     if minimum > left and not missing:
         lines.append((None, "Up to the monthly minimum", minimum - left))
     return Cost(total, minimum, lines, missing)
+
+
+def _credits_that_matter(
+    credits: list[tuple[Price, Fraction | None]],
+    charges: dict[str, Fraction],
+    minimums: dict[str, Fraction],
+    whole_bill: Fraction,
+) -> list[str]:
+    """An unknown credit matters only if the bill would change were it as large as possible."""
+    unknown = [price for price, credit in credits if credit is None]
+    wiped = {price.offsets for price in unknown}
+
+    def bill(without: set[str | None]) -> Fraction:
+        used = sum((usd for id, usd in charges.items() if id not in without), Fraction(0))
+        least = max((usd for id, usd in minimums.items() if id not in without), default=0)
+        return max(
+            Fraction(0), Fraction(least), Fraction(0) if None in without else used - whole_bill
+        )
+
+    return [_missing_price(price) for price in unknown] if bill(wiped) != bill(set()) else []

@@ -269,6 +269,12 @@ def test_an_unknown_that_cannot_matter_is_ignored() -> None:
     assert (found.status, found.bill.usd) == ("fits", 1)
 
 
+def test_no_use_does_not_hide_an_unknown_key_price() -> None:
+    plan = tool("ash", use("storage_gb", None), limits=[limit("transfer_gb", "50")])
+    found = only(plan, size(storage_gb=0))
+    assert (found.status, found.bill.usd) == ("missing_proof", None)
+
+
 def test_an_unknown_machine_size_is_missing_proof_but_the_bill_is_known() -> None:
     plan = tool("ash", price("5"), use("storage_gb", "0"), use("transfer_gb", "0"))
     plan.plans[0].limits = [limit("memory_gb", None)]
@@ -407,6 +413,27 @@ def test_a_credit_lowers_the_whole_bill_to_zero_at_most() -> None:
     assert only(with_minimum).bill.usd == 3
 
 
+def test_an_unknown_credit_counts_only_when_it_could_change_the_bill() -> None:
+    credits = [
+        price("7", "credit", id="known", offsets="storage_gb"),
+        price(None, "credit", id="unknown", offsets="storage_gb"),
+    ]
+    for order in (credits, credits[::-1]):
+        plan = tool("ash", price("1"), use("storage_gb", "1"), *order)
+        assert only(plan, size(storage_gb=7)).bill.usd == 1
+        assert only(plan, size(storage_gb=8)).status == "missing_proof"
+        flip = run(plan, tool("birch", price("25")), at=size(storage_gb=(5, 5, 20))).flip
+        assert flip and (flip.to_value, flip.new_pick) == (Decimal("7.01"), "birch/plan")
+    below_minimum = tool("ash", price("5"), price("10", "minimum"), price(None, "credit"))
+    assert only(below_minimum).bill.usd == 10
+
+
+def test_a_bill_is_never_rounded() -> None:
+    exact = "1.0000000000000000000000000001"
+    found = only(tool("ash", price(exact)), needs=[budget("1")])
+    assert (found.status, found.bill.usd) == ("fails", Decimal(exact))
+
+
 def test_per_process_counts_twice_only_when_a_worker_is_a_must() -> None:
     plan = tool(
         "ash",
@@ -484,6 +511,18 @@ def test_flip_that_leaves_nothing_that_fits() -> None:
     assert flip.sentence.endswith("nothing fits any more.")
 
 
+def test_flip_into_a_tie_says_so() -> None:
+    limits = [limit("storage_gb", "12"), limit("transfer_gb", "1000")]
+    flip = run(
+        tool("ash", price("1"), limits=limits),
+        tool("birch", price("2")),
+        tool("cedar", price("2")),
+        at=size(storage_gb=(10, 10, 30)),
+    ).flip
+    assert flip and flip.to_value == Decimal("12.01")
+    assert flip.sentence.endswith("Birch Plan and Cedar Plan tie for first place.")
+
+
 def test_no_flip_outside_the_likely_range() -> None:
     limits = [limit("storage_gb", "12"), limit("transfer_gb", "50")]
     plan = tool("ash", price("5"), limits=limits)
@@ -517,6 +556,9 @@ def test_flip_agrees_with_trying_every_step() -> None:
             if rng.random() < 0.3:
                 prices.append(price("2", "credit", id="whole"))
             if rng.random() < 0.3:
+                target = rng.choice([None, prices[-1].id if prices[-1].kind == "usage" else None])
+                prices.append(price(None, "credit", id="unknown", offsets=target))
+            if rng.random() < 0.3:
                 prices.append(price(str(rng.randint(1, 4)), "minimum"))
             stated = limit("storage_gb", str(rng.randint(1, 8) / 4), past)
             transfer = limit("transfer_gb", str(rng.choice([15, 20, 30])))
@@ -535,6 +577,11 @@ def test_flip_agrees_with_trying_every_step() -> None:
                     if not still and not (len(before) > 1 and len(after) > 1):
                         expected = there
         found = decision.flip.to_value if decision.flip else None
+        if decision.flip:
+            there = _winners(run(*tools, needs=needs, at=size(storage_gb=found)))
+            new_pick = decision.flip.new_pick
+            assert new_pick in there if there else new_pick is None
+            assert ("tie for first place" in decision.flip.sentence) == (len(there) > 1)
         if found is None or expected is None:
             assert found == expected
         else:  # The same distance up or down is equally near
