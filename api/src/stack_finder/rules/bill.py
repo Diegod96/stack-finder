@@ -137,7 +137,12 @@ def cost(plan: Plan, usage: Usage, category: Category, processes: int) -> Cost:
             lines.append((price.id, price.label, each * used))
     missing += [what for whats in missing_limits.values() for what in whats]
 
-    credits = [(p, monthly(p, processes)) for p in plan.prices if p.kind == "credit"]
+    # In id order, so the breakdown does not depend on how the credits were listed.
+    credits = [
+        (p, monthly(p, processes))
+        for p in sorted(plan.prices, key=lambda p: p.id)
+        if p.kind == "credit" and p.units
+    ]
     left = sum(charges.values(), Fraction(0))
     for price, credit in credits:
         if credit is None or price.offsets is None:
@@ -171,7 +176,10 @@ def _credits_that_matter(
     whole_bill: Fraction,
 ) -> list[str]:
     """An unknown credit matters only if the bill would change were it as large as possible."""
-    unknown = [price for price, credit in credits if credit is None]
+    left = {id for id, usd in (charges | minimums).items() if usd}
+    unknown = [
+        p for p, credit in credits if credit is None and (not p.offsets or p.offsets in left)
+    ]
     wiped = {price.offsets for price in unknown}
 
     def bill(without: set[str | None]) -> Fraction:

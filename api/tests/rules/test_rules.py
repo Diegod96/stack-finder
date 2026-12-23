@@ -426,6 +426,18 @@ def test_an_unknown_credit_counts_only_when_it_could_change_the_bill() -> None:
         assert flip and (flip.to_value, flip.new_pick) == (Decimal("7.01"), "birch/plan")
     below_minimum = tool("ash", price("5"), price("10", "minimum"), price(None, "credit"))
     assert only(below_minimum).bill.usd == 10
+    assert only(tool("ash", price("1"), price(None, "credit", units=Decimal(0)))).bill.usd == 1
+    # Only the credit on a price that is charged is worth mentioning.
+    used, unused = (price(None, "credit", id=f"on {x}", offsets=x) for x in ("fixed", "storage_gb"))
+    plan = tool("ash", price("5"), use("storage_gb", "1"), used, unused)
+    assert len(only(plan, size(storage_gb=0)).bill.missing) == 1
+
+
+def test_credits_are_applied_in_the_same_order_however_they_are_listed() -> None:
+    credits = [price("4", "credit", id="a"), price("3", "credit", id="b")]
+    for order in (credits, credits[::-1]):
+        lines = only(tool("ash", price("5"), *order)).bill.lines
+        assert [(line.price_id, line.usd) for line in lines] == [("fixed", 5), ("a", -4), ("b", -1)]
 
 
 def test_a_bill_is_never_rounded() -> None:
@@ -520,6 +532,7 @@ def test_flip_into_a_tie_says_so() -> None:
         at=size(storage_gb=(10, 10, 30)),
     ).flip
     assert flip and flip.to_value == Decimal("12.01")
+    assert (flip.new_pick, flip.tied) == (None, ["birch/plan", "cedar/plan"])
     assert flip.sentence.endswith("Birch Plan and Cedar Plan tie for first place.")
 
 
@@ -579,9 +592,8 @@ def test_flip_agrees_with_trying_every_step() -> None:
         found = decision.flip.to_value if decision.flip else None
         if decision.flip:
             there = _winners(run(*tools, needs=needs, at=size(storage_gb=found)))
-            new_pick = decision.flip.new_pick
-            assert new_pick in there if there else new_pick is None
-            assert ("tie for first place" in decision.flip.sentence) == (len(there) > 1)
+            named = [decision.flip.new_pick] if decision.flip.new_pick else decision.flip.tied
+            assert set(named) == there
         if found is None or expected is None:
             assert found == expected
         else:  # The same distance up or down is equally near

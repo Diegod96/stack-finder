@@ -85,7 +85,8 @@ def _flip(metric: Metric, start: Fraction, value: Fraction, after: list[Judged])
         metric=metric,
         from_value=to_decimal(start),
         to_value=to_decimal(value),
-        new_pick=after[0].plan.id if after else None,
+        new_pick=after[0].plan.id if len(after) == 1 else None,
+        tied=[j.plan.id for j in after] if len(after) > 1 else [],
         sentence=f"At {full(metric, value)} instead of {short(metric, start)}, {result}.",
     )
 
