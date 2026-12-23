@@ -20,16 +20,19 @@ _AFTER_SUBJECT = (
     | _AFTER_NAME
     | set("is costs includes has starts offers gives gets comes supports".split())
 )
-# A smaller heading under a plan's own is still about that plan only if it has one of these.
+# A smaller heading under a plan's own is still about that plan only if it is made of these.
 _DESCRIBES = set(
     "limits limit features feature included includes include pricing price prices cost costs "
     "storage compute memory transfer bandwidth network backups support details overview specs "
     "usage resources quotas billing overages regions".split()
 )
+_FILLER = set("what s ' is are and & the your in of for with : ?".split())
+_PARAGRAPH = re.compile(r"\s*(?:$|#|[-+*\u2022>]\s|\d+[.)]\s)")
 _PLAN_COLUMN = {"plan", "plans", "tier"}
 # Columns that can name what a row is about, besides the first one, when none says "Plan".
 _NAME_COLUMNS = set("id name plan tier type sku instance size model server product".split())
 _NAME_KEYS = {"id", "name", "label", "title", "slug", "plan", "sku", "displayname", "display_name"}
+_NAME_KEYS |= {"tier", "planname", "plan_name"}
 _JSON_PART = re.compile(r'"((?:[^"\\]|\\.)*)"|[{}\[\],:]')
 
 
@@ -88,7 +91,8 @@ def _under_plan(section: Section, want: Tokens, plan: Tokens) -> bool:
     for heading in [section.heading, *reversed(section.parents)]:
         words = tokens(heading or "")
         named = _names(words, plan)
-        if named is not None or not _DESCRIBES & set(words):
+        rest = set(words) - _FILLER
+        if named is not None or not rest or not rest <= _DESCRIBES:
             under_heading = bool(named)
             break
 
@@ -101,7 +105,14 @@ def _under_plan(section: Section, want: Tokens, plan: Tokens) -> bool:
 
 
 def _in_prose(block: str, want: Tokens, plan: Tokens, under_heading: bool) -> bool:
-    words = [(word, n) for n, line in enumerate(block.splitlines()) for word in tokens(line)]
+    # A sentence can run over a line break, but not into the next paragraph, bullet or heading.
+    words: list[tuple[str, int]] = []
+    paragraph = 0
+    after_heading = False
+    for line in block.splitlines():
+        paragraph += bool(after_heading or _PARAGRAPH.match(line))
+        after_heading = line.lstrip().startswith("#")
+        words += [(word, paragraph) for word in tokens(line)]
     text = tuple(word for word, _ in words)
 
     def new_sentence(i: int) -> bool:
@@ -150,9 +161,8 @@ def _in_table(rows: list[list[Tokens]], want: Tokens, plan: Tokens, under_headin
     if named:
         return any(_has(sum(row, ()), want) for row in named)
     titles = {word for cell in header for word in cell}
-    compares = len(header) > 2 and header[0] in ((), ("feature",), ("features",))
     if (
-        compares
+        len(header) > 2  # its columns could be other plans
         or titles & _PLAN_COLUMN
         or any(_names(cell, plan) is False for cell in [*header, *(row[0] for row in rows)])
     ):
@@ -167,13 +177,13 @@ def _row_names(row: list[Tokens], header: list[Tokens], plan: Tokens) -> bool:
     while shift < len(row) and not row[-1 - shift]:
         shift += 1
     plan_columns = [i for i, title in enumerate(header) if _PLAN_COLUMN & set(title)]
+    if plan_columns:
+        return any(i < len(row) and _names(row[i], plan) for i in plan_columns)
     for i in range(len(row)):
-        if plan_columns and not {i, i + shift} & set(plan_columns):
-            continue
         titles = {t for j in (i, i + shift) if j < len(header) for t in header[j]}
         # With no header, only a code like "2c-8g" is clearly a name. "Free" can be a price.
         code = not any(header) and len(plan) > 3 and _has_digit([plan])
-        if i and not plan_columns and not titles & _NAME_COLUMNS and not code:
+        if i and not titles & _NAME_COLUMNS and not code:
             continue
         if _names(row[i], plan):
             return True

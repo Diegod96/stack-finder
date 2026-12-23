@@ -32,8 +32,8 @@ _WALL = re.compile(
     re.IGNORECASE,
 )
 _LOGIN_TITLE = re.compile(r"\W*(sign|log)[ -]?in\b", re.IGNORECASE)
-_LOGIN_HEADING = re.compile(r"^#+\W*(sign|log)[ -]?in\b", re.IGNORECASE | re.MULTILINE)
-_LOGIN_PATH = re.compile(r"/(log-?in|sign[-_]?in|sso)(/|$)", re.IGNORECASE)
+_LOGIN_HEADING = re.compile(r"^ {0,3}#+\W*(sign|log)[ -]?in\b", re.IGNORECASE | re.MULTILINE)
+_LOGIN_PATH = re.compile(r"/(log-?in|sign[-_]?in|sso|auth)(/|$)", re.IGNORECASE)
 _WALL_LENGTH = 2_000  # a real page that mentions a captcha is longer than this
 _LONGEST_URL = 2_000  # more than this does not fit in the cache's index
 
