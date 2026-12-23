@@ -1,3 +1,4 @@
+import random
 import socket
 import zlib
 
@@ -5,9 +6,10 @@ import httpx
 import pytest
 
 from stack_finder.projects import ProjectNotReadable, check_public_url, read_project
+from stack_finder.projects.net import read_limited
 from stack_finder.shapes import FeatureTest, ProjectSource
 
-from .conftest import Web
+from .conftest import Body, Web
 
 PUBLIC = "93.184.215.14"
 
@@ -141,6 +143,16 @@ async def test_page_limit_holds_for_compressed_pages(dns: object, web: Web) -> N
     web.answer = lambda _: Packed(200, headers={"content-encoding": "deflate"})
     project = await read_project(ProjectSource(kind="site", text="https://site.example"))
     assert (project.name, project.summary) == ("Early", "Early")
+
+
+async def test_cut_off_compressed_file_is_not_half_read() -> None:
+    packed = zlib.compress(random.Random(1).randbytes(200_000))
+    assert len(packed) > 200_000
+    response = httpx.Response(
+        200, headers={"content-encoding": "deflate"}, stream=Body(packed, 200_001)
+    )
+    with pytest.raises(httpx.DecodingError):
+        await read_limited(response, 200_000)
 
 
 async def test_a_site_alone_leaves_the_lock_unknown(dns: object, web: Web) -> None:

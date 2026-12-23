@@ -43,6 +43,9 @@ async def test_what_is_said_is_kept_and_the_rest_is_unknown() -> None:
         ("We need vector search in Elasticsearch.", "pgvector", "unknown"),
         ("We use SQLite in memory only.", "persistent-disk", "unknown"),
         ("Our customers spend $20 a month.", "budget", "unknown"),
+        ("Our customers budget $20 a month for groceries.", "budget", "unknown"),
+        ("We need pgvector for vector search.", "pgvector", "must"),
+        ("We require a persistent disk for SQLite.", "persistent-disk", "must"),
         ("Customers pay $20 per month.", "budget", "unknown"),
         ("Our budget is €20 per month.", "budget", "unknown"),
         ("Our budget is $500 per year.", "budget", "unknown"),
@@ -53,3 +56,7 @@ async def test_plain_rules(text: str, need: str, level: str) -> None:
     assert found.level == level
     if level == "unknown":
         assert found.question
+
+
+async def test_no_sqlite_says_nothing_about_a_disk() -> None:
+    assert "persistent-disk" not in await needs("We do not use SQLite.")

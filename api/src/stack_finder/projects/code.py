@@ -5,7 +5,7 @@ import json
 import re
 import tokenize
 import tomllib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
@@ -110,7 +110,11 @@ def reading_order(path: str) -> tuple[int, int, str]:
 # --- Comments are not proof --------------------------------------------------
 
 _QUOTED = r""""(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?"""
-_REGEX = r"(?<=[(,=:!&|?{;\[]) ?/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/"
+# The counts stop a hostile file from making this slow.
+_REGEX = (
+    r"(?<=[(,=:!&|?{;\[]) ?/(?![*/])"
+    r"(?:\\.|\[(?:\\.|[^\]\\\n]){0,60}+\]|[^/\\\n\[]){1,100}+/"
+)
 _SLASH = rf"(?P<comment>//[^\n]*|/\*.*?(?:\*/|\Z))|{_REGEX}|`(?:\\.|[^`\\])*`?|{_QUOTED}"
 _HASH = (
     r'(?P<comment>(?<!\S)#[^\n]*|@(?:module)?doc\s+(?:~S)?""".*?(?:"""|\Z))'
@@ -123,6 +127,8 @@ _COMMENTS = {
     "sql": re.compile(r"(?P<comment>--[^\n]*|/\*.*?(?:\*/|\Z))|'(?:''|[^'])*'?", re.S),
     "xml": re.compile(r"(?P<comment><!--.*?(?:-->|\Z))", re.S),
 }
+_SQL_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)|--[^\n]*", re.S)
+_SQL_TEXT_OR_COMMENT = re.compile(rf"'(?:''|[^'])*'|{_SQL_COMMENT.pattern}", re.S)
 _PYTHON_STRING = re.compile(rf"""\"{{3}}.*?\"{{3}}|'{{3}}.*?'{{3}}|{_QUOTED}""", re.S)
 _STYLES = {
     "php": "php",
@@ -155,10 +161,11 @@ def without_comments(path: str, text: str) -> str:
 
 
 def _without_sql_comments(quoted: str) -> str:
-    """SQL inside a string can have its own comments."""
+    """SQL inside a string can have its own comments, and its own strings that look like them."""
     if quoted[0] not in "\"'`":
         return quoted
-    return re.sub(r"/\*.*?\*/|--(?=\s|pg_)[^\n]*", lambda m: _blank(m[0]), quoted, flags=re.S)
+    rule = _SQL_COMMENT if quoted[0] == "'" else _SQL_TEXT_OR_COMMENT
+    return rule.sub(lambda m: m[0] if m[0][0] == "'" else _blank(m[0]), quoted)
 
 
 def _python_without_comments(text: str) -> str:
@@ -208,12 +215,29 @@ def _cargo_lines(name: str, features: list[str], lines: list[str]) -> list[int]:
         rf"""^\s*\[(?:workspace\.)?dependencies\.["']?{re.escape(name)}["']?\]"""
     )
     start = next((i for i, line in enumerate(lines) if own_table.search(line)), None)
+    next_entry = r"^\s*\[\w"
     if start is None:
         start = _line_of(name, lines, r"^\s*\[(workspace\.)?dependencies\]")
+        next_entry += r"|^\s*[\w-]+\s*="
+    after = range(start + 1, len(lines))
+    end = next((i for i in after if re.search(next_entry, lines[i])), len(lines))
     return [start] + [
-        next((i for i in range(start, len(lines)) if f'"{feature}"' in lines[i]), start)
-        for feature in features
+        next((i for i in range(start, end) if re.search(rf"""["']{f}["']""", lines[i])), start)
+        for f in features
     ]
+
+
+def _known(names: Iterable[str]) -> list[str]:
+    """The packages a rule knows, once each however they are spelled."""
+    return list({n.lower(): n for n in names if n.lower() in _KNOWN}.values())
+
+
+def _whole_gem(lines: list[str], index: int) -> str:
+    """A gem line, with the lines it continues on."""
+    end = index
+    while lines[end].rstrip().endswith(",") and end < min(index + 8, len(lines) - 1):
+        end += 1
+    return " ".join(lines[index : end + 1])
 
 
 def _only_for_tests(groups: str) -> bool:
@@ -234,22 +258,20 @@ def packages(path: str, raw: str, lines: list[str]) -> Iterator[tuple[str, int]]
     name = path.rpartition("/")[2]
     if name in ("package.json", "composer.json"):
         section = "dependencies" if name == "package.json" else "require"
-        for package in _table(json.loads(raw), section):
-            if package.lower() in _KNOWN:
-                yield package, _line_of(package, lines, rf'"{section}"\s*:')
+        for package in _known(_table(json.loads(raw), section)):
+            yield package, _line_of(package, lines, rf'"{section}"\s*:')
     elif name in ("pyproject.toml", "Pipfile"):
         data = tomllib.loads(raw)
         listed: Any = _table(data, "project", "dependencies")
         items = [str(item) for item in listed] if isinstance(listed, list) else []  # pyright: ignore
-        names = dict.fromkeys(re.split(r"[^\w.-]", item, maxsplit=1)[0] for item in items)
+        names = [re.split(r"[^\w.-]", item, maxsplit=1)[0] for item in items]
         for found, section in (
             (names, r"^\s*dependencies\s*="),
             (_table(data, "tool", "poetry", "dependencies"), r"^\[tool\.poetry\.dependencies\]"),
             (_table(data, "packages") if name == "Pipfile" else {}, r"^\[packages\]"),
         ):
-            for package in found:
-                if package.lower() in _KNOWN:
-                    yield package, _line_of(package, lines, section)
+            for package in _known(found):
+                yield package, _line_of(package, lines, section)
     elif name == "Cargo.toml":
         data = tomllib.loads(raw)
         tables = (_table(data, "dependencies"), _table(data, "workspace", "dependencies"))
@@ -276,12 +298,15 @@ def packages(path: str, raw: str, lines: list[str]) -> Iterator[tuple[str, int]]
                     test_group = _only_for_tests(group[1])
                 elif re.match(r"end\b", line):
                     test_group = False
-                own = re.search(r"\bgroups?(?::|\s*=>)\s*(\[[^\]]*\]|:\w+)", line)
+                own = re.search(
+                    r"\bgroups?(?::|\s*=>)\s*(\[[^\]]*\]|:\w+)", _whole_gem(lines, index)
+                )
                 if own and _only_for_tests(own[1]):
                     continue
             if kind == "pom.xml":
-                rest = "\n".join(lines[index : index + 8]).partition("</dependency>")[0]
-                if "<scope>test</scope>" in rest:
+                before = "\n".join(lines[max(0, index - 8) : index]).rpartition("<dependency>")[2]
+                after = "\n".join(lines[index : index + 8]).partition("</dependency>")[0]
+                if "<scope>test</scope>" in before + after:
                     continue
             if test_group or (kind == "go.mod" and "// indirect" in raw_lines[index]):
                 continue
@@ -494,6 +519,14 @@ class Findings:
     unknowns: list[str] = field(default_factory=list[str])
 
 
+# Settings files can hold a real login. Never copy one.
+_SECRET = re.compile(
+    r"""(\w://|(?:password|passwd|pwd|secret|token)\w*["']?\s*[:=]\s*)"""
+    r"""(?:"[^"]*"|'[^']*'|[^\s,}]+)""",
+    re.I,
+)
+
+
 def analyse(repo: Repo) -> Findings:
     """Everything the rules find. Same files, same answer."""
     result = Findings()
@@ -501,8 +534,7 @@ def analyse(repo: Repo) -> Findings:
     lines = {path: without_comments(path, text).split("\n") for path, text in repo.files.items()}
 
     def ref(path: str, index: int) -> CodeRef:
-        # An example settings file can hold a real login. Do not copy it.
-        snippet = re.sub(r"(\w://)\S+", r"\1...", raw_lines[path][index].strip())[:200]
+        snippet = _SECRET.sub(r"\1...", raw_lines[path][index].strip())[:200]
         return CodeRef(
             path=path,
             line=index + 1,
@@ -555,7 +587,13 @@ def analyse(repo: Repo) -> Findings:
             result.clues["persistent_disk"].level = "unknown"
             result.clues["persistent_disk"].question = "Is a SQLite file where real data lives?"
 
-    long = [p for p in filter(_app_code, lines) if any(len(x) > MAX_LINE for x in lines[p])]
+    # JSON and TOML packages are read by a real parser, so long lines there are no problem.
+    long = [
+        path
+        for path in lines
+        if (_app_code(path) or not path.endswith((".json", ".toml", "Pipfile")))
+        and any(len(line) > MAX_LINE for line in lines[path])
+    ]
     if long:
         more = f" and {len(long) - 3} more files" if len(long) > 3 else ""
         result.unknowns.append(f"Lines too long to check in {', '.join(long[:3])}{more}")
@@ -568,7 +606,7 @@ def analyse(repo: Repo) -> Findings:
         without_docker |= path in ("vercel.json", "netlify.toml", "Procfile")
         if _DOCKERFILE.search(path) and "docker" not in result.clues:
             start = next(
-                (i for i, x in enumerate(lines[path]) if re.match(r"FROM\s", x, re.I)), None
+                (i for i, x in enumerate(lines[path]) if re.match(r"\s*FROM\s+\S", x, re.I)), None
             )
             if start is not None:
                 add("docker", path, start, "The project ships with a Dockerfile.")

@@ -86,7 +86,8 @@ _KEYWORDS: dict[Feature, str] = {
     "backups": r"backups?|backed up",
     "always_on": r"always[- ]on|never sleeps?|24/7",
 }
-# These can mean something else, so they only raise the question.
+# These can mean something else, so they only raise the question, and only when nothing clearer
+# was said.
 _HINTS: dict[Feature, str] = {
     "session_locks": r"advisory[- ]locks?",
     "pgvector": r"vector search",
@@ -107,27 +108,33 @@ _MAYBE = re.compile(
     r"\b(?:maybe|perhaps|might|may|could|possibly|not sure|unsure|considering|if|whether)\b"
 )
 _BUDGET = re.compile(
-    r"(?:\b(?:our|my) (?:\w+ )?budget|(?:^|[.;:!?] )budget"
+    r"(?:\b(?:our|my) (?:(?:monthly|total|hosting|maximum|max) )?budget|(?:^|[.;:!?] )budget"
     r"|\b(?:we|i) (?:can|want to) (?:only )?spend)\b"
     r"[^.\n$€£\d]{0,30}\$ ?(\d{1,6}(?:,\d{3})*(?:\.\d+)?)(k?)"
     r" ?(?:usd|dollars)? ?(?:/|per|a|each|every)? ?(?:mo|month|monthly)\b"
 )
 
 
+def _find(words: str | None, text: str) -> list[re.Match[str]]:
+    return list(re.finditer(rf"(?<![\w-])(?:{words})(?![\w-])", text, re.I)) if words else []
+
+
 def read_description(source: ProjectSource) -> Project:
     text = " ".join(source.text.replace("\u2019", "'").split())
     clues: dict[Feature, Clue] = {}
     for feature, words in _KEYWORDS.items():
-        hints = _HINTS.get(feature, words)
-        for match in re.finditer(rf"(?<![\w-])(?:{words}|{hints})(?![\w-])", text, re.I):
+        clear = _find(words, text)
+        for match in clear or _find(_HINTS.get(feature), text):
             # Only the words of the same sentence, before the match, can change its meaning.
             before = re.split(r"[.!?;]\s|\bbut\b", text[: match.start()].lower())[-1]
             name = FEATURES[feature][0]
             after = text[match.end() : match.end() + 80].lower()
             refused = _NOT.search(before)
+            if refused and not clear:
+                continue  # No SQLite does not mean no disk.
             if (
                 _MAYBE.search(before)
-                or (feature in _HINTS and re.fullmatch(hints, match[0], re.I) and not refused)
+                or not clear
                 or _AFTER.match(after)
                 or (_NOT_FAR.search(before) and not refused)
             ):

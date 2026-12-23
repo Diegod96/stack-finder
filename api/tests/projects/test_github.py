@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -173,6 +174,7 @@ LOCK = 'db.query("SELECT pg_advisory_lock(1)")'
         {"src/a.ts": 'db.query("SELECT 1 /* pg_advisory_lock(1) */")'},
         {"src/a.ts": "db.query(`SELECT 1 /*\n pg_advisory_lock(1)\n*/`)"},
         {"src/a.py": 'db.run("SELECT 1 /* pg_advisory_lock(1) */")'},
+        {"src/a.py": 'db.execute("SELECT 1 --TODO pg_advisory_lock(1)")'},
         {"app/tests.py": LOCK},
         {"db/a.sql": "-- SELECT pg_advisory_lock(1);"},
         {"src/a.test.ts": LOCK},
@@ -194,6 +196,7 @@ async def test_not_proof_of_a_session_lock(web: Web, files: dict[str, str]) -> N
         ("src/a.ts", f'const u = "https://x.example";\n{LOCK}', 2),
         ("src/a.ts", f"const r = /['\"`]/;\n{LOCK}", 2),
         ("src/a.py", 'db.execute(\n    """\n    SELECT pg_try_advisory_lock(1)\n    """)', 3),
+        ("src/a.ts", "db.query(\"SELECT '-- x', pg_advisory_lock(1)\")", 1),
         ("src/a.py", "print 'old python'\ndb.run('SELECT pg_advisory_lock(1)')", 2),
         ("src/a.go", "db.Exec(`\r\nSELECT pg_advisory_lock($1)`)", 2),
         ("db/a.sql", "/* one\ntwo */\nSELECT pg_advisory_lock(1);", 3),
@@ -217,6 +220,8 @@ async def test_lock_is_found_on_the_right_line(web: Web, path: str, text: str, l
         ("fly.toml", 'app = "a"\n[mounts]\n source = "d"', "persistent_disk", 2),
         ("package.json", '{"dependencies": {\n"better-sqlite3": "1"}}', "persistent_disk", 2),
         ("Cargo.toml", '[dependencies]\n[dependencies.sqlx]\nfeatures=["postgres"]', "postgres", 3),
+        ("Cargo.toml", "[dependencies.sqlx]\nversion='1'\nfeatures=['postgres']", "postgres", 3),
+        ("Dockerfile", "# x\n  FROM python:3.12", "docker", 2),
         ("db/a.sql", "SELECT pg_notify('jobs', 'hello');", "listen_notify", 1),
         ("src/a.ts", "const w = new WebSocketServer({ port })", "websockets", 1),
     ],
@@ -233,6 +238,8 @@ async def test_facts_in_known_files(
         ("package.json", '{"devDependencies": {"pg": "1"}}'),
         ("Gemfile", "group :development, :test do\n  gem 'pg'\nend"),
         ("Gemfile", "gem 'pg', group: :test, platforms: [:mri]"),
+        ("Gemfile", "gem 'pg',\n  group: :test"),
+        ("pom.xml", "<dependency>\n<scope>test</scope>\n<artifactId>postgresql</artifactId>"),
         ("Gemfile", "gem 'pg', groups: [:development, :test]"),
         ("pom.xml", "<artifactId>postgresql</artifactId>\n<scope>test</scope>\n</dependency>"),
         ("go.mod", "require github.com/lib/pq v1.0.0 // indirect"),
@@ -264,10 +271,17 @@ async def test_only_known_packages_are_looked_up(web: Web, monkeypatch: pytest.M
     looked_up: list[str] = []
     real = code._line_of  # pyright: ignore[reportPrivateUsage]
     monkeypatch.setattr(code, "_line_of", lambda n, *a: looked_up.append(n) or real(n, *a))
-    many = {f"package-{n}": "1" for n in range(2000)} | {"pg": "1"}
+    many = {f"package-{n}": "1" for n in range(2000)} | {"PG": "1", "Pg": "1", "pg": "1"}
     project = await read(web, {"package.json": json.dumps({"dependencies": many}, indent=1)})
     assert lines(project, "postgres") == ["package.json:2003"]
     assert looked_up == ["pg"]
+
+
+@pytest.mark.parametrize("text", ["(/[", "=/[a", "[=/", '"/* ', "'/*", "`' /*"])
+def test_hostile_files_are_quick(text: str) -> None:
+    start = time.monotonic()
+    code.without_comments("a.ts", text * (100_000 // len(text)))
+    assert time.monotonic() - start < 3  # The slow version took minutes.
 
 
 async def test_two_databases_ask_which_one(web: Web) -> None:
@@ -284,6 +298,7 @@ async def test_tools_already_used_and_no_copied_logins(web: Web) -> None:
             "fly.toml": '# made by fly\napp = "a"',
             "vercel.json": "{}",
             ".env.example": "DATABASE_URL=postgres://me:hunter2@db/x?password=hunter3",
+            "config/database.yml": "production: {adapter: postgresql, password: hunter4}",
             ".env": "DATABASE_URL=postgres://real",
         },
     )
@@ -303,6 +318,7 @@ async def test_broken_files_and_too_many_needs(web: Web) -> None:
             "requirements.txt": "psycopg\npymysql\ncelery\nchannels\npgvector",
             "fly.toml": "[mounts]",
             "Dockerfile": "FROM x",
+            "build.gradle": " " * 2001 + "implementation 'org.postgresql:postgresql:42'",
             "long.sql": " " * 2000 + "SELECT pg_advisory_lock(1);",
             "app.py": f'{LOCK}\ndb.execute("LISTEN jobs")',
         },
@@ -310,5 +326,5 @@ async def test_broken_files_and_too_many_needs(web: Web) -> None:
     assert len(project.needs) == 8
     said = "\n".join(project.unknowns)
     assert "package.json is not valid" in said
-    assert "Lines too long to check in long.sql" in said
+    assert "Lines too long to check in build.gradle, long.sql" in said
     assert "Also found, but left off the list: Runs a Dockerfile" in said

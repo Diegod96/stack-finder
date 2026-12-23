@@ -13,12 +13,13 @@ COMMIT = "4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345"
 class Body(httpx.AsyncByteStream):
     """Arrives in pieces, as it does from a real server."""
 
-    def __init__(self, content: bytes) -> None:
+    def __init__(self, content: bytes, piece: int = 1000) -> None:
         self.content = content
+        self.piece = piece
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        for start in range(0, len(self.content), 1000):
-            yield self.content[start : start + 1000]
+        for start in range(0, len(self.content), self.piece):
+            yield self.content[start : start + self.piece]
 
 
 @dataclass

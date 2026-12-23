@@ -84,9 +84,13 @@ async def read_limited(response: httpx.Response, max_bytes: int) -> bytes:
     packing = response.headers.get("content-encoding", "identity").lower()
     if packing in ("gzip", "deflate"):
         try:
-            return zlib.decompressobj(zlib.MAX_WBITS | 32).decompress(body, max_bytes + 1)
+            unpacker = zlib.decompressobj(zlib.MAX_WBITS | 32)
+            unpacked = unpacker.decompress(body, max_bytes + 1)
         except zlib.error as error:
             raise httpx.DecodingError(str(error)) from error
+        if not unpacker.eof and len(unpacked) <= max_bytes:
+            raise httpx.DecodingError("the end is missing")
+        return unpacked
     if packing != "identity":
         raise httpx.DecodingError(f"cannot unpack {packing}")
     return bytes(body[: max_bytes + 1])
