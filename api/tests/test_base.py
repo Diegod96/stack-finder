@@ -140,7 +140,8 @@ async def test_database_holds_shapes(db: Conn, db_url: str) -> None:
     assert row and Report.model_validate(row[0]) == report
 
 
-async def test_api_serves_the_sample() -> None:
+async def test_api_serves_the_sample(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", db_url)
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
         report = (await client.get("/api/reports/sample")).json()
         inputs = report["decision"]["inputs"] | {"size": report["sizes"][2]}
@@ -149,7 +150,30 @@ async def test_api_serves_the_sample() -> None:
         assert decision.status_code == 200
         assert decision.json()["pick"] == "juniper-postgres/pro-2gb"
         assert (await client.get("/api/reports/nope")).status_code == 404
-        assert (await client.get("/api/products")).status_code == 501
+
+        products = await client.get("/api/products")
+        assert products.status_code == 200
+        assert len(products.json()) >= 15
+        dbs = await client.get("/api/products", params={"category": "database"})
+        assert dbs.status_code == 200 and all(p["category"] == "database" for p in dbs.json())
+
+        created = await client.post(
+            "/api/projects",
+            json={"kind": "description", "text": "A Postgres app with pg_advisory_lock"},
+        )
+        assert created.status_code == 200 and created.json()["needs"]
+        bad = await client.post(
+            "/api/projects",
+            json={"kind": "site", "text": "http://127.0.0.1/secret"},
+        )
+        assert bad.status_code == 422
+
+        run_req = {
+            "project": report["project"],
+            "category": "database",
+            "size": report["sizes"][0],
+        }
+        assert (await client.post("/api/runs", json=run_req)).status_code == 501
 
 
 def test_tests_are_offline() -> None:

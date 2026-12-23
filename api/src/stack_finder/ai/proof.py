@@ -108,7 +108,7 @@ def _around(quote: str, plan: str | None, page: Page) -> tuple[str, list[_Place]
     for section in page.sections:
         for lead, cells in _blocks(section.text):
             held = [[c for c in cells if _holds(c.text, part)] for part in parts]
-            if not all(held) and not cells[0].about:
+            if not all(held) and cells and not cells[0].about:
                 # "9.99, excl. VAT" only looks like two sentences. Use the whole paragraph.
                 cells = [_Place(" ".join(c.text for c in cells), [])]
                 held = [[c for c in cells if _holds(c.text, part)] for part in parts]
