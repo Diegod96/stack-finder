@@ -14,6 +14,8 @@ _NUMBER = r"\d+(?:,\d{3})*(?:\.\d+)?"
 _PRICE = re.compile(
     rf'(?P<mark>[$€£]\s?|"(?:hourly|monthly|monthly_cost|hourly_cost)"\s*:\s*)(?P<n>{_NUMBER})'
 )
+_SIGNS = {"$": "USD", "€": "EUR", "£": "GBP"}
+_CODE = re.compile(r"\b(?:USD|EUR|GBP)\b")
 _WORD = re.compile(r"\w+|[^\w\s]")
 _NOT_TEXT = re.compile(r"[*`|#~\\]|^\s*[-+•]\s+|^[\s|:-]+$", re.MULTILINE)
 _LINK = re.compile(r"!?\[([^\[\]]*)\]\([^()\s]*\)")
@@ -38,7 +40,7 @@ def still_there(fact: AnyFact, pages: dict[str, Page], under: str | None) -> Any
     evidence: list[Evidence] = []
     for old in fact.evidence:
         if page := pages.get(old.url):
-            found = check_quote(old.quote, page, under)
+            found = check_quote(old.quote, _where_it_was(page, old), under)
             if not found.ok:
                 return None
             old = Evidence(
@@ -46,6 +48,13 @@ def still_there(fact: AnyFact, pages: dict[str, Page], under: str | None) -> Any
             )
         evidence.append(old)
     return fact.model_copy(update={"evidence": evidence})
+
+
+def _where_it_was(page: Page, old: Evidence) -> Page:
+    """Only the old quote's section, when the page still has it. One page can sell two products
+    whose plans have the same names."""
+    same = [s for s in page.sections if s.heading == old.section]
+    return page.model_copy(update={"sections": same}) if same else page
 
 
 def new_price(
@@ -75,27 +84,31 @@ def new_price(
             if p.text.strip()
         )
     )
-    # The section the quote was in goes first: another one can have a plan of the same name.
-    same = [s for s in page.sections if s.heading == old.section]
-    for sections in (same, page.sections):
-        found: dict[tuple[str, ...], AnyFact] = {}
-        for match in (m for s in sections for m in pattern.finditer(_plain(s))):
-            numbers = iter(match.groups())
-            quote = "".join(next(numbers) if p.is_price else p.text for p in parts)
-            check = check_quote(quote, page, under)
-            if not check.ok:
-                continue
-            proof = Evidence(
-                quote=quote, url=page.url, section=check.section, checked_at=page.fetched_at
-            )
-            change: dict[str, object] = {"evidence": [proof]}
-            if ours is not None and isinstance(fact, MoneyFact) and fact.value:
-                amount = _amount(match.groups()[ours])
-                change["value"] = money(amount, fact.value.currency, rates)
-            found[match.groups()] = fact.model_copy(update=change)
-        if found:
-            return next(iter(found.values())) if len(found) == 1 else None
-    return None
+    found: dict[tuple[str, ...], AnyFact] = {}
+    page = _where_it_was(page, old)
+    for match in (m for s in page.sections for m in pattern.finditer(_plain(s))):
+        numbers = iter(match.groups())
+        quote = "".join(next(numbers) if p.is_price else p.text for p in parts)
+        check = check_quote(quote, page, under)
+        if not check.ok:
+            continue
+        proof = Evidence(
+            quote=quote, url=page.url, section=check.section, checked_at=page.fetched_at
+        )
+        change: dict[str, object] = {"evidence": [proof]}
+        if ours is not None and isinstance(fact, MoneyFact) and fact.value:
+            amount = _amount(match.groups()[ours])
+            change["value"] = money(amount, fact.value.currency, rates)
+        found[match.groups()] = fact.model_copy(update=change)
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
+def says(quote: str, amount: Decimal, currency: str) -> bool:
+    """Does the quote give this amount, in this currency? Data feeds often leave the sign out."""
+    prices = [_amount(p.text) for p in _split(quote) if p.is_price]
+    signs = {_SIGNS[c] for c in quote if c in _SIGNS} | set(_CODE.findall(quote))
+    numbers = prices or [_amount(n) for n in re.findall(_NUMBER, quote)]
+    return amount in numbers and (currency in signs if signs else currency == "USD")
 
 
 def _amount(number: str) -> Decimal:

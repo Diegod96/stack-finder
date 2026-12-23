@@ -23,6 +23,7 @@ from ..reader import check_quote, read_pages
 from ..shapes import Evidence, MoneyFact, PageRequest
 from . import store
 from .job import refresh_rates, run
+from .read import says
 from .vendors import Slot, facts, listings, money, shown, with_facts
 
 # Its text is only there after JavaScript has run. The site exists for tests like this one.
@@ -117,9 +118,11 @@ async def _held(args: argparse.Namespace) -> None:
 
 async def _approve(args: argparse.Namespace) -> None:
     async with _database() as conn:
-        if not await store.approve(conn, args.plan):
+        plan = await store.approve(conn, args.plan)
+        if not plan:
             raise CommandError(f"{args.plan} is not held")
-    print(f"{args.plan}: published")
+    prices = ", ".join(f"{p.id} {shown(p.price)}" for p in plan.prices)
+    print(f"{args.plan}: published with {prices}")
 
 
 async def _reject(args: argparse.Namespace) -> None:
@@ -143,6 +146,8 @@ async def _correct(args: argparse.Namespace) -> None:
         old = dict(facts(version.plan)).get(slot) if version else None
         if not version or not isinstance(old, MoneyFact):
             raise CommandError(f"There is no price {args.price} on {args.plan}")
+        if not says(args.quote, args.amount, args.currency):
+            raise CommandError(f"The quote does not say {args.amount} {args.currency}")
         request = PageRequest(url=source.url, settings=source.settings)
         page = (await read_pages(conn, [request], max_age_hours=0))[0]
         if page.status == "failed":

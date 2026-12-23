@@ -6,7 +6,6 @@ then for the same quote with a new price in it. Only what is left goes to the AI
 
 import logging
 import re
-from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import NamedTuple
@@ -40,9 +39,9 @@ log = logging.getLogger(__name__)
 _METRIC_WORDS: dict[Metric, str] = {
     "memory_gb": "memory (RAM), in GB",
     "vcpu": "processors (vCPU)",
-    "storage_gb": "storage included, in GB",
-    "transfer_gb": "outbound data transfer included each month, in GB",
-    "active_hours": "running hours included each month",
+    "storage_gb": "storage, in GB",
+    "transfer_gb": "outbound data transfer each month, in GB",
+    "active_hours": "running hours each month",
 }
 _FEATURE_WORDS = {
     "session_locks": "session-level advisory locks, on at least one kind of connection",
@@ -91,12 +90,14 @@ async def run(conn: Conn, product_ids: list[str] | None = None) -> list[str]:
 
 
 async def _due(conn: Conn, listing: Listing) -> list[PageRequest]:
-    """Price pages every time. Docs when the last good read is a week old."""
+    """Price pages every time. Docs when the last good read is a week old, or a plan is held."""
     rows = await conn.execute(
         "select url from source_checks where product_id = %s and last_checked_at > %s",
         [listing.product.id, datetime.now(UTC) - DOCS_EVERY],
     )
     recent = {url for (url,) in await rows.fetchall()}
+    if {p.id for p in listing.product.plans} & set(await store.held(conn)):
+        recent = set[str]()
     return [
         PageRequest(url=s.url, settings=s.settings)
         for s in listing.product.sources
@@ -107,7 +108,8 @@ async def _due(conn: Conn, listing: Listing) -> list[PageRequest]:
 class _Lost(NamedTuple):
     plan: Plan
     slot: Slot
-    fact: AnyFact
+    fact: AnyFact  # what is published
+    last: AnyFact  # the last one with a quote
 
 
 async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> list[str]:
@@ -115,62 +117,65 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     said = [f"{id}: {p.failure}, kept the last facts: {p.url}" for p in pages if p.failure]
     good = {p.url: p for p in pages if p.status == "ok"}
     price_urls = {s.url for s in x.product.sources if s.covers == "prices"}
-    waiting = await store.held(conn)
+    holds = await store.held(conn)
     versions = await store.published(conn, id)
-    # A plan that waits for a person is left alone until they decide.
-    plans = {p.id: versions[p.id] for p in x.product.plans if p.id not in waiting}
-
-    changed = await _changed(conn, id, good, [v.plan for v in versions.values()])
-    new: dict[str, dict[Slot, AnyFact]] = {plan_id: {} for plan_id in plans}
-    lost: list[_Lost] = []
+    plans = {p.id: versions[p.id] for p in x.product.plans}
+    in_file = {p.id: dict(facts(p)) for p in x.product.plans}
     for version in plans.values():
         rates = _saved_rates(version.plan) | rates
+
+    changed = await _changed(conn, id, good, x, [v.plan for v in versions.values()])
+    new: dict[str, dict[Slot, AnyFact]] = {plan_id: {} for plan_id in plans}
+    lost: list[_Lost] = []
+    decided: dict[str, list[_Lost]] = {}
     for plan_id, version in plans.items():
+        gone: list[_Lost] = []
         for slot, fact in facts(version.plan):
-            if not any(e.url in good for e in fact.evidence):
+            # A price that was approved as unknown can come back: look for its last known quote.
+            last = fact if fact.evidence else in_file[plan_id].get(slot, fact)
+            if not _urls(last) & set(good):
                 continue
-            under = x.under.get((plan_id, slot))
-            if not any(e.url in changed for e in fact.evidence):
-                now = _with_dates(fact, good)
-            else:
-                now = read.still_there(fact, good, under) or read.new_price(
-                    fact, good, under, rates
-                )
-            if now:
+            if now := read.still_there(last, good, x.under.get((plan_id, slot))):
                 new[plan_id][slot] = now
             else:
-                lost.append(_Lost(version.plan, slot, fact))
+                gone.append(_Lost(version.plan, slot, fact, last))
+        if gone and not any(_urls(item.last) & changed for item in gone):
+            # The page is as it was when this was held, and perhaps rejected. Nothing new to ask.
+            decided[plan_id] = gone
+            continue
+        for item in gone:
+            under = x.under.get((plan_id, item.slot))
+            if now := read.new_price(item.last, good, under, rates):
+                new[plan_id][item.slot] = now
+            else:
+                lost.append(item)
 
     problems: dict[str, list[str]] = {}
     unanswered: set[str] = set()
     missing = {
-        item.plan.id
-        for item in lost
-        if item.slot.part == "price" and _is_gone(x, item, [good[u] for u in changed])
+        item.plan.id for item in lost if item.slot.part == "price" and _is_gone(x, item, good)
     }
-    for plan_id in missing:
-        problems[plan_id] = ["the plan is not on the page any more"]
     try:
         answers = await _ask(conn, x, [i for i in lost if i.plan.id not in missing], good)
     except Exception as error:  # no key, no money left, or no answer: try again tomorrow
         await conn.rollback()
         why = "AI limit reached" if isinstance(error, SpendLimitReached) else repr(error)
-        said.append(
-            f"{id}: a page changed and the AI could not read it, kept the last facts. {why}"
-        )
+        said.append(f"{id}: the AI could not read a changed page, kept the last facts. {why}")
         answers = {}
     for item in lost:
-        plan_id, slot, old = item.plan.id, item.slot, item.fact
+        plan_id, slot = item.plan.id, item.slot
         answer = answers.get((plan_id, slot))
         if plan_id in missing:
-            new[plan_id][slot] = type(old)(status="unknown", note="The plan left the page")
-        elif answer is None or answer.status == "failed":
-            unanswered.add(plan_id)
+            answer = type(item.last)(status="unknown", note="The plan left the page")
+            because = "the plan is not on the page any more"
         else:
-            if answer.status != "verified":
-                problems.setdefault(plan_id, []).append(
-                    f"the quote for {_name(item.plan, slot)} is gone and no new one was found"
-                )
+            because = f"the quote for {_name(item.plan, slot)} is gone and no new one was found"
+        if answer is None or answer.status == "failed":
+            unanswered.add(plan_id)
+        elif answer.status == "verified":
+            new[plan_id][slot] = answer
+        elif item.fact.status == "verified" or item.fact.evidence:
+            problems.setdefault(plan_id, []).append(because)
             new[plan_id][slot] = answer
 
     for plan_id, version in plans.items():
@@ -178,9 +183,11 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
             continue
         old = version.plan
         plan = _with_rates(with_facts(old, new[plan_id]), rates)
-        cited = {e.url for _, f in facts(old) for e in f.evidence} & price_urls
-        if cited and cited <= set(good):
-            plan.prices_checked_at = min(good[url].fetched_at for url in cited)
+        cited = {url for _, f in facts(old) for url in _urls(f)}
+        doubted = {url for item in decided.get(plan_id, []) for url in _urls(item.last)}
+        proof = cited & price_urls
+        if proof and proof <= set(good) - doubted:
+            plan.prices_checked_at = min(good[url].fetched_at for url in proof)
         moved = _moved(old, plan)
         why = problems.get(plan_id, []) + _odd_prices(old, plan)
         if moved and version.set_by_person:
@@ -189,38 +196,53 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
             because = "; ".join(dict.fromkeys(why))
             if await store.hold(conn, plan, because, instead_of=version):
                 said.append(f"{plan_id}: held, {because}")
-        elif not moved:
-            await store.save_dates(conn, version, plan)
-        elif await store.publish(conn, plan, replacing=version):
-            said.append(f"{plan_id}: published, {', '.join(moved)}")
+        elif moved:
+            if await store.publish(conn, plan, replacing=version):
+                said.append(f"{plan_id}: published, {', '.join(moved)}")
+        else:
+            as_published = plan_id in holds and plan_id not in decided and cited <= set(good)
+            await store.save_dates(conn, version, plan, drop_hold=as_published)
+            if as_published:
+                said.append(f"{plan_id}: not held any more, the page is as published")
 
-    # Without a new fingerprint, tomorrow's run looks at the page again.
-    settled = not unanswered and len(plans) == len(x.product.plans)
     after = [v.plan for v in (await store.published(conn, id)).values()]
     for page in pages:
-        await _save_check(conn, id, page, after if settled else None)
+        # Without a new fingerprint, tomorrow's run looks at the page again.
+        await _save_check(conn, id, page, None if unanswered else _fingerprint(page, x, after))
     await conn.commit()
     return said
+
+
+def _urls(fact: AnyFact) -> set[str]:
+    return {e.url for e in fact.evidence}
 
 
 # --- Did the page change? -----------------------------------------------------
 
 
-def _fingerprint(page: Page, plans: Iterable[Plan]) -> str:
-    cited = {e.section for p in plans for _, f in facts(p) for e in f.evidence if e.url == page.url}
+def _fingerprint(page: Page, x: Listing, plans: list[Plan]) -> str:
+    cited = {
+        e.section
+        for p in [*x.product.plans, *plans]
+        for _, f in facts(p)
+        for e in f.evidence
+        if e.url == page.url
+    }
     return read.fingerprint(page, cited)
 
 
-async def _changed(conn: Conn, id: str, good: dict[str, Page], plans: list[Plan]) -> set[str]:
+async def _changed(
+    conn: Conn, id: str, good: dict[str, Page], x: Listing, plans: list[Plan]
+) -> set[str]:
     rows = await conn.execute(
         "select url, content_hash from source_checks where product_id = %s", [id]
     )
     last = dict(await rows.fetchall())
-    return {url for url, page in good.items() if last.get(url) != _fingerprint(page, plans)}
+    return {url for url, page in good.items() if last.get(url) != _fingerprint(page, x, plans)}
 
 
-async def _save_check(conn: Conn, id: str, page: Page, plans: list[Plan] | None) -> None:
-    ok = page.status == "ok"
+async def _save_check(conn: Conn, id: str, page: Page, content_hash: str | None) -> None:
+    settled = page.status == "ok" and content_hash is not None
     await conn.execute(
         "insert into source_checks "
         "(product_id, url, content_hash, last_checked_at, last_tried_at, last_failure) "
@@ -231,27 +253,19 @@ async def _save_check(conn: Conn, id: str, page: Page, plans: list[Plan] | None)
         [
             id,
             page.url,
-            _fingerprint(page, plans) if ok and plans is not None else None,
-            page.fetched_at if ok and plans is not None else None,
+            content_hash if settled else None,
+            page.fetched_at if settled else None,
             page.fetched_at,
             page.failure,
         ],
     )
 
 
-def _with_dates(fact: AnyFact, good: dict[str, Page]) -> AnyFact:
-    evidence = [
-        e.model_copy(update={"checked_at": good[e.url].fetched_at}) if e.url in good else e
-        for e in fact.evidence
-    ]
-    return fact.model_copy(update={"evidence": evidence})
-
-
-def _is_gone(x: Listing, item: _Lost, pages: list[Page]) -> bool:
+def _is_gone(x: Listing, item: _Lost, good: dict[str, Page]) -> bool:
     """The page that had this price does not name the plan at all."""
     name = x.under.get((item.plan.id, item.slot)) or item.plan.name
-    cited = {e.url for e in item.fact.evidence}
-    return not any(check_quote(name, page, None).ok for page in pages if page.url in cited)
+    pages = [good[url] for url in _urls(item.last) if url in good]
+    return not any(check_quote(name, page, None).ok for page in pages)
 
 
 # --- What code could not read -------------------------------------------------
@@ -265,7 +279,7 @@ async def _ask(
         return {}
     asks: dict[tuple[str | None, str], FactAsk] = {}
     asked: dict[tuple[str, Slot], tuple[str | None, str]] = {}
-    for plan, slot, fact in lost:
+    for plan, slot, _, fact in lost:
         under = x.under.get((plan.id, slot))
         question = _question(plan, slot)
         kind = {
@@ -285,16 +299,16 @@ async def _ask(
             ),
         )
         asked[plan.id, slot] = key
-    urls = {e.url for item in lost for e in item.fact.evidence}
+    urls = {url for item in lost for url in _urls(item.last)}
     scope = f"prices:{datetime.now(UTC).date()}"
     await ai.set_limit(conn, scope, AI_LIMIT_USD)
     pages = [page for url, page in good.items() if url in urls]
     found = await ai.find_facts(conn, scope, x.product, pages, [*asks.values()])
     return {
-        where: found[asks[key].id].model_copy(update={"note": fact.note})
+        where: found[asks[key].id].model_copy(update={"note": item.last.note})
         if (found[asks[key].id]).status == "verified"
         else found[asks[key].id]
-        for (where, key), (_, _, fact) in zip(asked.items(), lost, strict=True)
+        for (where, key), item in zip(asked.items(), lost, strict=True)
     }
 
 
@@ -308,7 +322,11 @@ def _question(plan: Plan, slot: Slot) -> str:
         return "What is the monthly price of the cheapest paid plan?"
     if slot.part == "feature":
         return f"Does it offer {_FEATURE_WORDS.get(slot.key, slot.key.replace('_', ' '))}?"
-    words = _METRIC_WORDS[plan.limits[int(slot.key)].metric]
+    limit = plan.limits[int(slot.key)]
+    words = _METRIC_WORDS[limit.metric]
+    # A plan can have an included amount and a ceiling for the same thing.
+    if limit.past_limit and limit.past_limit.value in ("cutoff", "pause"):
+        words = f"the most it can ever have of {words}"
     if slot.part == "past":
         return f"What happens when a project goes past this limit: {words}?"
     return f"How much does the plan give: {words}?"

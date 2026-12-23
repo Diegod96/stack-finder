@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 
 from ..db import Conn
 from ..shapes import Category, Plan, Product
-from .vendors import Listing, listings
+from .vendors import Listing, facts, listings, with_facts
 
 
 class Version(NamedTuple):
@@ -53,7 +53,7 @@ async def list_products(conn: Conn, category: Category | None = None) -> list[Pr
         x.product.model_copy(
             update={
                 "plans": [
-                    saved[plan.id].plan if not _file_is_newer(x, saved.get(plan.id)) else plan
+                    _from_file(x, plan, saved.get(plan.id)) or saved[plan.id].plan
                     for plan in x.product.plans
                 ]
             }
@@ -63,18 +63,35 @@ async def list_products(conn: Conn, category: Category | None = None) -> list[Pr
     ]
 
 
-def _file_is_newer(listing: Listing, saved: Version | None) -> bool:
-    """A person edited the file after the job last read this plan."""
+def _from_file(listing: Listing, plan: Plan, saved: Version | None) -> Plan | None:
+    """The file's plan, when it is new or was edited after the job last read the plan."""
     at = saved.plan.prices_checked_at if saved else None
-    return at is None or listing.checked > at
+    if saved is None or at is None:
+        return plan
+    if listing.checked <= at:
+        return None
+    if not saved.set_by_person:
+        return plan
+    # A person set these prices, so they stay.
+    slots = dict(facts(plan))
+    prices = {s: f for s, f in facts(saved.plan) if s.part == "price" and s in slots}
+    return with_facts(plan, prices)
 
 
 async def adopt_file(conn: Conn, listing: Listing) -> None:
     """Save the file's plans as published versions, where they are new or were edited."""
     saved = await published(conn, listing.product.id)
+    adopted = False
     for plan in listing.product.plans:
-        if _file_is_newer(listing, saved.get(plan.id)):
-            await publish(conn, plan, replacing=saved.get(plan.id))
+        old = saved.get(plan.id)
+        if new := _from_file(listing, plan, old):
+            by_person = old is not None and old.set_by_person
+            adopted |= await publish(conn, new, replacing=old, by_person=by_person)
+    if adopted:  # look at every page again, also for plans that were held
+        await conn.execute(
+            "update source_checks set content_hash = null where product_id = %s",
+            [listing.product.id],
+        )
     await conn.commit()
 
 
@@ -98,11 +115,12 @@ async def hold(conn: Conn, plan: Plan, because: str, *, instead_of: Version) -> 
     async with conn.transaction():
         if not await _lock(conn, instead_of):
             return False
+        await _drop_hold(conn, plan.id)
         await _insert(conn, plan, "held", because=because)
     return True
 
 
-async def save_dates(conn: Conn, version: Version, plan: Plan) -> bool:
+async def save_dates(conn: Conn, version: Version, plan: Plan, *, drop_hold: bool) -> bool:
     """The same facts, read again. No new version."""
     async with conn.transaction():
         if not await _lock(conn, version):
@@ -111,24 +129,59 @@ async def save_dates(conn: Conn, version: Version, plan: Plan) -> bool:
             "update plan_versions set plan = %s where id = %s",
             [Jsonb(plan.model_dump(mode="json")), version.id],
         )
+        if drop_hold:
+            await _drop_hold(conn, plan.id)
     return True
 
 
-async def approve(conn: Conn, plan_id: str) -> bool:
-    waiting = (await held(conn)).get(plan_id)
-    if waiting is None:
-        return False
+async def _drop_hold(conn: Conn, plan_id: str) -> None:
+    await conn.execute(
+        "update plan_versions set state = 'replaced', decided_at = now() "
+        "where plan_id = %s and state = 'held'",
+        [plan_id],
+    )
+
+
+async def approve(conn: Conn, plan_id: str) -> Plan | None:
+    """The plan that is now published, or None when nothing was held."""
     async with conn.transaction():
-        await conn.execute(
-            "update plan_versions set state = 'replaced', decided_at = now() "
-            "where plan_id = %s and state = 'published'",
+        # The published row first, as everywhere, so that two people cannot block each other.
+        rows = await conn.execute(
+            "select id, plan, set_by_person from plan_versions "
+            "where plan_id = %s and state = 'published' for update",
             [plan_id],
         )
-        await conn.execute(
-            "update plan_versions set state = 'published', decided_at = now() where id = %s",
-            [waiting.id],
+        old = await rows.fetchone()
+        rows = await conn.execute(
+            "select id, plan from plan_versions where plan_id = %s and state = 'held' for update",
+            [plan_id],
         )
-    return True
+        waiting = await rows.fetchone()
+        if waiting is None:
+            return None
+        plan = Plan.model_validate(waiting[1])
+        # A corrected price stays protected until a person approves another one.
+        by_person = (
+            old is not None and old[2] and _prices(plan) == _prices(Plan.model_validate(old[1]))
+        )
+        if old:
+            await conn.execute(
+                "update plan_versions set state = 'replaced', decided_at = now() where id = %s",
+                [old[0]],
+            )
+        await conn.execute(
+            "update plan_versions set state = 'published', set_by_person = %s, "
+            "decided_at = now() where id = %s",
+            [by_person, waiting[0]],
+        )
+    return plan
+
+
+def _prices(plan: Plan) -> list[object]:
+    return [
+        (p.id, p.price.value and (p.price.value.amount, p.price.value.currency))
+        for p in plan.prices
+    ]
 
 
 async def reject(conn: Conn, plan_id: str) -> bool:

@@ -1,7 +1,7 @@
 # The hand-kept price list. Every fact was read on the vendor's own page on the `checked` date.
 #
 # To fix a fact by hand, edit it and set `checked` to now: the newer of this file and the
-# database wins. Quotes are copied exactly, without link and bold formatting.
+# database wins. Prices set with `prices correct` stay. Quotes are copied exactly, without link and bold formatting.
 #
 # A fact:   value, from (a source name), quote, section. `also` adds more quotes.
 #           No value means unknown, and `note` says why.
@@ -315,7 +315,7 @@ url = "https://render.com"
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
-pricing = { url = "https://render.com/pricing", covers = "prices" }
+pricing = { url = "https://render.com/pricing.md", kind = "data", covers = "prices" }
 bandwidth = { url = "https://render.com/docs/outbound-bandwidth", covers = "prices" }
 free = { url = "https://render.com/docs/free", covers = "docs" }
 pooling = { url = "https://render.com/docs/postgresql-connection-pooling", covers = "docs" }
@@ -324,7 +324,7 @@ backups = { url = "https://render.com/docs/postgresql-backups", covers = "docs" 
 regions = { url = "https://render.com/docs/regions", covers = "docs" }
 
 [product.features]
-postgres = { value = true, from = "pricing", quote = "Fully managed PostgreSQL", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" }
+postgres = { value = true, from = "pricing", quote = "Fully managed PostgreSQL", section = "Postgres" }
 session_locks = { value = true, from = "pooling", quote = "session-level features like advisory locks and `LISTEN/NOTIFY` require connecting directly", section = "Default configuration", note = "The normal connection is direct. Only the optional pooler does not support them" }
 listen_notify = { value = true, from = "pooling", quote = "session-level features like advisory locks and `LISTEN/NOTIFY` require connecting directly", section = "Default configuration", note = "The normal connection is direct. Only the optional pooler does not support it" }
 pgvector = { value = true, from = "extensions", quote = "Render Postgres databases support a wide variety of popular extensions (`pgvector`, `postgis`, and so on).", section = "Supported Extensions for Render Postgres" }
@@ -336,11 +336,11 @@ id = "free"
 name = "Free"
 is_free = true
 prices = [
-  { id = "base", label = "Free database", value = 0, from = "pricing", quote = "$0/month", under = "Free (limitations apply)", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
+  { id = "base", label = "Free database", value = 0, from = "pricing", quote = "| $0/month | 256 MB RAM | 100 connections | free |", section = "Postgres" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
 ]
 limits = [
-  { metric = "memory_gb", value = 0.25, from = "pricing", quote = "256 MB", under = "Free (limitations apply)", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
+  { metric = "memory_gb", value = 0.25, from = "pricing", quote = "| 256 MB RAM | 100 connections | free |", section = "Postgres" },
   { metric = "storage_gb", value = 1, from = "free", quote = "Free Render Postgres databases have a fixed storage capacity of 1 GB.", under = "", section = "1 GB limit", past = { value = "cutoff", from = "free", quote = "Free Render Postgres databases have a fixed storage capacity of 1 GB.", under = "", section = "1 GB limit" } },
   { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?", note = "Without a card, everything stops until next month" } },
 ]
@@ -350,20 +350,20 @@ always_on = { value = false, from = "free", quote = "Free Render Postgres databa
 [product.plans.first_paid_price]
 value = 6
 from = "pricing"
-quote = "$6/month"
+quote = "| $6/month | 256 MB RAM | 100 connections | 0.1c-256mb |"
 under = "0.1c-256mb"
-section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free"
+section = "Postgres"
 
 [[product.plans]]
 id = "0.1c-256mb"
 name = "0.1c-256mb"
 prices = [
-  { id = "base", label = "0.1c-256mb database", value = 6, from = "pricing", quote = "$6/month", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
-  { id = "storage", label = "Storage, per GB", kind = "usage", metric = "storage_gb", value = 0.30, from = "pricing", quote = "Expandable storage ($0.30/GB)", under = "", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
+  { id = "base", label = "0.1c-256mb database", value = 6, from = "pricing", quote = "| $6/month | 256 MB RAM | 100 connections | 0.1c-256mb |", section = "Postgres" },
+  { id = "storage", label = "Storage, per GB", kind = "usage", metric = "storage_gb", value = 0.30, from = "pricing", quote = "Expandable storage ($0.30/GB)", under = "", section = "Postgres" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
 ]
 limits = [
-  { metric = "memory_gb", value = 0.25, from = "pricing", quote = "256 MB", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
+  { metric = "memory_gb", value = 0.25, from = "pricing", quote = "| 256 MB RAM | 100 connections | 0.1c-256mb |", section = "Postgres" },
   { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?" } },
 ]
 [product.plans.features]
@@ -373,12 +373,12 @@ backups = { value = true, from = "backups", quote = "Render continually backs up
 id = "0.5c-1g"
 name = "0.5c-1g"
 prices = [
-  { id = "base", label = "0.5c-1g database", value = 19, from = "pricing", quote = "$19/month", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
-  { id = "storage", label = "Storage, per GB", kind = "usage", metric = "storage_gb", value = 0.30, from = "pricing", quote = "Expandable storage ($0.30/GB)", under = "", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
+  { id = "base", label = "0.5c-1g database", value = 19, from = "pricing", quote = "| $19/month | 1 GB RAM | 100 connections | 0.5c-1g |", section = "Postgres" },
+  { id = "storage", label = "Storage, per GB", kind = "usage", metric = "storage_gb", value = 0.30, from = "pricing", quote = "Expandable storage ($0.30/GB)", under = "", section = "Postgres" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
 ]
 limits = [
-  { metric = "memory_gb", value = 1, from = "pricing", quote = "1 GB", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
+  { metric = "memory_gb", value = 1, from = "pricing", quote = "| 1 GB RAM | 100 connections | 0.5c-1g |", section = "Postgres" },
   { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?" } },
 ]
 [product.plans.features]
@@ -388,13 +388,13 @@ backups = { value = true, from = "backups", quote = "Render continually backs up
 id = "1c-2g"
 name = "1c-2g"
 prices = [
-  { id = "base", label = "1c-2g database", value = 40, from = "pricing", quote = "$40/month", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
-  { id = "storage", label = "Storage, per GB", kind = "usage", metric = "storage_gb", value = 0.30, from = "pricing", quote = "Expandable storage ($0.30/GB)", under = "", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
+  { id = "base", label = "1c-2g database", value = 40, from = "pricing", quote = "| $40/month | 2GB RAM | 100 connections | 1c-2g |", section = "Postgres" },
+  { id = "storage", label = "Storage, per GB", kind = "usage", metric = "storage_gb", value = 0.30, from = "pricing", quote = "Expandable storage ($0.30/GB)", under = "", section = "Postgres" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
 ]
 limits = [
-  { metric = "memory_gb", value = 2, from = "pricing", quote = "2GB", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
-  { metric = "vcpu", value = 1, from = "pricing", quote = "1 CPU", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
+  { metric = "memory_gb", value = 2, from = "pricing", quote = "| 2GB RAM | 100 connections | 1c-2g |", section = "Postgres" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "| 1 CPU | $40/month | 2GB RAM | 100 connections | 1c-2g |", section = "Postgres" },
   { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?" } },
 ]
 [product.plans.features]
@@ -404,13 +404,13 @@ backups = { value = true, from = "backups", quote = "Render continually backs up
 id = "1c-4g"
 name = "1c-4g"
 prices = [
-  { id = "base", label = "1c-4g database", value = 55, from = "pricing", quote = "$55/month", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
-  { id = "storage", label = "Storage, per GB", kind = "usage", metric = "storage_gb", value = 0.30, from = "pricing", quote = "Expandable storage ($0.30/GB)", under = "", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
+  { id = "base", label = "1c-4g database", value = 55, from = "pricing", quote = "| $55/month | 4GB RAM | 100 connections | 1c-4g |", section = "Postgres" },
+  { id = "storage", label = "Storage, per GB", kind = "usage", metric = "storage_gb", value = 0.30, from = "pricing", quote = "Expandable storage ($0.30/GB)", under = "", section = "Postgres" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
 ]
 limits = [
-  { metric = "memory_gb", value = 4, from = "pricing", quote = "4GB", section = "PostgresScale up to 128 CPU and 1024 GB of RAMStart for free" },
-  { metric = "vcpu", note = "The table shares one CPU cell between two rows, so the page does not clearly say" },
+  { metric = "memory_gb", value = 4, from = "pricing", quote = "| 4GB RAM | 100 connections | 1c-4g |", section = "Postgres" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "| 1 CPU | $55/month | 4GB RAM | 100 connections | 1c-4g |", section = "Postgres" },
   { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?" } },
 ]
 [product.plans.features]
@@ -444,7 +444,7 @@ id = "basic-1gb"
 name = "1 GiB"
 prices = [
   { id = "base", label = "1 GiB single node", value = 15.15, from = "pricing", quote = "| 1 GiB | 1 vCPU | Storage range: 10 GiB - 30 GiB. $0.215/GiB/mo, 10 GiB increments. | $0.02254 | $15.15 |", section = "PostgreSQL Standard" },
-  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", value = 0.215, from = "details", quote = "Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month.", under = "", section = "PostgreSQL Pricing" },
+  { id = "storage", label = "Extra storage", kind = "usage", metric = "storage_gb", note = "$0.215 per GiB, but sold in steps of 10 GiB. A price per GiB would come out too low" },
   { id = "transfer", label = "Data transfer", kind = "usage", metric = "transfer_gb", value = 0, from = "details", quote = "Traffic to and from managed databases does not count against your bandwidth billing transfer allowance.", under = "", section = "PostgreSQL Pricing" },
 ]
 limits = [
@@ -459,7 +459,7 @@ id = "basic-2gb"
 name = "2 GiB"
 prices = [
   { id = "base", label = "2 GiB single node", value = 30.45, from = "pricing", quote = "| 2 GiB | 1 vCPU | Storage range: 30 GiB - 60 GiB. $0.215/GiB/mo, 10 GiB increments. | $0.04531 | $30.45 |", section = "PostgreSQL Standard" },
-  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", value = 0.215, from = "details", quote = "Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month.", under = "", section = "PostgreSQL Pricing" },
+  { id = "storage", label = "Extra storage", kind = "usage", metric = "storage_gb", note = "$0.215 per GiB, but sold in steps of 10 GiB. A price per GiB would come out too low" },
   { id = "transfer", label = "Data transfer", kind = "usage", metric = "transfer_gb", value = 0, from = "details", quote = "Traffic to and from managed databases does not count against your bandwidth billing transfer allowance.", under = "", section = "PostgreSQL Pricing" },
 ]
 limits = [
@@ -474,7 +474,7 @@ id = "basic-4gb"
 name = "4 GiB"
 prices = [
   { id = "base", label = "4 GiB single node", value = 60.90, from = "pricing", quote = "| 4 GiB | 2 vCPUs | Storage range: 60 GiB - 120 GiB. $0.215/GiB/mo, 10 GiB increments. | $0.09063 | $60.90 |", section = "PostgreSQL Standard" },
-  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", value = 0.215, from = "details", quote = "Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month.", under = "", section = "PostgreSQL Pricing" },
+  { id = "storage", label = "Extra storage", kind = "usage", metric = "storage_gb", note = "$0.215 per GiB, but sold in steps of 10 GiB. A price per GiB would come out too low" },
   { id = "transfer", label = "Data transfer", kind = "usage", metric = "transfer_gb", value = 0, from = "details", quote = "Traffic to and from managed databases does not count against your bandwidth billing transfer allowance.", under = "", section = "PostgreSQL Pricing" },
 ]
 limits = [
@@ -632,7 +632,7 @@ url = "https://render.com"
 checked = 2026-12-23T12:35:00Z
 
 [product.sources]
-pricing = { url = "https://render.com/pricing", covers = "prices" }
+pricing = { url = "https://render.com/pricing.md", kind = "data", covers = "prices" }
 bandwidth = { url = "https://render.com/docs/outbound-bandwidth", covers = "prices" }
 free = { url = "https://render.com/docs/free", covers = "docs" }
 docker = { url = "https://render.com/docs/docker", covers = "docs" }
@@ -652,11 +652,11 @@ id = "free"
 name = "Free"
 is_free = true
 prices = [
-  { id = "base", label = "Free web service", value = 0, from = "pricing", quote = "$0/month", under = "Free (limitations apply)", section = "Services and workersScale up to 12 CPU and 96 GB of RAMStart for free" },
+  { id = "base", label = "Free web service", value = 0, from = "pricing", quote = "| $0/month | 512 MB RAM | free |", section = "Services & Workers" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
 ]
 limits = [
-  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "512 MB", under = "Free (limitations apply)", section = "Services and workersScale up to 12 CPU and 96 GB of RAMStart for free" },
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "| 512 MB RAM | free |", section = "Services & Workers" },
   { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?", note = "Without a card, everything stops until next month" } },
   { metric = "active_hours", value = 750, from = "free", quote = "Render grants 750 Free instance hours to each workspace per calendar month", under = "", section = "Free instance hours", past = { value = "pause", from = "free", quote = "Render suspends all of your Free web services until the start of the next month", under = "", section = "Free instance hours" } },
 ]
@@ -666,19 +666,19 @@ persistent_disk = { value = false, from = "free", quote = "Paid services can pre
 [product.plans.first_paid_price]
 value = 7
 from = "pricing"
-quote = "$7/month"
+quote = "| $7/month | 512 MB RAM | 0.5c-512mb |"
 under = "0.5c-512mb"
-section = "Services and workersScale up to 12 CPU and 96 GB of RAMStart for free"
+section = "Services & Workers"
 
 [[product.plans]]
 id = "0.5c-512mb"
 name = "0.5c-512mb"
 prices = [
-  { id = "base", label = "0.5c-512mb service", per_process = true, value = 7, from = "pricing", quote = "$7/month", section = "Services and workersScale up to 12 CPU and 96 GB of RAMStart for free" },
+  { id = "base", label = "0.5c-512mb service", per_process = true, value = 7, from = "pricing", quote = "| $7/month | 512 MB RAM | 0.5c-512mb |", section = "Services & Workers" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
 ]
 limits = [
-  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "512 MB", section = "Services and workersScale up to 12 CPU and 96 GB of RAMStart for free" },
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "| 512 MB RAM | 0.5c-512mb |", section = "Services & Workers" },
   { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?" } },
 ]
 [product.plans.features]
@@ -690,12 +690,12 @@ background_workers = { value = true, from = "workers", quote = "Background worke
 id = "1c-2g"
 name = "1c-2g"
 prices = [
-  { id = "base", label = "1c-2g service", per_process = true, value = 25, from = "pricing", quote = "$25/month", section = "Services and workersScale up to 12 CPU and 96 GB of RAMStart for free" },
+  { id = "base", label = "1c-2g service", per_process = true, value = 25, from = "pricing", quote = "| $25/month | 2 GB RAM | 1c-2g |", section = "Services & Workers" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
 ]
 limits = [
-  { metric = "memory_gb", value = 2, from = "pricing", quote = "2 GB", section = "Services and workersScale up to 12 CPU and 96 GB of RAMStart for free" },
-  { metric = "vcpu", value = 1, from = "pricing", quote = "1 CPU", section = "Services and workersScale up to 12 CPU and 96 GB of RAMStart for free" },
+  { metric = "memory_gb", value = 2, from = "pricing", quote = "| 2 GB RAM | 1c-2g |", section = "Services & Workers" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "| 1 CPU | $25/month | 2 GB RAM | 1c-2g |", section = "Services & Workers" },
   { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?" } },
 ]
 [product.plans.features]
@@ -707,12 +707,12 @@ background_workers = { value = true, from = "workers", quote = "Background worke
 id = "2c-4g"
 name = "2c-4g"
 prices = [
-  { id = "base", label = "2c-4g service", per_process = true, value = 85, from = "pricing", quote = "$85/month", section = "Services and workersScale up to 12 CPU and 96 GB of RAMStart for free" },
+  { id = "base", label = "2c-4g service", per_process = true, value = 85, from = "pricing", quote = "| $85/month | 4 GB RAM | 2c-4g |", section = "Services & Workers" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
 ]
 limits = [
-  { metric = "memory_gb", value = 4, from = "pricing", quote = "4 GB", section = "Services and workersScale up to 12 CPU and 96 GB of RAMStart for free" },
-  { metric = "vcpu", value = 2, from = "pricing", quote = "2 CPU", section = "Services and workersScale up to 12 CPU and 96 GB of RAMStart for free" },
+  { metric = "memory_gb", value = 4, from = "pricing", quote = "| 4 GB RAM | 2c-4g |", section = "Services & Workers" },
+  { metric = "vcpu", value = 2, from = "pricing", quote = "| 2 CPU | $85/month | 4 GB RAM | 2c-4g |", section = "Services & Workers" },
   { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?" } },
 ]
 [product.plans.features]
@@ -760,8 +760,8 @@ prices = [
   { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.05, from = "pricing", quote = "| Network Egress | $0.05 / GB ($0.000000047683716 / KB) |", under = "", section = "Resource usage pricing" },
 ]
 limits = [
-  { metric = "memory_gb", value = 48, from = "pricing", quote = "| Hobby | 6 | 48 GB | 48 vCPU | 100 GB | 5 GB | 100 GB |", section = "Default plan resources", note = "Across 6 copies of the app, 8 GB each" },
-  { metric = "vcpu", value = 48, from = "pricing", quote = "| Hobby | 6 | 48 GB | 48 vCPU | 100 GB | 5 GB | 100 GB |", section = "Default plan resources", note = "Across 6 copies of the app, 8 each" },
+  { metric = "memory_gb", value = 8, from = "site", quote = "Up to 48 vCPU / 48 GB RAM per service Up to 5 replicas, at 8 vCPU / 8 GB RAM per replica", under = "", section = "Say goodbye to overprovisioning and optimizing box sizes. Railway only charges you for what your app uses.", note = "For one copy of the app" },
+  { metric = "vcpu", value = 8, from = "site", quote = "Up to 48 vCPU / 48 GB RAM per service Up to 5 replicas, at 8 vCPU / 8 GB RAM per replica", under = "", section = "Say goodbye to overprovisioning and optimizing box sizes. Railway only charges you for what your app uses.", note = "For one copy of the app" },
 ]
 
 [[product.plans]]
@@ -774,8 +774,8 @@ prices = [
   { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.05, from = "pricing", quote = "| Network Egress | $0.05 / GB ($0.000000047683716 / KB) |", under = "", section = "Resource usage pricing" },
 ]
 limits = [
-  { metric = "memory_gb", value = 1000, from = "pricing", quote = "| Pro | 42 | 1 TB | 1,000 vCPU | 100 GB | 1 TB * | Unlimited |", section = "Default plan resources", note = "Across 42 copies of the app, 24 GB each" },
-  { metric = "vcpu", value = 1000, from = "pricing", quote = "| Pro | 42 | 1 TB | 1,000 vCPU | 100 GB | 1 TB * | Unlimited |", section = "Default plan resources", note = "Across 42 copies of the app, 24 each" },
+  { metric = "memory_gb", value = 24, from = "site", quote = "Up to 1,000 vCPU / 1 TB RAM per service Up to 42 replicas, at 24 vCPU / 24 GB RAM per replica", under = "", section = "Say goodbye to overprovisioning and optimizing box sizes. Railway only charges you for what your app uses.", note = "For one copy of the app" },
+  { metric = "vcpu", value = 24, from = "site", quote = "Up to 1,000 vCPU / 1 TB RAM per service Up to 42 replicas, at 24 vCPU / 24 GB RAM per replica", under = "", section = "Say goodbye to overprovisioning and optimizing box sizes. Railway only charges you for what your app uses.", note = "For one copy of the app" },
 ]
 
 # -----------------------------------------------------------------------------
@@ -1104,7 +1104,7 @@ name = "CPX02"
 region = "Helsinki (hel1)"
 prices = [
   { id = "base", label = "CPX02, excl. VAT", currency = "EUR", value = 5.49, from = "pricing", quote = "1 AMD 1 GB 20 GB NVMe from /month € 5.49 per month, excl. VAT", section = "CPX02" },
-  { id = "transfer", label = "Extra data transfer, per TB", kind = "usage", metric = "transfer_gb", units = 0.001, currency = "EUR", value = 1, from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", section = "CPX02", note = "The page says per hour. It is a price per TB" },
+  { id = "transfer", label = "Extra data transfer", kind = "usage", metric = "transfer_gb", note = "The page says € 1.00 per hour for each extra TB, which cannot be right as written" },
 ]
 limits = [
   { metric = "memory_gb", value = 1, from = "pricing", quote = "1 AMD 1 GB 20 GB NVMe", section = "CPX02" },
@@ -1119,7 +1119,7 @@ name = "CPX12"
 region = "Helsinki (hel1)"
 prices = [
   { id = "base", label = "CPX12, excl. VAT", currency = "EUR", value = 9.99, from = "pricing", quote = "1 AMD 2 GB 40 GB NVMe from /month € 9.99 per month, excl. VAT", section = "CPX12" },
-  { id = "transfer", label = "Extra data transfer, per TB", kind = "usage", metric = "transfer_gb", units = 0.001, currency = "EUR", value = 1, from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", section = "CPX12", note = "The page says per hour. It is a price per TB" },
+  { id = "transfer", label = "Extra data transfer", kind = "usage", metric = "transfer_gb", note = "The page says € 1.00 per hour for each extra TB, which cannot be right as written" },
 ]
 limits = [
   { metric = "memory_gb", value = 2, from = "pricing", quote = "1 AMD 2 GB 40 GB NVMe", section = "CPX12" },
@@ -1134,7 +1134,7 @@ name = "CPX22"
 region = "Helsinki (hel1)"
 prices = [
   { id = "base", label = "CPX22, excl. VAT", currency = "EUR", value = 16.99, from = "pricing", quote = "2 AMD 4 GB 80 GB NVMe from /month € 16.99 per month, excl. VAT", section = "CPX22" },
-  { id = "transfer", label = "Extra data transfer, per TB", kind = "usage", metric = "transfer_gb", units = 0.001, currency = "EUR", value = 1, from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", section = "CPX22", note = "The page says per hour. It is a price per TB" },
+  { id = "transfer", label = "Extra data transfer", kind = "usage", metric = "transfer_gb", note = "The page says € 1.00 per hour for each extra TB, which cannot be right as written" },
 ]
 limits = [
   { metric = "memory_gb", value = 4, from = "pricing", quote = "2 AMD 4 GB 80 GB NVMe", section = "CPX22" },

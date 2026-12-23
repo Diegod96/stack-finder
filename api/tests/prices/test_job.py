@@ -1,21 +1,25 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 
 from stack_finder.db import Conn
-from stack_finder.prices import job, list_products, refresh, store
+from stack_finder.prices import job, list_products, read, refresh, store, vendors
 from stack_finder.prices.job import run
 from stack_finder.shapes import (
     Evidence,
     Money,
     MoneyFact,
     NumberFact,
+    Page,
+    PastLimitFact,
     Plan,
+    ReaderSettings,
+    Section,
     SpendLimitReached,
 )
 
-from .conftest import DOCS, PRICES, Web
+from .conftest import DOCS, PRICES, VENDORS, Web
 
 
 async def plan(db: Conn, name: str) -> Plan:
@@ -148,17 +152,112 @@ async def test_approve_and_reject(db: Conn, web: Web) -> None:
     web.tomorrow()
     assert await run(db) == []  # the same page is not held twice
     assert (await price(db)).amount == 40
-    assert (await plan(db, "Small")).prices_checked_at == web.now
+    assert not await store.approve(db, "acme-db/small")
+    # The page does not say 40 any more, so 40 is not dated as read today.
+    assert (await plan(db, "Small")).prices_checked_at == web.now - timedelta(days=1)
+    assert (await plan(db, "Big")).prices_checked_at == web.now
 
 
-async def test_a_change_while_a_plan_waits_is_seen_later(db: Conn, web: Web) -> None:
+async def test_a_change_while_a_plan_waits_replaces_what_is_held(db: Conn, web: Web) -> None:
     await refresh(db)
     web.edit("$20", "$40")
     await refresh(db)
     web.edit("$40", "$60")
-    await refresh(db)
-    await store.reject(db, "acme-db/small")
     assert "20 USD to 60 USD" in (await run(db))[0]
+    assert await states(db) == ["published", "replaced", "held"]
+
+    web.edit("$60", "$20")
+    assert await run(db) == ["acme-db/small: not held any more, the page is as published"]
+    assert await store.held(db) == {}
+
+
+async def test_a_rejected_answer_is_not_asked_for_again(db: Conn, web: Web) -> None:
+    await refresh(db)
+    web.edit("$20 / month", "Contact us")
+    await refresh(db)
+    assert len(web.asked) == 1
+    await store.reject(db, "acme-db/small")
+    web.tomorrow()
+    assert await run(db) == []
+    assert len(web.asked) == 1
+
+
+async def test_a_price_approved_as_unknown_can_come_back(db: Conn, web: Web) -> None:
+    await refresh(db)
+    web.edit("$20 / month", "Contact us")
+    await refresh(db)
+    assert await store.approve(db, "acme-db/small")
+    assert (await plan(db, "Small")).prices[0].price.status == "unknown"
+    web.edit("Contact us", "Call us")
+    assert await run(db) == []  # still unknown, so nothing to decide
+    web.edit("Call us", "$20 / month")
+    await refresh(db)
+    assert (await price(db)).amount == 20
+
+
+async def test_approving_another_fact_keeps_a_corrected_price_protected(db: Conn, web: Web) -> None:
+    await refresh(db)
+    version = (await store.published(db))["acme-db/small"]
+    await store.publish(db, version.plan, replacing=version, by_person=True)
+    web.edit("10 GB of storage", "Lots of storage")
+    await refresh(db)
+    assert await store.approve(db, "acme-db/small")
+    assert (await store.published(db))["acme-db/small"].set_by_person
+
+    web.edit("$20", "$21")
+    await refresh(db)
+    assert await store.approve(db, "acme-db/small")  # a person chose the new price
+    assert not (await store.published(db))["acme-db/small"].set_by_person
+
+
+async def test_an_edited_file_keeps_a_corrected_price(
+    db: Conn, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await refresh(db)
+    version = (await store.published(db))["acme-db/small"]
+    slot = vendors.Slot("price", "base")
+    fixed = vendors.with_facts(version.plan, {slot: answer("23")})
+    await store.publish(db, fixed, replacing=version, by_person=True)
+
+    text = VENDORS.replace("2026-12-01T", "2026-12-03T")
+    was = 'value = 1, from = "pricing", quote = "1 GB'
+    assert was in text
+    text = text.replace(was, was.replace("1", "2"))
+    edited = vendors.parse(text)
+    for module in (job, store):
+        monkeypatch.setattr(module, "listings", lambda: edited)
+    web.edit("1 GB", "2 GB")
+    await refresh(db)
+    assert (await price(db)).amount == 23
+    assert (await plan(db, "Small")).limits[0].value.value == 2
+    assert (await store.published(db))["acme-db/small"].set_by_person
+
+
+async def test_an_allowance_and_a_ceiling_are_different_questions(db: Conn, web: Web) -> None:
+    small = await plan(db, "Small")
+    ceiling = small.limits[0].model_copy(
+        update={
+            "past_limit": PastLimitFact(
+                status="verified", value="cutoff", evidence=small.limits[0].value.evidence
+            )
+        }
+    )
+    small.limits = [small.limits[0], ceiling]
+    questions = {job._question(small, vendors.Slot("limit", str(i))) for i in range(2)}  # pyright: ignore[reportPrivateUsage]
+    assert len(questions) == 2
+
+
+async def test_two_products_on_one_page_do_not_share_a_quote(db: Conn, web: Web) -> None:
+    """Both sell a plan at $20, and only the first one's price went up."""
+    sections = [Section(heading="Postgres", text="$22"), Section(heading="Apps", text="$20")]
+    page = Page(
+        url=PRICES, settings=ReaderSettings(), status="ok", sections=sections, fetched_at=web.now
+    )
+    old = answer("20", quote="$20")
+    old.evidence[0].section = "Postgres"
+    assert read.still_there(old, {PRICES: page}, None) is None
+    new = read.new_price(old, {PRICES: page}, None, {})
+    assert new and isinstance(new.value, Money) and new.value.amount == 22
 
 
 async def test_a_failed_page_keeps_its_old_price(db: Conn, web: Web) -> None:

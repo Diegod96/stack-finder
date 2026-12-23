@@ -113,8 +113,13 @@ async def test_the_commands(
     assert await amount() == 40
 
     where = ["correct", "acme-db/small", "base", "90", "usd", "--url", PRICES]
-    code, said = await command(*where, "--quote", "$91 / month")
-    assert (code, "not_on_page" in said) == (1, True)
+    for quote, problem in {
+        "$91 / month": "does not say 90 USD",
+        "€90 / month": "does not say 90 USD",
+        "$90 / year": "not_on_page",
+    }.items():
+        code, said = await command(*where, "--quote", quote)
+        assert (code, problem in said) == (1, True)
     assert await amount() == 40
     assert (await command(*where, "--quote", "$90 / month"))[0] == 0
     assert await amount() == 90
