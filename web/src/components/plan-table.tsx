@@ -314,7 +314,7 @@ function ProjectSide({ column, row, decision }: { column: Column; row: PlanResul
   if (column.kind === "age") {
     return (
       <>
-        <p className="lead">{oldPrice(row) ?? "Checked in the last 7 days"}</p>
+        <p className="lead">{row.price_age_days == null ? "Never checked" : (oldPrice(row) ?? "Checked in the last 7 days")}</p>
         <p>We warn you after 7 days. After 30 days a plan cannot be picked until its price is checked again.</p>
       </>
     );

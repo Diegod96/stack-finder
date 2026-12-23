@@ -66,6 +66,7 @@ export default function Home() {
               <Icon name="link" />
               <input
                 id="project"
+                required
                 maxLength={20000}
                 autoComplete="off"
                 spellCheck={false}
@@ -103,6 +104,7 @@ export default function Home() {
             setup={flow.setup}
             starting={flow.starting}
             error={flow.error}
+            unsure={flow.unsure}
             onEdit={control.edit}
             onCategory={control.setCategory}
             onReload={control.loadProducts}
@@ -113,7 +115,7 @@ export default function Home() {
           <ProgressView
             key={flow.runId}
             flow={flow}
-            onBack={control.back}
+            onBack={() => control.back()}
             onRetry={() => control.resume(flow.runId)}
             onReset={startAgain}
           />
@@ -122,6 +124,7 @@ export default function Home() {
           <ReportView
             key={flow.report.id}
             report={flow.report}
+            sizes={flow.setup?.sizes}
             onBack={flow.setup && control.back}
           />
         )}

@@ -54,7 +54,7 @@ export type WhatIf = {
   zones: Partial<Record<Metric, Zone>>;
   /** For each open yes-or-no question: the answer after "yes" and after "no". */
   questions: Record<string, { yes: Decision; no: Decision }>;
-  /** The other sizes, with their starting amounts. */
+  /** The other sizes, with the person's edits, as the switch button would send them. */
   sizes: Partial<Record<Size["name"], Decision>>;
   /** Set when nothing fits: the answer without the budget. */
   noBudget: Decision | null;
@@ -63,6 +63,7 @@ export type WhatIf = {
 export async function askWhatIf(
   decision: Decision,
   startSizes: Size[],
+  sizes: Size[],
   decide: (inputs: DecisionInputs) => Promise<Decision>,
 ): Promise<WhatIf> {
   const { inputs } = decision;
@@ -90,7 +91,7 @@ export async function askWhatIf(
         ]);
         found.questions[n.id] = { yes, no };
       }),
-    ...startSizes
+    ...sizes
       .filter((s) => s.name !== inputs.size.name)
       .map(async (size) => {
         found.sizes[size.name] = await decide({ ...inputs, size });

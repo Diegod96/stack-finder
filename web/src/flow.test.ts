@@ -130,7 +130,7 @@ test("a run that is gone, or done without a report, ends plainly", async () => {
 
 test("a run that does not start goes back to the setup and is not sent twice", async () => {
   let calls = 0;
-  const { flow } = world({ startRun: async () => (calls++, Promise.reject(problem(500, "Broken."))) });
+  const { flow } = world({ startRun: async () => (calls++, Promise.reject(problem(422, "Broken."))) });
   await flow.readProject("words");
   await Promise.all([flow.startRun(), flow.startRun()]);
   assert.equal(calls, 1);
@@ -139,6 +139,36 @@ test("a run that does not start goes back to the setup and is not sent twice", a
   await flow.startRun();
   assert.equal(calls, 1);
   assert.match(at(flow, "setup").error!, /at least one tool/);
+});
+
+test("a start with no clear answer warns that a run may be going, also after an edit", async () => {
+  for (const lost of [new TypeError("Failed to fetch"), problem(500, "Broken.")]) {
+    const { flow } = world({ startRun: async () => Promise.reject(lost) });
+    await flow.readProject("words");
+    await flow.startRun();
+    flow.edit({ skipped: ["tidepool"] });
+    const now = at(flow, "setup");
+    assert.equal(now.unsure, true);
+    assert.equal(now.error, undefined);
+  }
+});
+
+test("an empty box leaves a run alone", async () => {
+  const { flow } = world({}, [run({ status: "stopped_at_limit" })]);
+  await flow.resume("r1");
+  await flow.readProject(" ");
+  at(flow, "running");
+});
+
+test("edits made in the report go back to the setup", async () => {
+  const { flow, sent } = world({}, [run({ status: "done", report }), run({ status: "done", report })]);
+  await flow.readProject("words");
+  await flow.startRun();
+  const needs = report.project.needs.map((n) => ({ ...n, level: "nice" as const }));
+  flow.back({ needs, sizes: report.sizes, size: "demo" });
+  await flow.startRun();
+  assert.equal(sent[1].size.name, "demo");
+  assert.ok(sent[1].project.needs.every((n) => n.level === "nice"));
 });
 
 test("a late answer never replaces a newer choice", async () => {

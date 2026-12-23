@@ -12,6 +12,7 @@ export function SetupView(props: {
   setup: Setup;
   starting: boolean;
   error?: string;
+  unsure?: boolean;
   onEdit: (change: Partial<Setup>) => void;
   onCategory: (category: Category) => void;
   onReload: () => void;
@@ -131,13 +132,19 @@ export function SetupView(props: {
         </section>
 
         {props.error && <p role="alert" className="change bad">{props.error}</p>}
+        {props.unsure && (
+          <p role="alert" className="change warn">
+            We lost the answer when starting the run, so it may be going without this page. Starting another
+            could pay for the research twice.
+          </p>
+        )}
         <div className="go">
           <p className="sub">
             We read the vendors’ pages for missing facts. Each run has a spending limit, and stops when it is
             reached.
           </p>
           <button type="button" className="primary" disabled={!picked || starting} onClick={props.onStart}>
-            {starting ? "Starting" : `Compare ${picked} ${picked === 1 ? "tool" : "tools"}`}
+            {starting ? "Starting" : props.unsure ? "Start another run" : `Compare ${picked} ${picked === 1 ? "tool" : "tools"}`}
             <Icon name="arrow" />
           </button>
         </div>

@@ -16,13 +16,19 @@ import { Icon, Out } from "./ui";
 
 type Choices = { inputs: DecisionInputs; sizes: Size[] };
 
-export function ReportView({ report, onBack }: { report: Report; onBack?: () => void }) {
+export function ReportView(props: {
+  report: Report;
+  /** Every size with the edits made before the run. Missing after a reload. */
+  sizes?: Size[];
+  onBack?: (edits: { needs: Need[]; sizes: Size[]; size: Size["name"] }) => void;
+}) {
+  const { report, onBack } = props;
   const { products, project } = report;
   const [decision, setDecision] = useState(report.decision);
   // Each size keeps its own edits while the person switches between them.
   const [first] = useState<Choices>(() => {
     const { inputs } = report.decision;
-    return { inputs, sizes: report.sizes.map((s) => (s.name === inputs.size.name ? inputs.size : s)) };
+    return { inputs, sizes: (props.sizes ?? report.sizes).map((s) => (s.name === inputs.size.name ? inputs.size : s)) };
   });
   const [choices, setChoices] = useState(first);
   const [past, setPast] = useState<Choices[]>([]);
@@ -33,13 +39,18 @@ export function ReportView({ report, onBack }: { report: Report; onBack?: () => 
   const [saving, setSaving] = useState(false);
   const jumps = useRef(0);
   const latest = useRef<AbortController>(undefined);
+  // One drag of a slider: shown at once, sent when the hand rests, undone in one go.
+  const drag = useRef<{ key: string; timer: ReturnType<typeof setTimeout> }>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
   const { inputs, sizes } = choices;
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
-    return () => latest.current?.abort();
+    return () => {
+      clearTimeout(drag.current?.timer);
+      latest.current?.abort();
+    };
   }, []);
 
   // The extra answers behind the sliders and questions. The page works without them.
@@ -48,7 +59,7 @@ export function ReportView({ report, onBack }: { report: Report; onBack?: () => 
     const stop = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const found = await askWhatIf(decision, report.sizes, (i) => decide(report.id, i, stop.signal));
+        const found = await askWhatIf(decision, report.sizes, sizes, (i) => decide(report.id, i, stop.signal));
         if (!stop.signal.aborted) setAsked({ decision, found });
       } catch {
         // Only the hints are missing. The answer itself is not affected.
@@ -58,11 +69,13 @@ export function ReportView({ report, onBack }: { report: Report; onBack?: () => 
       clearTimeout(timer);
       stop.abort();
     };
-  }, [decision, report, state]);
+  }, [decision, report, sizes, state]);
   // Hints for an earlier answer are never shown beside a new one.
   const whatIf = state === "ready" && asked?.decision === decision ? asked.found : undefined;
 
   async function send(next: Choices) {
+    clearTimeout(drag.current?.timer);
+    drag.current = undefined;
     latest.current?.abort();
     const stop = (latest.current = new AbortController());
     setChoices(next);
@@ -77,17 +90,24 @@ export function ReportView({ report, onBack }: { report: Report; onBack?: () => 
     }
   }
 
-  function commit(label: string, next: Partial<Choices>) {
-    setPast([...past, choices]);
+  function commit(label: string, change: Partial<Choices>, dragKey?: string) {
+    const next = { ...choices, ...change };
+    if (!dragKey || drag.current?.key !== dragKey) setPast([...past, choices]);
     setChange({ label, before: headline(decision, products) });
-    send({ ...choices, ...next });
+    if (!dragKey) return void send(next);
+    clearTimeout(drag.current?.timer);
+    latest.current?.abort();
+    setChoices(next);
+    setState("working");
+    drag.current = { key: dragKey, timer: setTimeout(() => send(next), 250) };
   }
 
-  function setSize(label: string, size: Size) {
-    commit(label, {
+  function setSize(label: string, size: Size, dragKey?: string) {
+    const edits = {
       inputs: { ...inputs, size },
       sizes: sizes.map((s) => (s.name === size.name ? size : s)),
-    });
+    };
+    commit(label, edits, dragKey);
   }
 
   function switchSize(name: Size["name"]) {
@@ -136,7 +156,7 @@ export function ReportView({ report, onBack }: { report: Report; onBack?: () => 
 
   const now = headline(decision, products);
   const start = report.sizes.find((s) => s.name === inputs.size.name) ?? first.inputs.size;
-  const known = { decision, products, whatIf };
+  const known = { decision, products, whatIf, current: state === "ready" };
   const file = `${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project"}-${inputs.category.replace("_", "-")}-decision.md`;
   const stale = state === "ready" ? "stack" : "stack stale";
 
@@ -167,7 +187,7 @@ export function ReportView({ report, onBack }: { report: Report; onBack?: () => 
         </div>
         <div className="row">
           {onBack && (
-            <button type="button" onClick={onBack}>
+            <button type="button" onClick={() => onBack({ needs: inputs.needs, sizes, size: inputs.size.name })}>
               Change tools
             </button>
           )}
@@ -236,11 +256,12 @@ export function ReportView({ report, onBack }: { report: Report; onBack?: () => 
           start={start}
           known={known}
           onSize={switchSize}
-          onChange={(metric, value) =>
-            setSize(`${METRICS[metric].name} set to ${amount(metric, value)}`, {
-              ...inputs.size,
-              usage: { ...inputs.size.usage, [metric]: { value, low: value, high: value } },
-            })
+          onChange={(metric, value, dragging) =>
+            setSize(
+              `${METRICS[metric].name} set to ${amount(metric, value)}`,
+              { ...inputs.size, usage: { ...inputs.size.usage, [metric]: { value, low: value, high: value } } },
+              dragging ? metric : undefined,
+            )
           }
           onReset={() => setSize("Amounts reset", start)}
         />
@@ -256,7 +277,7 @@ export function ReportView({ report, onBack }: { report: Report; onBack?: () => 
 
       <div className={stale} aria-busy={state === "working"}>
         <Chart products={products} decision={decision} onProof={showProof} />
-        <Growth report={report} decision={decision} whatIf={whatIf} onSize={switchSize} />
+        <Growth report={report} decision={decision} sizes={sizes} whatIf={whatIf} onSize={switchSize} />
         <PlanTable report={report} decision={decision} open={open} onOpen={setOpen} />
       </div>
       <Stories report={report} />

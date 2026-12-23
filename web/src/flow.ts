@@ -29,7 +29,14 @@ export type Setup = {
 export type Flow =
   | { step: "start"; error?: string }
   | { step: "reading"; what: "project" | "sample" }
-  | { step: "setup"; setup: Setup; starting: boolean; error?: string }
+  | {
+      step: "setup";
+      setup: Setup;
+      starting: boolean;
+      error?: string;
+      /** The last start got no clear answer, so a run may be going that this page cannot see. */
+      unsure?: boolean;
+    }
   | {
       step: "running";
       runId: string;
@@ -174,7 +181,11 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     },
 
     async readProject(text: string) {
-      if (!text.trim()) return set({ step: "start", error: "Paste a link or describe your project first." });
+      if (!text.trim()) {
+        // An empty box never replaces a run or a report that is on the page.
+        if (flow.step === "start") set({ step: "start", error: "Paste a link or describe your project first." });
+        return;
+      }
       const signal = begin();
       set({ step: "reading", what: "project" });
       try {
@@ -231,9 +242,17 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         set({ step: "running", runId: run.id, run, setup, offline: false });
         await follow(run.id, signal, setup);
       } catch (error) {
-        if (!signal.aborted) {
-          set({ step: "setup", setup, starting: false, error: `The run did not start. ${words(error)}` });
-        }
+        if (signal.aborted) return;
+        // Only a clear refusal means nothing started. A lost answer may hide a run that did.
+        const status = statusOf(error) ?? 0;
+        const refused = status >= 400 && status < 500;
+        set({
+          step: "setup",
+          setup,
+          starting: false,
+          unsure: !refused,
+          error: refused ? `The run did not start. ${words(error)}` : undefined,
+        });
       }
     },
 
@@ -245,10 +264,10 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       await follow(runId, signal, before?.setup);
     },
 
-    /** Back to the needs and tools, with every edit kept. */
-    back() {
+    /** Back to the needs and tools, with every edit kept, also those made in the report. */
+    back(edits?: Pick<Setup, "needs" | "sizes" | "size">) {
       if ((flow.step !== "running" && flow.step !== "report") || !flow.setup) return;
-      const { setup } = flow;
+      const setup = { ...flow.setup, ...edits };
       begin();
       set({ step: "setup", setup, starting: false });
     },

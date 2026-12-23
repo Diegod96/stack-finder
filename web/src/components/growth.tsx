@@ -26,6 +26,8 @@ function Breaks({ step: { breaks_first: b } }: { step: GrowthStep }) {
 export function Growth(props: {
   report: Report;
   decision: Decision;
+  /** Every size with the person's edits, as the switch button sends them. */
+  sizes: Size[];
   whatIf?: WhatIf;
   onSize: (name: Size["name"]) => void;
 }) {
@@ -36,9 +38,6 @@ export function Growth(props: {
   const id = decision.results.some((r) => r.plan_id === chosen) ? chosen : first;
   if (!id) return null;
   const { plan, product } = findPlan(products, id);
-  // The same sizes the API used: your edits for this size, the starting amounts for the others.
-  const sizeOf = (name: Size["name"]) =>
-    name === decision.inputs.size.name ? decision.inputs.size : report.sizes.find((s) => s.name === name);
   return (
     <section className="card pad" aria-labelledby="growth">
       <div className="spread">
@@ -59,10 +58,21 @@ export function Growth(props: {
         </label>
       </div>
       <ol className="steps">
-        {result(decision, id).growth.map((step) => {
-          const size = sizeOf(step.size);
-          const now = step.size === decision.inputs.size.name;
-          const best = now ? decision : whatIf?.sizes[step.size];
+        {result(decision, id).growth.map((starting) => {
+          const now = starting.size === decision.inputs.size.name;
+          const best = now ? decision : whatIf?.sizes[starting.size];
+          // An answer for a size has its real amounts. The current one only knows the starting amounts.
+          const step = (best && result(best, id).growth.find((g) => g.size === starting.size)) ?? starting;
+          const size = best ? best.inputs.size : report.sizes.find((s) => s.name === step.size);
+          const mine = props.sizes.find((s) => s.name === step.size);
+          if (!best && JSON.stringify(mine) !== JSON.stringify(size)) {
+            return (
+              <li key={step.size}>
+                <h3>{size?.label ?? step.size}</h3>
+                <p className="sub">Not worked out yet for the amounts you set.</p>
+              </li>
+            );
+          }
           return (
             <li key={step.size} aria-current={now || undefined}>
               <div className="spread">

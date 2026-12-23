@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from "react";
 import type { Category, Decision, Flip, Metric, Need, Product, Size } from "@/api";
 import {
   amount,
@@ -26,7 +25,13 @@ const LEVEL_OPTIONS = [
 ] as const;
 
 /** The answer so far. Left out before the first run, when nothing has been compared yet. */
-type Known = { decision: Decision; products: Product[]; whatIf?: WhatIf };
+type Known = {
+  decision: Decision;
+  products: Product[];
+  whatIf?: WhatIf;
+  /** False while the answer is for earlier choices. */
+  current: boolean;
+};
 
 export function Needs(props: {
   needs: Need[];
@@ -159,7 +164,7 @@ function NeedRow(props: {
             }
           />
         )}
-        <span className="effect">
+        <span className="effect" style={{ visibility: known?.current === false ? "hidden" : undefined }}>
           {known ? effect(need, known.decision) : need.level === "unknown" && "Not set"}
         </span>
         {need.source === "person" && original && original.source !== "person" && (
@@ -209,7 +214,8 @@ export function Amounts(props: {
   start: Size;
   known?: Known;
   onSize: (name: Size["name"]) => void;
-  onChange: (metric: Metric, value: number) => void;
+  /** `dragging` while the hand may still be moving the handle. */
+  onChange: (metric: Metric, value: number, dragging?: boolean) => void;
   onReset: () => void;
 }) {
   const { size, start, known } = props;
@@ -246,7 +252,7 @@ export function Amounts(props: {
             size={size}
             start={start}
             known={known}
-            onChange={(v) => props.onChange(metric, v)}
+            onChange={(v, dragging) => props.onChange(metric, v, dragging)}
           />
         ))}
       </ul>
@@ -288,28 +294,17 @@ function Slider(props: {
   size: Size;
   start: Size;
   known?: Known;
-  onChange: (value: number) => void;
+  onChange: (value: number, dragging?: boolean) => void;
 }) {
   const { metric, size, start, known, onChange } = props;
   const { value } = size.usage[metric];
-  const [dragged, setDragged] = useState<number>();
-  const send = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(send.current), []);
   const { low, high } = rangeOf(metric, size, start);
   const zone = known?.whatIf?.zones[metric];
-  const shown = dragged ?? value;
 
   function drag(to: number) {
     const span = high - low;
     const round = span > 100 ? 1 : span > 5 ? 10 : 100;
-    const next = Math.min(high, Math.max(low, Math.round(to * round) / round));
-    setDragged(next);
-    clearTimeout(send.current);
-    // Waits for the hand to rest, so one drag is one change.
-    send.current = setTimeout(() => {
-      setDragged(undefined);
-      onChange(next);
-    }, 250);
+    onChange(Math.min(high, Math.max(low, Math.round(to * round) / round)), true);
   }
 
   return (
@@ -318,14 +313,10 @@ function Slider(props: {
         <label htmlFor={`amount-${metric}`}>{METRICS[metric].name}</label>
         <NumberBox
           id={`amount-${metric}`}
-          value={shown}
+          value={value}
           after={props.unit}
           describedBy={`${metric}-range`}
-          onCommit={(v) => {
-            clearTimeout(send.current);
-            setDragged(undefined);
-            onChange(v);
-          }}
+          onCommit={(v) => onChange(v)}
         />
       </div>
       <div className="slider">
@@ -337,9 +328,9 @@ function Slider(props: {
           min={low}
           max={high}
           step="any"
-          value={shown}
+          value={value}
           aria-label={`${METRICS[metric].name} slider`}
-          aria-valuetext={amount(metric, shown)}
+          aria-valuetext={amount(metric, value)}
           aria-describedby={`${metric}-range`}
           onChange={(e) => drag(Number(e.target.value))}
         />

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Decision, Report } from "./api";
 import {
+  parseNumber,
   amountCell,
   explanationFor,
   findPlan,
@@ -142,4 +143,11 @@ test("sizes sold under one plan name are told apart", () => {
   assert.equal(planName(products, linode.plans[0].id), "Linode 2GB");
   linode.plans[0].name = "Nanode 1GB";
   assert.equal(planName(products, linode.plans[0].id), "Linode Nanode 1GB");
+});
+
+test("typed numbers are read, and junk is refused instead of becoming 0", () => {
+  for (const [text, value] of [["5", 5], [" $1,200.50 ", 1200.5], [".5", 0.5], ["0", 0]] as const) {
+    assert.equal(parseNumber(text), value);
+  }
+  for (const text of ["", "$", ",", ".", "1,2", "-3", "5 GB", "NaN"]) assert.equal(parseNumber(text), null);
 });

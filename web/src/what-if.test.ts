@@ -45,9 +45,12 @@ test("questions, other sizes and the budget are all answered by the API", async 
   const nothing: Decision = { ...report.decision, outcome: "no_verified_fit", pick: null, flip: null };
   nothing.inputs = structuredClone(inputs);
   nothing.inputs.needs.find((n) => n.id === "budget")!.level = "must";
-  const found = await askWhatIf(nothing, report.sizes, async (i) => (asked.push(i), report.decision));
+  const edited = structuredClone(report.sizes);
+  edited.find((s) => s.name === "launch")!.usage.memory_gb = { value: 5, low: 5, high: 5 };
+  const found = await askWhatIf(nothing, report.sizes, edited, async (i) => (asked.push(i), report.decision));
   assert.equal(found.noBudget, report.decision);
   assert.ok(asked.some((i) => i.needs.find((n) => n.id === "budget")!.level === "not_needed"));
+  assert.equal(asked.find((i) => i.size.name === "launch")!.size.usage.memory_gb.value, 5);
   assert.deepEqual(Object.keys(found.sizes).sort(), ["demo", "launch"]);
   assert.deepEqual(Object.keys(found.questions), ["backups"]);
   assert.equal(found.zones.transfer_gb?.above, report.decision.flip);

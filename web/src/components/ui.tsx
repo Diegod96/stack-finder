@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useState, type ReactNode } from "react";
 import type { CellStatus, Product } from "@/api";
-import { STATUSES, webLink } from "@/facts";
+import { parseNumber, STATUSES, webLink } from "@/facts";
 
 const PATHS = {
   check: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM8.5 12.2l2.4 2.4 4.8-5",
@@ -72,10 +72,11 @@ export function Logo({ product, large }: { product: Product; large?: boolean }) 
   const [broken, setBroken] = useState<string>();
   const src = product.logo_url;
   const size = large ? " large" : "";
-  if (src && src !== broken) {
+  const key = `${product.id} ${src}`;
+  if (src && key !== broken) {
     return (
       <span className={`logo${size}`} aria-hidden="true">
-        <Image src={src} alt="" width={36} height={36} unoptimized onError={() => setBroken(src)} />
+        <Image src={src} alt="" width={36} height={36} unoptimized onError={() => setBroken(key)} />
       </span>
     );
   }
@@ -133,12 +134,12 @@ export function NumberBox(props: {
 
   function commit() {
     if (draft === undefined) return;
-    const value = Number(draft.replace(/[$,\s]/g, ""));
+    const value = parseNumber(draft);
     // A refused number goes back to the one in use, so the page never shows a number it ignores.
     setDraft(undefined);
     setProblem(undefined);
     if (draft.trim() === "" && props.value === null) return;
-    if (draft.trim() === "" || !Number.isFinite(value) || value < 0 || value > (props.max ?? Infinity)) {
+    if (value === null || value > (props.max ?? Infinity)) {
       const allowed = props.max ? `Use a number from 0 to ${props.max}` : "Use a number, 0 or more";
       return setProblem({ text: `Not changed. ${allowed}`, at: props.value });
     }
