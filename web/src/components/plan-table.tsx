@@ -15,6 +15,7 @@ import {
   number,
   oldPrice,
   planName,
+  result,
   RESULTS,
   SOURCES,
   STATUSES,
@@ -38,7 +39,7 @@ function cellFor(column: Column, row: PlanResult, report: Report): Cell {
 }
 
 export function PlanTable({ report, decision }: { report: Report; decision: Decision }) {
-  const [open, setOpen] = useState<{ turn: number; row: PlanResult; column: Column }>();
+  const [open, setOpen] = useState<{ turn: number; planId: string; column: number }>();
   const { products } = report;
   const { category, needs } = decision.inputs;
   const columns: Column[] = [
@@ -91,14 +92,14 @@ export function PlanTable({ report, decision }: { report: Report; decision: Deci
                     <span className={`small result ${row.status}`}>{role}</span>
                     {plan.region && <span className="muted small">{plan.region}</span>}
                   </th>
-                  {columns.map((column) => {
+                  {columns.map((column, i) => {
                     const cell = cellFor(column, row, report);
                     return (
                       <td key={title(column)}>
                         <button
                           className="cell"
                           aria-haspopup="dialog"
-                          onClick={() => setOpen({ turn: (open?.turn ?? 0) + 1, row, column })}
+                          onClick={() => setOpen({ turn: (open?.turn ?? 0) + 1, planId: row.plan_id, column: i })}
                         >
                           <span className="cell-main">
                             {cell.status && <Mark status={cell.status} />}
@@ -131,9 +132,10 @@ export function PlanTable({ report, decision }: { report: Report; decision: Deci
       {open && (
         // A new key each time, so a cell opens even if the last close event has not arrived yet.
         <Proof
+          // Looked up again each time, so an open cell follows a new answer.
           key={open.turn}
-          row={open.row}
-          column={open.column}
+          row={result(decision, open.planId)}
+          column={columns[open.column]}
           report={report}
           decision={decision}
           onClose={() => setOpen(undefined)}

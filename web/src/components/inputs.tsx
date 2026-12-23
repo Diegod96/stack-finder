@@ -83,7 +83,14 @@ function NeedRow(props: { need: Need; original?: Need; onChange: (need: Need) =>
           onChange={(e) => edit({ level: e.target.value as Need["level"] })}
         >
           {Object.entries(LEVELS).map(([value, label]) => (
-            <option key={value} value={value}>
+            // A budget needs an amount from the person before it can count.
+            <option
+              key={value}
+              value={value}
+              disabled={
+                budget !== null && need.level === "unknown" && (value === "must" || value === "nice")
+              }
+            >
               {label}
             </option>
           ))}

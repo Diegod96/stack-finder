@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Decision, Report } from "./api";
-import { amountCell, explanationFor, findPlan, needCell, result, vendorPrice, webLink } from "./facts.ts";
+import {
+  amountCell,
+  explanationFor,
+  findPlan,
+  needCell,
+  priceWords,
+  result,
+  vendorPrice,
+  webLink,
+} from "./facts.ts";
 import { decisionMarkdown, plain } from "./markdown.ts";
 
 const sample = (file: string) =>
@@ -21,8 +30,8 @@ test("the file holds the inputs, pick, reasons, table and dated quotes", () => {
   assert.match(file, /\| Data transfer \| 8 GB \| 2 to 30 \|/);
   assert.match(file, /\[src\/worker\.ts:9\]\(https:\/\/github\.com\//);
   assert.match(file, /Quarry DB Starter: Locks held for a whole session: not supported\./);
-  assert.match(file, /"\$19 \/ month" \(\$19\.00 per month\) from \[https:\S+\), checked 22 Dec 2026/);
-  assert.match(file, /€6\.00 per month, about \$7\.02 at 1\.17 on 22 Dec 2026/);
+  assert.match(file, /"\$19 \/ month" \(\$19\.00 a month\) from \[https:\S+\), checked 22 Dec 2026/);
+  assert.match(file, /€6\.00 a month, about \$7\.02 at 1\.17 on 22 Dec 2026/);
   assert.match(file, /Prices are 41 days old/);
   for (const row of report.decision.results) {
     assert.ok(file.includes(`### ${plain(findPlan(report.products, row.plan_id).product.vendor)}`));
@@ -78,6 +87,27 @@ test("cells never turn a missing fact into 0, free or no", () => {
   assert.equal(amountCell(plan, "transfer_gb").text, "Unknown");
   assert.equal(amountCell(plan, "storage_gb").text, "10 GB, then it stops");
   const harbor = findPlan(report.products, "harbor-postgres/1gb").plan;
-  assert.equal(amountCell(harbor, "storage_gb").text, "$0.30 per GB");
-  assert.equal(vendorPrice({ amount: 6, currency: "EUR", usd: null }, "month"), "€6.00 per month, no exchange rate");
+  assert.equal(amountCell(harbor, "storage_gb").text, "$0.30 per GB a month");
+  assert.equal(vendorPrice({ amount: 6, currency: "EUR", usd: null }, "a month"), "€6.00 a month, no exchange rate");
+});
+
+test("a price keeps its period, its units and its small amounts", () => {
+  const { plan } = findPlan(structuredClone(report).products, "harbor-postgres/1gb");
+  const storage = plan.prices.find((p) => p.metric === "storage_gb")!;
+  storage.per = "hour";
+  assert.equal(amountCell(plan, "storage_gb").text, "$0.30 per GB an hour");
+  storage.price.value!.amount = 0.0000001;
+  assert.equal(priceWords(storage), "$0.0000001 per GB an hour");
+  storage.metric = "active_hours";
+  storage.units = 0.25;
+  assert.equal(priceWords(storage), "$0.0000001 per busy hour, times 0.25 vendor units");
+});
+
+test("a check without its own proof uses the plan's saved fact", () => {
+  const copy = structuredClone(report);
+  const row = result(copy.decision, "harbor-postgres/1gb");
+  row.checks[0].fact_status = null;
+  row.checks[0].evidence = [];
+  const cell = needCell(row, findPlan(copy.products, row.plan_id).plan, copy.project.needs[0]);
+  assert.deepEqual([cell.status, cell.quotes.length], ["verified", 1]);
 });

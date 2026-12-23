@@ -75,7 +75,8 @@ export function ReportView({ report }: { report: Report }) {
     : decision.outcome === "tie"
       ? "A tie. Your choice"
       : "No verified fit";
-  const original = report.sizes.find((s) => s.name === inputs.size.name)!;
+  const original = 
+    report.sizes.find((s) => s.name === inputs.size.name) ?? report.decision.inputs.size;
 
   return (
     <article className="report">

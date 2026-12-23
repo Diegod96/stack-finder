@@ -66,21 +66,23 @@ export function NumberBox(props: {
   onCommit: (value: number) => void;
 }) {
   const [draft, setDraft] = useState<string>();
-  const [error, setError] = useState("");
+  const [problem, setProblem] = useState<{ text: string; at: number | null }>();
+  // The message goes away once the value changes, for example after a reset.
+  const error = problem?.at === props.value ? problem.text : "";
 
   function commit() {
     if (draft === undefined) return;
     const value = Number(draft);
-    if (draft.trim() === "" && props.value === null) {
-      setDraft(undefined);
-      return setError("");
-    }
-    if (draft.trim() === "" || !Number.isFinite(value) || value < 0 || value > (props.max ?? Infinity)) {
-      return setError(props.max ? `Use a number from 0 to ${props.max}` : "Use a number, 0 or more");
-    }
-    setError("");
+    // A refused number goes back to the one in use, so the page never shows a number it ignores.
     setDraft(undefined);
-    if (value !== props.value) props.onCommit(value);
+    setProblem(undefined);
+    if (draft.trim() === "" && props.value === null) return;
+    if (draft.trim() === "" || !Number.isFinite(value) || value < 0 || value > (props.max ?? Infinity)) {
+      const allowed = props.max ? `Use a number from 0 to ${props.max}` : "Use a number, 0 or more";
+      return setProblem({ text: `Not changed. ${allowed}`, at: props.value });
+    }
+    // Sent even when it is the same number: typing it in makes an estimate exact.
+    props.onCommit(value);
   }
 
   return (
@@ -92,7 +94,6 @@ export function NumberBox(props: {
         autoComplete="off"
         value={draft ?? props.value ?? ""}
         placeholder={props.placeholder}
-        aria-invalid={!!error}
         aria-describedby={[props.describedBy, error && `${props.id}-error`].filter(Boolean).join(" ") || undefined}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}

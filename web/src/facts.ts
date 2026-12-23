@@ -151,7 +151,7 @@ function unique(list: string[]): string[] {
 
 /** The vendor's own price, with dollars beside it when the currency differs. */
 export function vendorPrice(value: Money, per: string): string {
-  const own = `${money(value.amount, value.currency, 6)} per ${per}`;
+  const own = `${money(value.amount, value.currency, 20)} ${per}`;
   if (value.currency === "USD") return own;
   if (value.usd === null || !value.usd_rate || !value.usd_rate_date) {
     return `${own}, no exchange rate`;
@@ -167,13 +167,23 @@ const PER = {
   vcpu: "processor",
 };
 
-/** "€6.00 per month, about $7.02 at ...", or nothing when the price is not verified. */
-export function priceWords(price: Price): string | undefined {
-  const value = price.price.value;
+const PERIOD = { hour: "an hour", month: "a month", year: "a year" };
+
+/** What the price is for: "per GB a month", "a month, for each process". */
+function perWords(price: Price): string {
   // Transfer and busy hours are monthly totals already, so `per` means nothing for them.
   const total = price.metric === "transfer_gb" || price.metric === "active_hours";
-  const per = [price.metric && PER[price.metric], !total && price.per].filter(Boolean).join(", per ");
-  return value ? vendorPrice(value, per) : undefined;
+  const words = [price.metric ? `per ${PER[price.metric]}` : "", total ? "" : PERIOD[price.per]];
+  return (
+    words.filter(Boolean).join(" ") +
+    (price.units === 1 ? "" : `, times ${number(price.units)} vendor units`) +
+    (price.per_process ? ", for each process" : "")
+  );
+}
+
+/** "€6.00 a month, about $7.02 at ...", or nothing when the price is not verified. */
+export function priceWords(price: Price): string | undefined {
+  return price.price.value ? vendorPrice(price.price.value, perWords(price)) : undefined;
 }
 
 function priceQuotes(price: Price): Quote[] {
@@ -185,7 +195,8 @@ export function needCell(row: PlanResult, plan: Plan, need: Need): Cell {
   const check = row.checks.find((c) => c.need_id === need.id);
   if (!check) return { status: null, text: "Not checked", quotes: [], notes: [] };
   const fact = need.test.type === "feature" ? plan.features[need.test.feature] : undefined;
-  const status = check.fact_status ?? null;
+  const status = check.fact_status ?? fact?.status ?? null;
+  const evidence = check.evidence.length ? check.evidence : (fact?.evidence ?? []);
   const [yes, no] = need.test.type === "budget" ? ["Within budget", "Over budget"] : ["Yes", "No"];
   const noBudget = need.test.type === "budget" && need.level === "unknown";
   const text = noBudget
@@ -200,7 +211,7 @@ export function needCell(row: PlanResult, plan: Plan, need: Need): Cell {
   return {
     status,
     text,
-    quotes: check.evidence.map((evidence) => ({ about: need.label, evidence })),
+    quotes: evidence.map((e) => ({ about: need.label, evidence: e })),
     notes: unique([check.reason, ...(fact ? notes(fact) : [])]),
   };
 }
@@ -236,7 +247,7 @@ export function amountCell(plan: Plan, metric: Metric): Cell {
       .join("; ");
   } else if (!limits.length && usage.length) {
     text = usage
-      .map(({ value }) => `${money(value.amount, value.currency, 6)} per ${PER[metric]}`)
+      .map(({ price, value }) => `${money(value.amount, value.currency, 20)} ${perWords(price)}`)
       .join(" + ");
   }
   const quotes = [

@@ -194,9 +194,6 @@ button:disabled {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.number[aria-invalid="true"] {
-  border-color: var(--bad);
-}
 .with-unit {
   display: inline-flex;
   align-items: center;
