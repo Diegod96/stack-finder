@@ -1,80 +1,155 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { ApiError, createProject, getReport, type ProjectSource, type Report } from "@/api";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import * as api from "@/api";
+import { ProgressView } from "@/components/progress";
 import { ReportView } from "@/components/report-view";
+import { SetupView } from "@/components/setup";
+import { Icon } from "@/components/ui";
+import { createFlow, toSource, type Flow } from "@/flow";
 
-function toSource(text: string): ProjectSource {
-  if (!/^https?:\/\/\S+$/i.test(text)) return { kind: "description", text };
-  const github = /^https?:\/\/(www\.)?github\.com\//i.test(text);
-  return { kind: github ? "github" : "site", text };
+const KINDS = { github: "GitHub link", site: "Live site", description: "Description" };
+const START: Flow = { step: "start" };
+
+function toggleTheme() {
+  const root = document.documentElement;
+  const dark = root.dataset.theme
+    ? root.dataset.theme === "dark"
+    : matchMedia("(prefers-color-scheme: dark)").matches;
+  root.dataset.theme = dark ? "light" : "dark";
 }
 
 export default function Home() {
-  const [report, setReport] = useState<Report>();
+  const [control] = useState(() => createFlow(api));
+  const flow = useSyncExternalStore(control.subscribe, control.get, () => START);
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState<"project" | "sample">();
-  const [message, setMessage] = useState("");
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!text.trim()) return setMessage("Paste a link or describe your project first.");
-    setBusy("project");
-    setMessage("");
-    try {
-      const project = await createProject(toSource(text.trim()));
-      setMessage(`Read ${project.name}. Comparing tools for it is not ready yet.`);
-    } catch (error) {
-      const notBuilt = error instanceof ApiError && error.status === 501;
-      setMessage(
-        notBuilt
-          ? "Reading your own project is not ready yet. You can open the sample to see how it works."
-          : `That project could not be read. ${(error as Error).message}`,
-      );
-    }
-    setBusy(undefined);
+  // The run's id is in the address, so a reload in the middle of a run finds it again.
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get("run");
+    if (id) control.resume(id);
+    return () => control.reset();
+  }, [control]);
+  const runId =
+    flow.step === "running" ? flow.runId : flow.step === "report" && flow.report.id !== "sample" ? flow.report.id : null;
+  useEffect(() => {
+    if (flow === START || (flow.step === "start" && !flow.error)) return;
+    history.replaceState(null, "", runId ? `?run=${encodeURIComponent(runId)}` : location.pathname);
+  }, [flow, runId]);
+
+  function startAgain() {
+    history.replaceState(null, "", location.pathname);
+    control.reset();
   }
 
-  async function openSample() {
-    setBusy("sample");
-    setMessage("");
-    try {
-      setReport(await getReport("sample"));
-    } catch (error) {
-      setMessage(`The sample did not open. ${(error as Error).message}`);
-    }
-    setBusy(undefined);
-  }
-
+  const reading = flow.step === "reading" ? flow.what : null;
+  const busy = !!reading || (flow.step === "setup" && flow.starting);
   return (
-    <main>
-      <header className="start">
-        <p className="brand">Stack Finder</p>
-        <h1>Find the right tool and plan for your project</h1>
-        <form onSubmit={submit}>
-          <label htmlFor="project">GitHub link, live site or a short description</label>
-          <div className="start-row">
-            <textarea
-              id="project"
-              rows={1}
-              maxLength={20000}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="https://github.com/you/your-project"
-            />
-            <button className="primary" disabled={!!busy}>
-              {busy === "project" ? "Reading" : "Read project"}
+    <>
+      <header className="top">
+        <div className="frame">
+          <p className="brand">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M16 3 30 10 16 17 2 10Z" />
+              <path d="m2 16 14 7 14-7M2 22l14 7 14-7" />
+            </svg>
+            Stack Finder
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              control.readProject(text);
+            }}
+          >
+            <label className="sr" htmlFor="project">GitHub link, live site or a short description</label>
+            <span className="ask">
+              <Icon name="link" />
+              <input
+                id="project"
+                maxLength={20000}
+                autoComplete="off"
+                spellCheck={false}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="GitHub link, live site or a short description"
+              />
+              {text.trim() && <span className="badge">{KINDS[toSource(text).kind]}</span>}
+            </span>
+            <button className="primary" disabled={busy}>
+              {reading === "project" ? "Reading" : "Read project"}
             </button>
-            <button type="button" onClick={openSample} disabled={!!busy || !!report}>
-              {busy === "sample" ? "Opening" : report ? "Sample is open" : "Open the sample"}
-            </button>
-          </div>
-        </form>
-        <p role="status" className="message">
-          {message}
-        </p>
+          </form>
+          <button type="button" onClick={control.openSample} disabled={busy}>
+            {reading === "sample" ? "Opening" : "Open the sample"}
+          </button>
+          <button type="button" className="ghost" onClick={toggleTheme} aria-label="Switch between light and dark">
+            <Icon name="theme" />
+          </button>
+        </div>
       </header>
-      {report && <ReportView key={report.id} report={report} />}
-    </main>
+      <main className="frame">
+        {flow.step === "start" && flow.error && <p role="alert" className="change bad">{flow.error}</p>}
+        {reading && (
+          <p role="status" className="card pad reading">
+            {reading === "sample"
+              ? "Opening the made-up sample"
+              : "Reading your project. We only read a few files, and never run any code."}
+          </p>
+        )}
+        {flow.step === "start" && <Welcome />}
+        {flow.step === "setup" && (
+          <SetupView
+            key={flow.setup.project.id}
+            setup={flow.setup}
+            starting={flow.starting}
+            error={flow.error}
+            onEdit={control.edit}
+            onCategory={control.setCategory}
+            onReload={control.loadProducts}
+            onStart={control.startRun}
+          />
+        )}
+        {flow.step === "running" && (
+          <ProgressView
+            key={flow.runId}
+            flow={flow}
+            onBack={control.back}
+            onRetry={() => control.resume(flow.runId)}
+            onReset={startAgain}
+          />
+        )}
+        {flow.step === "report" && (
+          <ReportView
+            key={flow.report.id}
+            report={flow.report}
+            onBack={flow.setup && control.back}
+          />
+        )}
+      </main>
+    </>
+  );
+}
+
+function Welcome() {
+  return (
+    <section className="card welcome">
+      <h1>Find the right tool and plan for your project</h1>
+      <p>We compare databases, app hosting and servers, and show the proof for every price and limit.</p>
+      <ol>
+        <li>
+          <strong>Paste your project</strong>
+          <span>A public GitHub link, a live site or a few words about it.</span>
+        </li>
+        <li>
+          <strong>Check what it needs</strong>
+          <span>Needs found in code link to their line. Change anything.</span>
+        </li>
+        <li>
+          <strong>Get one clear pick</strong>
+          <span>With its cost, the runner-up and what would change it.</span>
+        </li>
+      </ol>
+      <p className="sub">Just looking? Open the sample. It is made up, and says so.</p>
+    </section>
   );
 }

@@ -1,0 +1,109 @@
+// Questions for /api/decide about what else could happen. The API works out every answer.
+import type { Decision, DecisionInputs, Flip, Metric, Need, Size } from "./api";
+
+export const SLIDERS: Metric[] = ["memory_gb", "storage_gb", "transfer_gb"];
+
+export type Zone = {
+  low: number;
+  high: number;
+  /** The nearest amount on each side that changes the answer, or null when none does. */
+  below: Flip | null;
+  above: Flip | null;
+};
+
+/** The starting range, made wider when the person's own number is outside it. */
+export function rangeOf(metric: Metric, size: Size, start: Size): { low: number; high: number } {
+  const { value } = size.usage[metric];
+  const { low, high } = start.usage[metric];
+  return { low: Math.min(low, value), high: Math.max(high, value) };
+}
+
+/** The same inputs, but only one amount is unsure, and only on one side. The API's `flip` is
+ *  then the nearest change on that side. */
+export function oneSide(
+  inputs: DecisionInputs,
+  start: Size,
+  metric: Metric,
+  side: "below" | "above",
+): DecisionInputs | null {
+  const { low, high } = rangeOf(metric, inputs.size, start);
+  const { value } = inputs.size.usage[metric];
+  const range = side === "below" ? { low, high: value } : { low: value, high };
+  if (range.low === range.high) return null;
+  const usage = Object.fromEntries(
+    Object.entries(inputs.size.usage).map(([m, { value: v }]) => [m, { value: v, low: v, high: v }]),
+  ) as Size["usage"];
+  usage[metric] = { value, ...range };
+  return { ...inputs, size: { ...inputs.size, usage } };
+}
+
+export function withLevel(inputs: DecisionInputs, id: string, level: Need["level"]): DecisionInputs {
+  const needs = inputs.needs.map((n) => (n.id === id ? { ...n, level } : n));
+  return { ...inputs, needs };
+}
+
+/** Where on the slider the current answer holds, in percent. */
+export function holds({ low, high, below, above }: Zone): { left: number; width: number } {
+  const at = (v: number) => ((v - low) / (high - low || 1)) * 100;
+  const left = below ? at(below.to_value) : 0;
+  const right = above ? at(above.to_value) : 100;
+  return { left, width: right - left };
+}
+
+export type WhatIf = {
+  zones: Partial<Record<Metric, Zone>>;
+  /** For each open yes-or-no question: the answer after "yes" and after "no". */
+  questions: Record<string, { yes: Decision; no: Decision }>;
+  /** The other sizes, with their starting amounts. */
+  sizes: Partial<Record<Size["name"], Decision>>;
+  /** Set when nothing fits: the answer without the budget. */
+  noBudget: Decision | null;
+};
+
+export async function askWhatIf(
+  decision: Decision,
+  startSizes: Size[],
+  decide: (inputs: DecisionInputs) => Promise<Decision>,
+): Promise<WhatIf> {
+  const { inputs } = decision;
+  const start = startSizes.find((s) => s.name === inputs.size.name) ?? inputs.size;
+  const found: WhatIf = { zones: {}, questions: {}, sizes: {}, noBudget: null };
+  const matters = inputs.needs.filter((n) => n.categories.includes(inputs.category));
+  const budgets = matters.filter((n) => n.test.type === "budget" && n.level === "must");
+
+  await Promise.all([
+    ...SLIDERS.map(async (metric) => {
+      const [below, above] = await Promise.all(
+        (["below", "above"] as const).map(async (side) => {
+          const asked = oneSide(inputs, start, metric, side);
+          return asked && (await decide(asked)).flip;
+        }),
+      );
+      found.zones[metric] = { ...rangeOf(metric, inputs.size, start), below, above };
+    }),
+    ...matters
+      .filter((n) => n.question && n.test.type === "feature")
+      .map(async (n) => {
+        const [yes, no] = await Promise.all([
+          decide(withLevel(inputs, n.id, "must")),
+          decide(withLevel(inputs, n.id, "not_needed")),
+        ]);
+        found.questions[n.id] = { yes, no };
+      }),
+    ...startSizes
+      .filter((s) => s.name !== inputs.size.name)
+      .map(async (size) => {
+        found.sizes[size.name] = await decide({ ...inputs, size });
+      }),
+    ...(decision.outcome === "no_verified_fit" && budgets.length
+      ? [
+          (async () => {
+            found.noBudget = await decide(
+              budgets.reduce((all, n) => withLevel(all, n.id, "not_needed"), inputs),
+            );
+          })(),
+        ]
+      : []),
+  ]);
+  return found;
+}

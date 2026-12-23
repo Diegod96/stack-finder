@@ -1,167 +1,370 @@
-import type { DecisionInputs, Metric, Need, Size } from "@/api";
-import { CATEGORIES, LEVELS, METRIC_NAMES, METRICS, number, SOURCES } from "@/facts";
-import { NumberBox, Out } from "./ui";
+import { useEffect, useRef, useState } from "react";
+import type { Category, Decision, Flip, Metric, Need, Product, Size } from "@/api";
+import {
+  amount,
+  CATEGORIES,
+  headline,
+  METRIC_NAMES,
+  METRICS,
+  number,
+  planName,
+  SOURCES,
+} from "@/facts";
+import { holds, rangeOf, SLIDERS, type WhatIf, type Zone } from "@/what-if";
+import { Choice, Icon, NumberBox, Out, type IconName } from "./ui";
+
+const SOURCE_ICONS: Record<Need["source"], IconName> = {
+  code: "code",
+  site: "site",
+  guess: "guess",
+  person: "pen",
+};
+const LEVEL_OPTIONS = [
+  { value: "must", label: "Must" },
+  { value: "nice", label: "Nice" },
+  { value: "not_needed", label: "Off" },
+] as const;
+
+/** The answer so far. Left out before the first run, when nothing has been compared yet. */
+type Known = { decision: Decision; products: Product[]; whatIf?: WhatIf };
 
 export function Needs(props: {
   needs: Need[];
   original: Need[];
-  category: DecisionInputs["category"];
+  category: Category;
   unknowns: string[];
+  known?: Known;
   onChange: (need: Need) => void;
 }) {
   const matters = props.needs.filter((n) => n.categories.includes(props.category));
   const others = props.needs.filter((n) => !n.categories.includes(props.category));
-  const list = (needs: Need[]) => (
+  const list = (needs: Need[], known?: Known) => (
     <ul className="needs">
       {needs.map((need) => (
         <NeedRow
           key={need.id}
           need={need}
           original={props.original.find((n) => n.id === need.id)}
+          known={known}
           onChange={props.onChange}
         />
       ))}
     </ul>
   );
   return (
-    <section aria-labelledby="needs">
-      <h3 id="needs">What your project needs</h3>
-      <p className="muted">Only a must-have can rule a plan out. Change anything that looks wrong.</p>
-      {list(matters)}
+    <section className="card pad" aria-labelledby="needs">
+      <h2 id="needs">Project needs</h2>
+      <p className="sub">Only a must-have rules a plan out. Change anything that looks wrong.</p>
+      {matters.length > 0 ? (
+        list(matters, props.known)
+      ) : (
+        <p className="empty">Nothing found for this kind of tool.</p>
+      )}
       {others.length > 0 && (
         <details>
           <summary>
-            {others.length} more, not used to pick a {CATEGORIES[props.category]}
+            {others.length} more, not used to pick {props.category === "app_hosting" ? "an" : "a"}{" "}
+            {CATEGORIES[props.category]}
           </summary>
           {list(others)}
         </details>
       )}
       {props.unknowns.length > 0 && (
-        <p className="muted small">We could not work out: {props.unknowns.join("; ")}.</p>
+        <div className="foot-note">
+          <p>We could not work out:</p>
+          <ul className="bullets">
+            {props.unknowns.map((u) => (
+              <li key={u}>{u}</li>
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );
 }
 
-function NeedRow(props: { need: Need; original?: Need; onChange: (need: Need) => void }) {
-  const { need, original } = props;
+const plans = (n: number) => `${n} ${n === 1 ? "plan" : "plans"}`;
+
+/** What this need does to the plans, counted from the API's own checks. */
+function effect(need: Need, decision: Decision): string {
+  if (need.level === "nice") return "Counts toward needs met.";
+  if (need.level === "not_needed") return "Not used in the pick.";
+  if (need.level === "unknown") return "Not set.";
+  const checks = decision.results.flatMap((r) => r.checks.filter((c) => c.need_id === need.id));
+  const fail = checks.filter((c) => c.status === "fail").length;
+  const unknown = checks.filter((c) => c.status === "unknown").length;
+  const parts = [fail && `Rules out ${plans(fail)}`, unknown && `no proof for ${plans(unknown)}`];
+  const text = parts.filter(Boolean).join(", ");
+  return text ? `${text[0].toUpperCase()}${text.slice(1)}.` : "Every plan here has it.";
+}
+
+function NeedRow(props: {
+  need: Need;
+  original?: Need;
+  known?: Known;
+  onChange: (need: Need) => void;
+}) {
+  const { need, original, known } = props;
   const { test } = need;
   const budget = test.type === "budget" ? test.max_usd_per_month : null;
+  const unset = budget !== null && need.level === "unknown";
+  const id = `need-${need.id}`;
   // An answer from the person settles the question.
   const edit = (change: Partial<Need>) =>
     props.onChange({ ...need, ...change, source: "person", question: null });
+  const answers = known?.whatIf?.questions[need.id];
   return (
     <li className={`need ${need.source}`}>
-      <div>
-        <p className="need-title">
-          <strong id={`need-${need.id}`}>{need.label}</strong>
-          <span className="source">
-            <span aria-hidden="true">{{ code: "</>", site: "◉", guess: "~", person: "✎" }[need.source]}</span>{" "}
-            {SOURCES[need.source]}
-          </span>
+      <div className="spread">
+        <h3 id={id}>{need.label}</h3>
+        <span className="source">
+          <Icon name={SOURCE_ICONS[need.source]} />
+          {SOURCES[need.source]}
+        </span>
+      </div>
+      <p className="why">{need.why}</p>
+      {need.evidence.map((e) => (
+        <p key={e.url} className="ref">
+          <Out href={e.url} className="file">
+            {e.path}:{e.line}
+          </Out>
+          <code>{e.snippet}</code>
         </p>
-        <p className="small">{need.why}</p>
-        {need.evidence.map((e) => (
-          <p key={e.url} className="line-ref small">
-            <Out href={e.url}>
-              {e.path}:{e.line}
-            </Out>
-            <code>{e.snippet}</code>
-          </p>
-        ))}
-        {need.question && <p className="question small">{need.question}</p>}
+      ))}
+      <div className="need-edit">
+        {!unset && (
+          <Choice
+            small
+            legend={`How much ${need.label} matters`}
+            name={`level-${need.id}`}
+            value={need.level === "unknown" ? null : need.level}
+            options={[...LEVEL_OPTIONS]}
+            onChange={(level) => edit({ level })}
+          />
+        )}
+        {budget !== null && (
+          <NumberBox
+            id={`budget-${need.id}`}
+            label="Monthly budget in dollars"
+            before="$"
+            after="a month"
+            value={unset ? null : budget}
+            placeholder="No limit"
+            onCommit={(value) =>
+              edit({
+                test: { type: "budget", max_usd_per_month: value },
+                level: need.level === "nice" ? "nice" : "must",
+                why: "You set this budget.",
+              })
+            }
+          />
+        )}
+        <span className="effect">
+          {known ? effect(need, known.decision) : need.level === "unknown" && "Not set"}
+        </span>
         {need.source === "person" && original && original.source !== "person" && (
-          <button className="link" onClick={() => props.onChange(original)}>
-            Undo your change<span className="sr"> to {need.label}</span>
+          <button type="button" className="link" onClick={() => props.onChange(original)}>
+            Undo<span className="sr"> your change to {need.label}</span>
           </button>
         )}
       </div>
-      <div className="need-edit">
-        <select
-          aria-labelledby={`need-${need.id}`}
-          value={need.level}
-          onChange={(e) => edit({ level: e.target.value as Need["level"] })}
-        >
-          {Object.entries(LEVELS).map(([value, label]) => (
-            // A budget that is not set stays that way until the person types an amount.
-            <option
-              key={value}
-              value={value}
-              disabled={budget !== null && need.level === "unknown" && value !== "unknown"}
-            >
-              {label}
-            </option>
-          ))}
-        </select>
-        {budget !== null && (
-          <span className="with-unit">
-            <label htmlFor={`budget-${need.id}`}>$</label>
-            <NumberBox
-              id={`budget-${need.id}`}
-              value={need.level === "unknown" ? null : budget}
-              placeholder="No limit"
-              describedBy={`need-${need.id}`}
-              onCommit={(value) =>
-                edit({
-                  test: { type: "budget", max_usd_per_month: value },
-                  level: need.level === "unknown" ? "must" : need.level,
-                  why: "You edited this budget.",
-                })
-              }
-            />
-            <span>a month</span>
-          </span>
-        )}
-      </div>
+      {need.question && (
+        <div className="question">
+          <p>
+            <Icon name="help" />
+            {need.question}
+          </p>
+          {budget === null && (
+            <div className="row">
+              <button type="button" className="small" onClick={() => edit({ level: "must" })}>
+                Yes, must have
+              </button>
+              <button type="button" className="small" onClick={() => edit({ level: "not_needed" })}>
+                No
+              </button>
+            </div>
+          )}
+          {known && answers && <p className="sub">{afterAnswers(answers, known)}</p>}
+        </div>
+      )}
     </li>
   );
 }
 
+function afterAnswers(answers: { yes: Decision; no: Decision }, { decision, products }: Known): string {
+  const now = decision.pick;
+  const moved = (["yes", "no"] as const).filter(
+    (a) => answers[a].pick !== now || answers[a].outcome !== decision.outcome,
+  );
+  if (!moved.length) return "Either answer keeps the same result at this size.";
+  return moved
+    .map((a) => `${a === "yes" ? "Yes" : "No"} changes it to ${headline(answers[a], products)}.`)
+    .join(" ");
+}
+
 export function Amounts(props: {
+  sizes: Size[];
+  /** The size in use, with the person's edits. */
   size: Size;
-  original: Size;
+  start: Size;
+  known?: Known;
+  onSize: (name: Size["name"]) => void;
   onChange: (metric: Metric, value: number) => void;
   onReset: () => void;
 }) {
-  const { usage, name, label } = props.size;
-  const edited = JSON.stringify(props.size) !== JSON.stringify(props.original);
+  const { size, start, known } = props;
+  const edited = JSON.stringify(size) !== JSON.stringify(start);
+  const unit = (m: Metric) => (m === "transfer_gb" ? "GB / mo" : m === "vcpu" ? "" : m === "active_hours" ? "hours / mo" : "GB");
   return (
-    <section aria-labelledby="amounts">
-      <h3 id="amounts">How much it uses</h3>
-      <p className="muted">
-        We assume these for “{label}”. A number you change is treated as exact.
+    <section className="card pad" aria-labelledby="amounts">
+      <div className="spread">
+        <h2 id="amounts">Project size</h2>
+        {edited && (
+          <button type="button" className="link" onClick={props.onReset}>
+            Reset amounts
+          </button>
+        )}
+      </div>
+      <p className="sub">
+        These amounts are guesses. Drag or type to change one, and it counts as exact.
+        {known && " The blue stretch is where today’s answer holds."}
       </p>
+      <Choice
+        legend="Project size"
+        name="size"
+        value={size.name}
+        options={props.sizes.map((s) => ({ value: s.name, label: s.label }))}
+        onChange={props.onSize}
+      />
       <ul className="amounts">
-        {METRIC_NAMES.map((metric) => {
-          const { value, low, high } = usage[metric];
-          const id = `amount-${metric}`;
-          return (
-            <li key={metric}>
-              <label htmlFor={id}>{METRICS[metric].name}</label>
-              <span className="with-unit">
+        {SLIDERS.map((metric) => (
+          <Slider
+            // A new size starts with a clean box and handle.
+            key={`${size.name}-${metric}`}
+            metric={metric}
+            unit={unit(metric)}
+            size={size}
+            start={start}
+            known={known}
+            onChange={(v) => props.onChange(metric, v)}
+          />
+        ))}
+      </ul>
+      <details>
+        <summary>Processors and busy hours</summary>
+        <ul className="amounts">
+          {METRIC_NAMES.filter((m) => !SLIDERS.includes(m)).map((metric) => (
+            <li key={`${size.name}-${metric}`}>
+              <div className="spread">
+                <label htmlFor={`amount-${metric}`}>{METRICS[metric].name}</label>
                 <NumberBox
-                  // A new size starts with a clean box.
-                  key={name}
-                  id={id}
-                  value={value}
+                  id={`amount-${metric}`}
+                  value={size.usage[metric].value}
+                  after={unit(metric) || undefined}
                   max={metric === "active_hours" ? 730 : undefined}
-                  describedBy={`${id}-range`}
+                  describedBy={`${metric}-range`}
                   onCommit={(v) => props.onChange(metric, v)}
                 />
-                <span>{METRICS[metric].unit}</span>
-              </span>
-              <span id={`${id}-range`} className="muted small">
-                {low === high ? "Exact" : `Likely ${number(low)} to ${number(high)}`}
-              </span>
+              </div>
+              <p id={`${metric}-range`} className="sub">
+                {likely(metric, size)}
+              </p>
             </li>
-          );
-        })}
-      </ul>
-      {edited && (
-        <button className="link" onClick={props.onReset}>
-          Use the starting amounts again
-        </button>
-      )}
+          ))}
+        </ul>
+      </details>
     </section>
   );
+}
+
+function likely(metric: Metric, size: Size): string {
+  const { low, high } = size.usage[metric];
+  return low === high ? "Set exactly." : `Likely ${number(low)} to ${amount(metric, high)}.`;
+}
+
+function Slider(props: {
+  metric: Metric;
+  unit: string;
+  size: Size;
+  start: Size;
+  known?: Known;
+  onChange: (value: number) => void;
+}) {
+  const { metric, size, start, known, onChange } = props;
+  const { value } = size.usage[metric];
+  const [dragged, setDragged] = useState<number>();
+  const send = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(send.current), []);
+  const { low, high } = rangeOf(metric, size, start);
+  const zone = known?.whatIf?.zones[metric];
+  const shown = dragged ?? value;
+
+  function drag(to: number) {
+    const span = high - low;
+    const round = span > 100 ? 1 : span > 5 ? 10 : 100;
+    const next = Math.min(high, Math.max(low, Math.round(to * round) / round));
+    setDragged(next);
+    clearTimeout(send.current);
+    // Waits for the hand to rest, so one drag is one change.
+    send.current = setTimeout(() => {
+      setDragged(undefined);
+      onChange(next);
+    }, 250);
+  }
+
+  return (
+    <li>
+      <div className="spread">
+        <label htmlFor={`amount-${metric}`}>{METRICS[metric].name}</label>
+        <NumberBox
+          id={`amount-${metric}`}
+          value={shown}
+          after={props.unit}
+          describedBy={`${metric}-range`}
+          onCommit={(v) => {
+            clearTimeout(send.current);
+            setDragged(undefined);
+            onChange(v);
+          }}
+        />
+      </div>
+      <div className="slider">
+        <span className="track">
+          {zone && <Holds zone={zone} none={known.decision.outcome === "no_verified_fit"} />}
+        </span>
+        <input
+          type="range"
+          min={low}
+          max={high}
+          step="any"
+          value={shown}
+          aria-label={`${METRICS[metric].name} slider`}
+          aria-valuetext={amount(metric, shown)}
+          aria-describedby={`${metric}-range`}
+          onChange={(e) => drag(Number(e.target.value))}
+        />
+      </div>
+      <div className="ends" aria-hidden="true">
+        <span>{amount(metric, low)}</span>
+        <span>{amount(metric, high)}</span>
+      </div>
+      <p id={`${metric}-range`} className="sub">
+        {likely(metric, size)} {zone && known && changes(zone, known.products)}
+      </p>
+    </li>
+  );
+}
+
+function Holds({ zone, none }: { zone: Zone; none: boolean }) {
+  const { left, width } = holds(zone);
+  return <i className={none ? "none" : undefined} style={{ left: `${left}%`, width: `${width}%` }} />;
+}
+
+function changes(zone: Zone, products: Product[]): string {
+  const say = (flip: Flip) =>
+    `At ${amount(flip.metric, flip.to_value)}: ${
+      flip.new_pick ? planName(products, flip.new_pick) : flip.tied?.length ? "a tie" : "nothing fits"
+    }.`;
+  const found = [zone.below, zone.above].filter((f) => f !== null);
+  return found.length ? found.map(say).join(" ") : "Same answer across the range.";
 }

@@ -18,6 +18,7 @@ import {
   RESULTS,
   SOURCES,
   STATUSES,
+  STORY_SOURCES,
   tableMetrics,
   webLink,
   CATEGORIES,
@@ -153,6 +154,19 @@ export function decisionMarkdown(report: Report, decision: Decision): string {
       });
     const quotes = [...new Set(lines)].join("\n");
     add(`### ${name(row.plan_id)}`, quotes || "No quotes were found.");
+  }
+
+  if (report.stories?.length) {
+    add("## What people say", "Links from outside. They never change the pick.");
+    add(
+      report.stories
+        .map((s) => {
+          const about = products.find((p) => p.id === s.product_id)?.name ?? s.product_id;
+          const flag = s.has_referral ? ". **Has a referral link**" : "";
+          return `- ${plain(about)}: ${link(s.title, s.url)}, ${STORY_SOURCES[s.source]}, ${day(s.published_at)}${flag}`;
+        })
+        .join("\n"),
+    );
   }
 
   add(`Research for this report cost ${money(report.research_cost_usd)}. That is separate from the prices above.`);

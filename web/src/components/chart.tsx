@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Decision, PlanResult, Product } from "@/api";
-import { amount, money, number, planName, RESULTS } from "@/facts";
-import { Choice } from "./ui";
+import { amount, costCell, findPlan, money, number, planName, RESULTS } from "@/facts";
+import { Choice, Icon, Logo, type IconName } from "./ui";
 
 const SIDES = {
   memory_gb: "Memory",
@@ -14,6 +14,7 @@ const SIDES = {
 type Side = keyof typeof SIDES;
 type Dot = {
   id: string;
+  product: Product;
   name: string;
   cost: number;
   gets: number;
@@ -21,99 +22,165 @@ type Dot = {
   best: boolean;
 };
 
-const HEIGHT = 380;
-const PAD = { left: 64, right: 20, top: 58, bottom: 48 };
+const HEIGHT = 340;
+const PAD = { left: 60, right: 20, top: 46, bottom: 48 };
 
 function gives(side: Side, value: number): string {
   return side === "needs_met" ? `${number(value)} met` : amount(side, value);
 }
 
+export const RESULT_ICONS: Record<PlanResult["status"], IconName> = {
+  fits: "check",
+  fails: "no",
+  missing_proof: "help",
+  price_too_old: "clock",
+};
+
 function verdict(dot: Dot): string {
   return dot.best ? "Best buy" : `${money(dot.extra)} extra`;
 }
 
-export function Chart({ products, decision }: { products: Product[]; decision: Decision }) {
+export function Chart(props: {
+  products: Product[];
+  decision: Decision;
+  onProof: (planId: string, column: string) => void;
+}) {
+  const { products, decision } = props;
   const [side, setSide] = useState<Side>("memory_gb");
+  const [chosen, setChosen] = useState<string>();
   const dots: Dot[] = [];
-  const out: { row: PlanResult; why: string }[] = [];
+  const out: { row: PlanResult; why: string; column: string }[] = [];
   for (const row of decision.results) {
-    const point = row.chart[side];
+    const point = row.chart?.[side];
+    const { product, plan } = findPlan(products, row.plan_id);
     if (row.status === "fits" && point && row.bill.usd !== null) {
       dots.push({
         id: row.plan_id,
+        product,
         name: planName(products, row.plan_id),
         cost: row.bill.usd,
         gets: point.gets,
         extra: point.extra_usd,
         best: point.best_buy,
       });
+    } else if (row.status === "fits") {
+      const metered = plan.prices.some((p) => p.metric === side && p.price.value);
+      const what = SIDES[side].toLowerCase();
+      out.push({
+        row,
+        why: metered ? `You pay for all ${what}, so there is no set amount to plot.` : `No ${what} amount is stated.`,
+        column: side,
+      });
     } else {
-      const why =
-        row.status === "fits"
-          ? `It fits, but no ${SIDES[side].toLowerCase()} amount is stated.`
-          : row.reasons.join(" ");
-      out.push({ row, why });
+      const must = decision.inputs.needs.filter((n) => n.level === "must").map((n) => n.id);
+      const blocked = row.checks.find((c) => c.status !== "pass" && must.includes(c.need_id));
+      const column = row.status === "price_too_old" ? "age" : blocked ? `need:${blocked.need_id}` : "result";
+      out.push({ row, why: row.reasons.join(" "), column });
     }
   }
+  const active = dots.find((d) => d.id === chosen) ?? dots.find((d) => d.id === decision.pick) ?? dots[0];
   return (
-    <section aria-labelledby="value">
-      <h3 id="value">What you get for the money</h3>
-      <p className="muted">
-        Nothing else that fits costs less and gives as much as a best buy. “Extra” is what a plan
-        costs above the cheapest one that gives at least as much.
-      </p>
-      <Choice
-        legend="What to compare with cost"
-        name="side"
-        value={side}
-        options={(Object.keys(SIDES) as Side[]).map((value) => ({ value, label: SIDES[value] }))}
-        onChange={setSide}
-      />
-      {dots.length ? (
+    <section className="card pad" aria-labelledby="value">
+      <div className="spread">
+        <div>
+          <h2 id="value">Best buys</h2>
+          <p className="sub">
+            {dots.length} of {decision.results.length} plans plotted. Nothing that fits costs less than a best
+            buy and gives as much.
+          </p>
+        </div>
+        <Choice
+          small
+          legend="What to compare with cost"
+          name="side"
+          value={side}
+          options={(Object.keys(SIDES) as Side[]).map((value) => ({ value, label: SIDES[value] }))}
+          onChange={setSide}
+        />
+      </div>
+      {active ? (
         <div className="chart-row">
-          <Plot dots={dots} side={side} pick={decision.pick} />
-          <table className="extra">
-            <thead>
-              <tr>
-                <th scope="col">Plan</th>
-                <th scope="col">{SIDES[side]}</th>
-                <th scope="col">Cost a month</th>
-                <th scope="col">Extra you pay</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Plot dots={dots} side={side} pick={decision.pick} active={active} onChoose={setChosen} />
+          <div>
+            <div className={active.best ? "callout" : "callout extra"} aria-live="polite">
+              <h3 className="named">
+                <Logo product={active.product} />
+                {active.name}
+              </h3>
+              <p className="big">
+                {money(active.extra)}
+                <small> extra you pay</small>
+              </p>
+              <p>
+                {active.best
+                  ? `Best buy. Nothing here gives ${gives(side, active.gets)} or more for less.`
+                  : `That is above the cheapest plan here with at least ${gives(side, active.gets)}.`}
+              </p>
+            </div>
+            <ul className="dots" aria-label="Plans on the chart">
               {dots.map((d) => (
-                <tr key={d.id}>
-                  <th scope="row">{d.name}</th>
-                  <td>{side === "needs_met" ? number(d.gets) : amount(side, d.gets)}</td>
-                  <td>{money(d.cost)}</td>
-                  <td>{d.best ? "Best buy" : money(d.extra)}</td>
-                </tr>
+                <li key={d.id}>
+                  <button type="button" aria-pressed={d === active} onClick={() => setChosen(d.id)}>
+                    <Logo product={d.product} />
+                    <span>{d.name}</span>
+                    <span className="nums">
+                      <strong>{money(d.cost)}</strong>
+                      <small>
+                        {gives(side, d.gets)}, {verdict(d).toLowerCase()}
+                      </small>
+                    </span>
+                  </button>
+                </li>
               ))}
-            </tbody>
-          </table>
+            </ul>
+          </div>
         </div>
       ) : (
         <p className="empty">No plan can be plotted here. The reasons are below.</p>
       )}
       {out.length > 0 && (
-        <>
-          <h4>Not on the chart</h4>
-          <ul className="reasons">
-            {out.map(({ row, why }) => (
-              <li key={row.plan_id}>
-                <strong>{planName(products, row.plan_id)}</strong> <em>{RESULTS[row.status]}</em>
-                <span>{why}</span>
-              </li>
-            ))}
+        <div className="left-out" id="left-out">
+          <h3>Not on the chart ({out.length})</h3>
+          <ul>
+            {out.map(({ row, why, column }) => {
+              const { product, plan } = findPlan(products, row.plan_id);
+              return (
+                <li key={row.plan_id}>
+                  <Logo product={product} />
+                  <span>
+                    <strong>{planName(products, row.plan_id)}</strong>
+                    <span className="sub">
+                      {row.bill.usd === null ? "Unknown bill" : `${costCell(row, plan).text} a month`}
+                    </span>
+                  </span>
+                  <span>
+                    <span className={`verdict ${row.status}`}>
+                      <Icon name={RESULT_ICONS[row.status]} />
+                      {RESULTS[row.status]}.
+                    </span>{" "}
+                    {why}
+                  </span>
+                  <button type="button" className="link" onClick={() => props.onProof(row.plan_id, column)}>
+                    See proof<span className="sr"> for {planName(products, row.plan_id)}</span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
-        </>
+        </div>
       )}
     </section>
   );
 }
 
-function Plot({ dots, side, pick }: { dots: Dot[]; side: Side; pick: string | null }) {
+function Plot(props: {
+  dots: Dot[];
+  side: Side;
+  pick: string | null;
+  active: Dot;
+  onChoose: (id: string) => void;
+}) {
+  const { dots, side, pick } = props;
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [shown, setShown] = useState<string>();
@@ -162,6 +229,10 @@ function Plot({ dots, side, pick }: { dots: Dot[]; side: Side; pick: string | nu
     if (!clash) names.push(label);
   }
 
+  // The gap is the API's own "extra you pay", drawn back from the plan it belongs to.
+  const marked = dots.find((d) => d.id === shown) ?? props.active;
+  const gap = marked.best ? null : { from: x(marked.cost - marked.extra), to: x(marked.cost), y: y(marked.gets) };
+
   const active = dots.find((d) => d.id === shown);
   const near = active
     ? dots.filter(
@@ -173,7 +244,8 @@ function Plot({ dots, side, pick }: { dots: Dot[]; side: Side; pick: string | nu
     <div className="plot-box">
       <ul className="key">
         <li><span className="dot best" /> Best buy</li>
-        <li><span className="dot" /> Not a best buy</li>
+        <li><span className="dot" /> Beaten by another plan</li>
+        <li><span className="gap-key" /> Extra you pay</li>
       </ul>
       <div ref={box} className="plot" style={{ height: HEIGHT }}>
         {width > 0 && (
@@ -181,7 +253,7 @@ function Plot({ dots, side, pick }: { dots: Dot[]; side: Side; pick: string | nu
             width={width}
             height={HEIGHT}
             role="group"
-            aria-label={`${SIDES[side]} against monthly cost. The table next to it has the same numbers.`}
+            aria-label={`${SIDES[side]} against monthly cost. The list next to it has the same numbers.`}
           >
             <g aria-hidden="true">
               <text className="axis" x={0} y={12}>
@@ -204,6 +276,8 @@ function Plot({ dots, side, pick }: { dots: Dot[]; side: Side; pick: string | nu
                 Cost a month, low end stretched
               </text>
               <path className="best-line" d={path} />
+              {gap && <path className="gap" d={`M${gap.from} ${gap.y - 5}v10M${gap.from} ${gap.y}H${gap.to}`} />}
+              <circle className="ring" cx={x(marked.cost)} cy={y(marked.gets)} r={12} />
               {names.map((n) => (
                 <text key={n.text} className="name" x={n.left} y={n.y}>
                   {n.text}
@@ -217,8 +291,15 @@ function Plot({ dots, side, pick }: { dots: Dot[]; side: Side; pick: string | nu
                   key={d.id}
                   className="point"
                   tabIndex={0}
-                  role="img"
+                  role="button"
                   aria-label={`${d.name}: ${gives(side, d.gets)}, ${money(d.cost)} a month. ${verdict(d)}`}
+                  aria-pressed={d === props.active}
+                  onClick={() => props.onChoose(d.id)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" && e.key !== " ") return;
+                    e.preventDefault();
+                    props.onChoose(d.id);
+                  }}
                   onPointerEnter={() => setShown(d.id)}
                   onPointerLeave={() => setShown(undefined)}
                   onFocus={() => setShown(d.id)}
@@ -237,7 +318,7 @@ function Plot({ dots, side, pick }: { dots: Dot[]; side: Side; pick: string | nu
         )}
         {active && (
           <div
-            className="tip"
+            className="pop"
             aria-hidden="true"
             style={{
               left: Math.max(0, Math.min(width - 230, x(active.cost) - 115)),

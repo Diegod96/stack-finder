@@ -12,12 +12,18 @@ export type Need = Shapes["Need"];
 export type Size = Shapes["Size"];
 export type Product = Shapes["Product"];
 export type Plan = Shapes["Plan"];
+export type Limit = Shapes["Limit"];
 export type Price = Shapes["Price"];
 export type PlanResult = Shapes["PlanResult"];
 export type GrowthStep = Shapes["GrowthStep"];
 export type Evidence = Shapes["Evidence"];
 export type Money = Shapes["Money"];
 export type Metric = Shapes["Break"]["metric"];
+export type Category = DecisionInputs["category"];
+export type RunRequest = Shapes["RunRequest"];
+export type RunEvent = Shapes["RunEvent"];
+export type Story = Shapes["Story"];
+export type Flip = Shapes["Flip"];
 export type CellStatus = Shapes["NumberFact"]["status"];
 export type FailureReason = NonNullable<Shapes["NumberFact"]["failure"]>;
 
@@ -29,25 +35,51 @@ export class ApiError extends Error {
   }
 }
 
-export async function getReport(id: string): Promise<Report> {
-  return read(await fetch(`/api/reports/${encodeURIComponent(id)}`));
+export async function getReport(id: string, signal?: AbortSignal): Promise<Report> {
+  return get(`/api/reports/${encodeURIComponent(id)}`, signal);
 }
 
-export async function createProject(source: ProjectSource): Promise<Project> {
-  return read(await post("/api/projects", source));
+export async function getSizes(signal?: AbortSignal): Promise<Size[]> {
+  return get("/api/sizes", signal);
 }
 
-export async function decide(reportId: string, inputs: DecisionInputs): Promise<Decision> {
+export async function getProducts(category: Category, signal?: AbortSignal): Promise<Product[]> {
+  return get(`/api/products?category=${category}`, signal);
+}
+
+export async function createProject(source: ProjectSource, signal?: AbortSignal): Promise<Project> {
+  return post("/api/projects", source, signal);
+}
+
+export async function startRun(request: RunRequest, signal?: AbortSignal): Promise<Run> {
+  return post("/api/runs", request, signal);
+}
+
+export async function getRun(id: string, signal?: AbortSignal): Promise<Run> {
+  return get(`/api/runs/${encodeURIComponent(id)}`, signal);
+}
+
+export async function decide(
+  reportId: string,
+  inputs: DecisionInputs,
+  signal?: AbortSignal,
+): Promise<Decision> {
   const body: Shapes["DecideRequest"] = { report_id: reportId, inputs };
-  return read(await post("/api/decide", body));
+  return post("/api/decide", body, signal);
 }
 
-function post(url: string, body: unknown): Promise<Response> {
-  return fetch(url, {
+async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
+  return read(await fetch(url, { signal, cache: "no-store" }));
+}
+
+async function post<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   });
+  return read(response);
 }
 
 async function read<T>(response: Response): Promise<T> {

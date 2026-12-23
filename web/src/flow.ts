@@ -1,0 +1,256 @@
+// From a link to a report: start, reading, setup, running, report. No React here, so tests can
+// walk through every step. Each new action cancels the one before it.
+import type {
+  Category,
+  Need,
+  Product,
+  Project,
+  ProjectSource,
+  Report,
+  Run,
+  RunRequest,
+  Size,
+} from "./api";
+
+export type Setup = {
+  project: Project;
+  /** The person's edits. `project.needs` keeps what was found. */
+  needs: Need[];
+  category: Category;
+  /** One for each size, with the person's edits. `startSizes` keeps the starting amounts. */
+  sizes: Size[];
+  startSizes: Size[];
+  size: Size["name"];
+  products: { state: "loading" } | { state: "failed"; why: string } | { state: "ready"; list: Product[] };
+  /** Left out by the person, for each category. */
+  skipped: string[];
+};
+
+export type Flow =
+  | { step: "start"; error?: string }
+  | { step: "reading"; what: "project" | "sample" }
+  | { step: "setup"; setup: Setup; starting: boolean; error?: string }
+  | {
+      step: "running";
+      runId: string;
+      run?: Run;
+      /** Missing after the page was reloaded in the middle of a run. */
+      setup?: Setup;
+      /** The last check for news failed. The run itself goes on. */
+      offline: boolean;
+      error?: string;
+    }
+  | { step: "report"; report: Report; setup?: Setup };
+
+export type FlowApi = {
+  createProject(source: ProjectSource, signal: AbortSignal): Promise<Project>;
+  getSizes(signal: AbortSignal): Promise<Size[]>;
+  getProducts(category: Category, signal: AbortSignal): Promise<Product[]>;
+  startRun(request: RunRequest, signal: AbortSignal): Promise<Run>;
+  getRun(id: string, signal: AbortSignal): Promise<Run>;
+  getReport(id: string, signal: AbortSignal): Promise<Report>;
+};
+
+export const POLL_MS = 1000;
+const SLOWEST_POLL_MS = 8000;
+
+/** A GitHub link, a site or a description. The API checks links properly. */
+export function toSource(text: string): ProjectSource {
+  const clean = text.trim();
+  if (/^(https?:\/\/)?(www\.)?github\.com\/\S+$/i.test(clean)) {
+    return { kind: "github", text: withScheme(clean) };
+  }
+  // "Node.js" is a word, not a site.
+  const bare = /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?(\/\S*)?$/i.test(clean) && !/\.js$/i.test(clean);
+  if (bare || /^https?:\/\/\S+$/i.test(clean)) return { kind: "site", text: withScheme(clean) };
+  return { kind: "description", text: clean };
+}
+
+function withScheme(link: string): string {
+  return /^https?:\/\//i.test(link) ? link : `https://${link}`;
+}
+
+export function chosen(setup: Setup): Product[] {
+  if (setup.products.state !== "ready") return [];
+  return setup.products.list.filter((p) => !setup.skipped.includes(p.id));
+}
+
+export function toRequest(setup: Setup): RunRequest {
+  return {
+    project: { ...setup.project, needs: setup.needs },
+    category: setup.category,
+    size: setup.sizes.find((s) => s.name === setup.size)!,
+    product_ids: chosen(setup).map((p) => p.id),
+  };
+}
+
+const words = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong.");
+const statusOf = (error: unknown) => (error as { status?: number }).status;
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((done) => {
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true });
+  });
+}
+
+export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
+  let flow: Flow = { step: "start" };
+  let task = new AbortController();
+  let list = new AbortController();
+  const listeners = new Set<() => void>();
+
+  function set(next: Flow) {
+    flow = next;
+    listeners.forEach((l) => l());
+  }
+
+  /** Cancels whatever was going on, so a late answer can never replace a newer one. */
+  function begin(): AbortSignal {
+    task.abort();
+    list.abort();
+    task = new AbortController();
+    return task.signal;
+  }
+
+  function edit(change: Partial<Setup>) {
+    if (flow.step !== "setup" || flow.starting) return;
+    set({ ...flow, error: undefined, setup: { ...flow.setup, ...change } });
+  }
+
+  async function loadProducts() {
+    if (flow.step !== "setup") return;
+    list.abort();
+    list = new AbortController();
+    const { signal } = list;
+    const { category } = flow.setup;
+    edit({ products: { state: "loading" } });
+    let products: Setup["products"];
+    try {
+      products = { state: "ready", list: await api.getProducts(category, signal) };
+    } catch (error) {
+      products = { state: "failed", why: words(error) };
+    }
+    if (!signal.aborted) edit({ products });
+  }
+
+  async function follow(runId: string, signal: AbortSignal, setup?: Setup) {
+    let pause = POLL_MS;
+    while (!signal.aborted) {
+      try {
+        const run = await api.getRun(runId, signal);
+        if (signal.aborted) return;
+        if (run.status === "done" && run.report) {
+          return set({ step: "report", report: run.report, setup });
+        }
+        const error = run.status === "done" ? "The run finished, but its report is missing." : undefined;
+        set({ step: "running", runId, run, setup, offline: false, error });
+        if (run.status !== "running") return;
+        pause = POLL_MS;
+      } catch (error) {
+        if (signal.aborted) return;
+        const run = flow.step === "running" ? flow.run : undefined;
+        if (statusOf(error) === 404) {
+          return set({ step: "running", runId, run, setup, offline: false, error: "That run could not be found." });
+        }
+        set({ step: "running", runId, run, setup, offline: true });
+        pause = Math.min(pause * 2, SLOWEST_POLL_MS);
+      }
+      await sleep(pause, signal);
+    }
+  }
+
+  return {
+    get: () => flow,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+
+    /** Clears the page, without touching a run that is still going on the server. */
+    reset() {
+      begin();
+      set({ step: "start" });
+    },
+
+    async readProject(text: string) {
+      if (!text.trim()) return set({ step: "start", error: "Paste a link or describe your project first." });
+      const signal = begin();
+      set({ step: "reading", what: "project" });
+      try {
+        const [project, sizes] = await Promise.all([
+          api.createProject(toSource(text), signal),
+          api.getSizes(signal),
+        ]);
+        if (signal.aborted) return;
+        const setup: Setup = {
+          project,
+          needs: project.needs,
+          category: "database",
+          sizes,
+          startSizes: sizes,
+          size: sizes.find((s) => s.name === "side_project")?.name ?? sizes[0].name,
+          products: { state: "loading" },
+          skipped: [],
+        };
+        set({ step: "setup", setup, starting: false });
+        await loadProducts();
+      } catch (error) {
+        if (!signal.aborted) set({ step: "start", error: `That project could not be read. ${words(error)}` });
+      }
+    },
+
+    async openSample() {
+      const signal = begin();
+      set({ step: "reading", what: "sample" });
+      try {
+        const report = await api.getReport("sample", signal);
+        if (!signal.aborted) set({ step: "report", report });
+      } catch (error) {
+        if (!signal.aborted) set({ step: "start", error: `The sample did not open. ${words(error)}` });
+      }
+    },
+
+    edit,
+    loadProducts,
+    setCategory(category: Category) {
+      edit({ category });
+      return loadProducts();
+    },
+
+    async startRun() {
+      if (flow.step !== "setup" || flow.starting) return;
+      const { setup } = flow;
+      if (!chosen(setup).length) return set({ ...flow, error: "Choose at least one tool to compare." });
+      const signal = begin();
+      set({ step: "setup", setup, starting: true });
+      try {
+        // Sent once only. A run spends money, so it is never sent again without being asked.
+        const run = await api.startRun(toRequest(setup), signal);
+        if (signal.aborted) return;
+        set({ step: "running", runId: run.id, run, setup, offline: false });
+        await follow(run.id, signal, setup);
+      } catch (error) {
+        if (!signal.aborted) {
+          set({ step: "setup", setup, starting: false, error: `The run did not start. ${words(error)}` });
+        }
+      }
+    },
+
+    /** Picks up a run, after the page was reloaded or when the person asks to check again. */
+    async resume(runId: string) {
+      const before = flow.step === "running" && flow.runId === runId ? flow : undefined;
+      const signal = begin();
+      set({ step: "running", runId, run: before?.run, setup: before?.setup, offline: false });
+      await follow(runId, signal, before?.setup);
+    },
+
+    /** Back to the needs and tools, with every edit kept. */
+    back() {
+      if ((flow.step !== "running" && flow.step !== "report") || !flow.setup) return;
+      const { setup } = flow;
+      begin();
+      set({ step: "setup", setup, starting: false });
+    },
+  };
+}

@@ -1,7 +1,10 @@
-import type { Decision, GrowthStep, Product } from "@/api";
-import { amount, findPlan, METRICS, money, planName, result } from "@/facts";
+"use client";
 
-const SIZES = { demo: "Demo", side_project: "Side project", launch: "Launch" };
+import { useState } from "react";
+import type { Decision, GrowthStep, Limit, Plan, Report, Size } from "@/api";
+import { amount, amountCell, findPlan, headline, METRICS, money, planName, result } from "@/facts";
+import { SLIDERS, type WhatIf } from "@/what-if";
+
 const NEXT = {
   cutoff: "It stops there.",
   pause: "It pauses there.",
@@ -9,51 +12,142 @@ const NEXT = {
   unknown: "What happens then is not stated.",
 };
 
-function breaks({ breaks_first: b }: GrowthStep): string {
-  if (!b) return "No known limit is passed.";
-  const name = METRICS[b.metric].name;
-  const sizes = `${name}: needs ${amount(b.metric, b.usage)}, the plan has ${amount(b.metric, b.limit)}.`;
-  return b.metric === "memory_gb" || b.metric === "vcpu" ? sizes : `${sizes} ${NEXT[b.past_limit]}`;
+function Breaks({ step: { breaks_first: b } }: { step: GrowthStep }) {
+  if (!b) return <p>No known limit is passed.</p>;
+  const machine = b.metric === "memory_gb" || b.metric === "vcpu";
+  return (
+    <p>
+      <strong>{METRICS[b.metric].name} breaks first.</strong> Needs {amount(b.metric, b.usage)}, the plan has{" "}
+      {amount(b.metric, b.limit)}. {!machine && NEXT[b.past_limit]}
+    </p>
+  );
 }
 
-export function Growth({ products, decision }: { products: Product[]; decision: Decision }) {
-  const plans = decision.pick ? [decision.pick] : decision.tied;
-  if (!plans.length) return null;
+export function Growth(props: {
+  report: Report;
+  decision: Decision;
+  whatIf?: WhatIf;
+  onSize: (name: Size["name"]) => void;
+}) {
+  const { report, decision, whatIf } = props;
+  const { products } = report;
+  const [chosen, setChosen] = useState("");
+  const first = decision.pick ?? decision.tied?.[0] ?? decision.results[0]?.plan_id;
+  const id = decision.results.some((r) => r.plan_id === chosen) ? chosen : first;
+  if (!id) return null;
+  const { plan, product } = findPlan(products, id);
+  // The same sizes the API used: your edits for this size, the starting amounts for the others.
+  const sizeOf = (name: Size["name"]) =>
+    name === decision.inputs.size.name ? decision.inputs.size : report.sizes.find((s) => s.name === name);
   return (
-    <section aria-labelledby="growth">
-      <h3 id="growth">If the project grows</h3>
-      <p className="muted">What breaks first at each size, and the new bill.</p>
-      {plans.map((id) => {
-        const { product } = findPlan(products, id);
-        return (
-          <div key={id}>
-            {plans.length > 1 && <h4>{planName(products, id)}</h4>}
-            <ol className="growth">
-              {result(decision, id).growth.map((step) => (
-                <li key={step.size} aria-current={step.size === decision.inputs.size.name || undefined}>
-                  <p className="kicker">
-                    {SIZES[step.size]}
-                    {step.size === decision.inputs.size.name && ", your size now"}
-                  </p>
-                  <p className="price">
-                    {step.bill?.usd != null ? (
-                      <>
-                        <strong>{money(step.bill.usd)}</strong> a month
-                      </>
-                    ) : (
-                      <strong>Unknown bill</strong>
-                    )}
-                  </p>
-                  <p>{breaks(step)}</p>
-                  {step.moves_to && <p>Move to {planName(products, step.moves_to)}.</p>}
-                  {!step.bill && <p>No {product.name} plan is proven to fit this size.</p>}
-                  {step.bill?.usd === null && <p>{step.bill.missing.join(". ")}.</p>}
-                </li>
-              ))}
-            </ol>
-          </div>
-        );
-      })}
+    <section className="card pad" aria-labelledby="growth">
+      <div className="spread">
+        <div>
+          <h2 id="growth">As you grow</h2>
+          <p className="sub">What breaks first at each size, and the new bill.</p>
+        </div>
+        <label className="sub start-on">
+          Start on
+          <select value={id} onChange={(e) => setChosen(e.target.value)}>
+            {decision.results.map((r) => (
+              <option key={r.plan_id} value={r.plan_id}>
+                {planName(products, r.plan_id)}
+                {r.plan_id === decision.pick && " (pick)"}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <ol className="steps">
+        {result(decision, id).growth.map((step) => {
+          const size = sizeOf(step.size);
+          const now = step.size === decision.inputs.size.name;
+          const best = now ? decision : whatIf?.sizes[step.size];
+          return (
+            <li key={step.size} aria-current={now || undefined}>
+              <div className="spread">
+                <h3>{size?.label ?? step.size}</h3>
+                {now ? (
+                  <span className="badge blue">Your size now</span>
+                ) : (
+                  <button type="button" className="small" onClick={() => props.onSize(step.size)}>
+                    Switch<span className="sr"> to {size?.label}</span>
+                  </button>
+                )}
+              </div>
+              <div>
+                <p className="big">
+                  {step.bill?.usd != null ? (
+                    <>
+                      {money(step.bill.usd)}
+                      <small> a month</small>
+                    </>
+                  ) : step.bill ? (
+                    "Unknown bill"
+                  ) : (
+                    "No fit"
+                  )}
+                </p>
+                <p className="sub">
+                  {!step.bill
+                    ? `No ${product.name} plan is proven to fit this size.`
+                    : step.moves_to
+                      ? `Move to ${planName(products, step.moves_to)}`
+                      : `Stay on ${planName(products, id)}`}
+                </p>
+                {step.bill?.usd === null && <p className="sub">{step.bill.missing?.join(". ")}.</p>}
+              </div>
+              {size && (
+                <ul className="meters">
+                  {SLIDERS.map((metric) => (
+                    <Meter key={metric} plan={plan} metric={metric} used={size.usage[metric].value} />
+                  ))}
+                </ul>
+              )}
+              <Breaks step={step} />
+              {best && (
+                <p className="step-best">
+                  {best.pick === id ? "Also the pick at this size." : `Answer at this size: ${headline(best, products)}.`}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ol>
     </section>
+  );
+}
+
+function Meter({ plan, metric, used }: { plan: Plan; metric: Limit["metric"]; used: number }) {
+  // An included amount comes before a ceiling, since it is the first one reached.
+  const known = plan.limits
+    .filter((l) => l.metric === metric)
+    .flatMap((l) => (l.value.status === "verified" && l.value.value != null ? [l.value.value] : []));
+  const limit = known.length ? Math.min(...known) : null;
+  if (limit === null) {
+    const cell = amountCell(plan, metric);
+    return (
+      <li>
+        <span>{METRICS[metric].name}</span>
+        <span>
+          {amount(metric, used)}, plan: {cell.text}
+        </span>
+      </li>
+    );
+  }
+  const over = used > limit;
+  const top = Math.max(used, limit) || 1;
+  return (
+    <li className={over ? "over" : undefined}>
+      <span>{METRICS[metric].name}</span>
+      <span>
+        {amount(metric, used)} of {amount(metric, limit)}
+        {over && ", over"}
+      </span>
+      <span className="meter" aria-hidden="true">
+        <i style={{ width: `${(Math.min(used, limit) / top) * 100}%` }} />
+        {over && <i className="extra" style={{ width: `${((used - limit) / top) * 100}%` }} />}
+      </span>
+    </li>
   );
 }

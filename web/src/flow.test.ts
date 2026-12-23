@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import type { Product, Report, Run, RunRequest, Size } from "./api";
+import { chosen, createFlow, toSource, type Flow, type FlowApi } from "./flow.ts";
+import { firstToolCost, stages } from "./progress.ts";
+
+const report: Report = JSON.parse(
+  readFileSync(new URL("../../api/src/stack_finder/sample/report.json", import.meta.url), "utf8"),
+);
+const run = (change: Partial<Run> = {}): Run => ({
+  id: "r1",
+  status: "running",
+  events: [],
+  cost_usd: 0,
+  limit_usd: 0.5,
+  report: null,
+  ...change,
+});
+const problem = (status: number, text: string) => Object.assign(new Error(text), { status });
+
+/** A made-up server. `polls` are the answers to each check on the run, in order. */
+function world(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = []) {
+  const sent: RunRequest[] = [];
+  const steps: string[] = [];
+  const pauses: number[] = [];
+  const api: FlowApi = {
+    createProject: async () => structuredClone(report.project),
+    getSizes: async () => structuredClone(report.sizes),
+    getProducts: async () => report.products,
+    startRun: async (request) => (sent.push(request), run()),
+    getRun: async () => {
+      const next = polls.shift();
+      if (!next) throw new Error("asked too often");
+      if (next instanceof Error) throw next;
+      return next;
+    },
+    getReport: async () => report,
+    ...change,
+  };
+  const flow = createFlow(api, async (ms) => void pauses.push(ms));
+  flow.subscribe(() => steps.push(flow.get().step));
+  return { flow, sent, steps, pauses };
+}
+function at<S extends Flow["step"]>(flow: { get(): Flow }, step: S) {
+  const now = flow.get();
+  assert.equal(now.step, step);
+  return now as Extract<Flow, { step: S }>;
+}
+
+test("a link, a site and words are told apart", () => {
+  assert.deepEqual(toSource(" github.com/a/b "), { kind: "github", text: "https://github.com/a/b" });
+  assert.equal(toSource("https://github.com/a/b").kind, "github");
+  assert.deepEqual(toSource("shop.example.com/x"), { kind: "site", text: "https://shop.example.com/x" });
+  assert.equal(toSource("Node.js").kind, "description");
+  assert.equal(toSource("An app with Postgres, see https://a.com").kind, "description");
+});
+
+test("from a link to a report, with every edit sent", async () => {
+  const done = run({ status: "done", report });
+  const { flow, sent, steps } = world({}, [run({ cost_usd: 0.01 }), done]);
+  await flow.readProject("https://github.com/example/invoice-bell");
+  const { setup } = at(flow, "setup");
+  assert.equal(setup.size, "side_project");
+  assert.equal(chosen(setup).length, report.products.length);
+
+  const needs = setup.needs.map((n) => (n.id === "backups" ? { ...n, level: "must" as const } : n));
+  const sizes = setup.sizes.map((s): Size =>
+    s.name === "launch" ? { ...s, usage: { ...s.usage, storage_gb: { value: 9, low: 9, high: 9 } } } : s,
+  );
+  flow.edit({ needs, sizes, size: "launch", skipped: ["tidepool"] });
+  await flow.startRun();
+
+  assert.equal(at(flow, "report").report.id, report.id);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].size.usage.storage_gb.value, 9);
+  assert.equal(sent[0].project.needs.find((n) => n.id === "backups")?.level, "must");
+  assert.ok(!sent[0].product_ids?.includes("tidepool"));
+  assert.deepEqual([...new Set(steps)], ["reading", "setup", "running", "report"]);
+
+  flow.back();
+  assert.deepEqual(at(flow, "setup").setup.skipped, ["tidepool"]);
+});
+
+test("a project that cannot be read says why", async () => {
+  const { flow } = world({ createProject: async () => Promise.reject(problem(422, "That repo is private.")) });
+  await flow.readProject("https://github.com/a/b");
+  assert.match(at(flow, "start").error!, /That repo is private\./);
+  await flow.readProject("  ");
+  assert.match(at(flow, "start").error!, /Paste a link/);
+});
+
+test("the limit and a failure keep the setup, and never show a report", async () => {
+  for (const last of [
+    run({ status: "stopped_at_limit", cost_usd: 0.49 }),
+    run({ status: "failed", error: "No tools." }),
+  ]) {
+    const { flow } = world({}, [last]);
+    await flow.readProject("words");
+    await flow.startRun();
+    const now = at(flow, "running");
+    assert.equal(now.run?.status, last.status);
+    flow.back();
+    at(flow, "setup");
+  }
+});
+
+test("a lost connection slows down, keeps the news and goes on", async () => {
+  const lost = new Error("offline");
+  const { flow, pauses } = world({}, [run({ cost_usd: 0.02 }), lost, lost, run({ status: "done", report })]);
+  let kept: number | undefined;
+  flow.subscribe(() => {
+    const now = flow.get();
+    if (now.step === "running" && now.offline) kept = now.run?.cost_usd;
+  });
+  await flow.resume("r1");
+  at(flow, "report");
+  assert.equal(kept, 0.02);
+  assert.deepEqual(pauses, [1000, 2000, 4000]);
+});
+
+test("a run that is gone, or done without a report, ends plainly", async () => {
+  const gone = world({}, [problem(404, "No such run")]);
+  await gone.flow.resume("nope");
+  assert.match(at(gone.flow, "running").error!, /could not be found/);
+  const empty = world({}, [run({ status: "done" })]);
+  await empty.flow.resume("r1");
+  assert.match(at(empty.flow, "running").error!, /report is missing/);
+});
+
+test("a run that does not start goes back to the setup and is not sent twice", async () => {
+  let calls = 0;
+  const { flow } = world({ startRun: async () => (calls++, Promise.reject(problem(500, "Broken."))) });
+  await flow.readProject("words");
+  await Promise.all([flow.startRun(), flow.startRun()]);
+  assert.equal(calls, 1);
+  assert.match(at(flow, "setup").error!, /did not start\. Broken\./);
+  flow.edit({ skipped: report.products.map((p) => p.id) });
+  await flow.startRun();
+  assert.equal(calls, 1);
+  assert.match(at(flow, "setup").error!, /at least one tool/);
+});
+
+test("a late answer never replaces a newer choice", async () => {
+  const waiting: ((p: Product[]) => void)[] = [];
+  const { flow } = world({ getProducts: () => new Promise((done) => waiting.push(done)) });
+  const reading = flow.readProject("words");
+  while (!waiting.length) await new Promise((r) => setImmediate(r));
+  const changing = flow.setCategory("server");
+  waiting[1]([]);
+  waiting[0](report.products);
+  await Promise.all([reading, changing]);
+  const { setup } = at(flow, "setup");
+  assert.equal(setup.category, "server");
+  assert.deepEqual(setup.products, { state: "ready", list: [] });
+
+  let answer: (r: Report) => void = () => {};
+  const slow = world({ getReport: () => new Promise((done) => (answer = done)) });
+  const opening = slow.flow.openSample();
+  slow.flow.reset();
+  answer(report);
+  await opening;
+  at(slow.flow, "start");
+});
+
+test("a list that does not load can be asked for again", async () => {
+  let broken = true;
+  const { flow } = world({
+    getProducts: async () => {
+      if (broken) throw new Error("Down.");
+      return report.products;
+    },
+  });
+  await flow.readProject("words");
+  assert.deepEqual(at(flow, "setup").setup.products, { state: "failed", why: "Down." });
+  broken = false;
+  await flow.loadProducts();
+  assert.equal(at(flow, "setup").setup.products.state, "ready");
+});
+
+test("steps follow the events, and the first tool's cost waits until it is known", () => {
+  const event = (seq: number, step: Run["events"][number]["step"], cost_usd: number) =>
+    ({ seq, at: "2026-12-22T00:00:00Z", step, message: "m", product_id: null, cost_usd }) as const;
+  assert.deepEqual(stages([], "running").map((s) => s.state), ["now", "waiting", "waiting", "waiting", "waiting"]);
+  const start = [event(1, "first_tool", 0)];
+  assert.equal(firstToolCost(start), null);
+  const later = [...start, event(2, "first_tool", 0.01), event(3, "other_tools", 0.03)];
+  assert.equal(firstToolCost(later), 0.01);
+  assert.deepEqual(stages(later, "stopped_at_limit").map((s) => s.state), ["done", "stopped", "waiting", "waiting", "waiting"]);
+});

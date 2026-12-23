@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import type { Decision, DecisionInputs, Report } from "./api";
+import { askWhatIf, holds, oneSide } from "./what-if.ts";
+
+const report: Report = JSON.parse(
+  readFileSync(new URL("../../api/src/stack_finder/sample/report.json", import.meta.url), "utf8"),
+);
+const { inputs } = report.decision;
+const start = inputs.size;
+
+test("only one amount is unsure, and only on one side", () => {
+  const asked = oneSide(inputs, start, "transfer_gb", "above")!;
+  assert.deepEqual(asked.size.usage.transfer_gb, { value: 8, low: 8, high: 30 });
+  for (const m of ["memory_gb", "storage_gb", "vcpu", "active_hours"] as const) {
+    const { value, low, high } = asked.size.usage[m];
+    assert.ok(low === value && high === value);
+  }
+  // Memory already sits at its lowest, so there is nothing to ask below it.
+  assert.equal(oneSide(inputs, start, "memory_gb", "below"), null);
+});
+
+test("an exact number is still tested over the starting range, or wider", () => {
+  const exact = structuredClone(inputs);
+  exact.size.usage.transfer_gb = { value: 40, low: 40, high: 40 };
+  assert.deepEqual(oneSide(exact, start, "transfer_gb", "below")!.size.usage.transfer_gb, {
+    value: 40,
+    low: 2,
+    high: 40,
+  });
+  assert.equal(oneSide(exact, start, "transfer_gb", "above"), null);
+});
+
+test("the blue stretch ends at the API's own number", () => {
+  const flip = report.decision.flip!;
+  const { left, width } = holds({ low: 2, high: 30, below: null, above: flip });
+  assert.equal(left, 0);
+  assert.ok(Math.abs(width - ((26.6 - 2) / 28) * 100) < 1e-9);
+  assert.deepEqual(holds({ low: 2, high: 30, below: null, above: null }), { left: 0, width: 100 });
+});
+
+test("questions, other sizes and the budget are all answered by the API", async () => {
+  const asked: DecisionInputs[] = [];
+  const nothing: Decision = { ...report.decision, outcome: "no_verified_fit", pick: null, flip: null };
+  nothing.inputs = structuredClone(inputs);
+  nothing.inputs.needs.find((n) => n.id === "budget")!.level = "must";
+  const found = await askWhatIf(nothing, report.sizes, async (i) => (asked.push(i), report.decision));
+  assert.equal(found.noBudget, report.decision);
+  assert.ok(asked.some((i) => i.needs.find((n) => n.id === "budget")!.level === "not_needed"));
+  assert.deepEqual(Object.keys(found.sizes).sort(), ["demo", "launch"]);
+  assert.deepEqual(Object.keys(found.questions), ["backups"]);
+  assert.equal(found.zones.transfer_gb?.above, report.decision.flip);
+});
