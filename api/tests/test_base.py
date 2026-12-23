@@ -12,7 +12,17 @@ from pydantic import ValidationError
 from stack_finder.app import app
 from stack_finder.db import Conn, migrate
 from stack_finder.sample import sample_decisions, sample_report
-from stack_finder.shapes import Evidence, Fact, Money, Page, Plan, ReaderSettings, Report, Section
+from stack_finder.shapes import (
+    Evidence,
+    Fact,
+    Flip,
+    Money,
+    Page,
+    Plan,
+    ReaderSettings,
+    Report,
+    Section,
+)
 
 SAMPLE_PROJECT = Path(__file__).parent / "fixtures" / "sample-project"
 QUOTE = Evidence(
@@ -58,6 +68,35 @@ def test_a_plan_has_a_real_price() -> None:
         with pytest.raises(ValidationError):
             Plan.model_validate(plan | {"prices": prices})
     Plan.model_validate(plan | {"prices": [*plan["prices"], credit | {"offsets": "base"}]})
+
+
+def test_flip_supports_tie_and_rejects_inconsistent_tie() -> None:
+    Flip(
+        metric="storage_gb",
+        from_value=Decimal("8"),
+        to_value=Decimal("12.01"),
+        new_pick=None,
+        tied=["birch/pro", "cedar/pro"],
+        sentence="At 12.01 GB of storage, Birch Pro and Cedar Pro tie for first.",
+    )
+    with pytest.raises(ValidationError):
+        Flip(
+            metric="storage_gb",
+            from_value=Decimal("8"),
+            to_value=Decimal("12.01"),
+            new_pick="birch/pro",
+            tied=["birch/pro", "cedar/pro"],
+            sentence="bad",
+        )
+    with pytest.raises(ValidationError):
+        Flip(
+            metric="storage_gb",
+            from_value=Decimal("8"),
+            to_value=Decimal("12.01"),
+            new_pick=None,
+            tied=["birch/pro"],
+            sentence="bad",
+        )
 
 
 def test_an_empty_page_did_not_load() -> None:
