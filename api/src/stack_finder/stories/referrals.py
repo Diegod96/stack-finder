@@ -48,8 +48,8 @@ _REFERRAL_SHORTENERS = (
 _NEVER_REFERRAL = ("github.com", "gitlab.com", "discord.com")
 _AMAZON = re.compile(r"(?:^|\.)amazon\.[a-z.]+$")
 _REFERRAL_DISCLOSURE = re.compile(
-    r"\b(?P<negated>(?:no|not|non|never|without|zero|isn['\u2019]t|aren['\u2019]t)[\s-]+"
-    r"(?:(?:an?|any|my|our)\s+)?)?"
+    r"\b(?P<negated>(?:no|not|non|never|without|zero|isn['\u2019]t|aren['\u2019]t)[ \t-]+"
+    r"(?:(?:an?|any|my|our)[ \t]+)?)?"
     r"(?:(?:affiliate|referral|partner)\s+(?:links?|codes?|urls?)|"
     r"sponsored by|paid promotion|(?:use|using|through|via) my link|"
     r"get\s+(?:up to\s+)?(?:an?\s+)?[$\u20ac\u00a3]\s?\d[\d,.]*\s+(?:\w+\s+){0,2}credits?)\b",

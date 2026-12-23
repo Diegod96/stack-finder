@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -49,7 +50,8 @@ class HackerNews(httpx.AsyncClient):
 
 
 def hits(*found: dict[str, Any]) -> HackerNews:
-    return HackerNews(lambda _: httpx.Response(200, json={"hits": list(found)}))
+    body = json.dumps({"hits": found})  # escapes odd characters, as a real server does
+    return HackerNews(lambda _: httpx.Response(200, text=body))
 
 
 async def cached(db: Conn) -> list[tuple[Any, ...]]:
@@ -83,7 +85,18 @@ async def test_a_story_has_a_link_a_date_and_its_source(db: Conn) -> None:
     assert request.url.params["query"] == "Supabase"
 
 
-@pytest.mark.parametrize("url", ["https://[broken", "https://?q=no-host", "ftp://a.example", "a b"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://[broken",
+        "https://?q=no-host",
+        "ftp://a.example",
+        "a b",
+        "https://a.example:abc",
+        "https://a.example:65536",
+        "https://a.example/\ud800",
+    ],
+)
 async def test_a_broken_link_becomes_the_hacker_news_page(db: Conn, url: str) -> None:
     [story] = await fetch_hn(db, [SUPABASE], now=NOW, client=hits(hit(url=url)))
     assert story.url == "https://news.ycombinator.com/item?id=123"
@@ -93,6 +106,7 @@ async def test_a_story_without_a_real_date_or_title_is_left_out(db: Conn) -> Non
     client = hits(
         hit("Supabase, no date", created_at_i=False, created_at=None),
         hit("Supabase\0 release"),
+        hit("Supabase \ud800"),
         hit(),
     )
     stories = await fetch_hn(db, [SUPABASE], now=NOW, client=client)
@@ -159,6 +173,7 @@ def test_clean_links_are_not_flagged(url: str) -> None:
         ("get $1,000 in free credits", True),
         ("There are no affiliate links here", False),
         ("This is not a referral link", False),
+        ("Should you move to it? No\nSponsored by Example", True),
         ("New users get 5 credits", False),
         ("How we built a referral program", False),
         ("A link to the credit card docs", False),

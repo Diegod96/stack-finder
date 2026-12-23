@@ -139,7 +139,7 @@ async def _search(http: httpx.AsyncClient, product: Product) -> list[Story]:
 
 def _story(hit: dict[str, Any], product_id: str) -> Story:
     title = hit["title"]
-    if "\0" in title:
+    if b"\0" in title.encode():  # half a character raises ValueError here
         raise ValueError("Postgres cannot store this title")
     url = hit.get("url") or ""
     if not _is_link(url):  # Ask HN and other text posts
@@ -165,7 +165,9 @@ def _story(hit: dict[str, Any], product_id: str) -> Story:
 
 def _is_link(url: str) -> bool:
     try:
+        url.encode()
         parsed = urlparse(url)
+        _ = parsed.port  # raises when it is not a real port
         return (
             parsed.scheme in ("http", "https")
             and bool(parsed.hostname)
