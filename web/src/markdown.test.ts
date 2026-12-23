@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import type { Decision, Report } from "./api";
+import { amountCell, explanationFor, findPlan, needCell, result, vendorPrice, webLink } from "./facts.ts";
+import { decisionMarkdown, plain } from "./markdown.ts";
+
+const sample = (file: string) =>
+  JSON.parse(
+    readFileSync(new URL(`../../api/src/stack_finder/sample/${file}.json`, import.meta.url), "utf8"),
+  );
+const report: Report = sample("report");
+const launch: Decision = sample("decisions").launch;
+
+test("the file holds the inputs, pick, reasons, table and dated quotes", () => {
+  const file = decisionMarkdown(report, report.decision);
+  assert.match(file, /made-up sample/);
+  assert.match(file, /\*\*Harbor 1 GB\*\*, \$20\.35 a month/);
+  assert.match(file, /Runner-up: Juniper Postgres Pro 1 GB, \$25\.00 a month/);
+  assert.match(file, /At 26\.6 GB of data transfer/);
+  assert.match(file, /\| Data transfer \| 8 GB \| 2 to 30 \|/);
+  assert.match(file, /\[src\/worker\.ts:9\]\(https:\/\/github\.com\//);
+  assert.match(file, /Quarry DB Starter: Locks held for a whole session: not supported\./);
+  assert.match(file, /"\$19 \/ month" \(\$19\.00 per month\) from \[https:\S+\), checked 22 Dec 2026/);
+  assert.match(file, /€6\.00 per month, about \$7\.02 at 1\.17 on 22 Dec 2026/);
+  assert.match(file, /Prices are 41 days old/);
+  for (const row of report.decision.results) {
+    assert.ok(file.includes(`### ${plain(findPlan(report.products, row.plan_id).product.vendor)}`));
+  }
+});
+
+test("every table row has the same number of cells", () => {
+  const rows = decisionMarkdown(report, launch).split("\n\n").filter((b) => b.startsWith("|"));
+  assert.equal(rows.length, 3);
+  for (const block of rows) {
+    const widths = block.split("\n").map((r) => r.split(/(?<!\\)\|/).length);
+    assert.equal(new Set(widths).size, 1);
+  }
+});
+
+test("text from outside cannot become Markdown, HTML or an unsafe link", () => {
+  const copy = structuredClone(report);
+  const evidence = copy.decision.results[0].checks[0].evidence[0];
+  evidence.quote = "a | b\n# <img src=x> [x](y)";
+  evidence.url = "javascript:alert(1)";
+  const file = decisionMarkdown(copy, copy.decision);
+  assert.ok(file.includes("a \\| b \\# \\<img src=x\\> \\[x\\](y)"));
+  assert.ok(!file.includes("](javascript:"));
+  assert.equal(webLink("javascript:alert(1)"), undefined);
+});
+
+test("AI words are dropped once they no longer match the answer", () => {
+  assert.ok(explanationFor(report, report.decision)?.why);
+  assert.equal(explanationFor(report, launch), null);
+  const edited = structuredClone(report.decision);
+  edited.inputs.size.usage.storage_gb.value = 3;
+  assert.equal(explanationFor(report, edited)?.why, null);
+  assert.ok(explanationFor(report, edited)?.setup_tip);
+});
+
+test("a tie and no fit are said plainly", () => {
+  const tied = ["harbor-postgres/1gb", "juniper-postgres/pro-1gb"];
+  const base = { ...report.decision, pick: null, runner_up: null, flip: null, decided_by: null };
+  assert.match(decisionMarkdown(report, { ...base, outcome: "tie", tied }), /A tie:\*\* Harbor 1 GB, Jun/);
+  assert.match(decisionMarkdown(report, { ...base, outcome: "no_verified_fit" }), /No verified fit/);
+});
+
+test("cells never turn a missing fact into 0, free or no", () => {
+  const cell = (planId: string, needId: string) => {
+    const need = report.project.needs.find((n) => n.id === needId)!;
+    return needCell(result(report.decision, planId), findPlan(report.products, planId).plan, need);
+  };
+  const locks = cell("fjord-data/solo", "session-locks");
+  assert.deepEqual([locks.status, locks.text], ["failed", "Failed"]);
+  assert.ok(locks.notes.includes("The page took too long to load."));
+  assert.equal(cell("harbor-postgres/1gb", "backups").text, "Conflict");
+  const { plan } = findPlan(report.products, "fjord-data/solo");
+  assert.equal(amountCell(plan, "transfer_gb").text, "Unknown");
+  assert.equal(amountCell(plan, "storage_gb").text, "10 GB, then it stops");
+  const harbor = findPlan(report.products, "harbor-postgres/1gb").plan;
+  assert.equal(amountCell(harbor, "storage_gb").text, "$0.30 per GB");
+  assert.equal(vendorPrice({ amount: 6, currency: "EUR", usd: null }, "month"), "€6.00 per month, no exchange rate");
+});
