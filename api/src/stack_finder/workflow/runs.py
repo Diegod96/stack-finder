@@ -12,7 +12,7 @@ from langsmith import tracing_context
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
-from .. import ai
+from .. import ai, stories
 from ..db import Conn, database_url
 from ..shapes import Report, Run, RunEvent, RunRequest
 from ..sizes import SIZES
@@ -168,17 +168,23 @@ async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> 
         if state.get("stopped"):
             await _finish(conn, run_id, "stopped_at_limit")
             return
+        products = products_of(state)
+        try:
+            found_stories = await stories.fetch_stories(conn, products)
+        except Exception as error:
+            log.warning("run %s: skipping stories: %s", run_id, error)
+            found_stories = []
         report = Report.model_validate(
             {
                 "id": run_id,
                 "recorded": False,
                 "created_at": state.get("decided_at"),
                 "project": request.project,
-                "products": products_of(state),
+                "products": products,
                 "sizes": SIZES,
                 "decision": state.get("decision"),
                 "explanation": state.get("explanation"),
-                "stories": [],
+                "stories": found_stories,
                 "research_cost_usd": await ai.spent(conn, run_id),
             }
         )

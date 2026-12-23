@@ -11,7 +11,7 @@ from stack_finder import prices, workflow
 from stack_finder.ai import AIError
 from stack_finder.app import app
 from stack_finder.db import Conn
-from stack_finder.shapes import MoneyFact, NumberFact, PastLimitFact, YesNoFact
+from stack_finder.shapes import MoneyFact, NumberFact, PastLimitFact, Story, YesNoFact
 from stack_finder.workflow import steps
 from stack_finder.workflow.missing import Missing, with_found
 
@@ -332,3 +332,23 @@ async def test_amounts_left_out_on_purpose_are_not_asked(db: Conn) -> None:
     assert all(a.answer != "money" for a in ocean.asks)
     aiven = Missing(listed["aiven-postgres"], request())
     assert any(a.answer == "past_limit" for a in aiven.asks)  # "The page does not say"
+
+
+async def test_stories_are_saved_on_the_report_without_changing_the_pick(
+    db: Conn, db_url: str, world: World
+) -> None:
+    world.stories = [
+        Story(
+            product_id="alpha",
+            source="hacker_news",
+            title="Alpha review",
+            url="https://example.com/alpha?ref=abc",
+            published_at=datetime(2026, 12, 20, tzinfo=UTC),
+            has_referral=True,
+        )
+    ]
+    started = await workflow.start_run(db, request(), db_url=db_url)
+    done = await finished(db, started.id)
+    assert done.status == "done" and done.report is not None
+    assert done.report.decision.pick == "beta/small"
+    assert done.report.stories == world.stories
