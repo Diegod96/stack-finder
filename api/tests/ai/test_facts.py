@@ -13,6 +13,7 @@ from stack_finder.shapes import (
     AnyFact,
     FactAsk,
     FailureReason,
+    Money,
     Page,
     Product,
     ReaderSettings,
@@ -508,3 +509,11 @@ async def test_explains_the_pick_and_cannot_change_it(conn: Conn, ai: Claude) ->
     with pytest.raises(AIError):
         await run()
     assert decision.model_dump_json() == before
+
+
+async def test_empty_table_row_does_not_crash_proof_check(conn: Conn, ai: Claude) -> None:
+    md = "## Pro\n\n| | |\n|---|---|\n| Price | $25/month |\n"
+    ai.replies = [reply(answer("$25/month", "25", "USD"))]
+    facts = await find(conn, [page(md)], asks("money", "Pro"))
+    assert facts["a"].status == "verified"
+    assert isinstance(facts["a"].value, Money) and facts["a"].value.amount == Decimal("25")
