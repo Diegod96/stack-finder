@@ -150,6 +150,9 @@ def test_clean_links_are_not_flagged(url: str) -> None:
     [
         ("Here is my referral link", True),
         ("This post contains affiliate links.", True),
+        ("Some of these are referral links", True),
+        ("Partner links below", True),
+        ("My referral codes", True),
         ("Sponsored by Example", True),
         ("Sign up using my link", True),
         ("Sign up and get $200 credit", True),
