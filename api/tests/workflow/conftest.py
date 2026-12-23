@@ -52,7 +52,7 @@ def yes() -> YesNoFact:
     return YesNoFact(status="verified", value=True, evidence=proof())
 
 
-def product(id: str, usd: int, *, checked: datetime | None = None) -> Product:
+def product(id: str, usd: int) -> Product:
     """One plan with a known bill. Whether it is Postgres is not on the price list."""
     amount = Decimal(usd)
     limits = [
@@ -81,7 +81,7 @@ def product(id: str, usd: int, *, checked: datetime | None = None) -> Product:
                 name="Small",
                 prices=[Price(id="base", label="Small", kind="fixed", price=price)],
                 limits=limits,
-                prices_checked_at=checked or datetime.now(UTC),
+                prices_checked_at=datetime.now(UTC),
             )
         ],
     )
@@ -121,6 +121,7 @@ class World:
         self.explained = 0
         self.facts_error: Exception | None = None
         self.hang_on: set[str] = set()
+        self.over_limit: set[str] = set()
         self.hanging = asyncio.Event()
 
     async def _spend(self, conn: Conn, scope: str, purpose: str) -> None:
@@ -161,6 +162,8 @@ class World:
         if product.id in self.hang_on:
             self.hanging.set()
             await asyncio.Event().wait()
+        if product.id in self.over_limit:
+            raise limit_error()
         if self.facts_error:
             raise self.facts_error
         await self._spend(conn, scope, f"facts:{product.id}")

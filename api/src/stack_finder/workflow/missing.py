@@ -26,6 +26,8 @@ from ..sizes import SIZES
 # By plan id, then "feature/docker", "price/base", "limit/0" or "past/0". Plain JSON.
 type Found = dict[str, dict[str, Any]]
 
+_NOT_STATED = "The page does not say"  # the price list's own words for it
+
 # A quote only counts as proof when it holds these words, so they are the vendors' usual ones.
 _FEATURES: dict[Feature, str] = {
     "postgres": "support Postgres",
@@ -45,11 +47,11 @@ _FEATURES: dict[Feature, str] = {
     "eu_region": "support an EU region",
 }
 _METRICS: dict[Metric, str] = {
-    "memory_gb": "Memory in GB",
+    "memory_gb": "memory in GB",
     "vcpu": "vCPU",
-    "storage_gb": "Storage in GB",
-    "transfer_gb": "Outbound transfer in GB per month",
-    "active_hours": "Running hours per month",
+    "storage_gb": "storage in GB",
+    "transfer_gb": "outbound transfer in GB per month",
+    "active_hours": "running hours per month",
 }
 
 
@@ -82,18 +84,29 @@ class Missing:
     def _ask_amounts(self, plan: Plan, request: RunRequest, no_bill: bool) -> None:
         where = f" In {plan.region}." if plan.region else ""
         ignored = "storage_gb" if request.category == "app_hosting" else None  # as in rules/
+        asks: list[tuple[str, str, str]] = []
         for price in plan.prices:
-            if no_bill and (price.metric is None or price.metric != ignored) and _open(price.price):
-                self._add(plan, f"price/{price.id}", _price_question(price) + where, "money")
+            if price.metric is not None and price.metric == ignored:
+                continue
+            if no_bill and _not_stated(price.price):
+                asks.append((f"price/{price.id}", _price_question(price) + where, "money"))
         for i, limit in enumerate(plan.limits):
             words = _METRICS[limit.metric]
             if limit.metric == ignored:
                 continue
-            if (no_bill or limit.past_limit is None) and _open(limit.value):
-                self._add(plan, f"limit/{i}", f"{words}?", "number")
-            if no_bill and limit.past_limit and _open(limit.past_limit):
-                question = f"What happens past the limit of {words.lower()}?"
-                self._add(plan, f"past/{i}", question, "past_limit")
+            if (no_bill or limit.past_limit is None) and _not_stated(limit.value):
+                # A plan can have an included amount and a ceiling for the same thing.
+                ceiling = limit.past_limit and limit.past_limit.value in ("cutoff", "pause")
+                question = f"{'Maximum' if ceiling else 'Included'} {words}?"
+                asks.append((f"limit/{i}", question, "number"))
+            if no_bill and limit.past_limit and _not_stated(limit.past_limit):
+                question = f"What happens past the limit of {words}?"
+                asks.append((f"past/{i}", question, "past_limit"))
+        questions = [question for _, question, _ in asks]
+        for place, question, answer in asks:
+            # When two facts would share a question, its answer could be about either one.
+            if questions.count(question) == 1:
+                self._add(plan, place, question, answer)
 
     def _add(self, plan: Plan, place: str, question: str, answer: str) -> None:
         self.only_features &= place.startswith("feature/")
@@ -142,6 +155,12 @@ def with_found(product: Product, found: Found) -> Product:
 def _open(fact: AnyFact | None) -> bool:
     """Two pages that disagree are an answer too: asking again would only hide it."""
     return fact is None or fact.status in ("unknown", "failed")
+
+
+def _not_stated(fact: AnyFact) -> bool:
+    """Any other note is a person's reason to leave an amount out, such as "sold in steps of
+    10 GiB". The AI could prove a number there, but the bill would come out wrong."""
+    return _open(fact) and (fact.status == "failed" or fact.note in (None, _NOT_STATED))
 
 
 def _better(new: AnyFact, old: AnyFact | None) -> bool:

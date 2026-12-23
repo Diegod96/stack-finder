@@ -1,14 +1,17 @@
 import asyncio
+from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-from stack_finder import workflow
+from stack_finder import prices, workflow
 from stack_finder.ai import AIError
 from stack_finder.app import app
 from stack_finder.db import Conn
-from stack_finder.shapes import MoneyFact, NumberFact, YesNoFact
+from stack_finder.shapes import MoneyFact, NumberFact, PastLimitFact, YesNoFact
 from stack_finder.workflow.missing import Missing, with_found
 
 from .conftest import COST, World, finished, limit_error, product, proof, request, two_days_ago, yes
@@ -82,13 +85,56 @@ async def test_a_run_continues_where_it_stopped(db: Conn, db_url: str, world: Wo
     assert await workflow.resume_unfinished_runs(db_url) == []
 
 
-async def _saved(db: Conn, plan_id: str) -> None:
-    """Wait until what was found about this plan is in a checkpoint."""
+async def test_a_run_continues_when_a_step_is_saved_but_not_its_checkpoint(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, cut_off = AsyncPostgresSaver.aput, asyncio.Event()
+
+    async def aput(self: Any, config: Any, checkpoint: Any, *args: Any) -> Any:
+        if "products" in checkpoint["channel_values"]:
+            cut_off.set()
+            await asyncio.Event().wait()
+        return await real(self, config, checkpoint, *args)
+
+    monkeypatch.setattr(AsyncPostgresSaver, "aput", aput)
+    started = await workflow.start_run(db, request(), db_url=db_url)
+    async with asyncio.timeout(20):
+        await cut_off.wait()
+        await _saved(db, "alpha/small")
+    await workflow.stop_background_runs()
+    monkeypatch.setattr(AsyncPostgresSaver, "aput", real)
+    assert await workflow.resume_unfinished_runs(db_url) == [started.id]
+    run = await finished(db, started.id)
+    assert run.status == "done" and run.report
+    assert world.asked == {"alpha": 1, "beta": 1, "gamma": 1}
+
+
+async def test_a_stopped_run_spends_nothing_after_a_restart(
+    db: Conn, db_url: str, world: World
+) -> None:
+    """One tool reached the limit while another was cut off."""
+    world.hang_on = {"beta"}
+    world.over_limit = {"gamma"}
+    started = await workflow.start_run(db, request(), db_url=db_url)
+    async with asyncio.timeout(20):
+        await world.hanging.wait()
+        await _saved(db, "true", channel="stopped")
+    await workflow.stop_background_runs()
+    world.hang_on = set()
+    await workflow.resume_unfinished_runs(db_url)
+    run = await finished(db, started.id)
+    assert run.status == "stopped_at_limit" and run.cost_usd == COST
+    assert world.asked["beta"] == 1
+
+
+async def _saved(db: Conn, text: str, channel: str = "found") -> None:
+    """Wait until a finished step is saved. `true` is one byte in this format."""
+    blob = b"\xc3" if text == "true" else text.encode()
     while True:
         rows = await db.execute(
             "select 1 from checkpoint_writes "
-            "where channel = 'found' and position(convert_to(%s, 'UTF8') in blob) > 0",
-            [plan_id],
+            "where channel = %s and position(%s::bytea in blob) > 0",
+            [channel, blob],
         )
         found = await rows.fetchone()
         await db.commit()
@@ -140,11 +186,12 @@ async def test_new_prices_are_not_read_again(db: Conn, db_url: str, world: World
     assert world.refreshed == []
 
 
-async def test_prices_too_old_to_trust_get_a_second_chance(
-    db: Conn, db_url: str, world: World
+@pytest.mark.parametrize("checked", [None, datetime(2020, 1, 1, tzinfo=UTC)])
+async def test_prices_that_cannot_be_trusted_get_a_second_chance(
+    db: Conn, db_url: str, world: World, checked: datetime | None
 ) -> None:
     for p in world.products:
-        p.plans[0].prices_checked_at = two_days_ago().replace(year=2020)
+        p.plans[0].prices_checked_at = checked
     run = await workflow.start_run(db, request(), db_url=db_url)
     run = await finished(db, run.id)
     assert world.refreshed == [["beta", "gamma"]]
@@ -222,7 +269,7 @@ def test_only_missing_facts_are_asked_and_filled() -> None:
     # Two pages that disagree are not asked about again, but what the bill needs is.
     assert [(a.plan_name, a.question, a.answer) for a in missing.asks] == [
         ("Small", "What is the price of: Small? Per month.", "money"),
-        ("Small", "Storage in GB?", "number"),
+        ("Small", "Maximum storage in GB?", "number"),
     ]
     storage = NumberFact(status="verified", value=Decimal(5), evidence=proof())
     failed = MoneyFact(status="failed", failure="blocked")
@@ -239,3 +286,27 @@ def test_sizes_that_share_a_name_are_not_mixed_up() -> None:
     missing = Missing(p, request())
     assert [a.answer for a in missing.asks] == ["yes_no"]  # one question fills both
     assert missing.found({"q0": yes()}).keys() == {"alpha/small", "alpha/large"}
+
+
+def test_an_included_amount_and_a_ceiling_are_not_mixed_up() -> None:
+    p = product("alpha", 20)
+    storage = p.plans[0].limits[0]
+    storage.value = NumberFact(status="unknown")
+    extra = storage.model_copy(deep=True)
+    extra.past_limit = PastLimitFact(status="verified", value="pay_as_you_go", evidence=proof())
+    p.plans[0].limits.append(extra)
+    asked = [a.question for a in Missing(p, request()).asks if a.answer == "number"]
+    assert asked == ["Maximum storage in GB?", "Included storage in GB?"]
+    # Nobody knows which is which: any answer could be about the other one.
+    for limit in (storage, extra):
+        limit.past_limit = PastLimitFact(status="unknown")
+    assert [a.answer for a in Missing(p, request()).asks] == ["yes_no"]
+
+
+async def test_amounts_left_out_on_purpose_are_not_asked(db: Conn) -> None:
+    """On the real list. DigitalOcean sells storage in steps, which a price per GB would hide."""
+    listed = {p.id: p for p in await prices.list_products(db, category="database")}
+    ocean = Missing(listed["digitalocean-postgres"], request())
+    assert all(a.answer != "money" for a in ocean.asks)
+    aiven = Missing(listed["aiven-postgres"], request())
+    assert any(a.answer == "past_limit" for a in aiven.asks)  # "The page does not say"

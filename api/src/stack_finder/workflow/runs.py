@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.types import StateSnapshot
 from langsmith import tracing_context
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
@@ -143,7 +144,11 @@ async def _work(run_id: str, db_url: str) -> None:
             "max_concurrency": TOOLS_AT_ONCE,
         }
         saved = await graph.aget_state(config)
-        if not saved.values or saved.next:
+        if _stopped(saved):  # a tool that was cut off must not be paid for after all
+            await _save(run_id, request, {"stopped": True}, db_url)
+            return
+        # `next` leaves out tasks that are done but not yet part of a checkpoint.
+        if not saved.values or saved.next or saved.tasks:
             # Nothing about a project goes to LangSmith, whatever this machine's settings are.
             with tracing_context(enabled=False):
                 await graph.ainvoke(
@@ -153,6 +158,11 @@ async def _work(run_id: str, db_url: str) -> None:
                 )
             saved = await graph.aget_state(config)
         await _save(run_id, request, State(**saved.values), db_url)
+
+
+def _stopped(saved: StateSnapshot) -> bool:
+    results = [task.result for task in saved.tasks]
+    return any(isinstance(x, dict) and x.get("stopped") for x in (saved.values, *results))
 
 
 async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> None:

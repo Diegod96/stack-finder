@@ -184,7 +184,8 @@ class Steps:
             return {}
         now = datetime.now(UTC)
         products = products_of(state)
-        stale = _stale(products, self._decide(products, now), now)
+        lead = self._decide(_as_if_checked(products, now), now)
+        stale = _stale(products, lead, now)
         async with connect(self.db_url) as conn:
             if not stale:
                 await self._say(conn, "rechecking", "The top prices were checked in the last day")
@@ -255,21 +256,22 @@ def _is_old(checked: datetime | None, now: datetime) -> bool:
     return checked is None or now - checked > FRESH_FOR
 
 
-def _stale(products: list[Product], decision: Decision, now: datetime) -> dict[str, list[str]]:
-    """Old plans in the lead, by product id: the pick or the tied plans, and the runner-up.
-
-    When nothing fits, the best two tools whose prices are too old to trust: they still might.
-    """
-    lead = {*decision.tied, decision.pick, decision.runner_up} - {None}
-    if not lead:
-        too_old: dict[str, str] = {}
-        for result in decision.results:
-            if result.status == "price_too_old":
-                too_old.setdefault(result.product_id, result.plan_id)
-        lead = {*list(too_old.values())[:2]}
+def _stale(products: list[Product], lead: Decision, now: datetime) -> dict[str, list[str]]:
+    """Old plans in the lead, by product id: the pick or the tied plans, and the runner-up."""
+    ids = {*lead.tied, lead.pick, lead.runner_up}
     stale: dict[str, list[str]] = {}
     for product in products:
         for plan in product.plans:
-            if plan.id in lead and _is_old(plan.prices_checked_at, now):
+            if plan.id in ids and _is_old(plan.prices_checked_at, now):
                 stale.setdefault(product.id, []).append(plan.id)
     return stale
+
+
+def _as_if_checked(products: list[Product], now: datetime) -> list[Product]:
+    """Otherwise a plan whose prices are too old, or were never checked, is not in the lead."""
+    return [
+        p.model_copy(
+            update={"plans": [x.model_copy(update={"prices_checked_at": now}) for x in p.plans]}
+        )
+        for p in products
+    ]
