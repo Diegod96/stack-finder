@@ -159,43 +159,152 @@ async def test_pages_that_disagree_are_a_conflict(conn: Conn, ai: Claude) -> Non
     assert (fact.status, fact.value, len(fact.evidence)) == ("conflict", None, 2)
 
 
+PROOF = """# Pricing
+
+| Feature | Pro | Team |
+| --- | --- | --- |
+| Price | $25/month | $50/month |
+| Price (USD) | 25 | 50 |
+| Memory | 512 MB | 2 GB |
+| Processor | 1/8 shared vCPU | 2 vCPU |
+| Transfer | Unlimited | 100 GB |
+| Egress | 50 GB included | 100 GB included |
+| Compute | 100 CU-hours | 300 CU-hours |
+| Requests | 5 million | 10 million |
+| Daily backups | Included | Not included |
+| SSO | Not included | Included |
+| Branching | - | Included |
+| Support | Email | Email |
+
+## Pro
+
+Pro costs $25 in the US and \u20ac23,50 in Europe. Pro costs $30 CAD in Canada.
+Pro costs $25/month, metrics included. Log drains are not included. 14-day free trial.
+Your project is paused at the limit. Extra storage is billed at $0.10 per GB over the limit.
+Projects are paused after 7 days when idle. You get 750 free instance hours a month.
+Pro costs $25, Team costs $50.
+When a project uses up its 100 CU-hours, that project's compute is suspended until next month.
+
+Pro does not include:
+
+- Read replicas
+
+## All
+
+Webhooks are included on every plan. Audit logs are not on all plans.
+"""
+
+
 @pytest.mark.parametrize(
-    ("kind", "plan", "quote", "value", "currency", "ok"),
+    ("question", "quote", "value", "ok"),
     [
-        ("money", "Pro", "$25/month", "25", "EUR", False),
-        ("money", "Pro", "$25/month", "26", "USD", False),
-        ("money", "Pro", "Pro is \u20ac23,50", "23.5", "EUR", True),
-        ("money", "Pro", "Pro is \u20ac23,50", "23.5", "USD", False),
-        ("money", "Pro", "Pro costs $25 and Pro Plus costs $50", "50", "USD", False),
-        ("money", "Pro", "Pro costs $25, Team costs $99", "99", "USD", False),
-        ("money", "Pro", "Transfer | Unlimited", "0", "USD", True),
-        ("money", "Pro", "14-day free trial", "0", "USD", False),
-        ("money", "Pro", "Your project is paused at the limit", "0", "USD", False),
-        ("number", "Pro", "Memory | 512 MB", "0.5", None, True),
-        ("number", "Pro", "Memory | 512 MB", "512", None, True),
-        ("number", "Pro", "Memory | 512 MB", "2", None, False),
-        ("number", "Pro", "Transfer | Unlimited", "999999", None, False),
-        ("number", "Pro", "Transfer | Unlimited", "Infinity", None, False),
-        ("past_limit", "Pro", "Your project is paused at the limit", "pause", None, True),
-        ("past_limit", "Pro", "Your project is paused at the limit", "unknown", None, False),
-        ("yes_no", "Pro", "14-day free trial", "yes", None, True),
-        ("yes_no", "Pro", "14-day free trial", "maybe", None, False),
+        # Money: the amount and its own currency
+        ("Monthly price?", "$25/month", "25 USD", True),
+        ("Monthly price?", "$25/month", "25 EUR", False),
+        ("Monthly price?", "$25/month", "26 USD", False),
+        ("Monthly price?", "Price (USD) | 25", "25 USD", True),
+        ("Monthly price?", "$25 in the US and \u20ac23,50 in Europe", "23.5 EUR", True),
+        ("Monthly price?", "$25 in the US and \u20ac23,50 in Europe", "23.5 USD", False),
+        ("Monthly price?", "Pro costs $30 CAD", "30 CAD", True),
+        ("Monthly price?", "Pro costs $30 CAD", "30 USD", False),
+        ("Monthly price?", "Pro costs $30", "30 USD", False),
+        ("Monthly price?", "Pro costs $25, Team costs $50", "50 USD", False),
+        ("Monthly price?", "Memory | 512 MB", "512 USD", False),
+        ("Monthly price?", "[Price](https://example.org/$1)", "1 USD", False),
+        # Free: only the thing asked about, and not an allowance or a trial
+        ("Transfer price per GB?", "Transfer | Unlimited", "0 USD", True),
+        ("Monthly price?", "Transfer | Unlimited", "0 USD", False),
+        ("Monthly price?", "Pro costs $25/month, metrics included", "0 USD", False),
+        ("Egress price per GB?", "Egress | 50 GB included", "0 USD", False),
+        ("Monthly price?", "14-day free trial", "0 USD", False),
+        # Numbers: in the unit asked for
+        ("Memory in GB?", "Memory | 512 MB", "0.5", True),
+        ("Memory in GB?", "512 MB", "0.512", True),
+        ("Memory in GB?", "Memory | 512 MB", "512", False),
+        ("Memory in GB?", "Memory | 512 MB", "524288", False),
+        ("Memory in GB?", "Memory | 512", "512", False),
+        ("Memory in GB?", "Transfer | Unlimited", "999999", False),
+        ("Memory in GB?", "Transfer | Unlimited", "Infinity", False),
+        ("Storage in GB?", "billed at $0.10 per GB", "0.1", False),
+        ("How many vCPU?", "1/8 shared vCPU", "0.125", True),
+        ("How many vCPU?", "1/8 shared vCPU", "8", False),
+        ("Active hours a month?", "750 free instance hours", "750", True),
+        ("Active hours a month?", "Compute | 100 CU-hours", "100", False),
+        ("Requests per month?", "Requests | 5 million", "5000000", True),
+        ("Requests per month?", "Requests | 5 million", "5", False),
+        ("Requests per month?", "Requests | 5", "5", False),
+        # Yes or no: the feature asked about, with nothing cut off
+        ("Are backups included?", "Daily backups | Included", "yes", True),
+        ("Are backups included?", "Daily backups | Included", "no", False),
+        ("Is SSO included?", "SSO | Not included", "no", True),
+        ("Is SSO included?", "SSO | Not included", "yes", False),
+        ("Is SSO included?", "Daily backups | Included", "yes", False),
+        ("Is branching included?", "Branching | -", "yes", False),
+        ("Are log drains included?", "Log drains are not included", "no", True),
+        ("Are log drains included?", "Log drains are not included", "yes", False),
+        ("Are log drains included?", "Log drains", "yes", False),
+        ("Are read replicas included?", "Read replicas", "yes", False),
+        ("Are backups included?", "Daily backups | Included", "maybe", False),
+        # Past the limit: that behavior only, and only about a limit
+        ("Past the limit?", "Your project is paused at the limit", "pause", True),
+        ("Past the limit?", "Your project is paused at the limit", "pay_as_you_go", False),
+        ("Past the limit?", "Your project is paused at the limit", "unknown", False),
+        ("Past the limit?", "Projects are paused", "pause", False),
+        ("Past the limit?", "that project's compute is suspended", "pause", True),
+        ("Past the limit?", "Extra storage is billed at $0.10 per GB", "pay_as_you_go", True),
     ],
 )
 async def test_the_quote_must_prove_the_value(
-    conn: Conn,
-    ai: Claude,
-    kind: Kind,
-    plan: str,
-    quote: str,
-    value: str,
-    currency: str | None,
-    ok: bool,
+    conn: Conn, ai: Claude, question: str, quote: str, value: str, ok: bool
 ) -> None:
-    ai.replies = [reply(answer(quote, value, currency))]
-    questions = [*asks(kind, plan), *asks("money", "Team", "b")]
-    fact = (await find(conn, [page()], questions))["a"]
+    amount, _, currency = value.partition(" ")
+    kinds: dict[str, Kind] = {"yes": "yes_no", "no": "yes_no", "maybe": "yes_no"}
+    kinds |= dict.fromkeys(("pause", "pay_as_you_go", "unknown"), "past_limit")
+    kind = "money" if currency else kinds.get(amount, "number")
+    ai.replies = [reply(answer(quote, amount, currency or None))]
+    ask = FactAsk(id="a", plan_name="Pro", question=question, answer=kind)
+    fact = (await find(conn, [page(PROOF)], [ask, *asks("money", "Team", "b")]))["a"]
     assert fact.status == ("verified" if ok else "unknown")
+
+
+@pytest.mark.parametrize(
+    ("question", "quote", "ok"),
+    [
+        ("Are webhooks included?", "Webhooks are included on every plan", True),
+        ("Are webhooks included?", "Webhooks are included", True),
+        ("Is support by email?", "Support | Email", True),
+        ("Are backups included?", "Daily backups | Included", False),
+        ("Are audit logs included?", "Audit logs are not on all plans", False),
+    ],
+)
+async def test_a_fact_about_every_plan_needs_more_than_one_plan(
+    conn: Conn, ai: Claude, question: str, quote: str, ok: bool
+) -> None:
+    ai.replies = [reply(answer(quote, "yes"))]
+    ask = FactAsk(id="a", plan_name=None, question=question, answer="yes_no")
+    questions = [ask, *asks("money", "Pro", "b"), *asks("money", "Team", "c")]
+    fact = (await find(conn, [page(PROOF)], questions))["a"]
+    assert fact.status == ("verified" if ok else "unknown")
+
+
+async def test_a_second_try_cannot_hide_a_conflict(conn: Conn, ai: Claude) -> None:
+    other = page(TEXT.replace("$25/month", "$29/month"))
+    ai.replies = [
+        reply(answer("$25/month", "25", "USD"), answer("$29/month", "28", "USD", page=2)),
+        reply(answer("$29/month", "29", "USD", page=2)),
+    ]
+    fact = (await find(conn, [page(), other], asks()))["a"]
+    assert (fact.status, len(fact.evidence)) == ("conflict", 2)
+
+
+async def test_one_malformed_answer_does_not_spoil_the_rest(conn: Conn, ai: Claude) -> None:
+    ai.replies = [
+        reply({"id": "a", "page": 1}, not_stated=("b",)),
+        reply(answer("$25/month", "25", "USD")),
+    ]
+    facts = await find(conn, [page()], asks("money", "Pro", "a", "b"))
+    assert [facts[i].status for i in "ab"] == ["verified", "unknown"]
+    assert '"id": "b"' not in ai.asked[1]["messages"][0]["content"][-1]["text"]
 
 
 async def test_a_page_cannot_change_the_request(conn: Conn, ai: Claude) -> None:

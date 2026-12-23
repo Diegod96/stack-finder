@@ -38,9 +38,12 @@ async def set_aside(conn: Conn, scope: str, purpose: str, model: str, estimate_u
         await conn.commit()
         try:
             async with conn.transaction():
-                # Everyone else spending in this scope waits here until we commit.
+                # Everyone else spending in this scope waits here until we commit. It is an update,
+                # not a lock, so a stricter isolation level fails instead of reading an old total.
                 found = await conn.execute(
-                    "select limit_usd from spend_limits where scope = %s for update", [scope]
+                    "update spend_limits set limit_usd = limit_usd where scope = %s "
+                    "returning limit_usd",
+                    [scope],
                 )
                 limit = await found.fetchone()
                 if limit is None:

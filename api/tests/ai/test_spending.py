@@ -75,6 +75,24 @@ async def test_the_limit_holds_with_calls_in_parallel(
             await conn.close()
 
 
+async def test_the_limit_holds_when_connections_read_old_totals(
+    db: Conn, db_url: str, ai: Claude
+) -> None:
+    await set_limit(db, "run", Decimal(1))
+    ai.replies = [message({}, usage=None)]
+    await call(db)
+    estimate = await one_estimate(db)
+    await set_limit(db, "run", estimate * 2)
+    conns = [await psycopg.AsyncConnection.connect(db_url) for _ in range(6)]
+    for conn in conns:
+        await conn.set_isolation_level(psycopg.IsolationLevel.REPEATABLE_READ)
+    results = await asyncio.gather(*(call(c) for c in conns), return_exceptions=True)
+    assert sum(r == {} for r in results) == 1
+    assert await spent(db, "run") == estimate * 2
+    for conn in conns:
+        await conn.close()
+
+
 async def test_nothing_is_sent_when_the_limit_is_reached(db: Conn, ai: Claude) -> None:
     await set_limit(db, "run", Decimal("0.001"))
     with pytest.raises(SpendLimitReached):

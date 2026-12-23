@@ -2,7 +2,6 @@
 
 import json
 import re
-from decimal import Decimal
 from typing import Any, NamedTuple
 
 from pydantic import BaseModel, ValidationError
@@ -13,7 +12,6 @@ from ..shapes import (
     AnyFact,
     Evidence,
     FactAsk,
-    Money,
     MoneyFact,
     NumberFact,
     Page,
@@ -22,6 +20,7 @@ from ..shapes import (
     YesNoFact,
 )
 from .claude import CHEAP, STRONG, WARM, ask
+from .proof import proves
 
 ASKS_PER_CALL = 20
 
@@ -44,7 +43,9 @@ Every question id must be in one of the two lists.
 Quotes
 - Copy the quote from one place on one page, letter for letter. Do not join two places, leave \
 words out or add "...". You may leave out link addresses and bold marks.
-- Keep it short, but include the number and its unit.
+- Keep it short, but include the number with its unit or currency sign.
+- For yes_no, include the words that name the feature and the words that say yes or no.
+- For past_limit, include the words about the limit and what happens then.
 - `page` is the number in the document's title.
 - The quote must be about the plan in `plan_name`, not a plan with a longer or similar name. \
 "Pro" and "Pro Plus" are different plans.
@@ -52,7 +53,7 @@ words out or add "...". You may leave out link addresses and bold marks.
 cell of the row, then " | ", then that plan's cell. Never quote a whole row there.
 - In a table with one row for each plan, quote from that plan's row.
 - In JSON, quote the field with its name, from inside that plan's object.
-- When `plan_name` is null, the answer must be true of every plan.
+- When `plan_name` is null, the quote must say so: "all plans", "every plan".
 
 Values, by the question's `answer` type
 - money: the amount in the vendor's own currency, digits only, such as 19 or 0.106. Put the \
@@ -89,9 +90,9 @@ class _Answer(BaseModel):
     currency: str | None
 
 
-class _Reply(BaseModel):
-    answers: list[_Answer]
-    not_stated: list[str]
+class _Reply(NamedTuple):
+    answers: list[tuple[Any, _Answer | None]]  # the question's id; None if it is malformed
+    not_stated: list[Any]
 
 
 # The same for every call: a different schema would empty the cache.
@@ -149,23 +150,30 @@ async def find_facts(
     facts: dict[str, AnyFact] = {}
     for start in range(0, len(asks), ASKS_PER_CALL):
         left = asks[start : start + ASKS_PER_CALL]
+        proven: dict[str, list[_Proven]] = {a.id: [] for a in left}
         for model in (CHEAP, STRONG):
             if not left:
                 break
             reply = await _ask(conn, scope, model, product, good, left)
             unsure: list[FactAsk] = []
             for a in left:
-                answers = [x for x in reply.answers if x.id == a.id] if reply else []
-                proven = [p for x in answers if (p := _prove(x, a, good, plans))]
-                if proven and (len(proven) == len(answers) or model == STRONG):
-                    facts[a.id] = _fact(a, proven)
-                elif reply and not answers and a.id in reply.not_stated:
+                answers = [x for id, x in reply.answers if id == a.id] if reply else []
+                new = [p for x in answers if x and (p := _prove(x, a, good, plans))]
+                # Kept for the second try too, so it cannot hide that two pages disagree.
+                proven[a.id] += [p for p in new if p not in proven[a.id]]
+                if new and len(new) == len(answers):
+                    facts[a.id] = _fact(a, proven[a.id])
+                elif reply and not answers and a.id in reply.not_stated and not proven[a.id]:
                     facts[a.id] = _no_answer(a, missed, "The pages do not say")
                 else:
                     unsure.append(a)
             left = unsure
         for a in left:
-            facts[a.id] = _no_answer(a, missed, "No answer could be proven with a quote")
+            facts[a.id] = (
+                _fact(a, proven[a.id])
+                if proven[a.id]
+                else _no_answer(a, missed, "No answer could be proven with a quote")
+            )
     return facts
 
 
@@ -196,10 +204,17 @@ async def _ask(
         content=content,
         schema=SCHEMA,
     )
-    try:
-        return _Reply.model_validate(reply) if reply else None
-    except ValidationError:
+    if not reply or not all(isinstance(reply.get(k), list) for k in ("answers", "not_stated")):
         return None
+    # One malformed answer must not spoil the others.
+    return _Reply([_answer(x) for x in reply["answers"]], reply["not_stated"])
+
+
+def _answer(x: Any) -> tuple[Any, _Answer | None]:
+    try:
+        return x.get("id") if isinstance(x, dict) else None, _Answer.model_validate(x)
+    except ValidationError:
+        return x.get("id") if isinstance(x, dict) else None, None
 
 
 def _no_answer(a: FactAsk, missed: Page | None, note: str) -> AnyFact:
@@ -226,7 +241,7 @@ def _prove(x: _Answer, a: FactAsk, pages: list[Page], plans: set[str]) -> _Prove
     check = check_quote(x.quote, page, a.plan_name)
     if not check.ok or (a.plan_name and _names_another_plan(x.quote, a.plan_name, plans)):
         return None
-    value = _value(x, a, page)
+    value = proves(x.quote, x.value, x.currency, a, page, check.section, plans)
     if value is None:
         return None
     return _Proven(
@@ -241,69 +256,3 @@ def _names_another_plan(quote: str, plan: str, plans: set[str]) -> bool:
     after = r"plan|tier|is|has|costs?|includes?|gets?|adds?|offers?|starts?"
     found = re.findall(rf"(?<!\w)({names})(?!\w)(?=\s*(?:$|[^\w\s]|\d|(?:{after})\b))", quote)
     return any(name != plan for name in found)
-
-
-def _value(x: _Answer, a: FactAsk, page: Page) -> Any:
-    word = x.value.strip().lower()
-    if a.answer == "yes_no":
-        return {"yes": True, "no": False}.get(word)
-    if a.answer == "past_limit":
-        return word if word in ("cutoff", "pause", "pay_as_you_go") else None
-    if not re.fullmatch(r"\d+(\.\d+)?", word):
-        return None
-    amount = Decimal(word)
-    if a.answer == "number":
-        return amount if amount in _amounts(x.quote) else None
-    return _money(amount, x.currency or "", x.quote, page)
-
-
-_NUMBER = r"\d+(?:[.,]\d+)*"
-_ZERO = re.compile(r"\b(free|included|unlimited|no (extra |additional )?(charge|cost|fee))\b", re.I)
-_NOT_ZERO = re.compile(r"\b(trial|not (included|free|unlimited))\b", re.I)
-
-
-def _read(number: str) -> set[Decimal]:
-    """ "1,500" is 1500. "5,49" is 5.49."""
-    if re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?", number):
-        return {Decimal(number.replace(",", ""))}
-    if re.fullmatch(r"(\d{1,3}(\.\d{3})+|\d+),\d{1,2}", number):
-        return {Decimal(number.replace(".", "").replace(",", "."))}
-    return {Decimal(number)} if re.fullmatch(r"\d+(\.\d+)?", number) else set()
-
-
-def _amounts(quote: str) -> set[Decimal]:
-    """Every number in the quote, also in the next size of byte up or down (0.5 for "512 MB")."""
-    found: set[Decimal] = set()
-    for top, bottom in re.findall(r"\b(\d+)/(\d+)\b", quote):
-        if int(bottom):
-            found.add(Decimal(top) / Decimal(bottom))  # "1/8" of a processor
-    for number, unit in re.findall(rf"({_NUMBER})\s*([KMGTP]i?B\b)?", quote):
-        for n in _read(number):
-            found.add(n)
-            if unit:
-                found |= {n * 1000, n * 1024, n / 1000, n / 1024}
-    return found
-
-
-_MARKS = {
-    "USD": r"(?<![A-Z])\$|US\$|\bUSD\b",
-    "EUR": r"\u20ac|\bEUR\b",
-    "GBP": r"\u00a3|\bGBP\b",
-}
-_ANY_MARK = r"(?:[$\u20ac\u00a3\u00a5\u20b9]|\b[A-Z]{3}\b)"
-
-
-def _money(amount: Decimal, currency: str, quote: str, page: Page) -> Money | None:
-    if not re.fullmatch("[A-Z]{3}", currency):
-        return None
-    mark = _MARKS.get(currency, rf"\b{currency}\b")
-    marked = re.findall(rf"{_ANY_MARK}\s*({_NUMBER})|({_NUMBER})\s*{_ANY_MARK}", quote)
-    numbers = [a or b for a, b in marked] or re.findall(_NUMBER, quote)
-    proven = any(amount in _read(n) for n in numbers) or (
-        amount == 0 and _ZERO.search(quote) and not _NOT_ZERO.search(quote)
-    )
-    # The quote's own currency decides. Without one, the page must show it somewhere.
-    where = quote if marked else "".join(section.text for section in page.sections)
-    if not proven or not re.search(mark, where):
-        return None
-    return Money(amount=amount, currency=currency, usd=amount if currency == "USD" else None)
