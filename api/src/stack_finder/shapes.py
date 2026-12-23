@@ -482,8 +482,19 @@ class Flip(Shape):
     metric: Metric
     from_value: Amount
     to_value: Amount
-    new_pick: str | None = Field(description="Plan id, or None when nothing fits any more")
+    new_pick: str | None = Field(
+        description="Plan id, or None when the new result is a tie or nothing fits"
+    )
+    tied: list[str] = Field(default=[], description="Plan ids when the new result is a tie")
     sentence: str
+
+    @model_validator(mode="after")
+    def _pick_or_tie(self) -> Self:
+        if self.tied and self.new_pick is not None:
+            raise ValueError("a tie flip has no single new_pick")
+        if len(self.tied) == 1:
+            raise ValueError("a tie lists at least two plans")
+        return self
 
 
 class Decision(Shape):

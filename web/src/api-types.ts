@@ -402,9 +402,15 @@ export interface components {
             to_value: number;
             /**
              * New Pick
-             * @description Plan id, or None when nothing fits any more
+             * @description Plan id, or None when the new result is a tie or nothing fits
              */
             new_pick: string | null;
+            /**
+             * Tied
+             * @description Plan ids when the new result is a tie
+             * @default []
+             */
+            tied: string[];
             /** Sentence */
             sentence: string;
         };
