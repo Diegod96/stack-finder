@@ -1,0 +1,8 @@
+services:
+  web:
+    build: .
+  worker:
+    build: .
+    command: npm run worker
+  db:
+    image: postgres:17

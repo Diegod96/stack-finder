@@ -1,0 +1,30 @@
+{
+  "name": "web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint --max-warnings 0",
+    "typecheck": "next typegen && tsc --noEmit",
+    "openapi": "uv run --project ../api stack-finder openapi .openapi.json",
+    "types": "pnpm openapi && openapi-typescript .openapi.json -o src/api-types.ts",
+    "types:check": "pnpm openapi && openapi-typescript .openapi.json -o src/api-types.ts --check"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.3",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "^5"
+  },
+  "packageManager": "pnpm@10.33.0"
+}

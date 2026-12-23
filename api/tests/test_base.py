@@ -1,0 +1,88 @@
+import socket
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from psycopg.types.json import Jsonb
+from pydantic import ValidationError
+
+from stack_finder.app import app
+from stack_finder.db import Conn, migrate
+from stack_finder.sample import sample_decisions, sample_report
+from stack_finder.shapes import Evidence, Fact, Money, Report
+
+SAMPLE_PROJECT = Path(__file__).parent / "fixtures" / "sample-project"
+QUOTE = Evidence(
+    quote="$5", url="https://a.example.com", section="Pro", checked_at=datetime.now(UTC)
+)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"status": "verified", "value": 5},
+        {"status": "verified", "evidence": [QUOTE]},
+        {"status": "unknown", "value": 0},
+        {"status": "failed", "value": 0, "failure": "blocked"},
+        {"status": "failed"},
+        {"status": "conflict", "evidence": [QUOTE]},
+    ],
+)
+def test_a_fact_cannot_be_a_guess(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        Fact[int](**bad)
+
+
+def test_other_currencies_need_a_rate_and_date() -> None:
+    with pytest.raises(ValidationError):
+        Money(amount=Decimal(6), currency="EUR", usd=Decimal(7))
+
+
+def test_sample_survives_json_exactly() -> None:
+    report = sample_report()
+    assert Report.model_validate_json(report.model_dump_json()) == report
+
+
+def test_sample_is_consistent() -> None:
+    report = sample_report()
+    plan_ids = {plan.id for product in report.products for plan in product.plans}
+    need_ids = {n.id for n in report.project.needs if "database" in n.categories}
+    for decision in sample_decisions().values():
+        assert {r.plan_id for r in decision.results} == plan_ids
+        for result in decision.results:
+            assert {c.need_id for c in result.checks} == need_ids
+    for need in report.project.needs:
+        for ref in need.evidence:
+            line = (SAMPLE_PROJECT / ref.path).read_text().splitlines()[ref.line - 1]
+            assert line.strip() == ref.snippet
+
+
+async def test_database_holds_shapes(db: Conn, db_url: str) -> None:
+    assert await migrate(db_url) == []
+    report = sample_report()
+    await db.execute(
+        "insert into reports (id, report) values (%s, %s)",
+        [report.id, Jsonb(report.model_dump(mode="json"))],
+    )
+    row = await (await db.execute("select report from reports")).fetchone()
+    assert row and Report.model_validate(row[0]) == report
+
+
+async def test_api_serves_the_sample() -> None:
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        report = (await client.get("/api/reports/sample")).json()
+        inputs = report["decision"]["inputs"] | {"size": report["sizes"][2]}
+        body = {"report_id": "sample", "inputs": inputs}
+        decision = await client.post("/api/decide", json=body)
+        assert decision.status_code == 200
+        assert decision.json()["pick"] == "juniper-postgres/pro-2gb"
+        assert (await client.get("/api/reports/nope")).status_code == 404
+        assert (await client.get("/api/products")).status_code == 501
+
+
+def test_tests_are_offline() -> None:
+    with pytest.raises(OSError, match="offline"):
+        socket.create_connection(("example.com", 443))
