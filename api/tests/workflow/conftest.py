@@ -122,6 +122,7 @@ class World:
         self.facts_error: Exception | None = None
         self.hang_on: set[str] = set()
         self.over_limit: set[str] = set()
+        self.slow_pages: dict[str, asyncio.Event] = {}  # by product id, read when it is set
         self.hanging = asyncio.Event()
 
     async def _spend(self, conn: Conn, scope: str, purpose: str) -> None:
@@ -143,6 +144,9 @@ class World:
     async def read_pages(
         self, conn: Conn, requests: list[PageRequest], *, max_age_hours: float = 24
     ) -> list[Page]:
+        for id, ready in self.slow_pages.items():
+            if any(f"//{id}." in r.url for r in requests):
+                await ready.wait()
         return [
             Page(
                 url=r.url,

@@ -12,6 +12,7 @@ from stack_finder.ai import AIError
 from stack_finder.app import app
 from stack_finder.db import Conn
 from stack_finder.shapes import MoneyFact, NumberFact, PastLimitFact, YesNoFact
+from stack_finder.workflow import steps
 from stack_finder.workflow.missing import Missing, with_found
 
 from .conftest import COST, World, finished, limit_error, product, proof, request, two_days_ago, yes
@@ -110,31 +111,56 @@ async def test_a_run_continues_when_a_step_is_saved_but_not_its_checkpoint(
 
 
 async def test_a_stopped_run_spends_nothing_after_a_restart(
-    db: Conn, db_url: str, world: World
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One tool reached the limit while another was cut off."""
-    world.hang_on = {"beta"}
+    """Cut off after saying that it stopped, but before that step was saved."""
+    real, said = steps.add_event, asyncio.Event()
+
+    async def add_event(conn: Conn, run_id: str, step: Any, message: str, *args: Any) -> None:
+        await real(conn, run_id, step, message, *args)
+        if message == steps.STOPPED:
+            said.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(steps, "add_event", add_event)
     world.over_limit = {"gamma"}
+    world.hang_on = {"beta"}
     started = await workflow.start_run(db, request(), db_url=db_url)
     async with asyncio.timeout(20):
+        await said.wait()
         await world.hanging.wait()
-        await _saved(db, "true", channel="stopped")
     await workflow.stop_background_runs()
-    world.hang_on = set()
-    await workflow.resume_unfinished_runs(db_url)
+    world.hang_on = world.over_limit = set()
+    assert await workflow.resume_unfinished_runs(db_url) == [started.id]
     run = await finished(db, started.id)
     assert run.status == "stopped_at_limit" and run.cost_usd == COST
-    assert world.asked["beta"] == 1
+    assert world.asked == {"alpha": 1, "beta": 1, "gamma": 1}
 
 
-async def _saved(db: Conn, text: str, channel: str = "found") -> None:
-    """Wait until a finished step is saved. `true` is one byte in this format."""
-    blob = b"\xc3" if text == "true" else text.encode()
+async def test_no_tool_starts_paying_after_the_stop(db: Conn, db_url: str, world: World) -> None:
+    world.over_limit = {"beta"}
+    world.slow_pages = {"gamma": asyncio.Event()}
+    started = await workflow.start_run(db, request(), db_url=db_url)
+    async with asyncio.timeout(20):
+        while True:
+            run = await workflow.get_run(db, started.id)
+            await db.commit()
+            if run and any(e.message == steps.STOPPED for e in run.events):
+                break
+            await asyncio.sleep(0.02)
+    world.slow_pages["gamma"].set()
+    run = await finished(db, started.id)
+    assert run.status == "stopped_at_limit" and run.cost_usd == COST
+    assert "gamma" not in world.asked
+
+
+async def _saved(db: Conn, plan_id: str) -> None:
+    """Wait until what was found about this plan is saved."""
     while True:
         rows = await db.execute(
             "select 1 from checkpoint_writes "
-            "where channel = %s and position(%s::bytea in blob) > 0",
-            [channel, blob],
+            "where channel = 'found' and position(%s::bytea in blob) > 0",
+            [plan_id.encode()],
         )
         found = await rows.fetchone()
         await db.commit()
@@ -269,7 +295,7 @@ def test_only_missing_facts_are_asked_and_filled() -> None:
     # Two pages that disagree are not asked about again, but what the bill needs is.
     assert [(a.plan_name, a.question, a.answer) for a in missing.asks] == [
         ("Small", "What is the price of: Small? Per month.", "money"),
-        ("Small", "Maximum storage in GB?", "number"),
+        ("Small", "Storage in GB?", "number"),
     ]
     storage = NumberFact(status="verified", value=Decimal(5), evidence=proof())
     failed = MoneyFact(status="failed", failure="blocked")
@@ -295,11 +321,7 @@ def test_an_included_amount_and_a_ceiling_are_not_mixed_up() -> None:
     extra = storage.model_copy(deep=True)
     extra.past_limit = PastLimitFact(status="verified", value="pay_as_you_go", evidence=proof())
     p.plans[0].limits.append(extra)
-    asked = [a.question for a in Missing(p, request()).asks if a.answer == "number"]
-    assert asked == ["Maximum storage in GB?", "Included storage in GB?"]
-    # Nobody knows which is which: any answer could be about the other one.
-    for limit in (storage, extra):
-        limit.past_limit = PastLimitFact(status="unknown")
+    # "1 GB included" could pass as proof of the ceiling, so neither is asked about.
     assert [a.answer for a in Missing(p, request()).asks] == ["yes_no"]
 
 

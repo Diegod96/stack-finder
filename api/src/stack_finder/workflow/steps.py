@@ -32,6 +32,7 @@ from .events import add_event
 from .missing import Found, Missing, with_found
 
 FRESH_FOR = timedelta(hours=24)
+STOPPED = "Stopped: the spending limit was reached"  # also tells a restart not to go on
 
 log = logging.getLogger(__name__)
 
@@ -150,11 +151,13 @@ class Steps:
                 ],
             )
             await conn.commit()
+            if self._stopped:  # by another tool, while the pages were read
+                return {"stopped": True}
             try:
                 answers = await ai.find_facts(conn, self.run_id, product, pages, missing.asks)
             except SpendLimitReached:
                 self._stopped = True
-                await self._say(conn, step, "Stopped: the spending limit was reached")
+                await self._say(conn, step, STOPPED)
                 return {"stopped": True}
             except ai.AIError as error:
                 log.warning("run %s: no AI for %s: %s", self.run_id, product.id, error)

@@ -8,7 +8,6 @@ from uuid import uuid4
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.types import StateSnapshot
 from langsmith import tracing_context
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
@@ -17,7 +16,7 @@ from .. import ai
 from ..db import Conn, database_url
 from ..shapes import Report, Run, RunEvent, RunRequest
 from ..sizes import SIZES
-from .steps import CannotRun, State, Steps, connect, products_of
+from .steps import STOPPED, CannotRun, State, Steps, connect, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
 TOOLS_AT_ONCE = 4
@@ -135,8 +134,15 @@ async def _work(run_id: str, db_url: str) -> None:
         async with connect(db_url) as conn:
             rows = await conn.execute("select request, status from runs where id = %s", [run_id])
             row = await rows.fetchone()
-        if row is None or row[1] != "running":
-            return
+            if row is None or row[1] != "running":
+                return
+            rows = await conn.execute(
+                "select 1 from run_events where run_id = %s and event->>'message' = %s",
+                [run_id, STOPPED],
+            )
+            if await rows.fetchone():  # a tool that was cut off must not be paid for after all
+                await _finish(conn, run_id, "stopped_at_limit")
+                return
         request = RunRequest.model_validate(row[0])
         graph = Steps(run_id, request, db_url).graph(saver)
         config: RunnableConfig = {
@@ -144,9 +150,6 @@ async def _work(run_id: str, db_url: str) -> None:
             "max_concurrency": TOOLS_AT_ONCE,
         }
         saved = await graph.aget_state(config)
-        if _stopped(saved):  # a tool that was cut off must not be paid for after all
-            await _save(run_id, request, {"stopped": True}, db_url)
-            return
         # `next` leaves out tasks that are done but not yet part of a checkpoint.
         if not saved.values or saved.next or saved.tasks:
             # Nothing about a project goes to LangSmith, whatever this machine's settings are.
@@ -158,11 +161,6 @@ async def _work(run_id: str, db_url: str) -> None:
                 )
             saved = await graph.aget_state(config)
         await _save(run_id, request, State(**saved.values), db_url)
-
-
-def _stopped(saved: StateSnapshot) -> bool:
-    results = [task.result for task in saved.tasks]
-    return any(isinstance(x, dict) and x.get("stopped") for x in (saved.values, *results))
 
 
 async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> None:

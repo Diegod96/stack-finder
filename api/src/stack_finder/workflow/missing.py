@@ -47,11 +47,11 @@ _FEATURES: dict[Feature, str] = {
     "eu_region": "support an EU region",
 }
 _METRICS: dict[Metric, str] = {
-    "memory_gb": "memory in GB",
+    "memory_gb": "Memory in GB",
     "vcpu": "vCPU",
-    "storage_gb": "storage in GB",
-    "transfer_gb": "outbound transfer in GB per month",
-    "active_hours": "running hours per month",
+    "storage_gb": "Storage in GB",
+    "transfer_gb": "Outbound transfer in GB per month",
+    "active_hours": "Running hours per month",
 }
 
 
@@ -84,6 +84,7 @@ class Missing:
     def _ask_amounts(self, plan: Plan, request: RunRequest, no_bill: bool) -> None:
         where = f" In {plan.region}." if plan.region else ""
         ignored = "storage_gb" if request.category == "app_hosting" else None  # as in rules/
+        metrics = [limit.metric for limit in plan.limits]
         asks: list[tuple[str, str, str]] = []
         for price in plan.prices:
             if price.metric is not None and price.metric == ignored:
@@ -92,19 +93,18 @@ class Missing:
                 asks.append((f"price/{price.id}", _price_question(price) + where, "money"))
         for i, limit in enumerate(plan.limits):
             words = _METRICS[limit.metric]
-            if limit.metric == ignored:
+            # With an included amount and a ceiling for one thing, a quote for one of them could
+            # pass as proof of the other.
+            if limit.metric == ignored or metrics.count(limit.metric) > 1:
                 continue
             if (no_bill or limit.past_limit is None) and _not_stated(limit.value):
-                # A plan can have an included amount and a ceiling for the same thing.
-                ceiling = limit.past_limit and limit.past_limit.value in ("cutoff", "pause")
-                question = f"{'Maximum' if ceiling else 'Included'} {words}?"
-                asks.append((f"limit/{i}", question, "number"))
+                asks.append((f"limit/{i}", f"{words}?", "number"))
             if no_bill and limit.past_limit and _not_stated(limit.past_limit):
-                question = f"What happens past the limit of {words}?"
+                question = f"What happens past the limit of {words.lower()}?"
                 asks.append((f"past/{i}", question, "past_limit"))
         questions = [question for _, question, _ in asks]
         for place, question, answer in asks:
-            # When two facts would share a question, its answer could be about either one.
+            # When two prices share a label, the answer could be about either one.
             if questions.count(question) == 1:
                 self._add(plan, place, question, answer)
 
