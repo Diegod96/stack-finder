@@ -72,12 +72,11 @@ async def read_site(source: ProjectSource) -> Project:
 _KEYWORDS: dict[Feature, str] = {
     "postgres": r"postgres(?:ql)?",
     "mysql": r"mysql|mariadb",
-    "session_locks": r"advisory[- ]locks?|session[- ](?:level[- ])?locks?|pg_advisory_lock",
+    "session_locks": r"session[- ](?:level[- ])?locks?|pg_advisory_lock",
     "listen_notify": r"listen\s*(?:/|and)\s*notify|pg_notify",
-    "pgvector": r"pgvector|vector search",
-    "background_workers": r"background (?:workers?|jobs?|tasks?|process(?:es)?)|worker process"
-    r"|celery|sidekiq",
-    "persistent_disk": r"persistent (?:disk|volume|storage)|sqlite",
+    "pgvector": r"pgvector",
+    "background_workers": r"background (?:workers?|process(?:es)?)|worker process|celery|sidekiq",
+    "persistent_disk": r"persistent (?:disk|volume|storage)",
     "websockets": r"web ?sockets?",
     "eu_region": r"(?:hosted|stored|stays?|servers?|region|data) (?:must )?(?:be |stay )?"
     r"(?:in|within) (?:the )?(?:eu|europe)",
@@ -86,6 +85,13 @@ _KEYWORDS: dict[Feature, str] = {
     "docker": r"docker(?:file)?",
     "backups": r"backups?|backed up",
     "always_on": r"always[- ]on|never sleeps?|24/7",
+}
+# These can mean something else, so they only raise the question.
+_HINTS: dict[Feature, str] = {
+    "session_locks": r"advisory[- ]locks?",
+    "pgvector": r"vector search",
+    "background_workers": r"background (?:jobs?|tasks?)",
+    "persistent_disk": r"sqlite",
 }
 _NOT = re.compile(
     r"\b(?:no|not|without|never|avoid|don'?t|doesn'?t|isn'?t|instead of|rather than)"
@@ -101,7 +107,8 @@ _MAYBE = re.compile(
     r"\b(?:maybe|perhaps|might|may|could|possibly|not sure|unsure|considering|if|whether)\b"
 )
 _BUDGET = re.compile(
-    r"\b(?:budget|under|below|up to|at most|max(?:imum)?|less than|no more than|spend)\b"
+    r"(?:\b(?:our|my) (?:\w+ )?budget|(?:^|[.;:!?] )budget"
+    r"|\b(?:we|i) (?:can|want to) (?:only )?spend)\b"
     r"[^.\n$€£\d]{0,30}\$ ?(\d{1,6}(?:,\d{3})*(?:\.\d+)?)(k?)"
     r" ?(?:usd|dollars)? ?(?:/|per|a|each|every)? ?(?:mo|month|monthly)\b"
 )
@@ -111,7 +118,8 @@ def read_description(source: ProjectSource) -> Project:
     text = " ".join(source.text.replace("\u2019", "'").split())
     clues: dict[Feature, Clue] = {}
     for feature, words in _KEYWORDS.items():
-        for match in re.finditer(rf"(?<![\w-])(?:{words})(?![\w-])", text, re.I):
+        hints = _HINTS.get(feature, words)
+        for match in re.finditer(rf"(?<![\w-])(?:{words}|{hints})(?![\w-])", text, re.I):
             # Only the words of the same sentence, before the match, can change its meaning.
             before = re.split(r"[.!?;]\s|\bbut\b", text[: match.start()].lower())[-1]
             name = FEATURES[feature][0]
@@ -119,6 +127,7 @@ def read_description(source: ProjectSource) -> Project:
             refused = _NOT.search(before)
             if (
                 _MAYBE.search(before)
+                or (feature in _HINTS and re.fullmatch(hints, match[0], re.I) and not refused)
                 or _AFTER.match(after)
                 or (_NOT_FAR.search(before) and not refused)
             ):

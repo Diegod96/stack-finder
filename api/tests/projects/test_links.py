@@ -1,4 +1,5 @@
 import socket
+import zlib
 
 import httpx
 import pytest
@@ -65,6 +66,7 @@ def dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[list[str]]]:
         "http://site.example\\@127.0.0.1",
         "http://site.exa\nmple",
         "http://missing.example",
+        "http://xn--/",
     ],
 )
 async def test_blocked_links(url: str, dns: object, web: Web) -> None:
@@ -126,6 +128,19 @@ async def test_endless_redirects_and_bad_answers(dns: object, web: Web) -> None:
         web.answer = lambda _, response=response: response
         with pytest.raises(ProjectNotReadable):
             await read_project(source)
+
+
+async def test_page_limit_holds_for_compressed_pages(dns: object, web: Web) -> None:
+    page = b"<title>Early</title>" + b" " * 2_100_000 + b"<meta name=description content=Late>"
+    small = zlib.compress(page)
+    assert len(small) < 10_000
+
+    class Packed(httpx.Response):  # Keeps the packed bytes, as the network would.
+        content = small  # type: ignore[assignment]
+
+    web.answer = lambda _: Packed(200, headers={"content-encoding": "deflate"})
+    project = await read_project(ProjectSource(kind="site", text="https://site.example"))
+    assert (project.name, project.summary) == ("Early", "Early")
 
 
 async def test_a_site_alone_leaves_the_lock_unknown(dns: object, web: Web) -> None:

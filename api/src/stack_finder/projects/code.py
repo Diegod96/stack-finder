@@ -26,7 +26,7 @@ _SKIP_DIR = re.compile(
     re.I,
 )
 _SKIP_FILE = re.compile(
-    r"(^|/)(test_[^/]*|conftest\.py|[^/]*[._-](test|tests|spec|stories)\.\w+|[^/]*\.(min|d)\.\w+"
+    r"(^|/)(test_[^/]*|(tests?|specs?)\.\w+|conftest\.py|[^/]*[._-](test|tests|spec|stories)\.\w+|[^/]*\.(min|d)\.\w+"
     r"|[^/]*requirements[^/]*(dev|test|lint|docs?)[^/]*|(dev|test|lint|docs?)[^/]*\.txt"
     r"|[^/]*compose[^/]*\btest[^/]*)$",
     re.I,
@@ -123,6 +123,7 @@ _COMMENTS = {
     "sql": re.compile(r"(?P<comment>--[^\n]*|/\*.*?(?:\*/|\Z))|'(?:''|[^'])*'?", re.S),
     "xml": re.compile(r"(?P<comment><!--.*?(?:-->|\Z))", re.S),
 }
+_PYTHON_STRING = re.compile(rf"""\"{{3}}.*?\"{{3}}|'{{3}}.*?'{{3}}|{_QUOTED}""", re.S)
 _STYLES = {
     "php": "php",
     "sql": "sql",
@@ -148,7 +149,16 @@ def without_comments(path: str, text: str) -> str:
         except (tokenize.TokenError, SyntaxError, RecursionError):
             pass  # Not valid for this Python version. The simpler rule below still works.
     style = _COMMENTS[_STYLES.get(path.rpartition(".")[2], "hash")]
-    return style.sub(lambda m: _blank(m[0]) if m.groupdict()["comment"] else m[0], text)
+    return style.sub(
+        lambda m: _blank(m[0]) if m.groupdict()["comment"] else _without_sql_comments(m[0]), text
+    )
+
+
+def _without_sql_comments(quoted: str) -> str:
+    """SQL inside a string can have its own comments."""
+    if quoted[0] not in "\"'`":
+        return quoted
+    return re.sub(r"/\*.*?\*/|--(?=\s|pg_)[^\n]*", lambda m: _blank(m[0]), quoted, flags=re.S)
 
 
 def _python_without_comments(text: str) -> str:
@@ -165,7 +175,7 @@ def _python_without_comments(text: str) -> str:
                 lines[row] = line[:a] + " " * (b - a) + line[b:]
         if token.type not in (tokenize.NL, tokenize.COMMENT):
             starts_statement = token.type in (tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT)
-    return "\n".join(lines)
+    return _PYTHON_STRING.sub(lambda m: _without_sql_comments(m[0]), "\n".join(lines))
 
 
 # --- Packages ----------------------------------------------------------------
@@ -192,6 +202,24 @@ def _line_of(name: str, lines: list[str], section: str) -> int:
     return next((i for i in range(start, len(lines)) if wanted.search(lines[i][:MAX_LINE])), start)
 
 
+def _cargo_lines(name: str, features: list[str], lines: list[str]) -> list[int]:
+    """The line of a Rust package, then of each of its features."""
+    own_table = re.compile(
+        rf"""^\s*\[(?:workspace\.)?dependencies\.["']?{re.escape(name)}["']?\]"""
+    )
+    start = next((i for i, line in enumerate(lines) if own_table.search(line)), None)
+    if start is None:
+        start = _line_of(name, lines, r"^\s*\[(workspace\.)?dependencies\]")
+    return [start] + [
+        next((i for i in range(start, len(lines)) if f'"{feature}"' in lines[i]), start)
+        for feature in features
+    ]
+
+
+def _only_for_tests(groups: str) -> bool:
+    return not re.search(r":(?!development|test)\w+", groups)
+
+
 def _table(data: Any, *keys: str) -> Any:
     for key in keys:
         data = data.get(key) if isinstance(data, dict) else None  # pyright: ignore
@@ -199,7 +227,7 @@ def _table(data: Any, *keys: str) -> Any:
 
 
 def packages(path: str, raw: str, lines: list[str]) -> Iterator[tuple[str, int]]:
-    """Each package the app itself depends on, and its line index. Test-only ones are left out.
+    """Known packages the app itself depends on, with line indexes. Test-only ones are left out.
 
     Raises ValueError or RecursionError when the file is broken.
     """
@@ -207,27 +235,37 @@ def packages(path: str, raw: str, lines: list[str]) -> Iterator[tuple[str, int]]
     if name in ("package.json", "composer.json"):
         section = "dependencies" if name == "package.json" else "require"
         for package in _table(json.loads(raw), section):
-            yield package, _line_of(package, lines, rf'"{section}"\s*:')
+            if package.lower() in _KNOWN:
+                yield package, _line_of(package, lines, rf'"{section}"\s*:')
     elif name in ("pyproject.toml", "Pipfile"):
         data = tomllib.loads(raw)
         listed: Any = _table(data, "project", "dependencies")
-        for item in listed if isinstance(listed, list) else []:  # pyright: ignore
-            if match := re.match(r"[A-Za-z0-9][\w.-]*", str(item)):  # pyright: ignore
-                yield match[0], _line_of(match[0], lines, r"^\s*dependencies\s*=")
-        for package in _table(data, "tool", "poetry", "dependencies"):
-            yield package, _line_of(package, lines, r"^\[tool\.poetry\.dependencies\]")
-        for package in _table(data, "packages") if name == "Pipfile" else ():
-            yield package, _line_of(package, lines, r"^\[packages\]")
+        items = [str(item) for item in listed] if isinstance(listed, list) else []  # pyright: ignore
+        names = dict.fromkeys(re.split(r"[^\w.-]", item, maxsplit=1)[0] for item in items)
+        for found, section in (
+            (names, r"^\s*dependencies\s*="),
+            (_table(data, "tool", "poetry", "dependencies"), r"^\[tool\.poetry\.dependencies\]"),
+            (_table(data, "packages") if name == "Pipfile" else {}, r"^\[packages\]"),
+        ):
+            for package in found:
+                if package.lower() in _KNOWN:
+                    yield package, _line_of(package, lines, section)
     elif name == "Cargo.toml":
         data = tomllib.loads(raw)
         tables = (_table(data, "dependencies"), _table(data, "workspace", "dependencies"))
         for table in tables:
             for package, wanted in table.items():
-                line = _line_of(package, lines, r"^\[(workspace\.)?dependencies")
-                yield package, line
                 # One Rust package can speak to several databases. Its features say which.
-                for feature in _table(wanted, "features"):
-                    yield f"{package}/{feature}", line
+                features = [
+                    feature
+                    for feature in dict.fromkeys(_table(wanted, "features"))
+                    if f"{package}/{feature}" in _KNOWN
+                ]
+                if features or package in _KNOWN:
+                    line, *feature_lines = _cargo_lines(package, features, lines)
+                    yield package, line
+                    for feature, index in zip(features, feature_lines, strict=True):
+                        yield f"{package}/{feature}", index
     else:
         kind = next((k for k in _LINE_PACKAGES if name.endswith(k)), "requirements")
         raw_lines = raw.split("\n")
@@ -235,9 +273,16 @@ def packages(path: str, raw: str, lines: list[str]) -> Iterator[tuple[str, int]]
         for index, line in enumerate(lines):
             if kind == "Gemfile":
                 if group := re.match(r"\s*group\s+(.*)\bdo\b", line):
-                    test_group = not re.search(r":(?!development|test)\w+", group[1])
+                    test_group = _only_for_tests(group[1])
                 elif re.match(r"end\b", line):
                     test_group = False
+                own = re.search(r"\bgroups?(?::|\s*=>)\s*(\[[^\]]*\]|:\w+)", line)
+                if own and _only_for_tests(own[1]):
+                    continue
+            if kind == "pom.xml":
+                rest = "\n".join(lines[index : index + 8]).partition("</dependency>")[0]
+                if "<scope>test</scope>" in rest:
+                    continue
             if test_group or (kind == "go.mod" and "// indirect" in raw_lines[index]):
                 continue
             if match := _LINE_PACKAGES[kind].search(line[:MAX_LINE]):
@@ -274,6 +319,8 @@ _PACKAGE_FACTS: dict[Feature, tuple[str, str]] = {
     ),
 }
 _SQLITE = set("better-sqlite3 sqlite3 github.com/mattn/go-sqlite3 modernc.org/sqlite".split())
+_KNOWN = {name for _, listed in _PACKAGE_FACTS.values() for name in listed.split()}
+_KNOWN |= _SQLITE | USED_PACKAGES.keys()
 
 
 # --- Rules over lines --------------------------------------------------------
@@ -300,6 +347,15 @@ _POSTGRES_IMAGE = (
     r"""^\s*image:\s*["']?(?:\S*/)?(?:postgres|postgis|pgvector|timescaledb[\w-]*)(?![\w-])"""
 )
 
+# Counts only when Postgres was found. Other things can start with this word.
+_LISTEN = Rule(
+    "listen_notify",
+    _app_code,
+    re.compile(r"""["'`]LISTEN\s+["\w#${%\\]"""),
+    "The code waits for messages from Postgres.",
+)
+
+# The rules that find a database come first.
 RULES = [
     Rule(
         "postgres",
@@ -362,9 +418,10 @@ RULES = [
     Rule(
         "listen_notify",
         _app_code,
-        re.compile(r"""["'`]LISTEN\s+["\w#${%\\]|\bpg_notify\s*\(|\.add_listener\(\s*["']"""),
-        "The code sends or waits for messages through Postgres.",
+        re.compile(r"\bpg_notify\s*\("),
+        "The code sends messages through Postgres.",
     ),
+    _LISTEN,
     Rule(
         "pgvector",
         _app_code,
@@ -444,12 +501,12 @@ def analyse(repo: Repo) -> Findings:
     lines = {path: without_comments(path, text).split("\n") for path, text in repo.files.items()}
 
     def ref(path: str, index: int) -> CodeRef:
-        snippet = raw_lines[path][index].strip()[:200]
+        # An example settings file can hold a real login. Do not copy it.
+        snippet = re.sub(r"(\w://)\S+", r"\1...", raw_lines[path][index].strip())[:200]
         return CodeRef(
             path=path,
             line=index + 1,
-            # An example settings file can hold a real login. Do not copy it.
-            snippet=re.sub(r"://[^@/\s]+@", "://...@", snippet),
+            snippet=snippet,
             url=f"https://github.com/{repo.full_name}/blob/{repo.commit}/{quote(path)}"
             f"#L{index + 1}",
         )
@@ -483,20 +540,25 @@ def analyse(repo: Repo) -> Findings:
                 sqlite = sqlite or (path, index)
 
     for rule in RULES:
+        if rule is _LISTEN and "postgres" not in result.clues:
+            continue
         for path in filter(rule.files, repo.files):
             for index, line in enumerate(lines[path]):
                 if len(line) > MAX_LINE:
                     continue
-                match = rule.pattern.search(line)
-                # SQL inside a string can have its own comment.
-                if match and not re.search(r"(^|\s)--\s", line[: match.start()]):
+                if rule.pattern.search(line):
                     add(rule.feature, path, index, rule.why)
 
     if "postgres" not in result.clues:
-        result.clues.pop("listen_notify", None)  # Without Postgres it is some other LISTEN.
         if sqlite and "mysql" not in result.clues and "persistent_disk" not in result.clues:
             add("persistent_disk", *sqlite, "The app uses SQLite, which keeps its data in a file.")
-            result.clues["persistent_disk"].question = "Is the SQLite file where real data lives?"
+            result.clues["persistent_disk"].level = "unknown"
+            result.clues["persistent_disk"].question = "Is a SQLite file where real data lives?"
+
+    long = [p for p in filter(_app_code, lines) if any(len(x) > MAX_LINE for x in lines[p])]
+    if long:
+        more = f" and {len(long) - 3} more files" if len(long) > 3 else ""
+        result.unknowns.append(f"Lines too long to check in {', '.join(long[:3])}{more}")
 
     without_docker = False
     for path in repo.files:
@@ -506,9 +568,10 @@ def analyse(repo: Repo) -> Findings:
         without_docker |= path in ("vercel.json", "netlify.toml", "Procfile")
         if _DOCKERFILE.search(path) and "docker" not in result.clues:
             start = next(
-                (i for i, x in enumerate(lines[path]) if re.match(r"FROM\s", x, re.I)), first
+                (i for i, x in enumerate(lines[path]) if re.match(r"FROM\s", x, re.I)), None
             )
-            add("docker", path, start, "The project ships with a Dockerfile.")
+            if start is not None:
+                add("docker", path, start, "The project ships with a Dockerfile.")
     if without_docker and "docker" in result.clues:
         result.clues["docker"].level = "nice"
         result.clues["docker"].why += " It is also set up to run without one."

@@ -14,7 +14,7 @@ async def needs(text: str) -> dict[str, Need]:
 
 async def test_what_is_said_is_kept_and_the_rest_is_unknown() -> None:
     found = await needs(
-        "A booking app for dentists. It uses Postgres and an advisory lock. "
+        "A booking app for dentists. It uses Postgres and a session lock. "
         "We don't need Docker. Our budget is $25 a month."
     )
     assert {i: (n.level, n.source) for i, n in found.items()} == {
@@ -39,6 +39,10 @@ async def test_what_is_said_is_kept_and_the_rest_is_unknown() -> None:
         ("Maybe with Docker.", "docker", "unknown"),
         ("Docker is not needed.", "docker", "unknown"),
         ("We don't want Redis, websockets or Docker.", "docker", "unknown"),
+        ("Transaction-level advisory locks only.", "session-locks", "unknown"),
+        ("We need vector search in Elasticsearch.", "pgvector", "unknown"),
+        ("We use SQLite in memory only.", "persistent-disk", "unknown"),
+        ("Our customers spend $20 a month.", "budget", "unknown"),
         ("Customers pay $20 per month.", "budget", "unknown"),
         ("Our budget is €20 per month.", "budget", "unknown"),
         ("Our budget is $500 per year.", "budget", "unknown"),

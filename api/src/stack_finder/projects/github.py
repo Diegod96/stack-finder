@@ -140,7 +140,9 @@ async def _read_files(
         async with gate:
             try:
                 url = f"{RAW}/{full_name}/{commit}/{quote(path)}"
-                async with client.stream("GET", url) as response:
+                async with client.stream(
+                    "GET", url, headers={"Accept-Encoding": "gzip"}
+                ) as response:
                     if response.status_code != 200:
                         return None
                     body = await read_limited(response, MAX_FILE_BYTES)

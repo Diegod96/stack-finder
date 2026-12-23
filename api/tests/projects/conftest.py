@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -8,6 +8,17 @@ import pytest
 
 SAMPLE = Path(__file__).parents[1] / "fixtures" / "sample-project"
 COMMIT = "4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345"
+
+
+class Body(httpx.AsyncByteStream):
+    """Arrives in pieces, as it does from a real server."""
+
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for start in range(0, len(self.content), 1000):
+            yield self.content[start : start + 1000]
 
 
 @dataclass
@@ -30,8 +41,9 @@ def web(monkeypatch: pytest.MonkeyPatch) -> Web:
     async def handle(_: object, request: httpx.Request) -> httpx.Response:
         fake.requests.append(request)
         response = fake.answer(request)
-        response.request = request
-        return response
+        return httpx.Response(
+            response.status_code, headers=response.headers, stream=Body(response.content)
+        )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
     return fake

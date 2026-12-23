@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import re
 import socket
+import zlib
 
 import httpx
 
@@ -57,9 +58,10 @@ async def check(url: str) -> tuple[httpx.URL, list[str]]:
         raise ProjectNotReadable("That link is not valid.")
     try:
         parsed = httpx.URL(url)
-    except httpx.InvalidURL as error:
+        host = parsed.host  # Decodes international names, which can fail.
+    except (httpx.InvalidURL, UnicodeError) as error:
         raise ProjectNotReadable("That link is not valid.") from error
-    if parsed.scheme not in ("http", "https") or not parsed.host:
+    if parsed.scheme not in ("http", "https") or not host:
         raise ProjectNotReadable("Only http and https links can be read.")
     if parsed.userinfo:
         raise ProjectNotReadable("Links with a login in them are not allowed.")
@@ -70,13 +72,24 @@ async def check(url: str) -> tuple[httpx.URL, list[str]]:
 
 
 async def read_limited(response: httpx.Response, max_bytes: int) -> bytes:
-    """The body, stopping soon after `max_bytes`."""
+    """The body, or its first `max_bytes` + 1 bytes when it is longer.
+
+    Unpacks it here, because a small compressed body can unpack to a huge one.
+    """
     body = bytearray()
-    async for chunk in response.aiter_bytes():
+    async for chunk in response.aiter_raw():
         body += chunk
         if len(body) > max_bytes:
             break
-    return bytes(body)
+    packing = response.headers.get("content-encoding", "identity").lower()
+    if packing in ("gzip", "deflate"):
+        try:
+            return zlib.decompressobj(zlib.MAX_WBITS | 32).decompress(body, max_bytes + 1)
+        except zlib.error as error:
+            raise httpx.DecodingError(str(error)) from error
+    if packing != "identity":
+        raise httpx.DecodingError(f"cannot unpack {packing}")
+    return bytes(body[: max_bytes + 1])
 
 
 async def get_public_page(url: str, max_bytes: int) -> tuple[httpx.URL, str]:
@@ -101,7 +114,9 @@ async def get_public_page(url: str, max_bytes: int) -> tuple[httpx.URL, str]:
                     if "html" not in response.headers.get("content-type", "html"):
                         raise ProjectNotReadable("That link is not a web page.")
                     body = await read_limited(response, max_bytes)
-                    return parsed, body.decode(response.charset_encoding or "utf-8", "replace")
+                    return parsed, body[:max_bytes].decode(
+                        response.charset_encoding or "utf-8", "replace"
+                    )
                 finally:
                     await response.aclose()
             raise ProjectNotReadable("The site redirects too many times.")
@@ -120,7 +135,11 @@ async def _connect(
         request = client.build_request(
             "GET",
             url.copy_with(host=address),
-            headers={"Host": url.netloc.decode("ascii"), "Accept": "text/html"},
+            headers={
+                "Host": url.netloc.decode("ascii"),
+                "Accept": "text/html",
+                "Accept-Encoding": "gzip",
+            },
             extensions={"sni_hostname": url.raw_host.decode("ascii").removesuffix(".")},
         )
         try:
