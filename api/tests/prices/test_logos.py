@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import socket
+import zlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib.resources import files
@@ -160,9 +161,20 @@ def test_only_whole_images_count(name: str) -> None:
     assert logos.kind(data[:-1]) is None
 
 
-def test_a_png_needs_a_picture() -> None:
-    start, end = PNG.index(b"IDAT") - 4, PNG.index(b"IEND") - 4
-    assert logos.kind(PNG[:start] + PNG[end:]) is None
+def test_a_png_needs_its_whole_picture() -> None:
+    for name in ("neon.png", "heroku.png"):
+        data = (logos.FOLDER / name).read_bytes()
+        last, end = data.rindex(b"IDAT") - 4, data.index(b"IEND") - 4
+        assert logos.kind(data[:last] + data[end:]) is None
+    empty = bytes(4) + b"IDAT" + zlib.crc32(b"IDAT").to_bytes(4)
+    assert logos.kind(PNG[: PNG.index(b"IDAT") - 4] + empty + PNG[-12:]) is None
+
+
+@pytest.mark.parametrize("name", ["fly-io.ico", "hetzner.ico", "northflank.ico"])
+def test_an_ico_needs_its_pictures(name: str) -> None:
+    data = (logos.FOLDER / name).read_bytes()
+    start = 6 + 16 * data[4]
+    assert logos.kind(data[:start] + bytes(len(data) - start)) is None
 
 
 async def test_a_private_address_is_never_asked(tmp_path: Path) -> None:

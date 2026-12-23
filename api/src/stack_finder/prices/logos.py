@@ -17,6 +17,7 @@ from .vendors import Listing
 
 FOLDER = Path(__file__).parents[4] / "web/public/logos"
 MAX_BYTES = 200_000
+MAX_PIXEL_BYTES = 5_000_000  # unpacked
 MAX_REDIRECTS = 5
 TIMEOUT_S = 20
 
@@ -70,14 +71,23 @@ def _is_png(data: bytes) -> bool:
     if not data.startswith(b"\x89PNG\r\n\x1a\n"):
         return False
     names: list[bytes] = []
+    packed = b""
     at = 8
     while at < len(data):  # each part: length, name, content, checksum
         end = at + 8 + int.from_bytes(data[at : at + 4])
         if zlib.crc32(data[at + 4 : end]).to_bytes(4) != data[end : end + 4]:
             return False
         names.append(data[at + 4 : at + 8])
+        if names[-1] == b"IDAT":
+            packed += data[at + 8 : end]
         at = end + 4
-    return names[:1] == [b"IHDR"] and b"IDAT" in names and names[-1] == b"IEND"
+    unpacker = zlib.decompressobj()
+    try:
+        pixels = unpacker.decompress(packed, MAX_PIXEL_BYTES)
+    except zlib.error:
+        return False
+    whole = bool(pixels) and unpacker.eof
+    return whole and names[0] == b"IHDR" and names[-1] == b"IEND"
 
 
 def _is_ico(data: bytes) -> bool:
@@ -88,7 +98,21 @@ def _is_ico(data: bytes) -> bool:
     if not 6 < start < len(data):
         return False
     images = [struct.unpack("<II", data[at + 8 : at + 16]) for at in range(6, start, 16)]
-    return all(size and start <= place <= len(data) - size for size, place in images)
+    return all(
+        start <= place <= len(data) - size and _is_icon_image(data[place : place + size])
+        for size, place in images
+    )
+
+
+def _is_icon_image(data: bytes) -> bool:
+    """A PNG, or a bitmap: a header of 40 bytes, then the rows. Its height counts a mask too."""
+    if _is_png(data):
+        return True
+    if len(data) < 40:
+        return False
+    header, width, height, _, bits = struct.unpack("<IiiHH", data[:16])
+    row = (width * bits + 31) // 32 * 4
+    return header == 40 and min(width, height, bits) > 0 and len(data) >= 40 + row * (height // 2)
 
 
 async def _download(url: str) -> bytes:
