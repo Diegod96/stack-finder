@@ -20,6 +20,7 @@ from stack_finder.shapes import (
     Money,
     Page,
     Plan,
+    Product,
     ReaderSettings,
     Report,
     Section,
@@ -114,6 +115,18 @@ def test_an_empty_page_did_not_load() -> None:
 def test_sample_survives_json_exactly() -> None:
     report = sample_report()
     assert Report.model_validate_json(report.model_dump_json()) == report
+
+
+def test_product_logos_are_optional_local_assets() -> None:
+    product = sample_report().products[0]
+    assert product.logo_url is None
+    data = product.model_dump(exclude={"logo_url"})
+    assert Product.model_validate(data) == product
+    logo = f"/logos/{product.id}.png"
+    assert Product.model_validate(data | {"logo_url": logo}).logo_url == logo
+    for url in ("https://example.com/logo.png", "//example.com/logo.png", "/logos/../x.png"):
+        with pytest.raises(ValidationError):
+            Product.model_validate(data | {"logo_url": url})
 
 
 def test_sample_is_consistent() -> None:

@@ -125,6 +125,8 @@ async def test_a_stopped_run_spends_nothing_after_a_restart(
     monkeypatch.setattr(steps, "add_event", add_event)
     world.over_limit = {"gamma"}
     world.hang_on = {"beta"}
+    # Beta must already be in flight when Gamma hits the limit, or Beta correctly skips the call.
+    world.slow_pages = {"gamma": world.hanging}
     started = await workflow.start_run(db, request(), db_url=db_url)
     async with asyncio.timeout(20):
         await said.wait()
