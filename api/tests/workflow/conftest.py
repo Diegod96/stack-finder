@@ -8,7 +8,7 @@ from decimal import Decimal
 
 import pytest
 
-from stack_finder import ai, prices, reader, workflow
+from stack_finder import ai, prices, reader, stories, workflow
 from stack_finder.ai import spending
 from stack_finder.db import Conn
 from stack_finder.shapes import (
@@ -37,6 +37,7 @@ from stack_finder.shapes import (
     Section,
     Source,
     SpendLimitReached,
+    Story,
     YesNoFact,
 )
 from stack_finder.sizes import SIZES
@@ -123,6 +124,7 @@ class World:
         self.hang_on: set[str] = set()
         self.over_limit: set[str] = set()
         self.slow_pages: dict[str, asyncio.Event] = {}  # by product id, read when it is set
+        self.stories: list[Story] = []
         self.hanging = asyncio.Event()
 
     async def _spend(self, conn: Conn, scope: str, purpose: str) -> None:
@@ -182,6 +184,11 @@ class World:
         await self._spend(conn, scope, "explain")
         return Explanation(why="It is the cheapest.", setup_tip="Use a pool.")
 
+    async def fetch_stories(
+        self, conn: Conn, products: list[Product], *, now: datetime | None = None
+    ) -> list[Story]:
+        return list(self.stories)
+
 
 @pytest.fixture
 async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
@@ -191,6 +198,7 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
     monkeypatch.setattr(reader, "read_pages", world.read_pages)
     monkeypatch.setattr(ai, "find_facts", world.find_facts)
     monkeypatch.setattr(ai, "explain", world.explain)
+    monkeypatch.setattr(stories, "fetch_stories", world.fetch_stories)
     yield world
     await workflow.stop_background_runs()
 
