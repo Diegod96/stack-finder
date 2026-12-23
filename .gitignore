@@ -1,0 +1,25 @@
+# Private planning and scratch work
+plans/
+scratch/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Web
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+.DS_Store
