@@ -337,14 +337,20 @@ def _quantities(text: str) -> list[tuple[Decimal, str]]:
     return found
 
 
+def _asked(a: FactAsk) -> str:
+    """The question without "(for 1 GiB)" at its end, where the size is only a plan's name."""
+    return re.sub(r"\s*\(for .*\)$", "", a.question)
+
+
 def _number(
     value: Decimal, a: FactAsk, quote: str, around: str, places: list[_Place]
 ) -> Decimal | None:
+    """The number asked for, in the unit asked for. 10 GiB of disk is 10.73741824 GB."""
     # "per month" is how often, not the unit asked for.
     asked = re.sub(
-        rf"(?:\b(?:per|an?|each|every)\s+|/\s*)(?:{_TIMES})\b", " ", a.question, flags=re.I
+        rf"(?:\b(?:per|an?|each|every)\s+|/\s*)(?:{_TIMES})\b", " ", _asked(a), flags=re.I
     )
-    wanted = {u for w in re.findall(_UNIT, asked) if _measure(u := _unit(w))}
+    wanted = {u: None for w in re.findall(_UNIT, asked) if _measure(u := _unit(w))}.keys()
     named = {_unit(w) for w in re.findall(_UNIT, quote)}
     topic = _topic(a)
     in_quote, on_page = _quantities(quote), _quantities(around)
@@ -352,25 +358,43 @@ def _number(
         if (n, unit) not in on_page:  # the quote cut "5 million" to "5"
             continue
         if _measure(unit):
-            proven = any(value in _converted(n, unit, to) for to in wanted)
+            proven = next(
+                (x for to in wanted if (x := _converted(value, n, unit, to, topic)) is not None),
+                None,
+            )
         elif len(in_quote) == 1 or (not wanted and _stem(unit) in topic):
-            proven = value == n and (bool(wanted & named) if wanted else bool(topic))
+            known = bool(wanted & named) if wanted else bool(topic)
+            proven = value if value == n and known else None
         else:
-            proven = False
-        if proven and any((n, unit) in _quantities(p.text) and _is_about(p, topic) for p in places):
-            return value
+            proven = None
+        if proven is not None and any(
+            (n, unit) in _quantities(p.text) and _is_about(p, topic) for p in places
+        ):
+            return proven
     return None
 
 
-def _converted(n: Decimal, unit: str, to: str) -> set[Decimal]:
-    """Bytes convert, by 1000 or 1024. Nothing else does."""
+def _bytes(unit: str) -> Decimal:
+    return Decimal(1024 if unit.endswith("ib") else 1000) ** _POWER[unit]
+
+
+def _converted(value: Decimal, n: Decimal, unit: str, to: str, topic: set[str]) -> Decimal | None:
+    """`n` of `unit` in `to`, when that is what `value` says. Only bytes convert.
+
+    Memory is sold in powers of 1024 under either name, so there a GiB and a GB are the same.
+    For anything else the page's unit decides, also when `value` mixed 1000 and 1024 up.
+    """
     if unit == to:
-        return {n}
-    if unit in _POWER and to in _POWER:
-        binary = unit[1:] == to[1:] == "ib"
-        steps = _POWER[unit] - _POWER[to]
-        return {n * Decimal(size) ** steps for size in ((1024,) if binary else (1000, 1024))}
-    return set()
+        return n if value == n else None
+    if unit not in _POWER or to not in _POWER:
+        return None
+    steps = _POWER[unit] - _POWER[to]
+    sizes = (1024,) if unit[1:] == to[1:] == "ib" else (1000, 1024)
+    loose = value in {n * Decimal(size) ** steps for size in sizes}
+    if "memory" in topic:
+        return value if loose else None
+    exact = n * _bytes(unit) / _bytes(to)
+    return exact if loose or value in (exact, round(exact, 2)) else None
 
 
 # --- Money ---------------------------------------------------------------------
@@ -411,6 +435,11 @@ def _charges(text: str) -> list[tuple[Decimal | None, str | None]]:
 _PERIOD = re.compile(
     r"\s*(?:/|per\b|an?\b|each\b)?\s*(hour|hr|day|dai|week|month|mo\b|year|yr|annu)", re.I
 )
+_PER = re.compile(
+    rf"\s*(?:/|\b(?:per|an?|each|every)\b)[\s-]*(?:additional\s+|extra\s+)?"
+    rf"(?:({_NUMBER})[\s-]*)?([A-Za-z]+)",
+    re.I,
+)
 _PERIODS = {"hr": "hour", "dai": "day", "mo": "month", "yr": "year", "annu": "year"}
 
 
@@ -429,6 +458,26 @@ def _wrong_period(charge: tuple[Decimal, str], question: str, around: str) -> bo
     return False
 
 
+def _wrong_size(charge: tuple[Decimal, str], question: str, place: _Place) -> bool:
+    """ "$0.02 per GiB" and "$2 per 100 GB" are not prices per GB. A question that names no size
+    means GB.
+
+    The size right after the price decides, then one beside it, then its column or sentence."""
+    named = {u for w in re.findall(_UNIT, question) if (u := _unit(w)) in _POWER} or {"gb"}
+    asked = {(Decimal(1), u) for u in named} | set(_quantities(question))
+    after = [
+        m[0]
+        for c in _CHARGE.finditer(place.text)
+        if charge in _charges(c[0]) and (m := _PER.match(place.text, c.end()))
+    ]
+    for text in (*after, place.text, *place.about):
+        if sizes := {
+            (_read(n or "1"), u) for n, w in _PER.findall(text) if (u := _unit(w)) in _POWER
+        }:
+            return not sizes <= asked
+    return False
+
+
 def _money(
     amount: Decimal,
     currency: str,
@@ -442,10 +491,13 @@ def _money(
     charges = _charges(quote)
     if amount == 0 and re.search(r"\btrial\b", around, re.I):
         return None
-    topic = _topic(a)
+    topic, asked = _topic(a), _asked(a)
     proven = (
         charge in charges
-        and any(charge in _charges(p.text) and _is_about(p, topic) for p in places)
+        and any(
+            charge in _charges(p.text) and _is_about(p, topic) and not _wrong_size(charge, asked, p)
+            for p in places
+        )
         and not _wrong_period(charge, a.question, around)
     )
     if not charges:
@@ -456,6 +508,8 @@ def _money(
             and _read(bare[0]) == amount
             and _currency(quote) == currency
             and (not topic or _mentions(quote, topic))
+            and not _wrong_size(charge, asked, _Place(_visible(quote), []))
+            and not any(_wrong_size(charge, asked, p) for p in places if bare[0] in p.text)
         ) or (amount == 0 and _is_free(a, quote, around) and _uses(page, currency))
     if not proven:
         return None

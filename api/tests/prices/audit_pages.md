@@ -1,0 +1,306 @@
+<!-- page: https://aiven.io/docs/products/postgresql/howto/prevent-full-disk -->
+# Prevent PostgreSQL® full disk issues
+
+To prevent this situation, Aiven automatically detects when your service is running out of free space and stops further write operations by setting the `default_transaction_read_only` parameter to `ON`.
+
+<!-- page: https://aiven.io/docs/products/postgresql/howto/scale-disk-storage -->
+# Scale disk storage for your Aiven for PostgreSQL® service
+
+Adding or removing disk storage does not disrupt the running service. You pay only for extra storage instead of upgrading compute resources.
+
+<!-- page: https://aiven.io/pricing?product=pg -->
+## PostgreSQL®
+
+| PostgreSQL® | Free $0/month | Developer $5/month | Hobbyist starting from $12/month | Startup starting from $75/month | Business starting from $180/month | Premium starting from $270/month |
+| --- | --- | --- | --- | --- | --- | --- |
+| Restore to any point in time (PITR) | Single backup only for disaster recovery | Single backup only for disaster recovery | Single backup only for disaster recovery | 2 days | 14 days | 30 days |
+| Dynamic disk sizing Add or remove additional storage to meet your growing business needs | Not available | Not available | Not available | Available at an additional cost | Available at an additional cost | Available at an additional cost |
+
+<!-- page: https://www.cockroachlabs.com/docs/cockroachcloud/plan-your-cluster -->
+### Quickstart: Provision and adjust capacity
+
+You can decrease the provisioned capacity only three times within a 7-day period. You can increase the provisioned capacity at any time.Clusters with no active connections will autoscale down to zero nodes regardless of the provisioned capacity.
+
+<!-- page: https://www.cockroachlabs.com/pdf/Consumption_table_pricing.pdf -->
+## Rates by cloud and region
+
+Compute in $/vCPU-hour; storage and backups in $/GiB-month. A dash means the edition is not offered in that region.
+
+|Region|Mission Critical compute|Standard compute|Provisioned storage|Standard storage|Backup storage|
+|---|---|---|---|---|---|
+|N. Virginia (us-east-1)|$0.162|$0.092|$0.155|$0.32|$0.023|
+
+## Data transfer
+
+Data transfer is billed per GiB on traffic leaving the cluster. Traffic into the cluster is free. Rates depend on where the traffic goes: within the same region, to another region, or to the internet. Internet egress rates decrease at higher monthly volumes.
+
+To the internet, per GiB by monthly volume:
+
+|Source region|First 10 TiB|Next 40 TiB|Next 100 TiB|Over 150 TiB|
+|---|---|---|---|---|
+|US, Canada, and Europe regions|$0.09216|$0.08704|$0.07168|$0.0512|
+
+<!-- page: https://www.cockroachlabs.com/pricing/ -->
+# Priced with transparency
+
+$0.092 per vCPU-hour* ≈ $203/mo based on 2 vCPU · 100 GB
+
+<!-- page: https://docs.digitalocean.com/products/databases/postgresql/details/pricing/ -->
+# PostgreSQL Pricing
+
+Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month.
+
+## Storage
+
+You can add storage in 10 GiB increments up to the maximum for the plan, and you can enable storage autoscaling to add capacity automatically. For details, see How to Resize PostgreSQL Database Clusters.
+
+<!-- page: https://www.digitalocean.com/pricing/managed-databases -->
+### PostgreSQL Standard
+
+| Memory | vCPUs | Disk | $/hr | $/mo |  |
+| --- | --- | --- | --- | --- | --- |
+| 1 GiB | 1 vCPU | Storage range: 10 GiB - 30 GiB. $0.215/GiB/mo, 10 GiB increments. | $0.02254 | $15.15 | Get Started |
+| 4 GiB | 2 vCPUs | Storage range: 60 GiB - 120 GiB. $0.215/GiB/mo, 10 GiB increments. | $0.09063 | $60.90 | Get Started |
+
+<!-- page: https://neon.com/pricing -->
+# Neon Pricing Plans
+
+> Neon is a complete set of cloud backend primitives built around Lakebase Postgres, for developers, startups, and agent platforms, from Databricks. Services include Lakebase Postgres, Managed Better Auth, a Data API, Functions, Object Storage, and an AI Gateway, on three plans: Free, Launch, and Scale. Lakebase Postgres on Neon includes autoscaling, instant restore, and scale-to-zero, and works with any language, framework, or ORM that supports Postgres. Storage is unlimited on paid plans and grows with your usage. Pay only for what you use on paid plans; no monthly minimum and no per-project fee. The Free plan includes 100 projects (see How much does a database per tenant or per agent cost?).
+
+<!-- page: https://planetscale.com/compare/aurora-vs-planetscale -->
+## When Aurora is the better fit
+
+- **Your load drops to zero.** Aurora Serverless can scale down to 0 ACUs, but only when there are no client connections, and not with RDS Proxy or Global Database. Resuming takes about 15 seconds. PlanetScale clusters don't scale to zero, though Postgres starts at $5/mo single-node and $15/mo HA.
+
+<!-- page: https://render.com/articles/do-render-apps-sleep-or-have-cold-starts -->
+## Background workers, cron jobs, and Postgres
+
+| Service type | Spin-down behavior (per docs) | Free plan available |
+| --- | --- | --- |
+| Render Postgres | No idle spin-down. Note other limitations, including 1 GB of storage and a 30-day expiration. | Yes |
+
+<!-- page: https://render.com/docs/free -->
+### Upgrading to a paid instance
+
+To remove the Free instance limitations described below, you can upgrade your service to any paid compute plan. See Changing a service's compute plan.
+
+### Spinning down on idle
+
+Render **spins down** a Free web service that goes 15 minutes without receiving any inbound traffic. This includes both HTTP requests and WebSocket messages from existing connections.
+
+### 30-day limit
+
+**Free Render Postgres databases expire 30 days after creation.** An expired Free database is inaccessible unless you upgrade it to a paid compute plan.
+
+After a Free database expires, you have a grace period of 14 days to upgrade it to a paid compute plan. After the grace period, Render **deletes** the database (along with all of its data).
+
+<!-- page: https://render.com/docs/compute-plans -->
+#### Web service plans
+
+| CPU | RAM | Plan ID | Legacy Plan Name |
+| --- | --- | --- | --- |
+| 0.1 CPU | 512 MB | **`free`** |  |
+| 0.5 CPU | 512 MB | **`0.5c-512mb`** | **`starter`** |
+
+#### Render Postgres plans
+
+| CPU | RAM | Plan ID | Legacy Plan Name |
+| --- | --- | --- | --- |
+| 0.1 CPU | 256 MB | **`free`** |  |
+| 0.1 CPU | 256 MB | **`0.1c-256mb`** | **`basic-256mb`** |
+
+<!-- page: https://render.com/docs/postgresql-creating-connecting -->
+## Create your database
+
+   - You can specify 1 GB or any multiple of 5 GB.
+
+<!-- page: https://render.com/pricing.md -->
+### Postgres
+
+- Expandable storage ($0.30/GB)
+
+<!-- page: https://supabase.com/docs/guides/database/extensions/pgvector -->
+### Enable the extension
+
+3. Search for "vector" and enable the extension.
+
+<!-- page: https://supabase.com/docs/guides/platform/billing-faq -->
+### How is the Fair Use Policy applied?
+
+If your organization is restricted for exceeding its Storage size, egress, or cached egress quota, you can still list and delete objects and buckets through the Storage API and S3 protocol. Downloads, uploads, and requests to other services return a 402 status code. Storage size is averaged over the billing cycle, so deleting objects lowers it gradually. For more information, see Delete objects and Manage Storage size usage.
+
+<!-- page: https://docs.digitalocean.com/products/app-platform/details/pricing/ -->
+## Current Plans
+
+| API/CLI Slug | CPUs | RAM | Bandwidth Allowance | Price | Manual Scaling | Auto Scaling |
+|---|---|---|---|---|---|---|
+| `apps-s-1vcpu-0.5gb` | 1 shared | 512 MiB | 50 GiB per month | $5.00 per month | No | No |
+| `apps-s-1vcpu-1gb-fixed` | 1 shared | 1 GiB | 100 GiB per month | $10.00 per month | No | No |
+| `apps-s-1vcpu-2gb` | 1 shared | 2 GiB | 200 GiB per month | $25.00 per month | Yes | No |
+| `apps-s-2vcpu-4gb` | 2 shared | 4 GiB | 250 GiB per month | $50.00 per month | Yes | No |
+
+## Bandwidth
+
+Each App Platform plan includes an amount of free outbound data transfer. Additional outbound transfer is billed at $0.02 per GiB. Inbound transfer to App Platform is free.
+
+<!-- page: https://docs.digitalocean.com/products/app-platform/how-to/scale-to-zero/ -->
+# How to Configure Scale to Zero in App Platform (private)
+
+To request access, contact Support, your account team, or your Customer Success team.
+
+## How to Configure Scale to Zero
+
+You can configure inactivity sleep (Scale to Zero) in a service’s app spec as shown in the following example:
+
+<!-- page: https://docs.fly.io/networking/websockets -->
+# WebSockets
+
+WebSockets work on Fly.io without extra configuration. An app with an [`[http_service]`](https://docs.fly.io/reference/configuration#the-http_service-section) section accepts `ws://` and `wss://` connections, and Fly Proxy passes the upgraded connection through to your app.
+
+<!-- page: https://docs.fly.io/launch/scale-machine -->
+## Check the VM resources on an app
+
+These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU and 256MB RAM.
+
+### Select a preset CPU/RAM combination
+
+Scaled VM Type to 'shared-cpu-2x'
+      CPU Cores: 2
+
+<!-- page: https://docs.fly.io/about/free-plan -->
+## How the Free plan works
+
+- **With a credit card:** you get **$5 of usage every month**.
+
+## When the $5 runs out
+
+We email you when you have $1 or less of the month’s $5 left. When you use up the $5, your organization moves to Developer automatically, so nothing stops. The month’s $5 is removed, and the whole month’s usage is billed at standard rates from the first cent, not just the usage above $5. The Free plan limits are lifted. If you stay on the Free plan, you get a new $5 on the 1st.
+
+<!-- page: https://devcenter.heroku.com/articles/websockets -->
+## Table of Contents [expand]
+
+For more details on the WebSocket protocol refer to RFC 6455, which is the version supported on Heroku.
+
+<!-- page: https://devcenter.heroku.com/articles/eco-dyno-hours -->
+## Dyno Sleeping
+
+If an app has an Eco web dyno, and that dyno receives no web traffic in a 30-minute period, it **sleeps**. In addition to the web dyno sleeping, if you have a worker Eco dyno, it also sleeps.
+
+<!-- page: https://www.heroku.com/pricing/ -->
+## Containers Heroku Dynos
+
+| Dyno Type | Price / Month | RAM | Compute | Requires Private Space | More Details |
+| --- | --- | --- | --- | --- | --- |
+| Basic | $7 | 0.5 GB | 1x-4x | No | Includes all Eco features; Free SSL; 10 process types; Always on; 0.28 Dyno Units / Month |
+| Standard-2X | $50 | 1 GB | 2x-8x | No | Includes all Basic features; Simple horizontal scalability; App metrics and threshold alerts; Preboot and zero-downtime deploys; Unlimited process types; Unlimited background workers; Can combine with Performance dynos; 2 Dyno Units / Month |
+| Performance-M | $250 | 2.5 GB | 12x | No | Includes all Standard features; Predictable performance for your highest traffic applications; Dedicated compute resources; Autoscaling; Can mix with Standard dynos; 8 Dyno Units / Month |
+
+<!-- page: https://northflank.com/blog/vercel-backend-limitations -->
+### 1. Cold starts and function timeouts
+
+Now, with Northflank, your code runs in a container that stays up. It’s already running when a request comes in, so there’s nothing to spin up. You’re not limited by a fixed timeout. And even if your handler takes a few minutes, that’s fine. It just keeps going.
+
+<!-- page: https://www.digitalocean.com/compute -->
+## Frequently asked questions
+
+A Droplet is a long-running server that you configure and manage. A MicroVM is a lightweight virtual machine with its own isolated kernel that pauses automatically when idle, keeps its memory, files, and running processes, and resumes where it left off on the next request. Compute is billed only while a MicroVM is running. Choose Droplets for always-on workloads. Choose MicroVMs for bursty or intermittent work that needs an isolated environment per session, such as sandboxes for untrusted code and per-user environments.
+
+<!-- page: https://docs.digitalocean.com/products/marketplace/catalog/docker/ -->
+# Docker
+
+This 1-click enables you to create a DigitalOcean droplet pre-installed with recommended Docker tools (docker-engine, docker-compose).
+
+<!-- page: https://www.digitalocean.com/pricing/droplets -->
+### Basic Droplets
+
+| Memory | vCPU | Transfer | SSD | $/hr | $/mo |
+| --- | --- | --- | --- | --- | --- |
+| 1 GiB | 1 vCPU | 1,000 GiB | 25 GiB | $0.00893 | $6.00 |
+
+## Droplets specific questions
+
+By default, each Droplet you create comes with its own public IPv4 address. You can also assign Floating IPs to your Droplets for high availability. For Bundled Plans, a public IPv4 is included at no extra cost. Public IPv4 addresses for Droplets with v5 configurations are billed separately from the v5 configuration and appear as their own line item on your invoice. The introductory line-item price is currently $0.00/hour, but is subject to change in accordance with the DigitalOcean Terms of Service. You can also create a Private Droplet, which isn't assigned a public IP address, so there's no IPv4 line item on your bill. This is a good fit for workloads that don't need to be reachable from the public internet, which keeps them more secure.
+
+<!-- page: https://docs.digitalocean.com/support/how-do-i-fix-disk-space-issues-on-my-droplet/ -->
+# How do I fix disk space issues on my Droplet?
+
+When the space on the Droplet’s disk is full, it can interfere with the Droplet’s functionality, such as causing database write issues, being unable to view application logs, Droplet resizing problems, and being unable to reset the Droplet’s root password. Clearing space on the Droplet’s hard disk allows the Droplet to function normally.
+
+<!-- page: https://docs.digitalocean.com/products/droplets/details/pricing/ -->
+## Bandwidth Billing
+
+Each Droplet plan includes an amount of free outbound data transfer. Additional outbound transfer is billed at $0.01 per GiB. Inbound transfer to Droplets is free.
+
+<!-- page: https://docs.hetzner.com/cloud/apps/list/docker-ce -->
+# Docker CE
+
+This app contains a ready to use Docker installation. You can install it via the Hetzner Console or the Hetzner Cloud API.
+
+<!-- page: https://www.hetzner.com/cloud/regular-performance -->
+## CPX02
+
+eu-central FSN1 NBG1
+
+eu-central HEL1
+
+ap-southeast SIN
+
+## CPX12
+
+eu-central FSN1 NBG1
+
+eu-central HEL1
+
+ap-southeast SIN
+
+## CPX22
+
+eu-central NBG1
+
+eu-central HEL1
+
+ap-southeast SIN
+
+<!-- page: https://docs.hetzner.com/cloud/servers/faq/ -->
+## How can I increase the primary disk of my cloud server?
+
+Cloud servers primary disks are bound to their respective plan. In order to increase the primary disk, you have to `Rescale` the server.
+
+<!-- page: https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-snapshots-in-amazon-lightsail.html -->
+## Automatic snapshots
+
+If you're hosting critical information on your Lightsail instance or block storage disk, you should back them up often by creating manual snapshots. However, it's not always easy to find the time to perform frequent administrative tasks. If that's the case for you, then use automatic snapshots to have Lightsail create daily backups of your instance or block storage disk on your behalf, without manual interaction. The latest seven daily automatic snapshots are stored before the oldest one is replaced with the newest one.
+
+<!-- page: https://aws.amazon.com/blogs/compute/building-a-pocket-platform-as-a-service-with-amazon-lightsail/ -->
+#### *Setting up your Lightsail instance*
+
+4. After you connect to the instance, install Docker to help manage deployment and configuration:
+
+<!-- page: https://repost.aws/knowledge-center/lightsail-instance-failed-status-check -->
+### Instance status check failure
+
+If the root device is full and the file system reached capacity, then the instance might enter into emergency mode. To resolve this issue, increase your Lightsail plan or bundle your plan with one that has a larger volume size.
+
+<!-- page: https://techdocs.akamai.com/quick-deploy-apps/docs/docker -->
+# Docker
+
+Deploy Docker, a tool that enables you to create, deploy, and manage containers. Each container is a lightweight standalone package containing the code, libraries, runtime, system settings, and dependencies required to run an application, deployed with its own CPU, memory, block I/O, and network resources.
+
+### Base distribution and plan
+
+- **Recommended plans:** All plan types and sizes can be used.
+
+<!-- page: https://www.akamai.com/cloud/pricing/cpu -->
+## Shared CPU plans
+
+Egress overage costs = US$0.005 per GB
+
+### Can I add more RAM or local storage without upgrading my CPU?
+
+No, RAM and local disk storage are bundled into the specific VM size. You cannot purchase extra RAM or local disk space individually for an existing instance plan. If you need more of these specific resources, you must resize your instance to the next tier. However, you can add highly scalable auxiliary storage to any instance by attaching Block Storage volumes or using Object Storage.
+
+<!-- page: https://docs.vultr.com/how-to-use-vultrs-docker-marketplace-application -->
+Docker is a platform for developing, shipping, and running applications in isolated containers. Containers package an application with its dependencies, ensuring consistent behavior across different environments. Docker simplifies deployment, scaling, and management of applications through lightweight, portable containers. The Vultr Docker Marketplace Application deploys Docker Community Edition (CE) with a pre-configured environment, enabling you to begin deploying containers immediately.
+
+<!-- page: https://docs.vultr.com/support/products/compute/instances/how-do-i-recover-access-to-a-vultr-instance-that-is-at-100-disk-usage -->
+If you’re unable to log in to your Vultr instance even after using the web console the issue may be caused by 100% disk usage. When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.

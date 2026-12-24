@@ -27,6 +27,9 @@ type Rates = dict[str, tuple[Decimal, date]]
 
 NOT_STATED = "The page does not say"
 
+_GB = {"GB": Decimal(1), "GiB": Decimal("1.073741824")}
+"""How many GB each `unit` in the list is."""
+
 
 class Slot(NamedTuple):
     """Where a fact sits in a plan, such as ("price", "base") or ("feature", "docker")."""
@@ -72,6 +75,8 @@ def shown(fact: AnyFact) -> str:
 def facts(plan: Plan) -> Iterator[tuple[Slot, AnyFact]]:
     for price in plan.prices:
         yield Slot("price", price.id), price.price
+        if price.sold_in:
+            yield Slot("sold_in", price.id), price.sold_in
     for i, limit in enumerate(plan.limits):
         yield Slot("limit", str(i)), limit.value
         if limit.past_limit:
@@ -80,6 +85,8 @@ def facts(plan: Plan) -> Iterator[tuple[Slot, AnyFact]]:
         yield Slot("feature", name), feature
     if plan.first_paid_price:
         yield Slot("first_paid", ""), plan.first_paid_price
+    if plan.free_up_to:
+        yield Slot("free_up_to", ""), plan.free_up_to
 
 
 def with_facts(plan: Plan, new: dict[Slot, AnyFact]) -> Plan:
@@ -89,6 +96,8 @@ def with_facts(plan: Plan, new: dict[Slot, AnyFact]) -> Plan:
         value = fact.model_dump()
         if part == "price":
             next(p for p in data["prices"] if p["id"] == key)["price"] = value
+        elif part == "sold_in":
+            _new_step(next(p for p in data["prices"] if p["id"] == key), value)
         elif part == "limit":
             data["limits"][int(key)]["value"] = value
         elif part == "past":
@@ -96,8 +105,17 @@ def with_facts(plan: Plan, new: dict[Slot, AnyFact]) -> Plan:
         elif part == "feature":
             data["features"][key] = value
         else:
-            data["first_paid_price"] = value
+            data["first_paid_price" if part == "first_paid" else part] = value
     return Plan.model_validate(data)
+
+
+def _new_step(price: dict[str, Any], new: dict[str, Any]) -> None:
+    """`units` is one step in the vendor's units, so it grows with the step. Without a known
+    step it is for one of `metric`, as when the list is loaded."""
+    old, price["sold_in"] = price["sold_in"], new
+    if old["value"] != new["value"]:
+        price["smallest_step"] = None  # The old quote gave it
+        price["units"] = price["units"] * (new["value"] or 1) / (old["value"] or 1)
 
 
 @cache
@@ -123,8 +141,10 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
         quotes = [entry, *entry.get("also", [])] if "quote" in entry else []
         under[plan_id, slot] = entry.get("under", name) or None
         value = entry.get("value")
-        if slot.part in ("price", "first_paid") and value is not None:
+        if slot.part in ("price", "first_paid", "free_up_to") and value is not None:
             value = money(Decimal(value), entry.get("currency", "USD"), rates)
+        elif slot.part in ("limit", "sold_in") and value is not None:
+            value *= _GB[entry.get("unit", "GB")]
         status = entry.get("status") or ("unknown" if value is None else "verified")
         return {
             "status": status,
@@ -141,22 +161,30 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
             "note": entry.get("note") or (NOT_STATED if status == "unknown" else None),
         }
 
+    def price(p: dict[str, Any], plan_id: str, name: str) -> Price:
+        sold_in = (
+            NumberFact.model_validate(fact(p["sold_in"], plan_id, Slot("sold_in", p["id"]), name))
+            if "sold_in" in p
+            else None
+        )
+        step = sold_in.value if sold_in and sold_in.value else Decimal(1)
+        return Price(
+            **{k: p[k] for k in ("id", "label")},
+            kind=p.get("kind", "fixed"),
+            metric=p.get("metric"),
+            per=p.get("per", "month"),
+            units=p.get("units", 1) * step / _GB[p.get("unit", "GB")],
+            offsets=p.get("offsets"),
+            per_process=p.get("per_process", False),
+            price=MoneyFact.model_validate(fact(p, plan_id, Slot("price", p["id"]), name)),
+            sold_in=sold_in,
+            smallest_step=p.get("smallest_step"),
+        )
+
     def plan(entry: dict[str, Any]) -> Plan:
         plan_id = f"{raw['id']}/{entry['id']}"
         name = entry.get("under", entry["name"])
-        prices = [
-            Price(
-                **{k: p[k] for k in ("id", "label")},
-                kind=p.get("kind", "fixed"),
-                metric=p.get("metric"),
-                per=p.get("per", "month"),
-                units=Decimal(p.get("units", 1)),
-                offsets=p.get("offsets"),
-                per_process=p.get("per_process", False),
-                price=MoneyFact.model_validate(fact(p, plan_id, Slot("price", p["id"]), name)),
-            )
-            for p in entry["prices"]
-        ]
+        prices = [price(p, plan_id, name) for p in entry["prices"]]
         limits = [
             Limit(
                 metric=x["metric"],
@@ -170,7 +198,7 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
             for i, x in enumerate(entry["limits"])
         ]
         shared, own = raw.get("features", {}), entry.get("features", {})
-        first = entry.get("first_paid_price")
+        first, free = entry.get("first_paid_price"), entry.get("free_up_to")
         return Plan(
             id=plan_id,
             name=entry["name"],
@@ -188,6 +216,9 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
                 fact(first, plan_id, Slot("first_paid", ""), "")
             )
             if first
+            else None,
+            free_up_to=MoneyFact.model_validate(fact(free, plan_id, Slot("free_up_to", ""), ""))
+            if free
             else None,
             prices_checked_at=checked,
         )

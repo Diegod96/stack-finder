@@ -419,6 +419,69 @@ async def test_true_words_about_something_else_prove_nothing(
 
 
 @pytest.mark.parametrize(
+    ("text", "question", "quote", "value", "ours"),
+    [
+        # Disk and transfer: a GiB is more than a GB, whatever the AI made of it
+        ("Storage: 10 GiB.", "Storage in GB?", "10 GiB", "10", "10.73741824"),
+        ("Storage: 10 GiB.", "Storage in GB?", "10 GiB", "10.74", "10.73741824"),
+        ("Storage: 10 GiB.", "Storage in GB?", "10 GiB", "10.73741824", "10.73741824"),
+        ("Storage: 10 GiB.", "Storage in GB?", "10 GiB", "11", None),
+        ("Storage: 10 GB.", "Storage in GB?", "10 GB", "10.73741824", None),
+        ("Transfer: 1 TB a month.", "Transfer in GB per month?", "1 TB", "1024", "1000"),
+        ("Transfer: 1 TiB a month.", "Transfer in GB?", "1 TiB", "1024", "1099.511627776"),
+        # Memory: the same thing under two names
+        ("Memory: 2 GiB.", "Memory in GB?", "2 GiB", "2", "2"),
+        ("Memory: 512 MiB.", "Memory in GB?", "512 MiB", "0.5", "0.5"),
+        # A price per GiB is not a price per GB
+        ("Transfer is $0.02 per GiB.", "Transfer price per GB?", "$0.02 per GiB", "0.02 USD", None),
+        ("Transfer is $0.02/GiB.", "Transfer price?", "$0.02/GiB", "0.02 USD", None),
+        ("Transfer is $5 per TB.", "Transfer price per GB?", "$5 per TB", "5 USD", None),
+        (
+            "Transfer is $0.02 per GiB.",
+            "Transfer price per GiB?",
+            "$0.02 per GiB",
+            "0.02 USD",
+            "0.02",
+        ),
+        ("Transfer is $0.02 per GB.", "Transfer price?", "$0.02 per GB", "0.02 USD", "0.02"),
+        ("Transfer per GiB is $0.02.", "Transfer price?", "is $0.02", "0.02 USD", None),
+        (
+            "| Transfer (USD) | 0.02/GiB |",
+            "Transfer price?",
+            "Transfer (USD) | 0.02",
+            "0.02 USD",
+            None,
+        ),
+        ("| Transfer per GiB |\n|---|\n| $0.02 |", "Transfer price?", "$0.02", "0.02 USD", None),
+        ("| Transfer per GB |\n|---|\n| $0.02 |", "Transfer price?", "$0.02", "0.02 USD", "0.02"),
+        ("| Transfer Per GiB |\n|---|\n| $0.02 |", "Transfer price?", "$0.02", "0.02 USD", None),
+        ("Transfer is $0.02 per 1 GiB.", "Transfer price?", "$0.02 per 1 GiB", "0.02 USD", None),
+        ("The per-GiB transfer price is $0.02.", "Transfer price?", "is $0.02", "0.02 USD", None),
+        ("Transfer is $0.02 per 1 GB.", "Transfer price?", "$0.02 per 1 GB", "0.02 USD", "0.02"),
+        ("Transfer is $2 per 100 GB.", "Transfer price?", "$2 per 100 GB", "2 USD", None),
+        ("Transfer is $2 per 100 GB.", "Transfer price per 100 GB?", "$2 per 100 GB", "2 USD", "2"),
+        # Another thing's price per GiB, though it is the same amount
+        (
+            "Transfer is $0.02 per GB, storage is $0.02 per GiB.",
+            "Transfer price?",
+            "Transfer is $0.02 per GB",
+            "0.02 USD",
+            "0.02",
+        ),
+        # The size in a plan's name is not the unit asked for
+        ("Storage: 20 GiB.", "Storage in GB? (for 1 GiB)", "20 GiB", "20", "21.47483648"),
+        ("Transfer: $0.02 per GiB.", "Transfer price? (for 1 GiB)", "$0.02", "0.02 USD", None),
+    ],
+)
+async def test_the_pages_own_unit_decides(
+    conn: Conn, ai: Claude, text: str, question: str, quote: str, value: str, ours: str | None
+) -> None:
+    fact = await _judge(conn, ai, f"# Pricing\n\n## Pro\n\n{text}\n", "Pro", question, quote, value)
+    got = fact.value.amount if isinstance(fact.value, Money) else fact.value
+    assert got == (None if ours is None else Decimal(ours))
+
+
+@pytest.mark.parametrize(
     ("text", "question", "quote", "value"),
     [
         (
