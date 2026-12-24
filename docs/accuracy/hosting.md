@@ -6,11 +6,11 @@ We checked every app hosting fact in the saved reports for `umami-software/umami
 
 | Facts | Right | Wrong | Wrongly unknown | Could not check |
 |---|---|---|---|---|
-| 148 | 139 | 7 | 2 | 0 |
+| 148 | 135 | 11 | 2 | 0 |
 
 Checked on 2026-12-24.
 
-Wrong facts marked verified: 7
+Wrong facts marked verified: 11
 
 Facts we show as unknown: 6
 
@@ -18,15 +18,19 @@ Sound picks: 0 of 2
 
 ## 2. Problems
 
-No price is wrong. Four wrong facts use the wrong unit, one describes the wrong case, and two are true but have a quote that does not prove them.
+Every price has the right number. Eight wrong facts, all DigitalOcean transfer, use the wrong unit. One describes the wrong case, and two are true but have a quote that does not prove them.
 
 | ID | Tool and plans | Fact | Our value | Vendor's value | Quote | Link | Date | Result | Cause |
 |---|---|---|---|---|---|---|---|---|---|
 | 6 | digitalocean-app-platform: s-1vcpu-0.5gb, s-1vcpu-1gb-fixed, s-1vcpu-2gb, s-2vcpu-4gb | feature.websockets | unknown | true | "Please verify that the app is able to use `wss` when deploying a new websocket app to app platform." | [page](https://docs.digitalocean.com/developer-center/deploy-an-app-using-websockets-to-app-platform/) | 2026-12-24 | wrongly unknown | DigitalOcean's own tutorial deploys a WebSocket app to App Platform. The link opens its GitHub copy, which is archived, so this proof is older. We never read this page. File: `api/src/stack_finder/prices/vendors.toml` (sources) |
 | 8 | digitalocean-app-platform: s-1vcpu-0.5gb | limit.transfer_gb | 50 GB | 50 GiB (53.7 GB) | "\| `apps-s-1vcpu-0.5gb` \| 1 shared \| 512 MiB \| 50 GiB per month \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong | Wrong unit: DigitalOcean gives GiB and we show the same number as GB, about 7% too low. File: `api/src/stack_finder/prices/vendors.toml` |
+| 12 | digitalocean-app-platform: s-1vcpu-0.5gb | price.transfer | $0.02 per GB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong | Wrong unit: DigitalOcean charges per GiB. Our label says so, but the page shows "per GB" and the bill charges per GB, about 7% too much for each extra GB. Files: `api/src/stack_finder/prices/vendors.toml`, `web/src/facts.ts` |
 | 14 | digitalocean-app-platform: s-1vcpu-1gb-fixed | limit.transfer_gb | 100 GB | 100 GiB (107.4 GB) | "\| `apps-s-1vcpu-1gb-fixed` \| 1 shared \| 1 GiB \| 100 GiB per month \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong | Wrong unit: DigitalOcean gives GiB and we show the same number as GB, about 7% too low. File: `api/src/stack_finder/prices/vendors.toml` |
+| 18 | digitalocean-app-platform: s-1vcpu-1gb-fixed | price.transfer | $0.02 per GB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong | Wrong unit: DigitalOcean charges per GiB. Our label says so, but the page shows "per GB" and the bill charges per GB, about 7% too much for each extra GB. Files: `api/src/stack_finder/prices/vendors.toml`, `web/src/facts.ts` |
 | 20 | digitalocean-app-platform: s-1vcpu-2gb | limit.transfer_gb | 200 GB | 200 GiB (214.7 GB) | "\| `apps-s-1vcpu-2gb` \| 1 shared \| 2 GiB \| 200 GiB per month \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong | Wrong unit: DigitalOcean gives GiB and we show the same number as GB, about 7% too low. File: `api/src/stack_finder/prices/vendors.toml` |
+| 24 | digitalocean-app-platform: s-1vcpu-2gb | price.transfer | $0.02 per GB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong | Wrong unit: DigitalOcean charges per GiB. Our label says so, but the page shows "per GB" and the bill charges per GB, about 7% too much for each extra GB. Files: `api/src/stack_finder/prices/vendors.toml`, `web/src/facts.ts` |
 | 26 | digitalocean-app-platform: s-2vcpu-4gb | limit.transfer_gb | 250 GB | 250 GiB (268.4 GB) | "\| `apps-s-2vcpu-4gb` \| 2 shared \| 4 GiB \| 250 GiB per month \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong | Wrong unit: DigitalOcean gives GiB and we show the same number as GB, about 7% too low. File: `api/src/stack_finder/prices/vendors.toml` |
+| 30 | digitalocean-app-platform: s-2vcpu-4gb | price.transfer | $0.02 per GB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong | Wrong unit: DigitalOcean charges per GiB. Our label says so, but the page shows "per GB" and the bill charges per GB, about 7% too much for each extra GB. Files: `api/src/stack_finder/prices/vendors.toml`, `web/src/facts.ts` |
 | 37 | fly-io: shared-1x-1gb, shared-1x-256mb, shared-1x-512mb, shared-2x-2gb | feature.websockets | unknown | true | "WebSockets work on Fly.io without extra configuration." | [page](https://docs.fly.io/networking/websockets) | 2026-12-24 | wrongly unknown | We never read this page: it is not among Fly.io's sources. File: `api/src/stack_finder/prices/vendors.toml` (sources) |
 | 55 | heroku: basic, eco, performance-m, standard-2x | feature.websockets | true | true | "For more details on the WebSocket protocol refer to RFC 6455, which is the version supported on Heroku." | [page](https://devcenter.heroku.com/articles/websockets) | 2026-12-24 | wrong | Quote does not prove it. The value is true, but our quote, "which is the version supported on Heroku", never says what is supported, and we file it under "Table of Contents". The page, titled "WebSockets on Heroku", does. File: `api/src/stack_finder/prices/vendors.toml` |
 | 61 | heroku: eco | feature.background_workers | true | false beside a web app; true for an app with only a worker | "In addition to the web dyno sleeping, if you have a worker Eco dyno, it also sleeps." | [page](https://devcenter.heroku.com/articles/eco-dyno-hours) | 2026-12-24 | wrong | Wrong case. The need is "a second process that is always running", beside the web app. Our quote covers apps with no web process, and our own note says the worker sleeps. File: `api/src/stack_finder/prices/vendors.toml` |
@@ -34,7 +38,6 @@ No price is wrong. Four wrong facts use the wrong unit, one describes the wrong 
 
 ### Right, with a condition
 
-- **DigitalOcean extra transfer (12, 18, 24, 30).** The price and its "per GiB" label match the page. But `api/src/stack_finder/rules/bill.py` charges it per GB, so a bill past the allowance comes out about 7% too high.
 - **Render transfer allowance (123, 128, 134, 144).** The 5 GB belongs to the whole Hobby workspace, not to each service. Our quote names Hobby and our bills add no workspace fee, so 5 GB is the right number. A Pro workspace gets 25 GB. The report should say this.
 
 ### Left out of the reports
@@ -81,7 +84,7 @@ This is for a Hobby workspace with all 5 GB still unused, and it needs a card on
 Fly.io's Free plan covers $5 of usage a month for a personal account with a card. One 512 MB machine running all month in Ashburn, with 8 GB of transfer, comes to $3.85, so the bill is **$0**. Two conditions matter:
 
 - The $5 must not already be used by other apps.
-- Fly.io [creates 2 machines by default](https://docs.fly.io/about/free-plan). It must be set up with `fly deploy --ha=false`. Two machines cost (2 x $3.69) + $0.16 = $7.54, which is over $5 and billed in full.
+- Fly.io [creates 2 machines by default](https://docs.fly.io/about/free-plan). It must be set up with `fly deploy --ha=false`. Two machines running all month cost (2 x $3.69) + $0.16 = $7.54, which is over $5 and billed in full.
 
 ### umami: not sound
 
@@ -120,25 +123,25 @@ Quotes leave out link and bold formatting. For the Heroku facts we rightly show 
 | 9 | digitalocean-app-platform: s-1vcpu-0.5gb | limit.vcpu | 1 vCPU | 1 vCPU | "\| `apps-s-1vcpu-0.5gb` \| 1 shared \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
 | 10 | digitalocean-app-platform: s-1vcpu-0.5gb | past.transfer_gb | pay_as_you_go | pay_as_you_go | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
 | 11 | digitalocean-app-platform: s-1vcpu-0.5gb | price.base | $5.00 a month | $5.00 a month | "\| `apps-s-1vcpu-0.5gb` \| 1 shared \| 512 MiB \| 50 GiB per month \| $5.00 per month \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
-| 12 | digitalocean-app-platform: s-1vcpu-0.5gb | price.transfer | $0.02 per GiB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
+| 12 | digitalocean-app-platform: s-1vcpu-0.5gb | price.transfer | $0.02 per GB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong |
 | 13 | digitalocean-app-platform: s-1vcpu-1gb-fixed | limit.memory_gb | 1 GB | 1 GiB | "\| `apps-s-1vcpu-1gb-fixed` \| 1 shared \| 1 GiB \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
 | 14 | digitalocean-app-platform: s-1vcpu-1gb-fixed | limit.transfer_gb | 100 GB | 100 GiB (107.4 GB) | "\| `apps-s-1vcpu-1gb-fixed` \| 1 shared \| 1 GiB \| 100 GiB per month \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong |
 | 15 | digitalocean-app-platform: s-1vcpu-1gb-fixed | limit.vcpu | 1 vCPU | 1 vCPU | "\| `apps-s-1vcpu-1gb-fixed` \| 1 shared \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
 | 16 | digitalocean-app-platform: s-1vcpu-1gb-fixed | past.transfer_gb | pay_as_you_go | pay_as_you_go | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
 | 17 | digitalocean-app-platform: s-1vcpu-1gb-fixed | price.base | $10.00 a month | $10.00 a month | "\| `apps-s-1vcpu-1gb-fixed` \| 1 shared \| 1 GiB \| 100 GiB per month \| $10.00 per month \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
-| 18 | digitalocean-app-platform: s-1vcpu-1gb-fixed | price.transfer | $0.02 per GiB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
+| 18 | digitalocean-app-platform: s-1vcpu-1gb-fixed | price.transfer | $0.02 per GB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong |
 | 19 | digitalocean-app-platform: s-1vcpu-2gb | limit.memory_gb | 2 GB | 2 GiB | "\| `apps-s-1vcpu-2gb` \| 1 shared \| 2 GiB \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
 | 20 | digitalocean-app-platform: s-1vcpu-2gb | limit.transfer_gb | 200 GB | 200 GiB (214.7 GB) | "\| `apps-s-1vcpu-2gb` \| 1 shared \| 2 GiB \| 200 GiB per month \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong |
 | 21 | digitalocean-app-platform: s-1vcpu-2gb | limit.vcpu | 1 vCPU | 1 vCPU | "\| `apps-s-1vcpu-2gb` \| 1 shared \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
 | 22 | digitalocean-app-platform: s-1vcpu-2gb | past.transfer_gb | pay_as_you_go | pay_as_you_go | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
 | 23 | digitalocean-app-platform: s-1vcpu-2gb | price.base | $25.00 a month | $25.00 a month | "\| `apps-s-1vcpu-2gb` \| 1 shared \| 2 GiB \| 200 GiB per month \| $25.00 per month \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
-| 24 | digitalocean-app-platform: s-1vcpu-2gb | price.transfer | $0.02 per GiB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
+| 24 | digitalocean-app-platform: s-1vcpu-2gb | price.transfer | $0.02 per GB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong |
 | 25 | digitalocean-app-platform: s-2vcpu-4gb | limit.memory_gb | 4 GB | 4 GiB | "\| `apps-s-2vcpu-4gb` \| 2 shared \| 4 GiB \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
 | 26 | digitalocean-app-platform: s-2vcpu-4gb | limit.transfer_gb | 250 GB | 250 GiB (268.4 GB) | "\| `apps-s-2vcpu-4gb` \| 2 shared \| 4 GiB \| 250 GiB per month \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong |
 | 27 | digitalocean-app-platform: s-2vcpu-4gb | limit.vcpu | 2 vCPU | 2 vCPU | "\| `apps-s-2vcpu-4gb` \| 2 shared \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
 | 28 | digitalocean-app-platform: s-2vcpu-4gb | past.transfer_gb | pay_as_you_go | pay_as_you_go | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
 | 29 | digitalocean-app-platform: s-2vcpu-4gb | price.base | $50.00 a month | $50.00 a month | "\| `apps-s-2vcpu-4gb` \| 2 shared \| 4 GiB \| 250 GiB per month \| $50.00 per month \|" | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
-| 30 | digitalocean-app-platform: s-2vcpu-4gb | price.transfer | $0.02 per GiB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | right |
+| 30 | digitalocean-app-platform: s-2vcpu-4gb | price.transfer | $0.02 per GB | $0.02 per GiB | "Additional outbound transfer is billed at $0.02 per GiB." | [page](https://docs.digitalocean.com/products/app-platform/details/pricing/) | 2026-12-24 | wrong |
 | 31 | fly-io: shared-1x-1gb, shared-1x-256mb, shared-1x-512mb, shared-2x-2gb | feature.always_on | true | true | "an always-on Machine costs slightly more in a 31-day month" | [page](https://fly.io/docs/about/pricing/) | 2026-12-24 | right |
 | 32 | fly-io: shared-1x-1gb, shared-1x-256mb, shared-1x-512mb, shared-2x-2gb | feature.background_workers | true | true | "Every defined process runs in its own Fly Machine(s) within the app" | [page](https://docs.fly.io/apps/processes) | 2026-12-24 | right |
 | 33 | fly-io: shared-1x-1gb, shared-1x-256mb, shared-1x-512mb, shared-2x-2gb | feature.docker | true | true | "Deploy an app from your own Dockerfile on Fly.io with fly launch" | [page](https://docs.fly.io/languages-and-frameworks/dockerfile) | 2026-12-24 | right |
