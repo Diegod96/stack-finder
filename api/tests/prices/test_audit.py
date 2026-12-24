@@ -48,13 +48,14 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("aiven-postgres", "startup-4", "past storage_gb", "pay_as_you_go", "business needs | Not"),
     ("aiven-postgres", "free developer", "feature eu_region", True, "Europe or North America"),
     ("aiven-postgres", "hobbyist startup-4", "feature us_region", True, "do-nyc"),
-    ("aiven-postgres", "startup-4", "feature eu_region", True, "Germany: Frankfurt"),
+    ("aiven-postgres", "hobbyist startup-4", "feature eu_region", True, "Germany: Frankfurt"),
+    ("aiven-postgres", "hobbyist", "feature eu_region", True, '"do-fra":{"disk_space_mb":8192'),
     ("aiven-postgres", "free", "limit storage_gb", GIB, "1 GB"),
     ("aiven-postgres", "developer hobbyist", "limit storage_gb", 8 * GIB, "8 GB"),
     ("aiven-postgres", "startup-4", "limit storage_gb", 80 * GIB, "80 GB"),
     ("aiven-postgres", "", "past storage_gb", ANY, "80-GiB disk"),
     ("aiven-postgres", "startup-4", "ceiling storage_gb", 400 * GIB, '"disk_space_cap_mb":409600'),
-    ("aiven-postgres", "startup-4", "price storage", ("0.39", 10), "$0.39 per GB-month"),
+    ("aiven-postgres", "startup-4", "price storage", ("0.00054", 10), "disk_space_gb_price_usd"),
     ("aiven-postgres", "startup-4", "sold_in storage", 10 * GIB, '"disk_space_step_mb":10240'),
     ("cockroachdb", "", "feature listen_notify", False, "does not implement this mechanism"),
     ("cockroachdb", "standard-2vcpu", "feature eu_region", False, "N. Virginia"),
@@ -77,8 +78,6 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("digitalocean-postgres", "basic-4gb", "limit storage_gb", 60 * GIB, "60 GiB - 120 GiB"),
     ("neon", "", "feature postgres", True, "Services include"),
     ("neon", LAUNCH, "feature always_on", True, "maintain an always-active compute"),
-    ("planetscale-postgres", "", "limit storage_gb", 10 * GIB, "First 10 GB included"),
-    ("planetscale-postgres", "", "limit storage_gb", 10 * GIB, "`10737418240` bytes"),
     ("planetscale-postgres", "ps-5", "feature eu_region", True, "Dublin"),
     ("planetscale-postgres", "ps-10 ps-20 ps-40", "feature eu_region", False, "us-east-1"),
     ("planetscale-postgres", "ps-10-eu", "feature eu_region", True, "Dublin"),
@@ -86,7 +85,7 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("planetscale-postgres", "ps-10-eu", "price base", ("13", 1), "PS-10 | arm64"),
     ("planetscale-postgres", "ps-20-eu", "price base", ("19", 1), "PS-20 | arm64"),
     ("planetscale-postgres", "ps-40-eu", "price base", ("31", 1), "PS-40 | arm64"),
-    ("planetscale-postgres", "ps-10-eu", "price storage", ("0.138", PER_GIB), '"rate"'),
+    ("planetscale-postgres", "ps-10-eu", "price storage", ("0.138", 1), '"rate"'),
     ("planetscale-postgres", "ps-10-eu", "price transfer", ("0.06", 1), '"rate"'),
     ("planetscale-postgres", "", "feature always_on", True, "don't scale to zero, though Postgres"),
     ("render-postgres", PAID, "feature always_on", True, "No idle spin-down"),
@@ -108,13 +107,15 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("digitalocean-app-platform", "", "feature websockets", True, "handles websocket connections"),
     ("fly-io", "", "feature always_on", True, "will never stop Machines"),
     ("fly-io", "", "feature always_on", True, "what `fly launch` writes by default"),
-    ("fly-io", "free-256mb free-512mb", "feature eu_region", True, "Frankfurt"),
+    ("fly-io", "free-256mb free-512mb", "feature eu_region", False, "Ashburn"),
     ("fly-io", "shared-1x-256mb shared-2x-2gb", "feature eu_region", False, "Ashburn"),
     ("fly-io", "shared-1x-256mb-eu", "feature eu_region", True, "Frankfurt"),
     ("fly-io", "shared-1x-256mb-eu", "feature us_region", False, "Frankfurt"),
     ("fly-io", "shared-1x-256mb-eu", "price machine", ("2.53", 1), "Frankfurt"),
     ("fly-io", "shared-1x-512mb-eu", "price machine", ("3.69", Decimal("1.154")), "| 1.154 |"),
     ("fly-io", "shared-1x-1gb-eu", "price machine", ("7.73", 1), "Frankfurt"),
+    ("fly-io", "shared-2x-512mb", "price machine", ("4.39", 1), "shared-cpu-2x"),
+    ("fly-io", "shared-2x-512mb-eu", "price machine", ("4.39", Decimal("1.154")), "| 1.154 |"),
     ("fly-io", "shared-2x-2gb-eu", "price machine", ("13.39", Decimal("1.154")), "| 1.154 |"),
     ("fly-io", "", "feature websockets", True, "WebSockets work"),
     ("fly-io", "shared-1x-256mb", "limit vcpu", 1, "single shared vCPU"),
@@ -147,8 +148,6 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("digitalocean-droplets", "basic-1gb", "limit transfer_gb", 1000 * GIB, "1,000 GiB"),
     ("hetzner-cloud", "", "feature docker", True, "Docker installation"),
     ("hetzner-cloud", "", "feature us_region", False, "eu-central HEL1"),
-    ("hetzner-cloud", "", "price transfer", ("1", Decimal("0.001")), "each additional TB"),
-    ("hetzner-cloud", "", "price transfer", ("1", Decimal("0.001")), "/TB for overusage"),
     ("hetzner-cloud", "", "past storage_gb", "cutoff", "have to `Rescale`"),
     ("lightsail", "", "feature backups", True, "daily backups"),
     ("lightsail", "", "feature docker", True, "install Docker"),
@@ -160,6 +159,8 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("linode", "", "past transfer_gb", "pay_as_you_go", "in GB, past your monthly quota"),
     ("linode", "", "past transfer_gb", "pay_as_you_go", "gibibytes (GiB)"),
     ("vultr", "vc2-1c-0.5gb", "price base", ("3.5", 1), "vc2-1c-0.5gb"),
+    ("vultr", "vc2-1c-0.5gb", "limit transfer_gb", 2512, "2 TB allotment of free"),
+    ("vultr", "vc2-2c-4gb", "limit transfer_gb", 5072, "total of your free bandwidth"),
     ("vultr", "vc2-1c-0.5gb", "feature eu_region", False, '["ewr"]'),
     ("vultr", "", "feature docker", True, "Docker Community Edition"),
     ("vultr", "", "past storage_gb", "cutoff", "disk space is full"),
@@ -187,7 +188,7 @@ def test_audited_facts_are_right_and_proven(
         slot, fact = fact_at(plan, where)
         ours: object = fact.value
         if isinstance(ours, Money):
-            assert ours.currency == ("EUR" if product == "hetzner-cloud" else "USD")
+            assert ours.currency == "USD"
             ours = ours.amount
         if isinstance(value, tuple):
             amount, units = value

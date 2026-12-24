@@ -29,7 +29,8 @@ date = 2026-12-22
 # ===== Databases =============================================================
 
 # Where Europe costs more, it has plans of its own: a plan has one price, and two plans with the
-# same bill are a tie. So PS-5 and Fly.io's Free plans, which cost the same there, are not split.
+# same bill are a tie. So two plans that would tie are not split: PS-5, where only extra storage
+# costs more, says yes to Europe, and Fly.io's Free plans, where the $5 runs out sooner, say no.
 
 [[product]]
 id = "neon"
@@ -38,7 +39,7 @@ vendor = "Neon"
 category = "database"
 url = "https://neon.com"
 logo = { file = "neon.png", from = "https://neon.com/apple-touch-icon.png" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 pricing = { url = "https://neon.com/pricing", covers = "prices" }
@@ -131,7 +132,7 @@ vendor = "Supabase"
 category = "database"
 url = "https://supabase.com"
 logo = { file = "supabase.png", from = "https://supabase.com/favicon/apple-icon-180x180.png" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 pricing = { url = "https://supabase.com/pricing", covers = "prices" }
@@ -237,7 +238,7 @@ vendor = "PlanetScale"
 category = "database"
 url = "https://planetscale.com"
 logo = { file = "planetscale.png", from = "https://planetscale.com/docs/mintlify-assets/_mintlify/favicons/planetscale-2/_bFyi8IG4CeLblEd/_generated/favicon/android-chrome-192x192.png" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 catalog = { url = "https://planetscale.com/pricing.md", kind = "data", covers = "prices" }
@@ -245,7 +246,6 @@ pricing = { url = "https://planetscale.com/docs/postgres/pricing", covers = "pri
 catalog_eu = { url = "https://planetscale.com/pricing.md?region=eu-west", kind = "data", covers = "prices" }
 storage_eu = { url = "https://api.planetscale.com/www/storage-rates?region=eu-west", kind = "data", covers = "prices" }
 transfer_eu = { url = "https://api.planetscale.com/www/egress-rates?region=eu-west", kind = "data", covers = "prices" }
-size = { url = "https://planetscale.com/docs/cli/database", covers = "docs" }
 pgbouncer = { url = "https://planetscale.com/docs/postgres/connecting/pgbouncer", covers = "docs" }
 compatibility = { url = "https://planetscale.com/docs/postgres/postgres-compatibility", covers = "docs" }
 extensions = { url = "https://planetscale.com/docs/postgres/extensions", covers = "docs" }
@@ -269,17 +269,17 @@ name = "PS-5"
 region = "AWS us-east-1"
 prices = [
   { id = "base", label = "PS-5, one node, arm64", value = 5, from = "catalog", quote = "| PS-5 | arm64 | 1/16 | 512 MiB | $5 |", section = "Postgres EBS non-HA (single node)" },
-  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", unit = "GiB", value = 0.125, from = "pricing", quote = "40 GB beyond the included 10 GB (40 GB × $0.125/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
+  { id = "storage", label = "Extra storage, per GB", kind = "usage", metric = "storage_gb", value = 0.125, from = "pricing", quote = "40 GB beyond the included 10 GB (40 GB × $0.125/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "pricing", quote = "50 GB beyond the included 100 GB (50 GB × $0.06/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
 ]
 limits = [
   { metric = "memory_gb", value = 0.5, from = "catalog", quote = "| PS-5 | arm64 | 1/16 | 512 MiB | $5 |", section = "Postgres EBS non-HA (single node)" },
   { metric = "vcpu", value = 0.0625, from = "catalog", quote = "| PS-5 | arm64 | 1/16 | 512 MiB | $5 |", section = "Postgres EBS non-HA (single node)" },
-  { metric = "storage_gb", value = 10, unit = "GiB", from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", also = [{ from = "size", quote = "In this example, the database starts at 10 GiB (`10737418240` bytes)", section = "Create a Postgres or Neki database with storage size settings" }], note = "PlanetScale writes GB for GiB", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
+  { metric = "storage_gb", value = 10, from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
   { metric = "transfer_gb", value = 10, from = "pricing", quote = "| PS-5 non-HA | 10 GB per month |", under = "PS-5 non-HA", section = "Public traffic", past = { value = "pay_as_you_go", from = "pricing", quote = "Network egress beyond the included amount", under = "", section = "Overview" } },
 ]
 [product.plans.features]
-eu_region = { value = true, from = "regions", quote = "AWS eu-west-1 (Dublin)", under = "", section = "AWS regions", note = "The same $5 in Dublin, where extra storage is $0.138 per GiB" }
+eu_region = { value = true, from = "regions", quote = "AWS eu-west-1 (Dublin)", under = "", section = "AWS regions", note = "The same $5 in Dublin, where extra storage is $0.138 per GB, not $0.125" }
 
 [[product.plans]]
 id = "ps-10"
@@ -287,13 +287,13 @@ name = "PS-10"
 region = "AWS us-east-1"
 prices = [
   { id = "base", label = "PS-10, one node, arm64", value = 10, from = "catalog", quote = "| PS-10 | arm64 | 1/8 | 1 GiB | $10 |", section = "Postgres EBS non-HA (single node)" },
-  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", unit = "GiB", value = 0.125, from = "pricing", quote = "40 GB beyond the included 10 GB (40 GB × $0.125/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
+  { id = "storage", label = "Extra storage, per GB", kind = "usage", metric = "storage_gb", value = 0.125, from = "pricing", quote = "40 GB beyond the included 10 GB (40 GB × $0.125/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "pricing", quote = "50 GB beyond the included 100 GB (50 GB × $0.06/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
 ]
 limits = [
   { metric = "memory_gb", value = 1, from = "catalog", quote = "| PS-10 | arm64 | 1/8 | 1 GiB | $10 |", section = "Postgres EBS non-HA (single node)" },
   { metric = "vcpu", value = 0.125, from = "catalog", quote = "| PS-10 | arm64 | 1/8 | 1 GiB | $10 |", section = "Postgres EBS non-HA (single node)" },
-  { metric = "storage_gb", value = 10, unit = "GiB", from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", also = [{ from = "size", quote = "In this example, the database starts at 10 GiB (`10737418240` bytes)", section = "Create a Postgres or Neki database with storage size settings" }], note = "PlanetScale writes GB for GiB", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
+  { metric = "storage_gb", value = 10, from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
   { metric = "transfer_gb", value = 100, from = "pricing", quote = "| Production | 100 GB per month |", under = "", section = "Public traffic", past = { value = "pay_as_you_go", from = "pricing", quote = "Network egress beyond the included amount", under = "", section = "Overview" } },
 ]
 
@@ -303,13 +303,13 @@ name = "PS-20"
 region = "AWS us-east-1"
 prices = [
   { id = "base", label = "PS-20, one node, arm64", value = 17, from = "catalog", quote = "| PS-20 | arm64 | 1/4 | 2 GiB | $17 |", section = "Postgres EBS non-HA (single node)" },
-  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", unit = "GiB", value = 0.125, from = "pricing", quote = "40 GB beyond the included 10 GB (40 GB × $0.125/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
+  { id = "storage", label = "Extra storage, per GB", kind = "usage", metric = "storage_gb", value = 0.125, from = "pricing", quote = "40 GB beyond the included 10 GB (40 GB × $0.125/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "pricing", quote = "50 GB beyond the included 100 GB (50 GB × $0.06/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
 ]
 limits = [
   { metric = "memory_gb", value = 2, from = "catalog", quote = "| PS-20 | arm64 | 1/4 | 2 GiB | $17 |", section = "Postgres EBS non-HA (single node)" },
   { metric = "vcpu", value = 0.25, from = "catalog", quote = "| PS-20 | arm64 | 1/4 | 2 GiB | $17 |", section = "Postgres EBS non-HA (single node)" },
-  { metric = "storage_gb", value = 10, unit = "GiB", from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", also = [{ from = "size", quote = "In this example, the database starts at 10 GiB (`10737418240` bytes)", section = "Create a Postgres or Neki database with storage size settings" }], note = "PlanetScale writes GB for GiB", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
+  { metric = "storage_gb", value = 10, from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
   { metric = "transfer_gb", value = 100, from = "pricing", quote = "| Production | 100 GB per month |", under = "", section = "Public traffic", past = { value = "pay_as_you_go", from = "pricing", quote = "Network egress beyond the included amount", under = "", section = "Overview" } },
 ]
 
@@ -319,13 +319,13 @@ name = "PS-40"
 region = "AWS us-east-1"
 prices = [
   { id = "base", label = "PS-40, one node, arm64", value = 28, from = "catalog", quote = "| PS-40 | arm64 | 1/2 | 4 GiB | $28 |", section = "Postgres EBS non-HA (single node)" },
-  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", unit = "GiB", value = 0.125, from = "pricing", quote = "40 GB beyond the included 10 GB (40 GB × $0.125/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
+  { id = "storage", label = "Extra storage, per GB", kind = "usage", metric = "storage_gb", value = 0.125, from = "pricing", quote = "40 GB beyond the included 10 GB (40 GB × $0.125/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "pricing", quote = "50 GB beyond the included 100 GB (50 GB × $0.06/GB)", under = "", section = "Example monthly bill for a small SaaS app" },
 ]
 limits = [
   { metric = "memory_gb", value = 4, from = "catalog", quote = "| PS-40 | arm64 | 1/2 | 4 GiB | $28 |", section = "Postgres EBS non-HA (single node)" },
   { metric = "vcpu", value = 0.5, from = "catalog", quote = "| PS-40 | arm64 | 1/2 | 4 GiB | $28 |", section = "Postgres EBS non-HA (single node)" },
-  { metric = "storage_gb", value = 10, unit = "GiB", from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", also = [{ from = "size", quote = "In this example, the database starts at 10 GiB (`10737418240` bytes)", section = "Create a Postgres or Neki database with storage size settings" }], note = "PlanetScale writes GB for GiB", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
+  { metric = "storage_gb", value = 10, from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
   { metric = "transfer_gb", value = 100, from = "pricing", quote = "| Production | 100 GB per month |", under = "", section = "Public traffic", past = { value = "pay_as_you_go", from = "pricing", quote = "Network egress beyond the included amount", under = "", section = "Overview" } },
 ]
 
@@ -336,13 +336,13 @@ name = "PS-10 in Dublin"
 region = "AWS eu-west-1"
 prices = [
   { id = "base", label = "PS-10, one node, arm64", value = 13, from = "catalog_eu", quote = "| PS-10 | arm64 | 1/8 | 1 GiB | $13 |", section = "Postgres EBS non-HA (single node)" },
-  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", unit = "GiB", value = 0.138, from = "storage_eu", quote = '"rate":"0.138"', under = "" },
+  { id = "storage", label = "Extra storage, per GB", kind = "usage", metric = "storage_gb", value = 0.138, from = "storage_eu", quote = '"rate":"0.138"', under = "" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "transfer_eu", quote = '"rate":"0.06"', under = "" },
 ]
 limits = [
   { metric = "memory_gb", value = 1, from = "catalog_eu", quote = "| PS-10 | arm64 | 1/8 | 1 GiB | $13 |", section = "Postgres EBS non-HA (single node)" },
   { metric = "vcpu", value = 0.125, from = "catalog_eu", quote = "| PS-10 | arm64 | 1/8 | 1 GiB | $13 |", section = "Postgres EBS non-HA (single node)" },
-  { metric = "storage_gb", value = 10, unit = "GiB", from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", also = [{ from = "size", quote = "In this example, the database starts at 10 GiB (`10737418240` bytes)", section = "Create a Postgres or Neki database with storage size settings" }], note = "PlanetScale writes GB for GiB", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
+  { metric = "storage_gb", value = 10, from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
   { metric = "transfer_gb", value = 100, from = "pricing", quote = "| Production | 100 GB per month |", under = "", section = "Public traffic", past = { value = "pay_as_you_go", from = "pricing", quote = "Network egress beyond the included amount", under = "", section = "Overview" } },
 ]
 [product.plans.features]
@@ -356,13 +356,13 @@ name = "PS-20 in Dublin"
 region = "AWS eu-west-1"
 prices = [
   { id = "base", label = "PS-20, one node, arm64", value = 19, from = "catalog_eu", quote = "| PS-20 | arm64 | 1/4 | 2 GiB | $19 |", section = "Postgres EBS non-HA (single node)" },
-  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", unit = "GiB", value = 0.138, from = "storage_eu", quote = '"rate":"0.138"', under = "" },
+  { id = "storage", label = "Extra storage, per GB", kind = "usage", metric = "storage_gb", value = 0.138, from = "storage_eu", quote = '"rate":"0.138"', under = "" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "transfer_eu", quote = '"rate":"0.06"', under = "" },
 ]
 limits = [
   { metric = "memory_gb", value = 2, from = "catalog_eu", quote = "| PS-20 | arm64 | 1/4 | 2 GiB | $19 |", section = "Postgres EBS non-HA (single node)" },
   { metric = "vcpu", value = 0.25, from = "catalog_eu", quote = "| PS-20 | arm64 | 1/4 | 2 GiB | $19 |", section = "Postgres EBS non-HA (single node)" },
-  { metric = "storage_gb", value = 10, unit = "GiB", from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", also = [{ from = "size", quote = "In this example, the database starts at 10 GiB (`10737418240` bytes)", section = "Create a Postgres or Neki database with storage size settings" }], note = "PlanetScale writes GB for GiB", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
+  { metric = "storage_gb", value = 10, from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
   { metric = "transfer_gb", value = 100, from = "pricing", quote = "| Production | 100 GB per month |", under = "", section = "Public traffic", past = { value = "pay_as_you_go", from = "pricing", quote = "Network egress beyond the included amount", under = "", section = "Overview" } },
 ]
 [product.plans.features]
@@ -376,13 +376,13 @@ name = "PS-40 in Dublin"
 region = "AWS eu-west-1"
 prices = [
   { id = "base", label = "PS-40, one node, arm64", value = 31, from = "catalog_eu", quote = "| PS-40 | arm64 | 1/2 | 4 GiB | $31 |", section = "Postgres EBS non-HA (single node)" },
-  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", unit = "GiB", value = 0.138, from = "storage_eu", quote = '"rate":"0.138"', under = "" },
+  { id = "storage", label = "Extra storage, per GB", kind = "usage", metric = "storage_gb", value = 0.138, from = "storage_eu", quote = '"rate":"0.138"', under = "" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "transfer_eu", quote = '"rate":"0.06"', under = "" },
 ]
 limits = [
   { metric = "memory_gb", value = 4, from = "catalog_eu", quote = "| PS-40 | arm64 | 1/2 | 4 GiB | $31 |", section = "Postgres EBS non-HA (single node)" },
   { metric = "vcpu", value = 0.5, from = "catalog_eu", quote = "| PS-40 | arm64 | 1/2 | 4 GiB | $31 |", section = "Postgres EBS non-HA (single node)" },
-  { metric = "storage_gb", value = 10, unit = "GiB", from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", also = [{ from = "size", quote = "In this example, the database starts at 10 GiB (`10737418240` bytes)", section = "Create a Postgres or Neki database with storage size settings" }], note = "PlanetScale writes GB for GiB", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
+  { metric = "storage_gb", value = 10, from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
   { metric = "transfer_gb", value = 100, from = "pricing", quote = "| Production | 100 GB per month |", under = "", section = "Public traffic", past = { value = "pay_as_you_go", from = "pricing", quote = "Network egress beyond the included amount", under = "", section = "Overview" } },
 ]
 [product.plans.features]
@@ -524,7 +524,7 @@ vendor = "DigitalOcean"
 category = "database"
 url = "https://www.digitalocean.com/products/managed-databases-postgresql"
 logo = { file = "digitalocean.png", from = "https://cloud.digitalocean.com/apple-touch-icon.png" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 pricing = { url = "https://www.digitalocean.com/pricing/managed-databases", covers = "prices" }
@@ -596,7 +596,7 @@ vendor = "Aiven"
 category = "database"
 url = "https://aiven.io/postgresql"
 logo = { file = "aiven.png", from = "https://aiven.io/favicons/apple-touch-icon.png" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 pricing = { url = "https://aiven.io/pricing?product=pg", covers = "prices" }
@@ -609,7 +609,7 @@ full_disk = { url = "https://aiven.io/docs/products/postgresql/howto/prevent-ful
 areas = { url = "https://aiven.io/blog/new-developer-tier-for-aiven-for-postgres", covers = "docs" }
 clouds = { url = "https://aiven.io/docs/platform/reference/list_of_clouds", covers = "docs" }
 rates = { url = "https://aiven.io/pricing.md", covers = "prices" }
-steps = { url = "https://api.aiven.io/v1/service_types", kind = "data", covers = "docs" }
+plans = { url = "https://api.aiven.io/v1/service_types", kind = "data", covers = "prices" }
 add_disk = { url = "https://aiven.io/docs/products/postgresql/howto/scale-disk-storage", covers = "docs" }
 
 [product.features]
@@ -676,6 +676,7 @@ limits = [
 [product.plans.features]
 backups = { value = true, from = "pricing", quote = "Single backup only for disaster recovery", under = "Hobbyist starting from $12/month", section = "PostgreSQL®", note = "One backup, for disaster recovery" }
 us_region = { value = true, from = "clouds", quote = "| north america | do-nyc | United States, New York: New York |", under = "", section = "DigitalOcean\u200b", also = [{ from = "rates", quote = "Smallest plan per tier, in USD, in DigitalOcean, New York (do-nyc).", section = "Published plan rates" }] }
+eu_region = { value = true, from = "clouds", quote = "| europe | do-fra | Europe, Germany: Frankfurt |", under = "", section = "DigitalOcean\u200b", also = [{ from = "plans", quote = '"do-fra":{"disk_space_mb":8192,"price_usd":"0.016","node_cpu_count":1,"node_memory_mb":1024}' }], note = "At the same price as in New York" }
 
 [[product.plans]]
 id = "startup-4"
@@ -683,14 +684,14 @@ name = "Startup"
 region = "DigitalOcean"
 prices = [
   { id = "base", label = "Smallest Startup plan", value = 75, from = "pricing", quote = "Startup starting from $75/month", under = "", section = "PostgreSQL®" },
-  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", unit = "GiB", value = 0.39, from = "rates", quote = "| Additional storage | From $0.39 per GB-month |", under = "", section = "Add-ons", sold_in = { value = 10, unit = "GiB", from = "steps", quote = '"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600', under = "do-nyc", note = "Startup is the plan at $0.103 an hour" } },
+  { id = "storage", label = "Extra storage, per GiB", kind = "usage", metric = "storage_gb", unit = "GiB", per = "hour", value = 0.00054, from = "plans", quote = '"do-nyc":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"}', under = "pg", note = "The record is Startup's in New York. Its price page rounds this to $0.39 a month", sold_in = { value = 10, unit = "GiB", from = "plans", quote = '"do-nyc":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"}', under = "pg" } },
   { id = "transfer", label = "Data transfer", kind = "usage", metric = "transfer_gb", value = 0, from = "billing", quote = "Network traffic is not charged separately", under = "", section = "Service plans\u200b" },
 ]
 limits = [
   { metric = "memory_gb", value = 4, from = "pricing", quote = "RAM per VM 4-192 GB", under = "Startup starting from $75/month", section = "PostgreSQL®" },
   { metric = "vcpu", value = 2, from = "pricing", quote = "CPU per VM 2-32", under = "Startup starting from $75/month", section = "PostgreSQL®" },
   { metric = "storage_gb", value = 80, unit = "GiB", from = "pricing", quote = "Total storage 80 GB-11 TB", under = "Startup starting from $75/month", section = "PostgreSQL®", note = "In GiB, as quoted under what happens past it", past = { value = "pay_as_you_go", from = "add_disk", quote = "You pay only for extra storage instead of upgrading compute resources.", under = "", section = "Scale disk storage for your Aiven for PostgreSQL® service", also = [{ from = "add_disk", quote = "For example, if your service has a 80-GiB disk and you would like to add an extra 10-GiB disk", section = "Change storage on a running service\u200b" }, { from = "pricing", quote = "to meet your growing business needs | Not available | Not available | Not available | Available at an additional cost |", section = "PostgreSQL®" }], note = "When you add storage. Until then, writes stop" } },
-  { metric = "storage_gb", value = 400, unit = "GiB", from = "steps", quote = '"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600', under = "do-nyc", past = { value = "cutoff", from = "add_disk", quote = "It can be up to five times the plan's base storage size.", under = "", section = "Limitations\u200b" } },
+  { metric = "storage_gb", value = 400, unit = "GiB", from = "plans", quote = '"do-nyc":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"}', under = "pg", past = { value = "cutoff", from = "add_disk", quote = "It can be up to five times the plan's base storage size.", under = "", section = "Limitations\u200b" } },
 ]
 [product.plans.features]
 backups = { value = true, from = "backups", quote = "| Startup | 2 days |", section = "Backup retention time by plan\u200b" }
@@ -708,7 +709,7 @@ vendor = "Cockroach Labs"
 category = "database"
 url = "https://www.cockroachlabs.com"
 logo = { file = "cockroachdb.png", from = "https://www.cockroachlabs.com/icon1.png" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 pricing = { url = "https://www.cockroachlabs.com/pricing/", covers = "prices" }
@@ -752,7 +753,7 @@ under = "Standard"
 name = "Standard in Ireland"
 region = "AWS eu-west-1"
 prices = [
-  { id = "compute", label = "2 vCPUs, per vCPU-hour", per = "hour", units = 2, value = 0.099, from = "rates", quote = "| Ireland (eu-west-1) | $0.168 | $0.099 |", under = "", section = "Rates by cloud and region", also = [{ from = "rates", quote = "| Region | Mission Critical compute | Standard compute | Provisioned storage | Standard storage |", section = "Rates by cloud and region" }] },
+  { id = "compute", label = "2 vCPUs, per vCPU-hour", per = "hour", units = 2, value = 0.099, from = "rates", quote = "| Ireland (eu-west-1) | $0.168 | $0.099 |", under = "Ireland (eu-west-1)", section = "Rates by cloud and region", note = "The second price is for Standard, the first for Mission Critical" },
   { id = "storage", label = "Storage, per GiB", kind = "usage", metric = "storage_gb", unit = "GiB", value = 0.35, from = "rates", quote = "| Ireland (eu-west-1) | $0.168 | $0.099 | $0.1705 | $0.35 |", under = "", section = "Rates by cloud and region", also = [{ from = "rates", quote = "| Region | Mission Critical compute | Standard compute | Provisioned storage | Standard storage |", section = "Rates by cloud and region" }, { from = "rates", quote = "storage and backups in $/GiB-month", section = "Rates by cloud and region" }], note = "Three copies of the data are in the price" },
   { id = "transfer", label = "Data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.09216, from = "rates", quote = "| Source region | First 10 TiB | Next 40 TiB | Next 100 TiB | Over 150 TiB | | US, Canada, and Europe regions | $0.09216 |", under = "", section = "Data transfer", also = [{ from = "rates", quote = "To the internet, per GiB by monthly volume", section = "Data transfer" }], note = "To the internet, for the first 10 TiB a month" },
 ]
@@ -775,7 +776,7 @@ vendor = "Render"
 category = "app_hosting"
 url = "https://render.com"
 logo = { file = "render.png", from = "https://dashboard.render.com/favicon-light.png" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 pricing = { url = "https://render.com/pricing.md", kind = "data", covers = "prices" }
@@ -932,7 +933,8 @@ limits = [
 ]
 
 # -----------------------------------------------------------------------------
-# Fly.io's Free plan is listed at the two sizes that fit in its $5 when they are always on.
+# Fly.io's Free plan is listed at two sizes that fit in its $5 when they are always on. The third,
+# shared-cpu-2x with 512MB, would only tie with the second.
 
 [[product]]
 id = "fly-io"
@@ -941,7 +943,7 @@ vendor = "Fly.io"
 category = "app_hosting"
 url = "https://fly.io"
 logo = { file = "fly-io.ico", from = "https://fly.io/favicon.ico" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 pricing = { url = "https://fly.io/docs/about/pricing/", covers = "prices" }
@@ -978,7 +980,7 @@ limits = [
   { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
 ]
 [product.plans.features]
-eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions", note = "A machine in Frankfurt costs 15% more, so the $5 is used up sooner" }
+eu_region = { value = false, from = "regions", quote = "| iad | Ashburn, Virginia (US) |", under = "", section = "Fly.io Regions", note = "This is the US price. The Free plan works in Frankfurt too, but machines cost 15% more there" }
 [product.plans.free_up_to]
 value = 5
 from = "free"
@@ -1001,7 +1003,7 @@ limits = [
   { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
 ]
 [product.plans.features]
-eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions", note = "A machine in Frankfurt costs 15% more, so the $5 is used up sooner" }
+eu_region = { value = false, from = "regions", quote = "| iad | Ashburn, Virginia (US) |", under = "", section = "Fly.io Regions", note = "This is the US price. The Free plan works in Frankfurt too, but machines cost 15% more there" }
 [product.plans.free_up_to]
 value = 5
 from = "free"
@@ -1039,6 +1041,20 @@ limits = [
 ]
 
 [[product.plans]]
+id = "shared-2x-512mb"
+under = 'shared-cpu-2x · 512MB'
+name = "shared-cpu-2x with 512MB RAM"
+region = "Ashburn, Virginia (iad)"
+prices = [
+  { id = "machine", label = "shared-cpu-2x, 512MB, always on", per_process = true, value = 4.39, from = "rates", quote = "| shared-cpu-2x · 512MB | $0.0061 | $4.39 |", section = "Machines — compute" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "rates", quote = "| shared-cpu-2x · 512MB | $0.0061 | $4.39 |", section = "Machines — compute" },
+  { metric = "vcpu", value = 2, from = "scale", quote = "Scaled VM Type to 'shared-cpu-2x' CPU Cores: 2", under = "", section = "Select a preset CPU/RAM combination" },
+]
+
+[[product.plans]]
 id = "shared-1x-1gb"
 under = 'Started Machine, `shared-cpu-1x` with 1GB RAM'
 name = "shared-cpu-1x with 1GB RAM"
@@ -1072,7 +1088,7 @@ under = 'Started Machine, `shared-cpu-1x` with 256MB RAM'
 name = "shared-cpu-1x with 256MB RAM in Frankfurt"
 region = "Frankfurt, Germany (fra)"
 prices = [
-  { id = "machine", label = "shared-cpu-1x, 256MB, always on", per_process = true, value = 2.53, from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 | $2.53 |", under = "", section = "Machines — compute by region", also = [{ from = "rates", quote = "| Region | Code | Multiplier | shared-cpu-1x · 256MB |", section = "Machines — compute by region" }] },
+  { id = "machine", label = "shared-cpu-1x, 256MB, always on", per_process = true, value = 2.53, from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 | $2.53 |", under = "Frankfurt, Germany", section = "Machines — compute by region", note = "The $2.53 is for shared-cpu-1x with 256MB" },
   { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
 ]
 limits = [
@@ -1101,12 +1117,29 @@ us_region = { value = false, from = "regions", quote = "| fra | Frankfurt, Germa
 eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
 
 [[product.plans]]
+id = "shared-2x-512mb-eu"
+under = 'shared-cpu-2x · 512MB'
+name = "shared-cpu-2x with 512MB RAM in Frankfurt"
+region = "Frankfurt, Germany (fra)"
+prices = [
+  { id = "machine", label = "shared-cpu-2x, 512MB, always on", per_process = true, units = 1.154, value = 4.39, from = "rates", quote = "| shared-cpu-2x · 512MB | $0.0061 | $4.39 |", section = "Machines — compute", under = "", also = [{ from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 |", section = "Machines — compute by region" }], note = "Fly.io sells Frankfurt at 1.154 times this price" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "rates", quote = "| shared-cpu-2x · 512MB | $0.0061 | $4.39 |", section = "Machines — compute" },
+  { metric = "vcpu", value = 2, from = "scale", quote = "Scaled VM Type to 'shared-cpu-2x' CPU Cores: 2", under = "", section = "Select a preset CPU/RAM combination" },
+]
+[product.plans.features]
+us_region = { value = false, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+
+[[product.plans]]
 id = "shared-1x-1gb-eu"
 under = 'Started Machine, `shared-cpu-1x` with 1GB RAM'
 name = "shared-cpu-1x with 1GB RAM in Frankfurt"
 region = "Frankfurt, Germany (fra)"
 prices = [
-  { id = "machine", label = "shared-cpu-1x, 1GB, always on", per_process = true, value = 7.73, from = "pricing", quote = "| One `shared-cpu-1x` 1GB Machine in Frankfurt (`fra`) | $7.73 |", under = "", section = "An app running in three regions" },
+  { id = "machine", label = "shared-cpu-1x, 1GB, always on", per_process = true, value = 7.73, from = "pricing", quote = "| One `shared-cpu-1x` 1GB Machine in Frankfurt (`fra`) | $7.73 |", under = "One shared-cpu-1x 1GB Machine in Frankfurt (fra)", section = "An app running in three regions" },
   { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
 ]
 limits = [
@@ -1143,7 +1176,7 @@ vendor = "DigitalOcean"
 category = "app_hosting"
 url = "https://www.digitalocean.com/products/app-platform"
 logo = { file = "digitalocean.png", from = "https://cloud.digitalocean.com/apple-touch-icon.png" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 pricing = { url = "https://docs.digitalocean.com/products/app-platform/details/pricing/", covers = "prices" }
@@ -1224,7 +1257,7 @@ vendor = "Salesforce"
 category = "app_hosting"
 url = "https://www.heroku.com"
 logo = { file = "heroku.png", from = "https://www.herokucdn.com/favicons/apple-touch-icon-180x180.png" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 pricing = { url = "https://www.heroku.com/pricing/", covers = "prices" }
@@ -1309,7 +1342,7 @@ vendor = "Northflank"
 category = "app_hosting"
 url = "https://northflank.com"
 logo = { file = "northflank.ico", from = "https://northflank.com/favicon.ico" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 pricing = { url = "https://northflank.com/pricing", covers = "prices" }
@@ -1403,12 +1436,11 @@ vendor = "Hetzner"
 category = "server"
 url = "https://www.hetzner.com/cloud"
 logo = { file = "hetzner.ico", from = "https://www.hetzner.com/favicon.ico" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 pricing = { url = "https://www.hetzner.com/cloud/regular-performance", covers = "prices" }
 faq = { url = "https://docs.hetzner.com/cloud/servers/faq/", covers = "docs" }
-traffic = { url = "https://docs.hetzner.com/robot/general/traffic/", covers = "prices" }
 backups = { url = "https://docs.hetzner.com/cloud/servers/backups-snapshots/overview/", covers = "docs" }
 locations = { url = "https://docs.hetzner.com/cloud/general/locations/", covers = "docs" }
 docker = { url = "https://docs.hetzner.com/cloud/apps/list/docker-ce", covers = "docs" }
@@ -1426,7 +1458,7 @@ name = "CPX02"
 region = "Helsinki (hel1)"
 prices = [
   { id = "base", label = "CPX02, excl. VAT", currency = "EUR", value = 5.49, from = "pricing", quote = "1 AMD 1 GB 20 GB NVMe from /month € 5.49 per month, excl. VAT", section = "CPX02" },
-  { id = "transfer", label = "Extra data transfer, per TB, excl. VAT", kind = "usage", metric = "transfer_gb", currency = "EUR", value = 1, units = 0.001, from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", under = "", section = "CPX02", also = [{ from = "traffic", quote = "We will charge € 1 ($1.20)/TB for overusage.", section = "Traffic" }], note = "The price page adds \"per hour\", which cannot be right. The traffic page has the price without it" },
+  { id = "transfer", label = "Extra data transfer", kind = "usage", metric = "transfer_gb", note = "The page says € 1.00 per hour for each extra TB, which cannot be right as written" },
 ]
 limits = [
   { metric = "memory_gb", value = 1, from = "pricing", quote = "1 AMD 1 GB 20 GB NVMe", section = "CPX02" },
@@ -1443,7 +1475,7 @@ name = "CPX12"
 region = "Helsinki (hel1)"
 prices = [
   { id = "base", label = "CPX12, excl. VAT", currency = "EUR", value = 9.99, from = "pricing", quote = "1 AMD 2 GB 40 GB NVMe from /month € 9.99 per month, excl. VAT", section = "CPX12" },
-  { id = "transfer", label = "Extra data transfer, per TB, excl. VAT", kind = "usage", metric = "transfer_gb", currency = "EUR", value = 1, units = 0.001, from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", under = "", section = "CPX12", also = [{ from = "traffic", quote = "We will charge € 1 ($1.20)/TB for overusage.", section = "Traffic" }], note = "The price page adds \"per hour\", which cannot be right. The traffic page has the price without it" },
+  { id = "transfer", label = "Extra data transfer", kind = "usage", metric = "transfer_gb", note = "The page says € 1.00 per hour for each extra TB, which cannot be right as written" },
 ]
 limits = [
   { metric = "memory_gb", value = 2, from = "pricing", quote = "1 AMD 2 GB 40 GB NVMe", section = "CPX12" },
@@ -1460,7 +1492,7 @@ name = "CPX22"
 region = "Helsinki (hel1)"
 prices = [
   { id = "base", label = "CPX22, excl. VAT", currency = "EUR", value = 16.99, from = "pricing", quote = "2 AMD 4 GB 80 GB NVMe from /month € 16.99 per month, excl. VAT", section = "CPX22" },
-  { id = "transfer", label = "Extra data transfer, per TB, excl. VAT", kind = "usage", metric = "transfer_gb", currency = "EUR", value = 1, units = 0.001, from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", under = "", section = "CPX22", also = [{ from = "traffic", quote = "We will charge € 1 ($1.20)/TB for overusage.", section = "Traffic" }], note = "The price page adds \"per hour\", which cannot be right. The traffic page has the price without it" },
+  { id = "transfer", label = "Extra data transfer", kind = "usage", metric = "transfer_gb", note = "The page says € 1.00 per hour for each extra TB, which cannot be right as written" },
 ]
 limits = [
   { metric = "memory_gb", value = 4, from = "pricing", quote = "2 AMD 4 GB 80 GB NVMe", section = "CPX22" },
@@ -1643,10 +1675,11 @@ vendor = "Vultr"
 category = "server"
 url = "https://www.vultr.com/products/cloud-compute/"
 logo = { file = "vultr.png", from = "https://www.vultr.com/apple-touch-icon.png" }
-checked = 2026-12-24T21:13:00Z
+checked = 2026-12-24T21:23:00Z
 
 [product.sources]
 plans = { url = "https://api.vultr.com/v2/plans", kind = "data", covers = "prices" }
+caps = { url = "https://docs.vultr.com/support/platform/billing/how-are-bandwidth-caps-calculated", covers = "prices" }
 overage = { url = "https://docs.vultr.com/support/platform/billing/what-is-the-bandwidth-overage-rate", covers = "prices" }
 backups = { url = "https://docs.vultr.com/support/platform/billing/how-much-does-it-cost-to-enable-automatic-backups", covers = "prices" }
 root = { url = "https://docs.vultr.com/support/products/compute/instances/why-did-i-not-receive-an-email-with-my-vultr-instance-root-password", covers = "docs" }
@@ -1673,7 +1706,7 @@ limits = [
   { metric = "memory_gb", value = 0.5, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1' },
   { metric = "storage_gb", value = 10, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 512, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512', note = "Every account also gets 2 TB a month free on top", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 2512, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "512 GB with the server, and 2 TB a month that all your servers share", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 [product.plans.features]
 eu_region = { value = false, from = "plans", quote = '"locations":["ewr"]', note = "Sold in New Jersey only" }
@@ -1689,7 +1722,7 @@ limits = [
   { metric = "memory_gb", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1' },
   { metric = "storage_gb", value = 25, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 1024, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024', note = "Every account also gets 2 TB a month free on top", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 3024, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "1024 GB with the server, and 2 TB a month that all your servers share", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 [[product.plans]]
@@ -1703,7 +1736,7 @@ limits = [
   { metric = "memory_gb", value = 2, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1' },
   { metric = "storage_gb", value = 55, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 2048, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048', note = "Every account also gets 2 TB a month free on top", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 4048, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "2048 GB with the server, and 2 TB a month that all your servers share", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 [[product.plans]]
@@ -1717,7 +1750,7 @@ limits = [
   { metric = "memory_gb", value = 4, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096' },
   { metric = "vcpu", value = 2, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2' },
   { metric = "storage_gb", value = 80, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 3072, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072', note = "Every account also gets 2 TB a month free on top", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 5072, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "3072 GB with the server, and 2 TB a month that all your servers share", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 # -----------------------------------------------------------------------------

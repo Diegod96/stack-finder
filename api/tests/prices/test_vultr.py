@@ -15,6 +15,7 @@ from .conftest import Web
 FAQ = "https://www.vultr.com/resources/faq/"
 DOCS = "https://docs.vultr.com/support"
 OVERAGE = f"{DOCS}/platform/billing/what-is-the-bandwidth-overage-rate"
+CAPS = f"{DOCS}/platform/billing/how-are-bandwidth-caps-calculated"
 BACKUPS = f"{DOCS}/platform/billing/how-much-does-it-cost-to-enable-automatic-backups"
 ROOT = (
     f"{DOCS}/products/compute/instances"
@@ -39,6 +40,10 @@ PAGES = {
 {"id":"fra","city":"Frankfurt","country":"DE","continent":"Europe"}]}""",
     OVERAGE: "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate "
     "of **$0.01 per GB**.",
+    CAPS: """Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any \
+purchased bandwidth.
+
+* **Free Bandwidth**: Each month you receive a **2 TB** allotment of free bandwidth.""",
     BACKUPS: """# How Much Does It Cost to Enable Automatic Backups?
 
 Enabling Automatic Backups on a Vultr instance incurs an additional **20% charge** based on the \

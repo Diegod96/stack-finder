@@ -363,13 +363,6 @@ Smallest plan per tier, in USD, in DigitalOcean, New York (do-nyc). Free, Develo
 
 - 1 node, on any supported cloud and region.
 
-## Add-ons
-
-| Additional storage | From $0.39 per GB-month |
-
-<!-- page: https://api.aiven.io/v1/service_types -->
-{"service_types":{"pg":{"service_plans":[{"service_type":"pg","service_plan":"startup-4","regions":{"do-nyc":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"},"do-fra":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"}}}]}}}
-
 <!-- page: https://www.cockroachlabs.com/blog/embedded-durable-execution-dbos-cockroachdb/ -->
 ### 1. **Disable** `LISTEN/NOTIFY`![Copy Icon](https://www.cockroachlabs.com/images/icons/copy-icon.svg)
 
@@ -391,16 +384,6 @@ PostgreSQL’s `LISTEN/NOTIFY` mechanism is used by DBOS to wake up waiting work
 # Scale to Zero
 
 Neon compute scales to zero after an _inactive_ period of 5 minutes. For Neon Free plan users, this setting is fixed. Paid plan users can disable the scale-to-zero setting to maintain an always-active compute.
-
-<!-- page: https://planetscale.com/docs/postgres/pricing -->
-### Storage types explained
-
-| \- Storage cost is included in your cluster instance price \- High-performance NVMe SSDs directly attached to your servers \- To get more storage, you upgrade to a larger cluster size \- Best for: High-performance applications that need predictable costs | \- First 10 GB included with each cluster \- Additional storage is billed separately from your cluster instance configuration \- Flexible scaling - add storage without changing cluster size \- Automatic disk scaling with [autoscaling](https://planetscale.com/docs/postgres/cluster-configuration/cluster-storage#enable-autoscaling) \- Best for: Applications with variable storage needs or cost optimization |
-
-<!-- page: https://planetscale.com/docs/cli/database -->
-### Create a Postgres or Neki database with storage size settings
-
-In this example, the database starts at 10 GiB (`10737418240` bytes) and can scale up to 20 GiB (`21474836480` bytes). The same flags work with `--engine neki`.
 
 <!-- page: https://planetscale.com/docs/plans/regions -->
 ### AWS regions
@@ -460,6 +443,12 @@ Scale to zero is autostop/autostart with no Machines kept running. With these se
 | iad | Ashburn, Virginia (US) | ✓ | ✓ |
 
 <!-- page: https://fly.io/pricing.md -->
+### Machines — compute
+
+| Preset | Per hour | Per month |
+| --- | --- | --- |
+| shared-cpu-2x · 512MB | $0.0061 | $4.39 |
+
 ### Machines — compute by region
 
 | Region | Code | Multiplier | shared-cpu-1x · 256MB | performance-1x · 2GB |
@@ -479,10 +468,13 @@ Run work outside a request to your web application. Choose a service for a conti
 <!-- page: https://api.northflank.com/v1/plans -->
 {"data":{"plans":[{"id":"nf-compute-20","name":"nf-compute-20","type":["deployment"],"currency":"usd","cpuResource":0.2,"ramResource":512,"configuration":{"type":"northflank","resources":{"cpu":{"resources":{"limit":0.2}},"memory":{"resources":{"limit":512}}}},"amountPerHour":0.008,"amountPerMonth":5.4},{"id":"nf-compute-10","name":"nf-compute-10","type":["deployment"],"currency":"usd","cpuResource":0.1,"ramResource":256,"configuration":{"type":"northflank","resources":{"cpu":{"resources":{"limit":0.1}},"memory":{"resources":{"limit":256}}}},"amountPerHour":0.004,"amountPerMonth":2.7}]}}
 
-<!-- page: https://docs.hetzner.com/robot/general/traffic/ -->
-## Traffic
-
-All root servers have a dedicated 1 GBit uplink by default and with it unlimited traffic. Inclusive monthly traffic for servers with 10Gbit uplink is 20TB. There is no bandwidth limitation. We will charge € 1 ($1.20)/TB for overusage.
+<!-- page: https://api.aiven.io/v1/service_types -->
+{"service_types":{"pg":{"service_plans":[{"service_type":"pg","service_plan":"hobbyist","regions":{"do-fra":{"disk_space_mb":8192,"price_usd":"0.016","node_cpu_count":1,"node_memory_mb":1024},"do-nyc":{"disk_space_mb":8192,"price_usd":"0.016","node_cpu_count":1,"node_memory_mb":1024}}},{"service_type":"pg","service_plan":"startup-4","regions":{"do-fra":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"},"do-nyc":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"}}}]}}}
 
 <!-- page: https://api.vultr.com/v2/plans -->
-{"plans":[{"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{},"gpu_brand":"none"}]}
+{"plans":[{"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{},"gpu_brand":"none"},{"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027,"monthly_cost_preemptible":20,"hourly_cost_preemptible":0.027,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{"sao":{"monthly_cost":30,"hourly_cost":0.041,"monthly_cost_preemptible":30,"hourly_cost_preemptible":0.041}},"gpu_brand":"none"}]}
+
+<!-- page: https://docs.vultr.com/support/platform/billing/how-are-bandwidth-caps-calculated -->
+Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth. For billing purposes, each month has **672 hours**, with the exception of GPU servers and Vultr VX1™ Cloud Compute, which are billed in **730-hour** months. Bandwidth allocations are made hourly throughout the month.
+
+* **Free Bandwidth**: Each month you receive a **2 TB** allotment of free bandwidth. There is **no carryover** of unused free bandwidth between months.
