@@ -50,22 +50,30 @@ def web(monkeypatch: pytest.MonkeyPatch) -> Web:
     return fake
 
 
-def github(files: dict[str, str], **about: object) -> Callable[[httpx.Request], httpx.Response]:
-    """A fake GitHub that holds one repo, example/invoice-bell."""
-    repo = "/repos/example/invoice-bell"
+def github(
+    files: dict[str, str],
+    links: dict[str, str] | None = None,
+    name: str = "example/invoice-bell",
+    **about: object,
+) -> Callable[[httpx.Request], httpx.Response]:
+    """A fake GitHub that holds one repo. `links` are files that only point to another file."""
+    repo = f"/repos/{name}"
     info = {
-        "full_name": "example/invoice-bell",
+        "full_name": name,
         "private": False,
         "description": "Sends a reminder when an invoice is late",
         **about,
     }
     tree = [{"path": p, "type": "blob", "mode": "100644", "size": len(t)} for p, t in files.items()]
+    for path, target in (links or {}).items():
+        tree.append({"path": path, "type": "blob", "mode": "120000", "size": len(target)})
+    files = files | (links or {})
 
     def answer(request: httpx.Request) -> httpx.Response:
         host, path = request.url.host, request.url.path
         if host == "raw.githubusercontent.com":
-            name = path.removeprefix(f"/example/invoice-bell/{COMMIT}/")
-            return httpx.Response(200, text=files[name]) if name in files else httpx.Response(404)
+            file = path.removeprefix(f"/{name}/{COMMIT}/")
+            return httpx.Response(200, text=files[file]) if file in files else httpx.Response(404)
         assert host == "api.github.com"
         if path == repo:
             return httpx.Response(200, text=json.dumps(info))

@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import posixpath
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -11,14 +12,14 @@ from uuid import uuid4
 import httpx
 
 from ..shapes import Project, ProjectSource
-from .code import Repo, analyse, kind_of, reading_order
+from .code import Repo, analyse, could_be_code, kind_of, reading_order
 from .needs import FEATURES, build_needs
 from .net import ProjectNotReadable, read_limited
 
 API = "https://api.github.com"
 # Public files at a commit. Needs no login, and does not use up the 60 free API calls an hour.
 RAW = "https://raw.githubusercontent.com"
-MAX_FILES = {"manifest": 20, "config": 20, "database": 40, "source": 150}
+MAX_FILES = {"manifest": 20, "config": 20, "readme": 3, "database": 40, "source": 150}
 MAX_FILE_BYTES = 200_000
 AT_ONCE = 16
 TIMEOUT_S = 60
@@ -52,14 +53,17 @@ async def read_github(source: ProjectSource) -> Project:
             tree = (await _api(client, f"/repos/{full_name}/git/trees/{commit}?recursive=1")).json()
             if tree["truncated"]:
                 unknowns.append("The project is too big for GitHub to list, so files were missed")
-            files, left_out = await _read_files(client, full_name, commit, tree["tree"])
+            files, left_out, partial = await _read_files(client, full_name, commit, tree["tree"])
     except TimeoutError as error:
         raise ProjectNotReadable("GitHub took too long to answer.") from error
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
         raise ProjectNotReadable("GitHub could not be read. Try again later.") from error
 
-    findings = await asyncio.to_thread(analyse, Repo(full_name, commit, files))
-    needs, notes = build_needs(findings.clues)
+    if tree["truncated"]:
+        partial |= MAX_FILES.keys()
+    partial.discard("readme")  # It says how to run the app, not what the app needs.
+    findings = await asyncio.to_thread(analyse, Repo(full_name, commit, files, partial))
+    needs, notes = build_needs(findings.clues, sqlite=findings.sqlite)
     unknowns += [*left_out, *findings.unknowns, *notes]
     if not files:
         unknowns.append("No files that show how the project is built were found")
@@ -108,31 +112,24 @@ async def _api(
 
 async def _read_files(
     client: httpx.AsyncClient, full_name: str, commit: str, tree: list[dict[str, Any]]
-) -> tuple[dict[str, str], list[str]]:
-    """The chosen files, and a plain note for everything that was left out."""
+) -> tuple[dict[str, str], list[str], set[str]]:
+    """The chosen files, a plain note for everything left out, and the kinds not all read."""
     groups: dict[str, list[str]] = {kind: [] for kind in MAX_FILES}
     too_big: list[str] = []
+    partial: set[str] = set()
+    linked = ""  # The file that a Dockerfile at the top points to.
     for entry in tree:
         path = str(entry["path"])
-        # 120000 is a link to another file, which GitHub serves as the link's text.
-        kind = kind_of(path) if entry["type"] == "blob" and entry["mode"] != "120000" else None
-        if kind and entry["size"] > MAX_FILE_BYTES:
+        kind = kind_of(path) if entry["type"] == "blob" else None
+        if entry["mode"] == "120000":  # A link, which GitHub serves as the other file's path.
+            linked = path if path == "Dockerfile" else linked
+        elif kind and entry["size"] > MAX_FILE_BYTES:
             too_big.append(path)
+            partial.add(kind)
         elif kind:
             groups[kind].append(path)
-
-    chosen: list[str] = []
-    notes: list[str] = []
-    for kind, paths in groups.items():
-        by_depth = kind in ("manifest", "config")
-        paths.sort(key=lambda p: (p.count("/"), p) if by_depth else reading_order(p))
-        chosen += paths[: MAX_FILES[kind]]
-        if skipped := len(paths) - MAX_FILES[kind]:
-            if skipped > 0:
-                what = "code" if kind == "source" else kind
-                notes.append(f"{skipped} of {len(paths)} {what} files were not read, to stay quick")
-    if too_big:
-        notes.append(f"Too big to read: {_some(too_big)}")
+        elif entry["type"] != "tree" and could_be_code(path):
+            partial.add("other")
 
     gate = asyncio.Semaphore(AT_ONCE)
 
@@ -150,11 +147,28 @@ async def _read_files(
                 return None
         return body.decode("utf-8", "replace") if len(body) <= MAX_FILE_BYTES else None
 
+    if linked:
+        linked = posixpath.normpath((await read(linked) or "").strip())
+    chosen: list[str] = []
+    notes: list[str] = []
+    for kind, paths in groups.items():
+        by_depth = kind in ("manifest", "config")
+        paths.sort(key=lambda p: (p != linked, p.count("/"), p) if by_depth else reading_order(p))
+        chosen += paths[: MAX_FILES[kind]]
+        if skipped := len(paths) - MAX_FILES[kind]:
+            if skipped > 0:
+                what = "code" if kind == "source" else kind
+                notes.append(f"{skipped} of {len(paths)} {what} files were not read, to stay quick")
+                partial.add(kind)
+    if too_big:
+        notes.append(f"Too big to read: {_some(too_big)}")
+
     texts = await asyncio.gather(*(read(path) for path in chosen))
     files = {path: text for path, text in zip(chosen, texts, strict=True) if text is not None}
     if failed := [path for path in chosen if path not in files]:
         notes.append(f"Could not be read: {_some(failed)}")
-    return files, notes
+        partial |= {kind for path in failed if (kind := kind_of(path))}
+    return files, notes, partial
 
 
 def _some(paths: list[str]) -> str:
