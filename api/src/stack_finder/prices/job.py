@@ -29,7 +29,7 @@ from ..shapes import (
 from . import read, store
 from .vendors import Listing, Rates, Slot, facts, listings, money, shown, with_facts
 
-AI_LIMIT_USD = Decimal(1)  # for a whole day
+AI_LIMIT_USD = Decimal("0.25")  # for a whole day, so about $8 a month at most
 DOCS_EVERY = timedelta(days=7)
 BIG_MOVE = Decimal("0.25")
 RATES_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
