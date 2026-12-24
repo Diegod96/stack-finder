@@ -1320,16 +1320,18 @@ vendor = "Vultr"
 category = "server"
 url = "https://www.vultr.com/products/cloud-compute/"
 logo = { file = "vultr.png", from = "https://www.vultr.com/apple-touch-icon.png" }
-checked = 2026-12-23T12:35:00Z
+checked = 2026-12-24T19:12:00Z
 
 [product.sources]
 plans = { url = "https://api.vultr.com/v2/plans", kind = "data", covers = "prices" }
-faq = { url = "https://www.vultr.com/resources/faq/", covers = "prices" }
+overage = { url = "https://docs.vultr.com/support/platform/billing/what-is-the-bandwidth-overage-rate", covers = "prices" }
+backups = { url = "https://docs.vultr.com/support/platform/billing/how-much-does-it-cost-to-enable-automatic-backups", covers = "prices" }
+root = { url = "https://docs.vultr.com/support/products/compute/instances/why-did-i-not-receive-an-email-with-my-vultr-instance-root-password", covers = "docs" }
 regions = { url = "https://api.vultr.com/v2/regions", kind = "data", covers = "docs" }
 
 [product.features]
-root_access = { value = true, from = "faq", quote = "your instances grant you full root access and are entirely self-managed" }
-backups = { value = true, from = "faq", quote = "An instance with automatic backups enabled will have a 20% higher base monthly/hourly fee.", note = "An extra you switch on. Not in the price" }
+root_access = { value = true, from = "root", quote = "When you deploy a new instance, Vultr automatically generates a random root password. You can view this password securely from the Vultr Console" }
+backups = { value = true, from = "backups", quote = "Enabling Automatic Backups on a Vultr instance incurs an additional 20% charge based on the instance's base hourly or monthly price.", section = "How Much Does It Cost to Enable Automatic Backups?", note = "An extra you switch on. Not in the price" }
 us_region = { value = true, from = "regions", quote = '"id":"ewr","city":"New Jersey","country":"US"' }
 eu_region = { value = true, from = "regions", quote = '"id":"fra","city":"Frankfurt","country":"DE"' }
 
@@ -1338,13 +1340,13 @@ id = "vc2-1c-1gb"
 name = "vc2-1c-1gb"
 prices = [
   { id = "base", label = "vc2-1c-1gb", value = 5, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5' },
-  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "faq", quote = "We charge $0.01 per GB for bandwidth used in excess of your quota.", under = "" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" },
 ]
 limits = [
   { metric = "memory_gb", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1' },
   { metric = "storage_gb", value = 25, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25' },
-  { metric = "transfer_gb", value = 1024, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024', note = "Every account also gets 2 TB a month free on top", past = { value = "pay_as_you_go", from = "faq", quote = "We charge $0.01 per GB for bandwidth used in excess of your quota.", under = "" } },
+  { metric = "transfer_gb", value = 1024, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024', note = "Every account also gets 2 TB a month free on top", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 [[product.plans]]
@@ -1352,13 +1354,13 @@ id = "vc2-1c-2gb"
 name = "vc2-1c-2gb"
 prices = [
   { id = "base", label = "vc2-1c-2gb", value = 10, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048,"monthly_cost":10' },
-  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "faq", quote = "We charge $0.01 per GB for bandwidth used in excess of your quota.", under = "" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" },
 ]
 limits = [
   { metric = "memory_gb", value = 2, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1' },
   { metric = "storage_gb", value = 55, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55' },
-  { metric = "transfer_gb", value = 2048, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048', note = "Every account also gets 2 TB a month free on top", past = { value = "pay_as_you_go", from = "faq", quote = "We charge $0.01 per GB for bandwidth used in excess of your quota.", under = "" } },
+  { metric = "transfer_gb", value = 2048, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048', note = "Every account also gets 2 TB a month free on top", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 [[product.plans]]
@@ -1366,13 +1368,13 @@ id = "vc2-2c-4gb"
 name = "vc2-2c-4gb"
 prices = [
   { id = "base", label = "vc2-2c-4gb", value = 20, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20' },
-  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "faq", quote = "We charge $0.01 per GB for bandwidth used in excess of your quota.", under = "" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" },
 ]
 limits = [
   { metric = "memory_gb", value = 4, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096' },
   { metric = "vcpu", value = 2, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2' },
   { metric = "storage_gb", value = 80, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80' },
-  { metric = "transfer_gb", value = 3072, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072', note = "Every account also gets 2 TB a month free on top", past = { value = "pay_as_you_go", from = "faq", quote = "We charge $0.01 per GB for bandwidth used in excess of your quota.", under = "" } },
+  { metric = "transfer_gb", value = 3072, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072', note = "Every account also gets 2 TB a month free on top", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 # -----------------------------------------------------------------------------
