@@ -1,12 +1,11 @@
 """Vultr's FAQ page blocks our reader, so its facts moved to docs.vultr.com."""
 
-from datetime import timedelta
+from datetime import UTC, datetime
 
 import pytest
 
 from stack_finder.db import Conn
 from stack_finder.prices import job, store, vendors
-from stack_finder.prices.job import run
 
 from .conftest import Web
 
@@ -49,7 +48,7 @@ async def test_published_facts_move_off_the_faq_page(
     for module in (job, store):
         monkeypatch.setattr(module, "listings", lambda: {"vultr": listing})
     web.pages = PAGES
-    web.now = listing.checked + timedelta(hours=1)
+    web.now = datetime.now(UTC)
 
     # What was published before: the same values, with the FAQ page as proof. One plan is held.
     for plan in listing.product.plans:
@@ -65,11 +64,10 @@ async def test_published_facts_move_off_the_faq_page(
     old = await store.published(db)
     held = old["vultr/vc2-1c-1gb"]
     assert await store.hold(db, held.plan, "a quote is gone", instead_of=held)
-    await db.execute(
-        "update plan_versions set created_at = %s", [listing.checked - timedelta(hours=1)]
-    )
+    # After the FAQ facts were checked. The file must be newer than this to replace them.
+    await db.execute("update plan_versions set created_at = '2026-12-24T00:00:00Z'")
 
-    assert await run(db) == []  # nothing moved, held or failed: every quote is on its page
+    assert await job.run(db) == []  # nothing moved, held or failed: every quote is on its page
     assert set(web.read) == set(PAGES)
     assert web.asked == []
     assert await store.held(db) == {}
@@ -83,7 +81,7 @@ async def test_published_facts_move_off_the_faq_page(
         assert version.plan.prices_checked_at == web.now
 
     web.tomorrow()
-    assert await run(db) == []
+    assert await job.run(db) == []
     assert ROOT not in web.read  # no price on it, so once a week
     assert {OVERAGE, BACKUPS} <= set(web.read)
     assert web.asked == []
