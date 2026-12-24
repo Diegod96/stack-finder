@@ -4,7 +4,7 @@ import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 
 const RUNS_PER_DAY = 20; // each run may also spend up to its own limit on AI
 const CHECK_EVERY_MS = 30_000;
-const GIVE_UP_AFTER_MS = 60 * 60_000; // so a stuck run cannot keep a container awake for ever
+const MOST_FAILURES = 20; // in a row. Then the next visit starts the API and its unfinished runs
 
 // Cloudflare starts processes with more rights than compose.app.yaml does. Give them up first.
 const FEWER_RIGHTS = [
@@ -100,13 +100,13 @@ export class Api extends Service {
       );
     }
     await this.ready();
+    // Before the run exists, so that nothing can be started and then forgotten.
+    if (starts) await this.lookLater();
     const headers = new Headers();
     const type = request.headers.get("content-type");
     if (type) headers.set("content-type", type);
     const body = request.body ? await request.arrayBuffer() : undefined;
-    const response = await this.send(pathname + search, { method: request.method, headers, body });
-    if (starts && response.status === 202) await this.follow(await response.clone().json());
-    return response;
+    return this.send(pathname + search, { method: request.method, headers, body });
   }
 
   async mayStart() {
@@ -118,33 +118,28 @@ export class Api extends Service {
     return true;
   }
 
-  // The API answers before a run is over. Look in on it until it is, so the container stays
-  // awake, and comes back if it stopped. The API goes on with unfinished runs when it starts.
-  async follow(run) {
-    await this.ctx.storage.put(`run:${run.id}`, Date.now());
-    await this.ctx.storage.setAlarm(Date.now() + CHECK_EVERY_MS);
+  // The API answers before a run is over. Look in on it until none are left, so the container
+  // stays awake, and comes back if it stopped. When the API starts, it goes on with unfinished
+  // runs. It also ends any run that takes over an hour.
+  lookLater() {
+    return this.ctx.storage.setAlarm(Date.now() + CHECK_EVERY_MS);
   }
 
   async alarm() {
-    const runs = await this.ctx.storage.list({ prefix: "run:" });
-    let open = 0;
-    for (const [key, since] of runs) {
-      let over = Date.now() - since > GIVE_UP_AFTER_MS;
-      if (over) console.error(`${key} took too long`);
-      try {
-        if (!over) {
-          await this.ready();
-          const response = await this.send(`/api/runs/${key.slice(4)}`);
-          const run = await response.json();
-          over = response.status === 404 || (response.ok && run.status !== "running");
-        }
-      } catch (error) {
-        console.error(`could not check ${key}: ${error}`);
-      }
-      if (over) await this.ctx.storage.delete(key);
-      else open++;
+    let failures = (await this.ctx.storage.get("failures")) ?? 0;
+    try {
+      await this.ready();
+      const signal = AbortSignal.timeout(10_000);
+      const response = await this.send("/api/unfinished-runs", { signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      failures = 0;
+      if ((await response.json()).length) await this.lookLater();
+    } catch (error) {
+      console.error(`could not check on the runs: ${error}`);
+      if (++failures < MOST_FAILURES) await this.lookLater();
+      else failures = 0;
     }
-    if (open) await this.ctx.storage.setAlarm(Date.now() + CHECK_EVERY_MS);
+    await this.ctx.storage.put("failures", failures);
   }
 }
 
@@ -155,7 +150,7 @@ export class Reader extends Service {
   idleMs = 60_000;
 
   options() {
-    // Bash stays first in line, so the container ends when healthcheck.sh stops the reader.
+    // Bash stays first in line and clears up after Chrome's finished processes.
     const serve = "firecrawl-local serve --host 0.0.0.0 --allowed-host reader & wait $!";
     return {
       image: this.ctx.container.images.reader,
@@ -171,22 +166,34 @@ export class Reader extends Service {
     return super.send(path, { ...init, headers });
   }
 
-  async scrape(body) {
+  // Without this, a page would quietly come back without its text after Chrome has crashed.
+  // Pages that arrive together share one check, so none can stop a reader that was just restarted.
+  checked() {
+    this.checking ??= this.check().finally(() => (this.checking = undefined));
+    return this.checking;
+  }
+
+  async check() {
     await this.ready();
-    // Without this, a page would quietly come back without its text after Chrome has crashed.
-    const check = await this.ctx.container.exec(["healthcheck.sh"], {
-      env: { FIRECRAWL_LOCAL_TOKEN: this.env.READER_TOKEN },
-    });
-    if ((await check.output()).exitCode !== 0 || !this.ctx.container.running) {
-      this.healthy = false;
-      await this.ctx.container.destroy();
-      await this.ready();
+    const { container } = this.ctx;
+    try {
+      const check = await container.exec(["healthcheck.sh"], {
+        env: { CHECK_ONLY: "1", FIRECRAWL_LOCAL_TOKEN: this.env.READER_TOKEN },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if ((await check.output()).exitCode === 0) return;
+    } catch (error) {
+      console.error(`could not check the reader: ${error}`);
     }
-    return this.send("/v2/scrape", { method: "POST", body });
+    if (container.running) await container.destroy();
+    this.healthy = false;
+    await this.ready();
   }
 
   async fetch(request) {
-    return this.scrape(await request.text());
+    const body = await request.text();
+    await this.checked();
+    return this.send("/v2/scrape", { method: "POST", body });
   }
 }
 

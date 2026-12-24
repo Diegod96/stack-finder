@@ -278,6 +278,24 @@ async def test_an_unexpected_error_fails_the_run(db: Conn, db_url: str, world: W
     assert run.status == "failed" and run.error and "secret" not in run.error
 
 
+async def test_a_run_that_takes_too_long_is_ended(db: Conn, db_url: str, world: World) -> None:
+    world.hang_on = {"beta"}
+    started = await workflow.start_run(db, request(), db_url=db_url)
+    async with asyncio.timeout(20):
+        await world.hanging.wait()
+    await workflow.stop_background_runs()
+    assert await workflow.unfinished_runs(db) == [started.id]
+
+    await db.execute("update runs set created_at = now() - interval '61 minutes'")
+    await db.commit()
+    asked = dict(world.asked)
+    assert await workflow.resume_unfinished_runs(db_url) == [started.id]
+    run = await finished(db, started.id)
+    assert run.status == "failed" and run.error and "too long" in run.error
+    assert world.asked == asked  # nothing more was paid for
+    assert await workflow.unfinished_runs(db) == []
+
+
 async def test_runs_can_start_together(db: Conn, db_url: str, world: World) -> None:
     runs = [await workflow.start_run(db, request(), db_url=db_url) for _ in range(4)]
     assert {(await finished(db, r.id)).status for r in runs} == {"done"}

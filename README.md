@@ -44,8 +44,8 @@ make clean   # delete this checkout's database, containers and images
 The page is on Vercel, the API and page reader are on Cloudflare Containers, and the database is on Neon. All of it is private.
 
 ```
-cd cloud && npx wrangler@4.177.0 deploy   # the API and the page reader. Needs Docker and Node 22.19 or later
-cd web && vercel deploy --prod            # the page
+(cd cloud && npx wrangler@4.177.0 deploy)   # the API and the page reader. Needs Docker and Node 22.19 or later
+(cd web && vercel deploy --prod)            # the page
 ```
 
 - Every Vercel address needs a sign-in to the Vercel account. The page adds `API_TOKEN` to its calls, and Cloudflare refuses calls without it.

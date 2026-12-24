@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from .steps import STOPPED, CannotRun, State, Steps, connect, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
 TOOLS_AT_ONCE = 4
+LONGEST_RUN = timedelta(hours=1)  # so a stuck run cannot keep a rented container awake
 
 log = logging.getLogger(__name__)
 _tasks: dict[str, asyncio.Task[None]] = {}
@@ -83,13 +85,15 @@ async def get_run(conn: Conn, run_id: str) -> Run | None:
     )
 
 
+async def unfinished_runs(conn: Conn) -> list[str]:
+    rows = await conn.execute("select id from runs where status = 'running' order by created_at")
+    return [id for (id,) in await rows.fetchall()]
+
+
 async def resume_unfinished_runs(db_url: str) -> list[str]:
     """Resume every run still marked `running` on app startup. Returns resumed run ids."""
     async with connect(db_url) as conn:
-        rows = await conn.execute(
-            "select id from runs where status = 'running' order by created_at"
-        )
-        ids = [id for (id,) in await rows.fetchall() if id not in _tasks]
+        ids = [id for id in await unfinished_runs(conn) if id not in _tasks]
     for id in ids:
         _start(id, db_url)
     return ids
@@ -111,13 +115,23 @@ def _start(run_id: str, db_url: str) -> None:
 
 async def _run(run_id: str, db_url: str) -> None:
     """Work until the run is over. When cancelled it stays `running`, and is resumed later."""
+    limit = asyncio.timeout(None)
     try:
-        await _work(run_id, db_url)
+        async with limit:
+            async with connect(db_url) as conn:
+                rows = await conn.execute("select created_at from runs where id = %s", [run_id])
+                row = await rows.fetchone()
+            if row:
+                left = row[0] + LONGEST_RUN - datetime.now(UTC)
+                limit.reschedule(asyncio.get_running_loop().time() + left.total_seconds())
+            await _work(run_id, db_url)
     except Exception as error:
         log.exception("run %s failed", run_id)
         why = f"Something went wrong ({type(error).__name__}). Start a new run to try again."
         if isinstance(error, CannotRun):
             why = str(error)
+        elif limit.expired():
+            why = "The run took too long and was stopped. Start a new run to try again."
         async with connect(db_url) as conn:
             await _finish(conn, run_id, "failed", why)
 
