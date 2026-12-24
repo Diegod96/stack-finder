@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from .steps import STOPPED, CannotRun, State, Steps, connect, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
 TOOLS_AT_ONCE = 4
+LONGEST_RUN = timedelta(hours=1)  # so a stuck run cannot keep a rented container awake
 
 log = logging.getLogger(__name__)
 _tasks: dict[str, asyncio.Task[None]] = {}
@@ -83,13 +85,15 @@ async def get_run(conn: Conn, run_id: str) -> Run | None:
     )
 
 
+async def unfinished_runs(conn: Conn) -> list[str]:
+    rows = await conn.execute("select id from runs where status = 'running' order by created_at")
+    return [id for (id,) in await rows.fetchall()]
+
+
 async def resume_unfinished_runs(db_url: str) -> list[str]:
     """Resume every run still marked `running` on app startup. Returns resumed run ids."""
     async with connect(db_url) as conn:
-        rows = await conn.execute(
-            "select id from runs where status = 'running' order by created_at"
-        )
-        ids = [id for (id,) in await rows.fetchall() if id not in _tasks]
+        ids = [id for id in await unfinished_runs(conn) if id not in _tasks]
     for id in ids:
         _start(id, db_url)
     return ids
@@ -104,6 +108,8 @@ async def stop_background_runs() -> None:
 
 
 def _start(run_id: str, db_url: str) -> None:
+    if run_id in _tasks:
+        return
     task = asyncio.create_task(_run(run_id, db_url), name=f"run {run_id}")
     _tasks[run_id] = task
     task.add_done_callback(lambda _: _tasks.pop(run_id, None))
@@ -132,7 +138,9 @@ async def _work(run_id: str, db_url: str) -> None:
         await _lock(saver.conn, run_id)
 
         async with connect(db_url) as conn:
-            rows = await conn.execute("select request, status from runs where id = %s", [run_id])
+            rows = await conn.execute(
+                "select request, status, created_at from runs where id = %s", [run_id]
+            )
             row = await rows.fetchone()
             if row is None or row[1] != "running":
                 return
@@ -144,23 +152,39 @@ async def _work(run_id: str, db_url: str) -> None:
                 await _finish(conn, run_id, "stopped_at_limit")
                 return
         request = RunRequest.model_validate(row[0])
-        graph = Steps(run_id, request, db_url).graph(saver)
-        config: RunnableConfig = {
-            "configurable": {"thread_id": run_id},
-            "max_concurrency": TOOLS_AT_ONCE,
-        }
+        left = row[2] + LONGEST_RUN - datetime.now(UTC)
+        limit = asyncio.timeout(left.total_seconds())
+        try:
+            async with limit:
+                await _follow_steps(run_id, request, saver, db_url)
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            async with connect(db_url) as conn:
+                why = "The run took too long and was stopped. Start a new run to try again."
+                await _finish(conn, run_id, "failed", why)
+
+
+async def _follow_steps(
+    run_id: str, request: RunRequest, saver: AsyncPostgresSaver, db_url: str
+) -> None:
+    graph = Steps(run_id, request, db_url).graph(saver)
+    config: RunnableConfig = {
+        "configurable": {"thread_id": run_id},
+        "max_concurrency": TOOLS_AT_ONCE,
+    }
+    saved = await graph.aget_state(config)
+    # `next` leaves out tasks that are done but not yet part of a checkpoint.
+    if not saved.values or saved.next or saved.tasks:
+        # Nothing about a project goes to LangSmith, whatever this machine's settings are.
+        with tracing_context(enabled=False):
+            await graph.ainvoke(
+                None if saved.values else {"found": {}, "stopped": False},
+                config,
+                durability="sync",
+            )
         saved = await graph.aget_state(config)
-        # `next` leaves out tasks that are done but not yet part of a checkpoint.
-        if not saved.values or saved.next or saved.tasks:
-            # Nothing about a project goes to LangSmith, whatever this machine's settings are.
-            with tracing_context(enabled=False):
-                await graph.ainvoke(
-                    None if saved.values else {"found": {}, "stopped": False},
-                    config,
-                    durability="sync",
-                )
-            saved = await graph.aget_state(config)
-        await _save(run_id, request, State(**saved.values), db_url)
+    await _save(run_id, request, State(**saved.values), db_url)
 
 
 async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> None:

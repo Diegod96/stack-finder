@@ -38,3 +38,19 @@ make clean   # delete this checkout's database, containers and images
 - `docker/reader/Dockerfile` takes Chromium from Debian as it was on one day. Move `DEBIAN_DAY` and `CHROMIUM` on to get security fixes.
 
 `make bench ARGS="native docker --out /a/folder/outside/git"` times the containers against this Mac. `bench/run.py` says how. Run one at a time, with nothing else heavy going on.
+
+## Hosting
+
+The page is on Vercel, the API and page reader are on Cloudflare Containers, and the database is on Neon. All of it is private.
+
+```
+(cd cloud && npx wrangler@4.177.0 deploy)   # the API and the page reader. Needs Docker and Node 22.19 or later
+(cd web && vercel deploy --prod)            # the page
+```
+
+- Every Vercel address needs a sign-in to the Vercel account. The page adds `API_TOKEN` to its calls, and Cloudflare refuses calls without it.
+- The page reader has no address of its own. Only the API can reach it.
+- Both containers sleep when nobody uses them. The first request after that takes longer.
+- `cloud/src/index.js` allows 20 runs a day. Each run also has its own AI spending limit.
+- Cloudflare's secrets are `DATABASE_URL` (Neon's direct address, not the pooled one), `API_TOKEN` and `READER_TOKEN`. `ANTHROPIC_API_KEY` is optional. Vercel's are `API_URL` and the same `API_TOKEN`.
+- A deploy reaches the containers once they have gone to sleep, so it can take a few minutes.

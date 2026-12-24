@@ -41,4 +41,5 @@ Build what the plan asks for. No extra layers, settings or features "for later".
 - `reader/`, `ai/`, `prices/`, `rules/`, `projects/`: one job each. Other folders import only from the folder's `__init__.py`, which holds its agreed functions.
 - `api/src/stack_finder/sample/`: a made-up report the page and tests use. Its vendors are invented.
 - `web/`: the page.
+- `cloud/`: runs the API and page reader on Cloudflare. README.md says how to deploy.
 - `compose.app.yaml`, `api/Dockerfile`, `docker/reader/`: the containers. `bench/`: times them.

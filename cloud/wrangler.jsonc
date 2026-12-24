@@ -1,0 +1,31 @@
+// The API and the page reader on Cloudflare Containers. README.md says how to deploy.
+{
+  "name": "stack-finder",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-23",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "containers": [
+    {
+      "class_name": "Api",
+      "scheduling_policy": "durable_object",
+      "images": { "api": { "dockerfile": "../api/Dockerfile" } }
+    },
+    {
+      "class_name": "Reader",
+      "scheduling_policy": "durable_object",
+      "images": { "reader": { "dockerfile": "../docker/reader/Dockerfile" } }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "API", "class_name": "Api" },
+      { "name": "READER", "class_name": "Reader" }
+    ]
+  },
+  "exports": {
+    "Api": { "type": "durable-object", "storage": "sqlite" },
+    "Reader": { "type": "durable-object", "storage": "sqlite" }
+  }
+}
