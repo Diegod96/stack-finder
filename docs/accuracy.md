@@ -1,33 +1,31 @@
 # How accurate is Stack Finder?
 
-Stack Finder reads a project's code, works out what it needs, and recommends a tool and plan. It uses facts from vendors' own pages: prices, limits and features. We checked those facts by hand, fixed what was wrong, and checked again.
+Stack Finder reads a project's code, works out what it needs, and recommends a tool and plan. It uses facts from vendors' own pages: prices, limits and features. We checked those facts by hand, fixed what was wrong, and checked again. It took three rounds of fixes.
 
 Checked on 24 December 2026, with six real open source projects.
 
 | | Before the fixes | After the fixes |
 |---|---|---|
-| Facts checked | 564 | 618 |
-| Facts that are right | 485 (86.0%) | 605 (97.9%) |
-| Wrong facts marked "verified" (target: 0) | 40 | **9** |
-| Facts shown as "unknown" | 51 (9.0%) | 18 (2.9%) |
+| Facts checked | 564 | 725 |
+| Facts that are right | 485 (86.0%) | 723 (99.7%) |
+| Wrong facts marked "verified" (target: 0) | 40 | **0 found** |
+| Facts shown as "unknown" | 51 (9.0%) | 16 (2.2%) |
 | Of those, the vendor's pages really do not say | 12 | 14 |
-| Sound picks | 1 of 6 | 4 of 6 |
-| Average AI cost of a run | $0.0051 (6 runs) | $0.0039 (5 runs) |
+| Sound picks | 1 of 6 | 6 of 6 |
+| Average AI cost of a run | $0.0051 (6 runs) | $0.0053 (6 runs) |
 
-**We missed the target: 9 wrong facts are still marked "verified".**
-
-**Two picks are not the cheapest.** For uptime-kuma and Vaultwarden we pick a $4 server that meets their needs. We leave out one from Vultr that would also fit, at $3.50 a month in New Jersey only.
+**We found no wrong fact in the last check, but there may still be some.** No second reviewer went over the last count. After the first round of fixes, a second reviewer found eight wrong facts that we had missed.
 
 **This is not a blind test.** We used these same six projects to find the bugs, so the "after" numbers show that the fixes worked. A project we have never tried may do worse.
 
 ## What is still wrong or missing
 
-- **Nine wrong facts.** Six are Linode's data transfer, which we show in GB when Linode counts in GiB, about 7% more. Our price list was fixed for this on the same day, after these reports were made. For two more, we say Aiven's Free and Developer databases cannot be hosted in Europe. They can. Last, we say Render's free Postgres database sleeps when it is quiet. It does not. It expires after 30 days instead.
-- **Four facts we show as unknown, though a vendor page states them.** They are Aiven's price for extra storage, two facts about CockroachDB, and WebSockets on DigitalOcean App Platform.
+- **Two facts we show as unknown, though the vendor states them.** Both are what CockroachDB charges for data transfer past 10 TiB a month. Its price drops in steps, and our price list can hold only one price.
+- **Three plans can show too low a bill in Europe.** PlanetScale PS-5 and Fly.io's two Free plans are listed once, at the US price. Past what they include, Europe can cost more.
 - **Two needs we cannot show.** Vaultwarden needs HTTPS, and excalidraw-room must run as a single copy.
-- **Vaultwarden was not run again on the live service.** Its "after" pick comes from the same rules, run offline.
+- **Two picks are for a small Vultr server at $3.50 a month.** It fits uptime-kuma and Vaultwarden on paper and costs the least. But Vultr means it for early development and testing, and sells it in New Jersey only. The next one costs $4.
 
-None of these 13 facts changes a pick. [The detail](accuracy/after.md) has each one, with its quote and link.
+None of the first three changes a pick. [The detail](accuracy/after.md) has the quotes, links and sums.
 
 ## How we measured
 
@@ -35,8 +33,8 @@ None of these 13 facts changes a pick. [The detail](accuracy/after.md) has each 
 - **An unknown is right** only when we found no vendor page that states the answer.
 - **Units:** memory in GiB counts as GB. Disk or data transfer in GiB shown as GB is wrong, because 1 GiB is 1.07 GB.
 - **A pick is sound** when it meets the project's needs, its bill is right when worked out by hand, and we left out no cheaper plan that fits.
-- **After the fixes,** we checked every new or changed fact in full, and a random 1 in 5 of the rest. For the others we only read our quote against our value again.
-- **A second reviewer** then checked our work and found eight wrong facts we had missed. They are counted here, but there may be more like them.
+- **The three rounds:** the first fixed what the first check found. We counted again, and 9 wrong facts were left. The second round fixed those, and a third check found 4 more. The third round fixed those.
+- **In the last count,** we checked all 174 new or changed facts in full. The other 551 kept their earlier result. For those we checked that each quote is still on its page, and looked for other pages from the same vendor that correct it.
 - **AI cost** is what each run spent. Runs reuse facts already on file, so reading a vendor for the first time costs more.
 - **One fact can cover several plans.** The fixes also added facts, so the two totals differ.
 
