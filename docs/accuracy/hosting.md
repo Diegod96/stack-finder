@@ -32,6 +32,11 @@ No price is wrong. Four wrong facts use the wrong unit, one describes the wrong 
 | 61 | heroku: eco | feature.background_workers | true | false beside a web app; true for an app with only a worker | "In addition to the web dyno sleeping, if you have a worker Eco dyno, it also sleeps." | [page](https://devcenter.heroku.com/articles/eco-dyno-hours) | 2026-12-24 | wrong | Wrong case. The need is "a second process that is always running", beside the web app. Our quote covers apps with no web process, and our own note says the worker sleeps. File: `api/src/stack_finder/prices/vendors.toml` |
 | 115 | render: 0.5c-512mb, 1c-2g, 2c-4g | feature.always_on | true | true | "To remove the Free instance limitations described below, you can upgrade your service to any paid compute plan." | [page](https://render.com/docs/free) | 2026-12-24 | wrong | Quote does not prove it. The value is true, but our quote says any web service runs continuously, which is false for Free. It does not name paid plans. File: `api/src/stack_finder/prices/vendors.toml` |
 
+### Right, with a condition
+
+- **DigitalOcean extra transfer (12, 18, 24, 30).** The price and its "per GiB" label match the page. But `api/src/stack_finder/rules/bill.py` charges it per GB, so a bill past the allowance comes out about 7% too high.
+- **Render transfer allowance (123, 128, 134, 144).** The 5 GB belongs to the whole Hobby workspace, not to each service. Our quote names Hobby and our bills add no workspace fee, so 5 GB is the right number. A Pro workspace gets 25 GB. The report should say this.
+
 ### Left out of the reports
 
 These are not rows in the fact list, so they are not in the totals.
@@ -55,7 +60,7 @@ These are not rows in the fact list, so they are not in the totals.
 | excalidraw-room | Postgres | unknown | No. The only source file uses no database, and no database package is listed | [src/index.ts:1](https://github.com/excalidraw/excalidraw-room/blob/03ff435860b508d7cd9e005cfc90f7977ae2a593/src/index.ts#L1), [package.json:2](https://github.com/excalidraw/excalidraw-room/blob/03ff435860b508d7cd9e005cfc90f7977ae2a593/package.json#L2) | wrongly unknown |
 | excalidraw-room | Locks held for a whole session | unknown | No. There is no database | [src/index.ts:1](https://github.com/excalidraw/excalidraw-room/blob/03ff435860b508d7cd9e005cfc90f7977ae2a593/src/index.ts#L1) | wrongly unknown |
 | excalidraw-room | A second process that is always running | unknown | No. One server is the whole app | [package.json:32](https://github.com/excalidraw/excalidraw-room/blob/03ff435860b508d7cd9e005cfc90f7977ae2a593/package.json#L32) | wrongly unknown |
-| excalidraw-room | Live connections (WebSockets) | must | Yes, with socket.io | [package.json:18](https://github.com/excalidraw/excalidraw-room/blob/03ff435860b508d7cd9e005cfc90f7977ae2a593/package.json#L18), [src/index.ts:42](https://github.com/excalidraw/excalidraw-room/blob/03ff435860b508d7cd9e005cfc90f7977ae2a593/src/index.ts#L42) | right |
+| excalidraw-room | Live connections (WebSockets) | must | Live connections, yes. WebSockets, preferred: the server also allows plain HTTP polling, so this should be nice | [package.json:18](https://github.com/excalidraw/excalidraw-room/blob/03ff435860b508d7cd9e005cfc90f7977ae2a593/package.json#L18), [src/index.ts:43](https://github.com/excalidraw/excalidraw-room/blob/03ff435860b508d7cd9e005cfc90f7977ae2a593/src/index.ts#L43) | wrong |
 | excalidraw-room | Runs a Dockerfile | must | It has a Dockerfile, but also runs without one, so this should be nice. Every tool passes, so the pick does not change | [Dockerfile:1](https://github.com/excalidraw/excalidraw-room/blob/03ff435860b508d7cd9e005cfc90f7977ae2a593/Dockerfile#L1), [README.md:26](https://github.com/excalidraw/excalidraw-room/blob/03ff435860b508d7cd9e005cfc90f7977ae2a593/README.md#L26) | wrong |
 | excalidraw-room | Automatic backups | nice (a guess) | Nothing to back up. It keeps no data | [src/index.ts:42](https://github.com/excalidraw/excalidraw-room/blob/03ff435860b508d7cd9e005cfc90f7977ae2a593/src/index.ts#L42) | wrong |
 | excalidraw-room | Never sleeps when it is quiet | unknown, with a question | The code does not say | None | right |
@@ -69,13 +74,20 @@ These are not rows in the fact list, so they are not in the totals.
 
 Render Free costs $0 and includes 5 GB of data transfer. The side project size assumes 8 GB, so (8 - 5) x $0.15 = **$0.45**. The 8 GB is our guess, not a measurement. In our own likely range of 2 to 30 GB, the bill runs from $0 to $3.75.
 
-The $0.45 needs a card on file. Without one, Render stops the service for the rest of the month after 5 GB.
+This is for a Hobby workspace with all 5 GB still unused, and it needs a card on file. Without one, Render stops the service for the rest of the month after 5 GB.
+
+### The cheaper option we left out
+
+Fly.io's Free plan covers $5 of usage a month for a personal account with a card. One 512 MB machine running all month in Ashburn, with 8 GB of transfer, comes to $3.85, so the bill is **$0**. Two conditions matter:
+
+- The $5 must not already be used by other apps.
+- Fly.io [creates 2 machines by default](https://docs.fly.io/about/free-plan). It must be set up with `fly deploy --ha=false`. Two machines cost (2 x $3.69) + $0.16 = $7.54, which is over $5 and billed in full.
 
 ### umami: not sound
 
 - **Pick:** Render Free, $0 + $0.45 = **$0.45**. Our sum is right.
 - **Runner-up:** Fly.io 512 MB, $3.69 + (8 x $0.02) = **$3.85**. Our sum is right at standard rates.
-- **It is not the cheapest.** $3.85 is under Fly.io's $5 of free monthly usage, so the runner-up costs $0 on a personal account that has the allowance to spare. It can also stay on all the time.
+- **It is not the cheapest.** The runner-up costs $0 on Fly.io's Free plan, under the conditions above. It can also stay on all the time, with automatic stopping turned off.
 - **Sleep hurts this app.** Render Free sleeps after 15 quiet minutes and takes about one minute to wake. Umami records visits sent from other sites, and its tracker ignores a failed send ([src/tracker/index.ts:529](https://github.com/umami-software/umami/blob/71b7be542490e6b7b342e4cf6873af592fbc1833/src/tracker/index.ts#L529)). Visits after a quiet spell could be lost. We did not test this. We showed sleeping as an open question, then picked a plan that sleeps.
 - **The database is extra.** The $0.45 covers hosting only. A free Render Postgres database expires after 30 days.
 - **Setup tip:** true and the link is right, but umami already keeps its data in Postgres. Adding a card, or the 30-day database limit, would help more.
@@ -84,16 +96,16 @@ The $0.45 needs a card on file. Without one, Render stops the service for the re
 ### excalidraw-room: not sound on cost, but it would work
 
 - **Pick:** Render Free, $0 + $0.45 = **$0.45**. Our sum is right.
-- **Runner-up:** Heroku Eco, $5 flat with 8 GB well under 2 TB = **$5.00**. Our sum is right, but it is the wrong runner-up. Fly.io 512 MB costs $3.85 and was dropped only because we wrongly showed its WebSockets as unknown.
-- **It is not the cheapest.** As above, Fly.io costs $0 within its free usage. At standard rates, Render Free would still win.
+- **Runner-up:** Heroku Eco, $5 flat with 8 GB well under 2 TB = **$5.00**. Our sum is right, but it is the wrong runner-up. Fly.io 512 MB costs $3.85 and was dropped because we made WebSockets a must and wrongly showed Fly.io's as unknown.
+- **It is not the cheapest.** Fly.io costs $0 under the conditions above, and one machine is also what this app needs. At standard rates, Render Free would still win.
 - **Sleep matters less here.** The app stores nothing, and messages from connected people keep Render awake. The first person to join after a quiet spell waits about one minute.
 - **Explanation:** it never says that the picked plan sleeps. It should.
 - **Setup tip:** true and the link is right, but this app stores no data, so it does not help.
-- **Flip sentence:** wrong. At 0.51 GB of memory, it names Railway Hobby at (0.51 x $10) + (0.1 x $20) + (8 x $0.05) = $7.50. With the WebSockets fact fixed, Fly.io 1 GB wins at $6.86.
+- **Flip sentence:** wrong. At 0.51 GB of memory, it names Railway Hobby at (0.51 x $10) + (0.1 x $20) + (8 x $0.05) = $7.50. With either WebSockets mistake fixed, Fly.io 1 GB wins at $6.86.
 
 ## 5. All facts
 
-Quotes leave out link and bold formatting. For the Heroku facts we rightly show as unknown, the quote is the closest thing Heroku says.
+Quotes leave out link and bold formatting. For the Heroku facts we rightly show as unknown, the quote gives the limit but not what happens past it.
 
 | ID | Tool and plans | Fact | Our value | Vendor's value | Quote | Link | Date | Result |
 |---|---|---|---|---|---|---|---|---|
@@ -154,7 +166,7 @@ Quotes leave out link and bold formatting. For the Heroku facts we rightly show 
 | 55 | heroku: basic, eco, performance-m, standard-2x | feature.websockets | true | true | "For more details on the WebSocket protocol refer to RFC 6455, which is the version supported on Heroku." | [page](https://devcenter.heroku.com/articles/websockets) | 2026-12-24 | wrong |
 | 56 | heroku: basic | limit.memory_gb | 0.5 GB | 0.5 GB | "\| Basic \| $7 \| 0.5 GB \|" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 57 | heroku: basic | limit.transfer_gb | 2000 GB | 2 TB | "Network bandwidth is soft limited at 2TB per app per month." | [page](https://devcenter.heroku.com/articles/limits) | 2026-12-24 | right |
-| 58 | heroku: basic | past.transfer_gb | unknown | Not stated. Read: limits, pricing, dyno tiers, dyno scaling and the use policy | "Soft limits are consumable resources that you agree not to exceed." | [page](https://www.heroku.com/policy/20200528-aup/) | 2026-12-24 | right |
+| 58 | heroku: basic | past.transfer_gb | unknown | Not stated. Read: limits, pricing, dyno tiers and dyno scaling | "Network bandwidth is soft limited at 2TB per app per month." | [page](https://devcenter.heroku.com/articles/limits) | 2026-12-24 | right |
 | 59 | heroku: basic | price.base | $7.00 a month | $7.00 a month | "\| Basic \| $7 \| 0.5 GB \|" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 60 | heroku: eco | feature.always_on | false | false | "Sleeps after 30 minutes of inactivity" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 61 | heroku: eco | feature.background_workers | true | false beside a web app; true for an app with only a worker | "In addition to the web dyno sleeping, if you have a worker Eco dyno, it also sleeps." | [page](https://devcenter.heroku.com/articles/eco-dyno-hours) | 2026-12-24 | wrong |
@@ -162,18 +174,18 @@ Quotes leave out link and bold formatting. For the Heroku facts we rightly show 
 | 63 | heroku: eco | limit.memory_gb | 0.5 GB | 0.5 GB | "\| Eco \| $5 \| 0.5 GB \|" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 64 | heroku: eco | limit.transfer_gb | 2000 GB | 2 TB | "Network bandwidth is soft limited at 2TB per app per month." | [page](https://devcenter.heroku.com/articles/limits) | 2026-12-24 | right |
 | 65 | heroku: eco | past.active_hours | pause | pause | "all Eco dynos on your account are forced to sleep for the rest of the month" | [page](https://devcenter.heroku.com/articles/eco-dyno-hours) | 2026-12-24 | right |
-| 66 | heroku: eco | past.transfer_gb | unknown | Not stated. Read: limits, pricing, dyno tiers, dyno scaling and the use policy | "Soft limits are consumable resources that you agree not to exceed." | [page](https://www.heroku.com/policy/20200528-aup/) | 2026-12-24 | right |
+| 66 | heroku: eco | past.transfer_gb | unknown | Not stated. Read: limits, pricing, dyno tiers and dyno scaling | "Network bandwidth is soft limited at 2TB per app per month." | [page](https://devcenter.heroku.com/articles/limits) | 2026-12-24 | right |
 | 67 | heroku: eco | price.base | $5.00 a month | $5.00 a month | "\| Eco \| $5 \| 0.5 GB \|" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 68 | heroku: performance-m | feature.background_workers | true | true | "\| Performance-M \| $250 \| 2.5 GB \| 12x \| No \| Includes all Standard features;" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 69 | heroku: performance-m | limit.memory_gb | 2.5 GB | 2.5 GB | "\| Performance-M \| $250 \| 2.5 GB \|" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 70 | heroku: performance-m | limit.transfer_gb | 2000 GB | 2 TB | "Network bandwidth is soft limited at 2TB per app per month." | [page](https://devcenter.heroku.com/articles/limits) | 2026-12-24 | right |
-| 71 | heroku: performance-m | past.transfer_gb | unknown | Not stated. Read: limits, pricing, dyno tiers, dyno scaling and the use policy | "Soft limits are consumable resources that you agree not to exceed." | [page](https://www.heroku.com/policy/20200528-aup/) | 2026-12-24 | right |
+| 71 | heroku: performance-m | past.transfer_gb | unknown | Not stated. Read: limits, pricing, dyno tiers and dyno scaling | "Network bandwidth is soft limited at 2TB per app per month." | [page](https://devcenter.heroku.com/articles/limits) | 2026-12-24 | right |
 | 72 | heroku: performance-m | price.base | $250.00 a month | $250.00 a month | "\| Performance-M \| $250 \| 2.5 GB \|" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 73 | heroku: standard-2x | feature.always_on | true | true | "\| Standard-2X \| $50 \| 1 GB \| 2x-8x \| No \| Includes all Basic features;" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 74 | heroku: standard-2x | feature.background_workers | true | true | "\| Standard-2X \| $50 \| 1 GB \| 2x-8x \| No \| Includes all Basic features; Simple horizontal scalability; App metrics and threshold alerts; Preboot and zero-downtime deploys; Unlimited process types; Unlimited background workers;" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 75 | heroku: standard-2x | limit.memory_gb | 1 GB | 1 GB | "\| Standard-2X \| $50 \| 1 GB \|" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 76 | heroku: standard-2x | limit.transfer_gb | 2000 GB | 2 TB | "Network bandwidth is soft limited at 2TB per app per month." | [page](https://devcenter.heroku.com/articles/limits) | 2026-12-24 | right |
-| 77 | heroku: standard-2x | past.transfer_gb | unknown | Not stated. Read: limits, pricing, dyno tiers, dyno scaling and the use policy | "Soft limits are consumable resources that you agree not to exceed." | [page](https://www.heroku.com/policy/20200528-aup/) | 2026-12-24 | right |
+| 77 | heroku: standard-2x | past.transfer_gb | unknown | Not stated. Read: limits, pricing, dyno tiers and dyno scaling | "Network bandwidth is soft limited at 2TB per app per month." | [page](https://devcenter.heroku.com/articles/limits) | 2026-12-24 | right |
 | 78 | heroku: standard-2x | price.base | $50.00 a month | $50.00 a month | "\| Standard-2X \| $50 \| 1 GB \|" | [page](https://www.heroku.com/pricing/) | 2026-12-24 | right |
 | 79 | northflank: compute-100-2, compute-200, compute-50 | feature.docker | true | true | "ServicesBuild and deploy your code and custom Docker images" | [page](https://northflank.com/pricing) | 2026-12-24 | right |
 | 80 | northflank: compute-100-2, compute-200, compute-50 | feature.eu_region | true | true | "\| Europe West \| `europe-west` \|" | [page](https://northflank.com/docs/v1/application/run/deploy-to-a-region) | 2026-12-24 | right |
