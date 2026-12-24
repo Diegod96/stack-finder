@@ -6,6 +6,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": true },
+  "triggers": { "crons": ["15 10 * * *"] }, // the daily price job, 10:15 UTC
   "containers": [
     {
       "class_name": "Api",

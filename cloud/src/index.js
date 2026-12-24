@@ -4,6 +4,7 @@ import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 
 const RUNS_PER_DAY = 20; // each run may also spend up to its own limit on AI
 const CHECK_EVERY_MS = 30_000;
+const PRICES_MAY_TAKE_MS = 14 * 60_000; // Cloudflare ends a scheduled job after 15 minutes
 const MOST_FAILURES = 20; // in a row. Then the next visit starts the API and its unfinished runs
 
 // Cloudflare starts processes with more rights than compose.app.yaml does. Give them up first.
@@ -67,19 +68,23 @@ export class Api extends Service {
   health = "/api/sizes";
   idleMs = 120_000;
 
-  options() {
+  settings() {
     const env = {
       DATABASE_URL: this.env.DATABASE_URL,
       FIRECRAWL_LOCAL_URL: "http://reader.internal",
       FIRECRAWL_LOCAL_TOKEN: this.env.READER_TOKEN,
     };
     if (this.env.ANTHROPIC_API_KEY) env.ANTHROPIC_API_KEY = this.env.ANTHROPIC_API_KEY;
+    return env;
+  }
+
+  options() {
     const serve = "exec uvicorn stack_finder.app:app --host 0.0.0.0 --port 8000";
     return {
       image: this.ctx.container.images.api,
       instance: { vcpu: 1, memoryMib: 1024, diskMb: 4000 },
       entrypoint: [...FEWER_RIGHTS, "sh", "-c", `stack-finder migrate && ${serve}`],
-      env,
+      env: this.settings(),
     };
   }
 
@@ -112,6 +117,19 @@ export class Api extends Service {
     } finally {
       if (starts) await this.lookLater();
     }
+  }
+
+  // The daily job. What it did is in the logs. If it is cut off, tomorrow's run catches up.
+  async updatePrices() {
+    await this.ready();
+    const job = await this.ctx.container.exec([...FEWER_RIGHTS, "stack-finder", "prices", "run"], {
+      env: this.settings(),
+      stderr: "combined",
+      signal: AbortSignal.timeout(PRICES_MAY_TAKE_MS),
+    });
+    const { stdout, exitCode } = await job.output();
+    console.log(`prices, exit code ${exitCode}\n${new TextDecoder().decode(stdout)}`);
+    if (exitCode !== 0) throw new Error(`the price job ended with exit code ${exitCode}`);
   }
 
   async mayStart() {
@@ -225,6 +243,10 @@ function same(request, token) {
 }
 
 export default {
+  scheduled(_event, env) {
+    return env.API.getByName("one").updatePrices();
+  },
+
   async fetch(request, env) {
     if (!same(request, env.API_TOKEN)) return new Response("Not allowed", { status: 401 });
     if (!new URL(request.url).pathname.startsWith("/api/")) return new Response(null, { status: 404 });
