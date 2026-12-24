@@ -134,8 +134,7 @@ export class Api extends Service {
     for (const secret of [env.DATABASE_URL, env.FIRECRAWL_LOCAL_TOKEN, env.ANTHROPIC_API_KEY]) {
       if (secret) said = said.replaceAll(secret, "[hidden]");
     }
-    console.log(`prices, exit code ${exitCode}\n${said}`);
-    if (exitCode !== 0) throw new Error(`the price job ended with exit code ${exitCode}`);
+    return { exitCode, said };
   }
 
   async mayStart() {
@@ -249,8 +248,11 @@ function same(request, token) {
 }
 
 export default {
-  scheduled(_event, env) {
-    return env.API.getByName("one").updatePrices();
+  async scheduled(_event, env) {
+    // Said here, because the log of the object can show up many minutes later.
+    const { exitCode, said } = await env.API.getByName("one").updatePrices();
+    console.log(`prices, exit code ${exitCode}\n${said}`);
+    if (exitCode !== 0) throw new Error(`the price job ended with exit code ${exitCode}`);
   },
 
   async fetch(request, env) {
