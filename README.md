@@ -51,6 +51,7 @@ The page is on Vercel, the API and page reader are on Cloudflare Containers, and
 - Every Vercel address needs a sign-in to the Vercel account. The page adds `API_TOKEN` to its calls, and Cloudflare refuses calls without it.
 - The page reader has no address of its own. Only the API can reach it.
 - Both containers sleep when nobody uses them. The first request after that takes longer.
+- Cloudflare runs the price job every day at 10:15 UTC. `npx wrangler@4.177.0 tail` and the dashboard show its log. Plans it holds keep their old price until someone decides: `cd api && DATABASE_URL=... uv run stack-finder prices held`, then `approve` or `reject`.
 - `cloud/src/index.js` allows 20 runs a day. Each run also has its own AI spending limit.
 - Cloudflare's secrets are `DATABASE_URL` (Neon's direct address, not the pooled one), `API_TOKEN` and `READER_TOKEN`. `ANTHROPIC_API_KEY` is optional. Vercel's are `API_URL` and the same `API_TOKEN`.
 - A deploy reaches the containers once they have gone to sleep, so it can take a few minutes.

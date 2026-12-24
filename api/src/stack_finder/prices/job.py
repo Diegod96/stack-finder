@@ -29,7 +29,7 @@ from ..shapes import (
 from . import read, store
 from .vendors import Listing, Rates, Slot, facts, listings, money, shown, with_facts
 
-AI_LIMIT_USD = Decimal(1)  # for a whole day
+AI_LIMIT_USD = Decimal("0.25")  # for a whole day, so about $8 a month at most
 DOCS_EVERY = timedelta(days=7)
 BIG_MOVE = Decimal("0.25")
 RATES_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
@@ -163,6 +163,9 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
         why = "AI limit reached" if isinstance(error, SpendLimitReached) else repr(error)
         said.append(f"{id}: the AI could not read a changed page, kept the last facts. {why}")
         answers = {}
+    if await _read_since(conn, id, good):
+        await conn.commit()
+        return [*said, f"{id}: skipped, another run read newer pages"]
     for item in lost:
         plan_id, slot = item.plan.id, item.slot
         answer = answers.get((plan_id, slot))
@@ -259,6 +262,24 @@ async def _changed(
     )
     last = dict(await rows.fetchall())
     return {url for url, page in good.items() if last.get(url) != _fingerprint(page, x, plans)}
+
+
+async def _read_since(conn: Conn, id: str, good: dict[str, Page]) -> bool:
+    """Another run, such as a person's comparison, saved a newer copy of one of these pages.
+
+    Until the next commit, no other run can save this product.
+    """
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"prices:{id}"])
+    rows = await conn.execute(
+        "select url, greatest(last_checked_at, "
+        "case when last_failure is null then last_tried_at end) "
+        "from source_checks where product_id = %s",
+        [id],
+    )
+    return any(
+        url in good and at is not None and at > good[url].fetched_at
+        for url, at in await rows.fetchall()
+    )
 
 
 async def _save_check(conn: Conn, id: str, page: Page, content_hash: str | None) -> None:

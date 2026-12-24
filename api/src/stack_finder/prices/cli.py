@@ -1,8 +1,6 @@
 """Commands for the price list. The daily job is `prices run`.
 
-It is not scheduled anywhere. To run it at 6:15 every morning on this Mac, from the repo's folder:
-
-    (crontab -l; echo "15 6 * * * cd $PWD && PATH=$PATH make cli ARGS='prices run'") | crontab -
+cloud/ runs it every day on the hosted database. For this checkout's own database, run it by hand.
 """
 
 import argparse
