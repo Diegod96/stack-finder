@@ -224,7 +224,7 @@ function Plot(props: {
     const text = d.id === pick ? `Pick: ${d.name}` : d.name;
     const long = text.length * 6.8;
     const left = Math.min(Math.max(2, x(d.cost) - long - 6), width - long);
-    const label = { text, left, right: left + long, y: y(d.gets) - 12 };
+    const label = { text, left, right: left + long, y: y(d.gets) - 17 };
     const clash = names.some(
       (n) => Math.abs(n.y - label.y) < 17 && n.left < label.right + 6 && label.left < n.right + 6,
     );
@@ -259,7 +259,7 @@ function Plot(props: {
           >
             <g aria-hidden="true">
               <text className="axis" x={0} y={12}>
-                {SIDES[side]}
+                {SIDES[side]}, low end stretched
               </text>
               {rows.map((a) => (
                 <g key={a}>
