@@ -8,12 +8,14 @@ This is the second check, on the reports made after the fixes. [accuracy.md](../
 |---|---|---|---|---|---|
 | Databases | 285 | 279 | 3 | 3 | 0 |
 | App hosting | 167 | 166 | 0 | 1 | 0 |
-| Servers | 166 | 166 | 0 | 0 | 0 |
-| All | 618 | 611 | 3 | 4 | 0 |
+| Servers | 166 | 160 | 6 | 0 | 0 |
+| All | 618 | 605 | 9 | 4 | 0 |
 
 - **Checked in full:** 150 facts. That is every one that was new or changed, or not right the first time, and three more.
-- **Rechecked at random:** 95 of the other 468. All 95 were right.
-- **The other 373** had not changed, so they first kept their old result. A reviewer then found two of them wrong: Aiven in Europe. After that we read all 373 quotes against their values again and found no more. We did not search other pages for them, so one could still be wrong.
+- **Rechecked at random:** 95 of the other 468. One was wrong: Linode's transfer.
+- **The other 373** had not changed, so they kept their old result. We only read each quote against its value again. Four turned out wrong: Aiven in Europe, and Linode's transfer.
+- **We did not find these ourselves.** A second reviewer found the two Aiven facts and the six Linode facts. The quotes look right, and a different page corrects them. So there may be more like them.
+- **GB or GiB.** We count a vendor's GB as GB unless its own page says it means GiB. Railway's price per KB and Aiven's command line guide hint at GiB, but neither says so.
 - **Links:** every page we cite loaded on 2026-12-24, and every quote was on its page.
 - The server facts come from the uptime-kuma report only.
 
@@ -22,11 +24,12 @@ This is the second check, on the reports made after the fixes. [accuracy.md](../
 | Tool and plan | Fact | We say | The vendor says | Quote | Link | Result |
 |---|---|---|---|---|---|---|
 | Aiven: free and developer (2 facts) | Hosted in Europe | no, "verified" | Yes. You can choose Europe, but not the exact place. | "As with the Free tier, you can choose the geographical area (Asia Pacific, Australia, Europe or North America), but not the cloud provider or region." | [aiven.io](https://aiven.io/blog/new-developer-tier-for-aiven-for-postgres) | wrong |
+| Linode: all three plans (6 facts) | Transfer included, and the price past it | 1000, 2000 and 4000 GB, then $0.005 per GB | The same numbers, but in GiB. Our price list has been fixed since. We have not checked a report made with the fix. | "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion" | [techdocs.akamai.com](https://techdocs.akamai.com/cloud-computing/docs/understanding-how-billing-works) | wrong |
 | Render Postgres: free | Never sleeps when it is quiet | no, "verified" | It does not sleep. Our quotes prove something else: that it expires after 30 days. We said "no" on purpose, so that a plan that expires is not picked. The reason is good, but the fact is wrong. | "No idle spin-down." | [render.com](https://render.com/articles/do-render-apps-sleep-or-have-cold-starts) | wrong |
-| Aiven: startup-4 | Price of extra storage | unknown, "only the signed-in console gives the price" | $0.00054 per GB an hour in New York, about $0.39 a month. Its price page also says "From $0.39 per GB-month". | "disk_space_gb_price_usd":"0.00054" for `startup-4` in `do-nyc` | [price list](https://api.aiven.io/v1/service_types), which needs no sign-in, and [price page](https://aiven.io/pricing.md) | wrongly unknown |
+| Aiven: startup-4 | Price of extra storage | unknown, "only the signed-in console gives the price" | Its open price list has a rate for this plan. Its price page says "From $0.39 per GB-month". | "disk_space_gb_price_usd":"0.00054" for `startup-4` in `do-nyc` | [price list](https://api.aiven.io/v1/service_types), which needs no sign-in, and [price page](https://aiven.io/pricing.md) | wrongly unknown |
 | CockroachDB: standard-2vcpu | LISTEN/NOTIFY | unknown | No | "CockroachDB does not implement this mechanism, so it must be disabled explicitly" | [cockroachlabs.com](https://www.cockroachlabs.com/blog/embedded-durable-execution-dbos-cockroachdb/) | wrongly unknown |
 | CockroachDB: standard-2vcpu | What happens past 10 TiB of transfer | unknown | You pay a lower price: $0.08704 per GiB for the next 40 TiB. Our price list holds only one price. | "\|US, Canada, and Europe regions\|$0.09216\|$0.08704\|$0.07168\|$0.0512\|" | [cockroachlabs.com](https://www.cockroachlabs.com/pdf/Consumption_table_pricing.pdf) | wrongly unknown |
-| DigitalOcean App Platform: all four plans | Live connections (WebSockets) | unknown | Yes, but only in its own older tutorial, now archived. No current page says so. | "Please verify that the app is able to use `wss` when deploying a new websocket app to app platform." | [docs.digitalocean.com](https://docs.digitalocean.com/developer-center/deploy-an-app-using-websockets-to-app-platform/) | wrongly unknown |
+| DigitalOcean App Platform: all four plans | Live connections (WebSockets) | unknown | Yes, but only in its own older tutorial, now archived. We found no current page that says so. | "Please verify that the app is able to use `wss` when deploying a new websocket app to app platform." | [docs.digitalocean.com](https://docs.digitalocean.com/developer-center/deploy-an-app-using-websockets-to-app-platform/) | wrongly unknown |
 
 None of these changes a pick.
 

@@ -7,14 +7,14 @@ Checked on 24 December 2026, with six real open source projects.
 | | Before the fixes | After the fixes |
 |---|---|---|
 | Facts checked | 564 | 618 |
-| Facts that are right | 488 (86.5%) | 611 (98.9%) |
-| Wrong facts marked "verified" (target: 0) | 37 | **3** |
+| Facts that are right | 485 (86.0%) | 605 (97.9%) |
+| Wrong facts marked "verified" (target: 0) | 40 | **9** |
 | Facts shown as "unknown" | 51 (9.0%) | 18 (2.9%) |
 | Of those, the vendor's pages really do not say | 12 | 14 |
 | Sound picks | 1 of 6 | 4 of 6 |
 | Average AI cost of a run | $0.0051 (6 runs) | $0.0039 (5 runs) |
 
-**We missed the target: 3 wrong facts are still marked "verified".**
+**We missed the target: 9 wrong facts are still marked "verified".**
 
 **Two picks are not the cheapest.** For uptime-kuma and Vaultwarden we pick a $4 server that meets their needs. We leave out one from Vultr that would also fit, at $3.50 a month in New Jersey only.
 
@@ -22,12 +22,12 @@ Checked on 24 December 2026, with six real open source projects.
 
 ## What is still wrong or missing
 
-- **Three wrong facts.** We say Aiven's Free and Developer databases cannot be hosted in Europe. They can. We say Render's free Postgres database sleeps when it is quiet. It does not. It expires after 30 days instead.
+- **Nine wrong facts.** Six are Linode's data transfer, which we show in GB when Linode counts in GiB, about 7% more. Our price list was fixed for this on the same day, after these reports were made. For two more, we say Aiven's Free and Developer databases cannot be hosted in Europe. They can. Last, we say Render's free Postgres database sleeps when it is quiet. It does not. It expires after 30 days instead.
 - **Four facts we show as unknown, though a vendor page states them.** They are Aiven's price for extra storage, two facts about CockroachDB, and WebSockets on DigitalOcean App Platform.
 - **Two needs we cannot show.** Vaultwarden needs HTTPS, and excalidraw-room must run as a single copy.
 - **Vaultwarden was not run again on the live service.** Its "after" pick comes from the same rules, run offline.
 
-None of these seven facts changes a pick. [The detail](accuracy/after.md) has each one, with its quote and link.
+None of these 13 facts changes a pick. [The detail](accuracy/after.md) has each one, with its quote and link.
 
 ## How we measured
 
@@ -36,6 +36,7 @@ None of these seven facts changes a pick. [The detail](accuracy/after.md) has ea
 - **Units:** memory in GiB counts as GB. Disk or data transfer in GiB shown as GB is wrong, because 1 GiB is 1.07 GB.
 - **A pick is sound** when it meets the project's needs, its bill is right when worked out by hand, and we left out no cheaper plan that fits.
 - **After the fixes,** we checked every new or changed fact in full, and a random 1 in 5 of the rest. For the others we only read our quote against our value again.
+- **A second reviewer** then checked our work and found eight wrong facts we had missed. They are counted here, but there may be more like them.
 - **AI cost** is what each run spent. Runs reuse facts already on file, so reading a vendor for the first time costs more.
 - **One fact can cover several plans.** The fixes also added facts, so the two totals differ.
 
