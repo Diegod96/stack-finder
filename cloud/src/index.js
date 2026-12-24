@@ -121,14 +121,20 @@ export class Api extends Service {
 
   // The daily job. What it did is in the logs. If it is cut off, tomorrow's run catches up.
   async updatePrices() {
+    const signal = AbortSignal.timeout(PRICES_MAY_TAKE_MS); // starting the container counts too
     await this.ready();
+    const env = this.settings();
     const job = await this.ctx.container.exec([...FEWER_RIGHTS, "stack-finder", "prices", "run"], {
-      env: this.settings(),
-      stderr: "combined",
-      signal: AbortSignal.timeout(PRICES_MAY_TAKE_MS),
+      env,
+      stderr: "ignore", // a crash can print the database's address
+      signal,
     });
     const { stdout, exitCode } = await job.output();
-    console.log(`prices, exit code ${exitCode}\n${new TextDecoder().decode(stdout)}`);
+    let said = new TextDecoder().decode(stdout);
+    for (const secret of [env.DATABASE_URL, env.FIRECRAWL_LOCAL_TOKEN, env.ANTHROPIC_API_KEY]) {
+      if (secret) said = said.replaceAll(secret, "[hidden]");
+    }
+    console.log(`prices, exit code ${exitCode}\n${said}`);
     if (exitCode !== 0) throw new Error(`the price job ended with exit code ${exitCode}`);
   }
 

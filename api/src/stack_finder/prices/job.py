@@ -163,6 +163,9 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
         why = "AI limit reached" if isinstance(error, SpendLimitReached) else repr(error)
         said.append(f"{id}: the AI could not read a changed page, kept the last facts. {why}")
         answers = {}
+    if await _read_since(conn, id, good):
+        await conn.commit()
+        return [*said, f"{id}: skipped, another run read newer pages"]
     for item in lost:
         plan_id, slot = item.plan.id, item.slot
         answer = answers.get((plan_id, slot))
@@ -259,6 +262,16 @@ async def _changed(
     )
     last = dict(await rows.fetchall())
     return {url for url, page in good.items() if last.get(url) != _fingerprint(page, x, plans)}
+
+
+async def _read_since(conn: Conn, id: str, good: dict[str, Page]) -> bool:
+    """Another run, such as a person's comparison, saved a newer copy of one of these pages."""
+    rows = await conn.execute(
+        "select url, last_tried_at from source_checks "
+        "where product_id = %s and last_failure is null",
+        [id],
+    )
+    return any(url in good and at > good[url].fetched_at for url, at in await rows.fetchall())
 
 
 async def _save_check(conn: Conn, id: str, page: Page, content_hash: str | None) -> None:

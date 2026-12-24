@@ -79,6 +79,19 @@ async def test_a_small_move_is_published_without_ai(db: Conn, web: Web) -> None:
     assert await states(db, "acme-db/big") == ["published"]
 
 
+async def test_an_older_page_never_replaces_a_newer_one(db: Conn, web: Web) -> None:
+    await refresh(db)
+    old = web.pages[PRICES]
+    web.now += timedelta(days=2)
+    web.edit("$20", "$24.50")
+    await refresh(db)
+    web.now -= timedelta(days=1)  # a slow run that read its pages before the one above
+    web.pages[PRICES] = old
+    assert await run(db) == ["acme-db: skipped, another run read newer pages"]
+    assert (await price(db)).amount == Decimal("24.50")
+    assert await states(db) == ["replaced", "published"]
+
+
 async def test_the_ai_reads_what_code_cannot(db: Conn, web: Web) -> None:
     await refresh(db)
     web.edit("$20 / month", "Now only 22 dollars")
