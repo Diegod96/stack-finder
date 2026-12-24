@@ -1,12 +1,14 @@
 """Prices per GiB or sold in steps, and plans that are free up to an amount."""
 
+import argparse
+import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
 
 from stack_finder.db import Conn
-from stack_finder.prices import job, store, vendors
+from stack_finder.prices import add_commands, job, store, vendors
 from stack_finder.prices.vendors import Slot, facts, listings
 from stack_finder.shapes import Evidence, NumberFact, Plan
 
@@ -54,6 +56,8 @@ quote = "$0.20 per GiB of storage"
 smallest_step = 1
 sold_in = {{ value = 10, unit = "GiB", from = "pricing", quote = "1 GB or steps of 10 GiB" }}
 """
+
+STEPS = "1 GB or steps of 10 GiB"
 
 PAGE = """# Small
 $5 of usage a month is free
@@ -107,7 +111,8 @@ async def test_old_published_facts_move_over_and_stay_quiet(db: Conn, acme: Web)
         assert await job.run(db) == []
         assert amounts(await small(db)) == amounts(new)
         assert [(p.units, p.smallest_step) for p in (await small(db)).prices] == [
-            (pytest.approx(p.units), p.smallest_step) for p in new.prices
+            (p.units, p.smallest_step)
+            for p in new.prices  # to the last digit
         ]
         acme.tomorrow()
     assert acme.asked == []
@@ -118,11 +123,8 @@ async def test_a_new_price_per_gib_needs_no_ai_and_keeps_its_unit(db: Conn, acme
     await job.run(db)
     units = (await small(db)).prices[0].units
     acme.edit("$0.02 per GiB", "$0.022 per GiB")
-    acme.edit("$5 of usage", "$6 of usage")
     acme.tomorrow()
-    assert await job.run(db) == [
-        "acme-db/small: published, transfer 0.02 USD -> 0.022 USD, how much is free 5 USD -> 6 USD"
-    ]
+    assert await job.run(db) == ["acme-db/small: published, transfer 0.02 USD -> 0.022 USD"]
     assert (await small(db)).prices[0].units == units
     assert acme.asked == []
 
@@ -131,7 +133,7 @@ async def test_a_new_price_per_gib_needs_no_ai_and_keeps_its_unit(db: Conn, acme
 async def test_new_steps_wait_for_a_person(db: Conn, acme: Web, gib: int, units: int) -> None:
     await job.run(db)
     quote = f"steps of {gib} GiB"
-    acme.edit("1 GB or steps of 10 GiB", quote)
+    acme.edit(STEPS, quote)
     proof = Evidence(quote=quote, url=PRICES, section="Small", checked_at=datetime.now(UTC))
     acme.answers["Small number"] = NumberFact(status="verified", value=gib * GIB, evidence=[proof])
     acme.tomorrow()
@@ -145,15 +147,57 @@ async def test_new_steps_wait_for_a_person(db: Conn, acme: Web, gib: int, units:
     assert (storage.units, storage.smallest_step) == (units, None)  # the old quote gave the 1 GB
 
 
-async def test_steps_that_left_the_page_are_held_as_unknown(db: Conn, acme: Web) -> None:
+async def test_a_new_free_amount_waits_for_a_person(
+    db: Conn,
+    db_url: str,
+    acme: Web,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The old quote also said that past it everything is charged. The new one may not."""
     await job.run(db)
-    acme.edit("1 GB or steps of 10 GiB\n", "")
+    acme.edit("$5 of usage a month is free", "$6 of usage a month is free")
+    acme.tomorrow()
+    (said,) = await job.run(db)
+    assert said == "acme-db/small: held, the quote for how much is free changed"
+
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    # The command runs in a thread here, and only the main one may handle signals.
+    monkeypatch.setattr(asyncio.SelectorEventLoop, "add_signal_handler", lambda *_: None)
+    parser = argparse.ArgumentParser()
+    add_commands(parser)
+    args = parser.parse_args(["held"])
+    assert await asyncio.to_thread(args.run, args) == 0
+    shown = capsys.readouterr().out
+    assert "how much is free: 6 USD" in shown
+    assert "the steps storage is sold in: 10.73741824" in shown
+    assert "1 GB or steps of 10 GiB" in shown
+
+
+@pytest.mark.parametrize(("quote", "gib", "smallest"), [(STEPS, 10, 1), ("20 GiB steps", 20, None)])
+async def test_steps_that_left_the_page_can_come_back(
+    db: Conn, acme: Web, quote: str, gib: int, smallest: int | None
+) -> None:
+    await job.run(db)
+    acme.edit(STEPS, "")
     acme.tomorrow()
     (said,) = await job.run(db)
     assert "the quote for the steps storage is sold in is gone" in said
-    assert (await small(db)).prices[1].sold_in == vendors.with_facts(await small(db), {}).prices[
-        1
-    ].sold_in  # still the published one
+    storage = (await small(db)).prices[1]
+    assert storage.sold_in and storage.sold_in.value == 10 * GIB  # still the published one
+    assert await store.approve(db, "acme-db/small")
+
+    acme.pages[PRICES] += quote
+    proof = Evidence(quote=quote, url=PRICES, section="Small", checked_at=datetime.now(UTC))
+    acme.answers["Small number"] = NumberFact(status="verified", value=gib * GIB, evidence=[proof])
+    acme.tomorrow()
+    (said,) = await job.run(db)
+    assert said.startswith("acme-db/small: held, ")
+    assert "the steps storage is sold in changed" in said
+    assert await store.approve(db, "acme-db/small")
+    storage = (await small(db)).prices[1]
+    assert storage.sold_in and storage.sold_in.value == gib * GIB
+    assert (storage.units, storage.smallest_step) == (gib, smallest)
 
 
 async def test_the_whole_list_replaces_what_was_published_before(db: Conn) -> None:

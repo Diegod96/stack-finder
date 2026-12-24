@@ -337,15 +337,20 @@ def _quantities(text: str) -> list[tuple[Decimal, str]]:
     return found
 
 
+def _asked(a: FactAsk) -> str:
+    """The question without "(for 1 GiB)" at its end, where the size is only a plan's name."""
+    return re.sub(r"\s*\(for .*\)$", "", a.question)
+
+
 def _number(
     value: Decimal, a: FactAsk, quote: str, around: str, places: list[_Place]
 ) -> Decimal | None:
     """The number asked for, in the unit asked for. 10 GiB of disk is 10.73741824 GB."""
     # "per month" is how often, not the unit asked for.
     asked = re.sub(
-        rf"(?:\b(?:per|an?|each|every)\s+|/\s*)(?:{_TIMES})\b", " ", a.question, flags=re.I
+        rf"(?:\b(?:per|an?|each|every)\s+|/\s*)(?:{_TIMES})\b", " ", _asked(a), flags=re.I
     )
-    wanted = {u for w in re.findall(_UNIT, asked) if _measure(u := _unit(w))}
+    wanted = {u: None for w in re.findall(_UNIT, asked) if _measure(u := _unit(w))}.keys()
     named = {_unit(w) for w in re.findall(_UNIT, quote)}
     topic = _topic(a)
     in_quote, on_page = _quantities(quote), _quantities(around)
@@ -430,7 +435,7 @@ def _charges(text: str) -> list[tuple[Decimal | None, str | None]]:
 _PERIOD = re.compile(
     r"\s*(?:/|per\b|an?\b|each\b)?\s*(hour|hr|day|dai|week|month|mo\b|year|yr|annu)", re.I
 )
-_PER_SIZE = re.compile(r"\s*(?:/|per\b)\s*([KMGT]i?B)\b")
+_PER = re.compile(r"\s*(?:/|\bper\b)\s*([A-Za-z]+)")
 _PERIODS = {"hr": "hour", "dai": "day", "mo": "month", "yr": "year", "annu": "year"}
 
 
@@ -449,13 +454,19 @@ def _wrong_period(charge: tuple[Decimal, str], question: str, around: str) -> bo
     return False
 
 
-def _wrong_size(charge: tuple[Decimal, str], question: str, around: str) -> bool:
-    """ "$0.02 per GiB" is not a price per GB. A question that names no size means GB."""
+def _wrong_size(charge: tuple[Decimal, str], question: str, place: _Place) -> bool:
+    """ "$0.02 per GiB" is not a price per GB. A question that names no size means GB.
+
+    The size right after the price decides, then one beside it, then its column or sentence."""
     asked = {u for w in re.findall(_UNIT, question) if (u := _unit(w)) in _POWER} or {"gb"}
-    for m in _CHARGE.finditer(around):
-        after = _PER_SIZE.match(around, m.end())
-        if after and charge in _charges(m[0]) and _unit(after[1]) not in asked:
-            return True
+    after = [
+        m[0]
+        for c in _CHARGE.finditer(place.text)
+        if charge in _charges(c[0]) and (m := _PER.match(place.text, c.end()))
+    ]
+    for text in (*after, place.text, *place.about):
+        if sizes := {u for w in _PER.findall(text) if (u := _unit(w)) in _POWER}:
+            return not sizes <= asked
     return False
 
 
@@ -475,9 +486,13 @@ def _money(
     topic = _topic(a)
     proven = (
         charge in charges
-        and any(charge in _charges(p.text) and _is_about(p, topic) for p in places)
+        and any(
+            charge in _charges(p.text)
+            and _is_about(p, topic)
+            and not _wrong_size(charge, _asked(a), p)
+            for p in places
+        )
         and not _wrong_period(charge, a.question, around)
-        and not _wrong_size(charge, a.question, around)
     )
     if not charges:
         # "Price (USD) | 25": one bare number, and the quote itself names the currency.
@@ -487,6 +502,8 @@ def _money(
             and _read(bare[0]) == amount
             and _currency(quote) == currency
             and (not topic or _mentions(quote, topic))
+            and not _wrong_size(charge, _asked(a), _Place(_visible(quote), []))
+            and not any(_wrong_size(charge, _asked(a), p) for p in places if bare[0] in p.text)
         ) or (amount == 0 and _is_free(a, quote, around) and _uses(page, currency))
     if not proven:
         return None

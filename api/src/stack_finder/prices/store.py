@@ -1,6 +1,8 @@
 """The plan_versions table: what is published, what waits for a person, and the history."""
 
+import json
 from datetime import datetime
+from functools import partial
 from typing import NamedTuple
 
 from psycopg.types.json import Jsonb
@@ -130,7 +132,7 @@ async def save_dates(conn: Conn, version: Version, plan: Plan, *, drop_hold: boo
             return False
         await conn.execute(
             "update plan_versions set plan = %s where id = %s",
-            [Jsonb(plan.model_dump(mode="json")), version.id],
+            [_exact(plan), version.id],
         )
         if drop_hold:
             await _drop_hold(conn, plan.id)
@@ -193,6 +195,11 @@ async def reject(conn: Conn, plan_id: str) -> bool:
     return done.rowcount == 1
 
 
+def _exact(plan: Plan) -> Jsonb:
+    """With each number as text: JSON would round the 21 digits of GiB in one GB."""
+    return Jsonb(plan.model_dump(), dumps=partial(json.dumps, default=str))
+
+
 async def _lock(conn: Conn, version: Version) -> bool:
     row = await conn.execute(
         "select 1 from plan_versions where id = %s and state = 'published' for update",
@@ -210,7 +217,7 @@ async def _insert(
         [
             plan.id,
             plan.id.split("/")[0],
-            Jsonb(plan.model_dump(mode="json")),
+            _exact(plan),
             state,
             because,
             by_person,

@@ -8,25 +8,23 @@ To prevent this situation, Aiven automatically detects when your service is runn
 
 Adding or removing disk storage does not disrupt the running service. You pay only for extra storage instead of upgrading compute resources.
 
-<!-- page: https://aiven.io/docs/platform/concepts/service_backups -->
-# Service backups
-
-All Aiven services, except for Aiven for Apache Kafka®, have automatic encrypted backups.
-
 <!-- page: https://aiven.io/pricing?product=pg -->
 ## PostgreSQL®
 
 | PostgreSQL® | Free $0/month | Developer $5/month | Hobbyist starting from $12/month | Startup starting from $75/month | Business starting from $180/month | Premium starting from $270/month |
 | --- | --- | --- | --- | --- | --- | --- |
 | Restore to any point in time (PITR) | Single backup only for disaster recovery | Single backup only for disaster recovery | Single backup only for disaster recovery | 2 days | 14 days | 30 days |
+| Dynamic disk sizing Add or remove additional storage to meet your growing business needs | Not available | Not available | Not available | Available at an additional cost | Available at an additional cost | Available at an additional cost |
 
-<!-- page: https://www.cockroachlabs.com/pricing/ -->
-# Priced with transparency
+<!-- page: https://www.cockroachlabs.com/docs/cockroachcloud/plan-your-cluster -->
+### Quickstart: Provision and adjust capacity
 
-$0.092 per vCPU-hour* ≈ $203/mo based on 2 vCPU · 100 GB
+You can decrease the provisioned capacity only three times within a 7-day period. You can increase the provisioned capacity at any time.Clusters with no active connections will autoscale down to zero nodes regardless of the provisioned capacity.
 
 <!-- page: https://www.cockroachlabs.com/pdf/Consumption_table_pricing.pdf -->
 ## Rates by cloud and region
+
+Compute in $/vCPU-hour; storage and backups in $/GiB-month. A dash means the edition is not offered in that region.
 
 |Region|Mission Critical compute|Standard compute|Provisioned storage|Standard storage|Backup storage|
 |---|---|---|---|---|---|
@@ -34,9 +32,16 @@ $0.092 per vCPU-hour* ≈ $203/mo based on 2 vCPU · 100 GB
 
 ## Data transfer
 
+To the internet, per GiB by monthly volume:
+
 |Source region|First 10 TiB|Next 40 TiB|Next 100 TiB|Over 150 TiB|
 |---|---|---|---|---|
 |US, Canada, and Europe regions|$0.09216|$0.08704|$0.07168|$0.0512|
+
+<!-- page: https://www.cockroachlabs.com/pricing/ -->
+# Priced with transparency
+
+$0.092 per vCPU-hour* ≈ $203/mo based on 2 vCPU · 100 GB
 
 <!-- page: https://docs.digitalocean.com/products/databases/postgresql/details/pricing/ -->
 # PostgreSQL Pricing
@@ -59,6 +64,11 @@ You can add storage in 10 GiB increments up to the maximum for the plan, and you
 # Neon Pricing Plans
 
 > Neon is a complete set of cloud backend primitives built around Lakebase Postgres, for developers, startups, and agent platforms, from Databricks. Services include Lakebase Postgres, Managed Better Auth, a Data API, Functions, Object Storage, and an AI Gateway, on three plans: Free, Launch, and Scale. Lakebase Postgres on Neon includes autoscaling, instant restore, and scale-to-zero, and works with any language, framework, or ORM that supports Postgres. Storage is unlimited on paid plans and grows with your usage. Pay only for what you use on paid plans; no monthly minimum and no per-project fee. The Free plan includes 100 projects (see How much does a database per tenant or per agent cost?).
+
+<!-- page: https://planetscale.com/compare/aurora-vs-planetscale -->
+## When Aurora is the better fit
+
+- **Your load drops to zero.** Aurora Serverless can scale down to 0 ACUs, but only when there are no client connections, and not with RDS Proxy or Global Database. Resuming takes about 15 seconds. PlanetScale clusters don't scale to zero, though Postgres starts at $5/mo single-node and $15/mo HA.
 
 <!-- page: https://render.com/articles/do-render-apps-sleep-or-have-cold-starts -->
 ## Background workers, cron jobs, and Postgres
@@ -116,6 +126,15 @@ If your organization is restricted for exceeding its Storage size, egress, or ca
 
 Each App Platform plan includes an amount of free outbound data transfer. Additional outbound transfer is billed at $0.02 per GiB. Inbound transfer to App Platform is free.
 
+<!-- page: https://docs.digitalocean.com/products/app-platform/how-to/scale-to-zero/ -->
+# How to Configure Scale to Zero in App Platform (private)
+
+To request access, contact Support, your account team, or your Customer Success team.
+
+## How to Configure Scale to Zero
+
+You can configure inactivity sleep (Scale to Zero) in a service’s app spec as shown in the following example:
+
 <!-- page: https://docs.fly.io/networking/websockets -->
 # WebSockets
 
@@ -150,6 +169,20 @@ For more details on the WebSocket protocol refer to RFC 6455, which is the versi
 
 If an app has an Eco web dyno, and that dyno receives no web traffic in a 30-minute period, it **sleeps**. In addition to the web dyno sleeping, if you have a worker Eco dyno, it also sleeps.
 
+<!-- page: https://www.heroku.com/pricing/ -->
+## Containers Heroku Dynos
+
+| Dyno Type | Price / Month | RAM | Compute | Requires Private Space | More Details |
+| --- | --- | --- | --- | --- | --- |
+| Basic | $7 | 0.5 GB | 1x-4x | No | Includes all Eco features; Free SSL; 10 process types; Always on; 0.28 Dyno Units / Month |
+| Standard-2X | $50 | 1 GB | 2x-8x | No | Includes all Basic features; Simple horizontal scalability; App metrics and threshold alerts; Preboot and zero-downtime deploys; Unlimited process types; Unlimited background workers; Can combine with Performance dynos; 2 Dyno Units / Month |
+| Performance-M | $250 | 2.5 GB | 12x | No | Includes all Standard features; Predictable performance for your highest traffic applications; Dedicated compute resources; Autoscaling; Can mix with Standard dynos; 8 Dyno Units / Month |
+
+<!-- page: https://northflank.com/blog/vercel-backend-limitations -->
+### 1. Cold starts and function timeouts
+
+Now, with Northflank, your code runs in a container that stays up. It’s already running when a request comes in, so there’s nothing to spin up. You’re not limited by a fixed timeout. And even if your handler takes a few minutes, that’s fine. It just keeps going.
+
 <!-- page: https://render.com/docs/free -->
 ### Upgrading to a paid instance
 
@@ -158,6 +191,11 @@ To remove the Free instance limitations described below, you can upgrade your se
 ### Spinning down on idle
 
 Render **spins down** a Free web service that goes 15 minutes without receiving any inbound traffic. This includes both HTTP requests and WebSocket messages from existing connections.
+
+<!-- page: https://www.digitalocean.com/compute -->
+## Frequently asked questions
+
+A Droplet is a long-running server that you configure and manage. A MicroVM is a lightweight virtual machine with its own isolated kernel that pauses automatically when idle, keeps its memory, files, and running processes, and resumes where it left off on the next request. Compute is billed only while a MicroVM is running. Choose Droplets for always-on workloads. Choose MicroVMs for bursty or intermittent work that needs an isolated environment per session, such as sandboxes for untrusted code and per-user environments.
 
 <!-- page: https://docs.digitalocean.com/products/marketplace/catalog/docker/ -->
 # Docker
@@ -252,6 +290,11 @@ Egress overage costs = US$0.005 per GB
 ### Can I add more RAM or local storage without upgrading my CPU?
 
 No, RAM and local disk storage are bundled into the specific VM size. You cannot purchase extra RAM or local disk space individually for an existing instance plan. If you need more of these specific resources, you must resize your instance to the next tier. However, you can add highly scalable auxiliary storage to any instance by attaching Block Storage volumes or using Object Storage.
+
+<!-- page: https://www.vultr.com/docs/one-click-minecraft/ -->
+## Use Cases
+
+- **Always-On Personal World**: Keep your world running 24/7 on a dedicated cloud instance with automatic backups and DDoS protection.
 
 <!-- page: https://docs.vultr.com/how-to-use-vultrs-docker-marketplace-application -->
 Docker is a platform for developing, shipping, and running applications in isolated containers. Containers package an application with its dependencies, ensuring consistent behavior across different environments. Docker simplifies deployment, scaling, and management of applications through lightweight, portable containers. The Vultr Docker Marketplace Application deploys Docker Community Edition (CE) with a pre-configured environment, enabling you to begin deploying containers immediately.

@@ -439,6 +439,27 @@ async def test_true_words_about_something_else_prove_nothing(
             "0.02",
         ),
         ("Transfer is $0.02 per GB.", "Transfer price?", "$0.02 per GB", "0.02 USD", "0.02"),
+        ("Transfer per GiB is $0.02.", "Transfer price?", "is $0.02", "0.02 USD", None),
+        (
+            "| Transfer (USD) | 0.02/GiB |",
+            "Transfer price?",
+            "Transfer (USD) | 0.02",
+            "0.02 USD",
+            None,
+        ),
+        ("| Transfer per GiB |\n|---|\n| $0.02 |", "Transfer price?", "$0.02", "0.02 USD", None),
+        ("| Transfer per GB |\n|---|\n| $0.02 |", "Transfer price?", "$0.02", "0.02 USD", "0.02"),
+        # Another thing's price per GiB, though it is the same amount
+        (
+            "Transfer is $0.02 per GB, storage is $0.02 per GiB.",
+            "Transfer price?",
+            "Transfer is $0.02 per GB",
+            "0.02 USD",
+            "0.02",
+        ),
+        # The size in a plan's name is not the unit asked for
+        ("Storage: 20 GiB.", "Storage in GB? (for 1 GiB)", "20 GiB", "20", "21.47483648"),
+        ("Transfer: $0.02 per GiB.", "Transfer price? (for 1 GiB)", "$0.02", "0.02 USD", None),
     ],
 )
 async def test_the_pages_own_unit_decides(

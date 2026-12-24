@@ -173,7 +173,7 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
             answer = type(item.last)(status="unknown", note="The plan left the page")
             because = "the plan is not on the page any more"
         else:
-            because = f"the quote for {_name(item.plan, slot)} is gone and no new one was found"
+            because = f"the quote for {name_of(item.plan, slot)} is gone and no new one was found"
         if answer is None or answer.status == "failed":
             unanswered.add(plan_id)
         elif answer.status == "verified":
@@ -186,6 +186,7 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
         if plan_id in unanswered:
             continue
         old = version.plan
+        listed = next(p for p in x.product.plans if p.id == plan_id)
         plan = _with_rates(with_facts(old, new[plan_id]), rates)
         cited = {url for _, f in facts(old) for url in _urls(f)}
         doubted = {url for item in decided.get(plan_id, []) for url in _urls(item.last)}
@@ -201,6 +202,7 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
             plan = with_facts(plan, {slot: before[slot] for slot in slots})
             why = [*why, *holds[plan_id].because.split("; ")]
             moved = _moved(old, plan)
+        _first_steps(plan, listed)
         why = why + _odd_prices(old, plan)
         if moved and version.set_by_person:
             why.insert(0, "a person set this plan")
@@ -384,7 +386,7 @@ def _question(plan: Plan, slot: Slot) -> str:
 # --- Publish or hold? ---------------------------------------------------------
 
 
-def _name(plan: Plan, slot: Slot) -> str:
+def name_of(plan: Plan, slot: Slot) -> str:
     if slot.part == "limit":
         return plan.limits[int(slot.key)].metric
     if slot.part == "past":
@@ -405,31 +407,47 @@ def _amount(fact: AnyFact) -> object:
 def _moved(old: Plan, new: Plan) -> list[str]:
     before = dict(facts(old))
     return [
-        f"{_name(new, slot)} {shown(before[slot])} -> {shown(fact)}"
+        f"{name_of(new, slot)} {shown(before[slot])} -> {shown(fact)}"
         for slot, fact in facts(new)
         if _amount(fact) != _amount(before[slot])
     ]
 
 
+def _first_steps(plan: Plan, listed: Plan) -> None:
+    """A smaller first step comes from the list's own quote, so it goes and returns with it."""
+    ours = {p.id: p for p in listed.prices if p.sold_in}
+    for price in plan.prices:
+        if price.sold_in and (own := ours.get(price.id)) and own.sold_in:
+            same = _quotes(price.sold_in) == _quotes(own.sold_in)
+            price.smallest_step = own.smallest_step if same else None
+
+
+def _quotes(fact: AnyFact) -> list[str]:
+    return [e.quote for e in fact.evidence]
+
+
 def _odd_prices(old: Plan, new: Plan) -> list[str]:
-    """Prices that moved a lot, and any change to the steps one is sold in."""
+    """Prices that moved a lot, and any change to the steps one is sold in or to what is free."""
     before = dict(facts(old))
     why = [
-        f"{_name(new, Slot('sold_in', b.id))} changed"
+        f"{name_of(new, Slot('sold_in', b.id))} changed"
         for a, b in zip(old.prices, new.prices, strict=True)
         if (a.units, a.smallest_step) != (b.units, b.smallest_step)
     ]
     for slot, fact in facts(new):
         was = before[slot]
+        if slot.part == "free_up_to" and _quotes(fact) != _quotes(was):
+            # Its quotes also say that past it everything is charged. New ones may not.
+            why.append(f"the quote for {name_of(new, slot)} changed")
         if not (isinstance(fact, MoneyFact) and isinstance(was, MoneyFact)):
             continue
         if fact.value is None or was.value is None:
             continue
         a, b = was.value, fact.value
         if a.currency != b.currency:
-            why.append(f"{_name(new, slot)} changed currency, {a.currency} to {b.currency}")
+            why.append(f"{name_of(new, slot)} changed currency, {a.currency} to {b.currency}")
         elif abs(b.amount - a.amount) > a.amount * BIG_MOVE:
-            why.append(f"{_name(new, slot)} moved more than 25%, {shown(was)} to {shown(fact)}")
+            why.append(f"{name_of(new, slot)} moved more than 25%, {shown(was)} to {shown(fact)}")
     return why
 
 

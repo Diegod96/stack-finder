@@ -110,12 +110,11 @@ def with_facts(plan: Plan, new: dict[Slot, AnyFact]) -> Plan:
 
 
 def _new_step(price: dict[str, Any], new: dict[str, Any]) -> None:
-    """`units` is one step in the vendor's units, so it grows with the step."""
+    """`units` is one step in the vendor's units, so it grows with the step. Without a known
+    step it is for one of `metric`, as when the list is loaded."""
     old, price["sold_in"] = price["sold_in"], new
-    if old["value"] and new["value"] and old["value"] != new["value"]:
-        price["units"] = price["units"] * new["value"] / old["value"]
-    if [e["quote"] for e in old["evidence"]] != [e["quote"] for e in new["evidence"]]:
-        price["smallest_step"] = None  # it came from the old quote
+    if old["value"] != new["value"]:
+        price["units"] = price["units"] * (new["value"] or 1) / (old["value"] or 1)
 
 
 @cache

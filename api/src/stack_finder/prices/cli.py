@@ -20,7 +20,7 @@ from ..db import Conn, database_url
 from ..reader import check_quote, read_pages
 from ..shapes import AnyFact, Evidence, MoneyFact, PageRequest
 from . import store
-from .job import refresh_rates, run
+from .job import name_of, refresh_rates, run
 from .logos import save_logos
 from .read import says, where_it_was
 from .vendors import Listing, Slot, facts, listings, money, shown, with_facts
@@ -108,8 +108,8 @@ async def _held(args: argparse.Namespace) -> None:
         for plan_id, version in waiting.items():
             print(f"{plan_id}, since {version.since:%Y-%m-%d}: {version.because}")
             for slot, fact in facts(version.plan):
-                if isinstance(fact, MoneyFact):
-                    print(f"    {slot.key or 'first paid price'}: {shown(fact)}")
+                if isinstance(fact, MoneyFact) or slot.part == "sold_in":
+                    print(f"    {name_of(version.plan, slot)}: {shown(fact)}")
                     for e in fact.evidence:
                         print(f'        "{e.quote}" {e.url}')
         if not waiting:
