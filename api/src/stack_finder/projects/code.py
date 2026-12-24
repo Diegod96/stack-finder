@@ -265,14 +265,15 @@ def _always_built(raw: str) -> set[str]:
         if (item := todo.pop()) not in on:
             on.add(item)
             todo += map(str, features.get(item, []))
-    built = {item.replace("?/", "/") for item in on}
+    chosen = {item.removeprefix("dep:").partition("/")[0] for item in on if "?/" not in item}
+    built = {item for item in on if "?/" not in item}
     for table in (_table(data, "dependencies"), _table(data, "workspace", "dependencies")):
         for package, wanted in table.items():
-            chosen = {package, f"dep:{package}"} & on or any(
-                i.startswith(f"{package}/") for i in on
-            )
-            if chosen or not _table(wanted, "optional"):
+            if package in chosen or not _table(wanted, "optional"):
+                chosen.add(package)
                 built |= {package, *(f"{package}/{f}" for f in _table(wanted, "features"))}
+    # "sqlx?/postgres" only counts when something else brings in sqlx.
+    built |= {item.replace("?/", "/") for item in on if item.partition("?/")[0] in chosen}
     return built
 
 
@@ -570,7 +571,7 @@ RULES = [
 
 # --- Clues that need more than one line --------------------------------------
 
-_SQLITE_FILE = re.compile(r"""\burl\s*[:=]\s*["']file:""")
+_SQLITE_FILE = re.compile(r"""\burl\s*[:=]\s*["']file:(?!:memory:|[^"']*\bmode=memory)""")
 _SQLITE_LINE = re.compile(
     r"""\b(?:provider|dialect|adapter)\s*[=:]\s*["']?sqlite|django\.db\.backends\.sqlite3"""
     rf"""|\bsqlite3?:|=\s*["']?(?:sqlite\b|file:\S+\.(?:db|sqlite))|{_SQLITE_FILE.pattern}"""
@@ -589,8 +590,8 @@ _CLIENT = re.compile(
     rf"""\b(?:client|dialect)\s*[:=]\s*["'](?:better-)?({"|".join(_CLIENTS)})\w*["']"""
 )
 _SOMEONE_ELSES = re.compile(
-    r"\b(?!(?:\w*(?:conf|config|settings|options|opts|env|secrets)|this|db|database)\.)"
-    r"\w+\.\w*connection_?string\b",
+    r"(?<![\w.])(?![\w.]{0,99}(?:conf|settings|options|opts|env|secret|database|db)\w{0,30}\.)"
+    r"(?!this\.\w+\b(?!\.))[\w.]{1,99}\.\w{0,30}connection_?string\b",
     re.I,
 )
 _TRANSPORTS = re.compile(r"\btransports\s*:\s*\[([^\]]{0,200})\]")
@@ -606,8 +607,8 @@ _JOB = re.compile(
     r"(?:\bnew Cron(?:Job)?|\.schedule|\bscheduleJob|@Cron|\.add_job|\.AddFunc)\(([^)]{0,300})"
 )
 _JOB_OFTEN = re.compile(
-    rf"{_OFTEN}|^(?!.*\b(?:weeks|days|hours|minutes)=).*\bseconds=[12]?\d?\d\b"
-    r"|^(?!.*\b(?:weeks|days|hours)=).*\bminutes=[1-5]\b",
+    rf"{_OFTEN}|^(?!.*\b(?:weeks|days|hours|minutes)\s*=).*\bseconds\s*=\s*[12]?\d?\d\s*(?:,|$)"
+    r"|^(?!.*\b(?:weeks|days|hours)\s*=).*\bminutes\s*=\s*[1-5]\s*(?:,|$)",
     re.S,
 )
 _JOB_LIBRARY = re.compile(
@@ -674,9 +675,16 @@ _STARTS_MORE = re.compile(
 _NEW_PROCESS = re.compile(r"child_process|(?<!re)spawn|\bfork\(|\bnew Worker\(")
 # A start command that any host can run, in the package.json beside the Dockerfile.
 _START = re.compile(
-    r"""\s*"start"\s*:\s*"(?:\w+=\S+ )*"""
+    r"(?:cross-env )?(?:\w+=\S+ )*"
     r"(?:node|next|nuxt|nest|remix-serve|react-router-serve|tsx|bun|deno)\b"
 )
+
+
+def _runs_by_itself(raw: str) -> bool:
+    try:
+        return bool(_START.match(str(_table(json.loads(raw), "scripts", "start"))))
+    except (ValueError, RecursionError):
+        return False
 
 
 def _often(text: str) -> Iterator[int]:
@@ -717,6 +725,7 @@ class Repo:
     commit: str
     files: dict[str, str]
     partial: set[str]  # The kinds of file that were not all read.
+    dockerfile: str = ""  # The file that a Dockerfile at the top links to.
 
 
 @dataclass
@@ -728,9 +737,14 @@ class Findings:
 
 
 # Settings files can hold a real login. Never copy one.
+_SECRET_NAME = (
+    r"(?:password|passwd|pwd|secret|token|credential"
+    r"|(?:api|access|private|auth|encryption)[_-]?key)"
+)
 _SECRET = re.compile(
-    r"""(\w://|(?:password|passwd|pwd|secret|token|credential|(?:api|access|private|auth|encryption)"""
-    r"""[_-]?key)\w{0,40}["']?\s{0,9}[:=]\s{0,9})(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,}]+)""",
+    rf"""(\w://)\S+|({_SECRET_NAME}\w{{0,40}}["']?\s{{0,9}}[:=]\s{{0,9}}"""
+    rf"""|(?<!\S)--?[\w-]{{0,40}}{_SECRET_NAME}[\w-]{{0,40}}\s{{1,9}})"""
+    r"""(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,}]+)""",
     re.I,
 )
 _LEVELS = ("unknown", "nice", "must")
@@ -747,7 +761,7 @@ def analyse(repo: Repo) -> Findings:
     compose = {path: services(lines[path]) for path in repo.files if _COMPOSE.search(path)}
 
     def ref(path: str, index: int) -> CodeRef:
-        snippet = _SECRET.sub(r"\1...", raw_lines[path][index].strip()[:1000])[:200]
+        snippet = _SECRET.sub(r"\1\2...", raw_lines[path][index].strip()[:1000])[:200]
         return CodeRef(
             path=path,
             line=index + 1,
@@ -831,7 +845,7 @@ def analyse(repo: Repo) -> Findings:
     names_one = False
     sqlite_files: list[tuple[str, int]] = []
     lock_off = any(
-        re.search(_PRISMA_LOCK_OFF, line[:MAX_LINE])
+        re.search(_PRISMA_LOCK_OFF, line[:MAX_LINE]) and not line.lstrip().startswith("#")
         for path in filter(_app_code, lines)
         for line in lines[path]
     )
@@ -872,7 +886,8 @@ def analyse(repo: Repo) -> Findings:
 
     # Live connections.
     for path, text in source.items():
-        if re.search(r"""["']socket\.io["']""", text):  # Not socket.io-client.
+        # A file that also connects to other servers does not say whose options these are.
+        if re.search(r"""["']socket\.io["']""", text) and "socket.io-client" not in text:
             for match in _TRANSPORTS.finditer(text):
                 index = text.count("\n", 0, match.start())
                 if "polling" in match[1]:
@@ -919,8 +934,12 @@ def analyse(repo: Repo) -> Findings:
         repo.partial.add("source")
 
     # Containers.
-    dockerfiles = {path: lines[path] for path in repo.files if _DOCKERFILE.search(path)}
-    if image := app_dockerfile(dockerfiles):
+    dockerfiles = {
+        path: lines[path]
+        for path in repo.files
+        if _DOCKERFILE.search(path) or path == repo.dockerfile
+    }
+    if image := app_dockerfile(dockerfiles, repo.dockerfile):
         add("docker", *image, "The project ships with a Dockerfile.")
         if (index := kept_folder(lines[image[0]])) is not None:
             add("persistent_disk", image[0], index, "The container has a folder that must be kept.")
@@ -940,9 +959,8 @@ def analyse(repo: Repo) -> Findings:
         beside = not folder or bool(image and folder == image[0].rpartition("/")[0])
         host = beside and name in ("vercel.json", "netlify.toml", "Procfile")
         other_way = first if host else None
-        if beside and name == "package.json":
-            starts = (i for i, line in enumerate(lines[path]) if _START.match(line[:MAX_LINE]))
-            other_way = next(starts, None)
+        if beside and name == "package.json" and _runs_by_itself(repo.files[path]):
+            other_way = _line_of("start", lines[path], r'"scripts"\s*:')
         if kind_of(path) == "readme":
             for index, line in enumerate(raw_lines[path]):
                 line = re.sub(r"\]\([^)]*\)", "]", line[:MAX_LINE])  # Not where a link goes.
@@ -1005,7 +1023,7 @@ def _rule_out(
         no("session_locks", listed, "There is no database, so there is no such lock.")
         if not any(_WRITES_FILES.search(text) for text in code.values()):
             no("backups", listed, "There is no database to back up.")
-    if not any(_MAY_RUN_MORE.search(text) for text in code.values()):
+    if not starts_more and not any(_MAY_RUN_MORE.search(text) for text in code.values()):
         start = [found for path in manifests for found in line_with(path, r'"start"\s*:')]
         if len(start) == 1:
             no("background_workers", start, "All the code was read, and one command starts it all.")

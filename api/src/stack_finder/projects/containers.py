@@ -11,16 +11,17 @@ _DOCKER_FOLDER = re.compile(r"(^|/)(docker|containers?|deploy(ment)?)/", re.I)
 # --- Dockerfiles -------------------------------------------------------------
 
 
-def app_dockerfile(files: dict[str, list[str]]) -> tuple[str, int] | None:
+def app_dockerfile(files: dict[str, list[str]], linked: str) -> tuple[str, int] | None:
     """The Dockerfile that runs the app, and the line its final image starts on.
 
     A project can have others, for helpers and for building packages. The app's own is at the
-    top, or opens a port, or is in a Docker folder. Of two that are alike, the first one wins.
+    top or linked from there, or opens a port, or is in a Docker folder.
     """
 
-    def order(path: str) -> tuple[bool, bool, bool, bool, int]:
+    def order(path: str) -> tuple[bool, bool, bool, bool, bool, int]:
         name = path.rpartition("/")[2].lower()
         return (
+            path != linked,
             "/" in path,
             bool(_PROXY.search(path)),
             not _opens_port(files[path]),
@@ -32,7 +33,7 @@ def app_dockerfile(files: dict[str, list[str]]) -> tuple[str, int] | None:
         lines = files[path]
         starts = [i for i, line in enumerate(lines) if re.match(r"\s*FROM\s+\S", line, re.I)]
         port = _opens_port(lines)
-        if starts and ("/" not in path or port or _DOCKER_FOLDER.search(path)):
+        if starts and (path == linked or "/" not in path or port or _DOCKER_FOLDER.search(path)):
             return path, max((i for i in starts if i < port), default=starts[0])
     return None
 
@@ -82,7 +83,7 @@ class Service:
         return any(re.match(rf"\s*{pattern}", line) for _, line in self.body)
 
     def value(self, key: str) -> str:
-        rule = re.compile(rf"\s*{key}:(.*)")
+        rule = re.compile(rf"\s*{key}:(.{{0,2000}})")
         return next((m[1] for _, line in self.body if (m := rule.match(line))), "")
 
 
@@ -146,9 +147,10 @@ def data_folder(found: list[Service], full_name: str) -> int | None:
     """The line where the project's own service is given a data folder that is kept."""
     for service in own_services(found, full_name):
         inside = False
+        in_memory = any("tmpfs" in line for _, line in service.body)
         for index, line in service.body:
             if key := re.match(r"\s*(\w+):\s*(?:#.*)?$", line):
                 inside = key[1] == "volumes"
-            elif inside and _DATA_FOLDER.match(line):
+            elif inside and _DATA_FOLDER.match(line) and not (in_memory and "target:" in line):
                 return index
     return None

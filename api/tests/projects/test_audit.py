@@ -231,10 +231,25 @@ async def test_the_summary_names_only_what_was_found(web: Web) -> None:
     )
 
 
-async def test_a_login_in_a_readme_is_not_copied(web: Web) -> None:
-    readme = "API_KEY=hunter2 npm start"
-    found = need(await read(web, {"Dockerfile": "FROM a", "README.md": readme}), "docker")
-    assert found and found.evidence[-1].snippet == "API_KEY=... npm start"
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        ("API_KEY=hunter2 npm start", "API_KEY=... npm start"),
+        ("npm start -- --api-key hunter2", "npm start -- --api-key ..."),
+        ("npm start postgres://me:a,hunter2@host/db now", "npm start postgres://... now"),
+    ],
+)
+async def test_a_login_in_a_readme_is_not_copied(web: Web, line: str, shown: str) -> None:
+    found = need(await read(web, {"Dockerfile": "FROM a", "README.md": line}), "docker")
+    assert found and found.evidence[-1].snippet == shown
+
+
+@pytest.mark.parametrize("target", ["app/Dockerfile", "app/server.prod"])
+async def test_a_link_at_the_top_says_which_dockerfile_is_the_apps(web: Web, target: str) -> None:
+    files = {target: "FROM node\nVOLUME /data", "docker/Dockerfile.helper": "FROM a\nEXPOSE 80"}
+    project = await read(web, files, links={"Dockerfile": target})
+    assert lines(project, "docker") == [f"{target}:1"]
+    assert lines(project, "persistent_disk") == [f"{target}:2"]
 
 
 COMPOSE = "services:\n  web:\n    build: .\n    ports: ['80:80']\n"
@@ -261,6 +276,11 @@ DISK: Feature = "persistent_disk"
         ({"web/Dockerfile": "FROM a\nEXPOSE 1", "blog/vercel.json": "{}"}, "docker", "must"),
         (
             {"Dockerfile": "FROM a", "package.json": '{"scripts": {\n"start": "node a.js"\n}}'},
+            "docker",
+            "nice",
+        ),
+        (
+            {"Dockerfile": "FROM a", "package.json": '{"scripts":{"start":"node a.js"}}'},
             "docker",
             "nice",
         ),
@@ -291,7 +311,29 @@ DISK: Feature = "persistent_disk"
             "postgres",
             "unknown",
         ),
-        ({"prisma/schema.prisma": SQLITE_FILE}, "persistent_disk", "must"),
+        (
+            {
+                "package.json": package("pg", "mysql2"),
+                "a.ts": 'import "pg"; new Pool({ connectionString: config.pg.connectionString })',
+                "b.ts": "knex({ client: 'mysql2' })",
+            },
+            "postgres",
+            "unknown",
+        ),
+        ({"prisma/schema.prisma": SQLITE_FILE}, DISK, "must"),
+        (
+            {"prisma/schema.prisma": SQLITE_FILE.replace("./prod.db", ":memory:?cache=shared")},
+            DISK,
+            "unknown",
+        ),
+        (
+            {
+                "Cargo.toml": '[features]\ndefault = ["sqlx?/postgres"]\n[dependencies]\n'
+                'sqlx = { version = "1", optional = true }'
+            },
+            "postgres",
+            "unknown",
+        ),
         ({"Cargo.toml": '[features]\na = ["diesel/postgres"]'}, "postgres", "unknown"),
         (
             {"Cargo.toml": '[features]\ndefault = ["a"]\na = ["diesel/postgres"]'},
@@ -305,6 +347,14 @@ DISK: Feature = "persistent_disk"
         ),
         ({"compose.yml": f"{COMPOSE}    environment:\n      - A=https://a/data"}, DISK, None),
         ({"compose.yml": f"{COMPOSE}    volumes:\n      - ./data:/app/data"}, DISK, "must"),
+        (
+            {
+                "compose.yml": f"{COMPOSE}    volumes:\n"
+                "      - target: /app/data\n        type: tmpfs"
+            },
+            DISK,
+            None,
+        ),
         # The app's own settings say where this Postgres is, so it is the app's.
         (
             KUMA | {"server/stats.js": 'require("pg").Pool(process.env.STATS_URL)'},
@@ -321,7 +371,21 @@ DISK: Feature = "persistent_disk"
             "session_locks",
             "must",
         ),
+        (
+            UMAMI | {".env.example": "# PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK=1"},
+            "session_locks",
+            "must",
+        ),
         # Live connections.
+        (
+            ROOM
+            | {
+                "src/index.ts": 'import "socket.io"; import { io } from "socket.io-client";\n'
+                'new Server(a); io(remote, { transports: ["websocket"] })'
+            },
+            "websockets",
+            "nice",
+        ),
         (
             {"a.ts": 'import { io } from "socket.io-client"; io(u, { transports: ["websocket"] })'},
             "websockets",
@@ -378,7 +442,22 @@ DISK: Feature = "persistent_disk"
             "unknown",
         ),
         (UMAMI | {"a.ts": 'child_process.spawn("b")'}, "background_workers", "unknown"),
+        *(
+            (
+                {"package.json": package("a", scripts={"start": start}), "a.js": ""},
+                "background_workers",
+                "unknown",
+            )
+            for start in ("node a.js & node b.js", "pm2 start all", "run-p web jobs")
+        ),
         # Never sleeps.
+        ({"a.py": f"{APSCHEDULER}s.add_job(f, 'interval', seconds = 30)"}, "always_on", "must"),
+        (
+            {"a.py": f"{APSCHEDULER}s.add_job(f, 'interval', seconds=60 * 60)"},
+            "always_on",
+            "unknown",
+        ),
+        ({"a.py": f"{APSCHEDULER}s.add_job(f, hours = 1, seconds=30)"}, "always_on", "unknown"),
         ({"a.ts": f"{GRAPHILE}run({{ pollInterval: 1000 }})"}, "always_on", "must"),
         ({"a.ts": f"{GRAPHILE}run({{ pollInterval: 3600000 }})"}, "always_on", "unknown"),
         ({"a.ts": f"{GRAPHILE}run({{ pollInterval }})"}, "always_on", "unknown"),
@@ -427,6 +506,7 @@ DISK: Feature = "persistent_disk"
         ({"package.json": package("pg"), "a.ts": "new Pool().query(a)"}, "backups", "nice"),
         (ROOM | {"Dockerfile": "FROM a\nVOLUME /data"}, "postgres", "unknown"),
         (ROOM | {"src/jobs.ts": "new Worker()"}, "background_workers", "unknown"),
+        (ROOM | {"src/jobs.ts": "queue.process(send)"}, "background_workers", "unknown"),
     ],
 )
 async def test_close_calls(
@@ -450,6 +530,14 @@ async def test_close_calls(
             "Cargo.toml",
             "[features]\n" + "".join(f'a{n} = ["sqlx/mysq\\u006c"]\n' for n in range(6_000)),
         ),
+        (
+            "Cargo.toml",
+            f"[features]\ndefault = [{', '.join(f'"a{n}/b"' for n in range(6_000))}]\n"
+            + "[dependencies]\n"
+            + "".join(f'b{n} = "1"\n' for n in range(6_000)),
+        ),
+        ("compose.yml", "services:\n a:\n  command: java " + "a:" * 90_000),
+        ("a.ts", "a.conf" * 30_000),
         ("a.ts", CRON + "cron.schedule(a, "),
         ("a.ts", CRON + "".join(f"cron.schedule(a{n}, b) " for n in range(8_000))),
     ],

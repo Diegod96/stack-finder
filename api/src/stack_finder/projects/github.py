@@ -53,7 +53,9 @@ async def read_github(source: ProjectSource) -> Project:
             tree = (await _api(client, f"/repos/{full_name}/git/trees/{commit}?recursive=1")).json()
             if tree["truncated"]:
                 unknowns.append("The project is too big for GitHub to list, so files were missed")
-            files, left_out, partial = await _read_files(client, full_name, commit, tree["tree"])
+            files, left_out, partial, linked = await _read_files(
+                client, full_name, commit, tree["tree"]
+            )
     except TimeoutError as error:
         raise ProjectNotReadable("GitHub took too long to answer.") from error
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
@@ -62,7 +64,8 @@ async def read_github(source: ProjectSource) -> Project:
     if tree["truncated"]:
         partial |= MAX_FILES.keys()
     partial.discard("readme")  # It says how to run the app, not what the app needs.
-    findings = await asyncio.to_thread(analyse, Repo(full_name, commit, files, partial))
+    repo = Repo(full_name, commit, files, partial, linked)
+    findings = await asyncio.to_thread(analyse, repo)
     needs, notes = build_needs(findings.clues, sqlite=findings.sqlite)
     unknowns += [*left_out, *findings.unknowns, *notes]
     if not files:
@@ -113,8 +116,9 @@ async def _api(
 
 async def _read_files(
     client: httpx.AsyncClient, full_name: str, commit: str, tree: list[dict[str, Any]]
-) -> tuple[dict[str, str], list[str], set[str]]:
-    """The chosen files, a plain note for everything left out, and the kinds not all read."""
+) -> tuple[dict[str, str], list[str], set[str], str]:
+    """The chosen files, a note for everything left out, the kinds not all read, and the linked
+    Dockerfile."""
     groups: dict[str, list[str]] = {kind: [] for kind in MAX_FILES}
     too_big: list[str] = []
     partial: set[str] = set()
@@ -150,6 +154,10 @@ async def _read_files(
 
     if linked:
         linked = posixpath.normpath((await read(linked) or "").strip())
+        real = {e["path"] for e in tree if e["type"] == "blob" and e["mode"] != "120000"}
+        linked = linked if linked in real else ""
+        if linked and linked not in groups["config"] + too_big:
+            groups["config"].append(linked)
     chosen: list[str] = []
     notes: list[str] = []
     for kind, paths in groups.items():
@@ -169,7 +177,7 @@ async def _read_files(
     if failed := [path for path in chosen if path not in files]:
         notes.append(f"Could not be read: {_some(failed)}")
         partial |= {kind for path in failed if (kind := kind_of(path))}
-    return files, notes, partial
+    return files, notes, partial, linked
 
 
 def _some(paths: list[str]) -> str:
