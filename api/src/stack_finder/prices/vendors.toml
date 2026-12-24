@@ -1350,13 +1350,14 @@ vendor = "Akamai"
 category = "server"
 url = "https://www.linode.com"
 logo = { file = "linode.png", from = "https://assets.linode.com/icons/apple-touch-icon.png" }
-checked = 2026-12-24T20:38:00Z
+checked = 2026-12-24T20:44:00Z
 
 [product.sources]
 types = { url = "https://api.linode.com/v4/linode/types", kind = "data", covers = "prices" }
 network = { url = "https://api.linode.com/v4/network-transfer/prices", kind = "data", covers = "prices" }
 regions = { url = "https://api.linode.com/v4/regions", kind = "data", covers = "docs" }
 transfer = { url = "https://techdocs.akamai.com/cloud-computing/docs/network-transfer-usage-and-costs", covers = "docs" }
+usage = { url = "https://techdocs.akamai.com/linode-api/reference/get-linode-transfer.md", covers = "docs" }
 billing = { url = "https://techdocs.akamai.com/cloud-computing/docs/understanding-how-billing-works", covers = "docs" }
 disks = { url = "https://techdocs.akamai.com/cloud-computing/docs/manage-disks-on-a-compute-instance", covers = "docs" }
 create = { url = "https://techdocs.akamai.com/cloud-computing/docs/create-a-compute-instance", covers = "docs" }
@@ -1376,13 +1377,13 @@ id = "nanode-1gb"
 name = "Nanode 1GB"
 prices = [
   { id = "base", label = "Nanode 1GB", value = 5, from = "types", quote = '"label": "Nanode 1GB", "price": {"hourly": 0.0075, "monthly": 5.0}' },
-  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "", also = [{ from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }], note = "Some regions, such as Jakarta, have their own price" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Jakarta and São Paulo have their own price. That it is per GiB is quoted under what happens past the included transfer" },
 ]
 limits = [
   { metric = "memory_gb", value = 1, from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1' },
   { metric = "vcpu", value = 1, from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1' },
   { metric = "storage_gb", value = 25, from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1', past = { value = "cutoff", from = "disks", quote = "The local storage capacity of a Linode can only be increased by upgrading to a larger plan.", under = "", section = "Add additional storage" } },
-  { metric = "transfer_gb", value = 1000, unit = "GiB", from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1', note = "Linode counts transfer in GiB. The price of extra transfer has the quote", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs" } },
+  { metric = "transfer_gb", value = 1000, unit = "GiB", from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1', note = "In GiB, as quoted under what happens past it", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs", also = [{ from = "usage", quote = "The amount of network transfer this Linode has used, in GB, past your monthly quota.", section = "OpenAPI definition" }, { from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }] } },
 ]
 
 [[product.plans]]
@@ -1390,13 +1391,13 @@ id = "linode-2gb"
 name = "Linode 2GB"
 prices = [
   { id = "base", label = "Linode 2GB", value = 12, from = "types", quote = '"label": "Linode 2GB", "price": {"hourly": 0.018, "monthly": 12.0}' },
-  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "", also = [{ from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }], note = "Some regions, such as Jakarta, have their own price" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Jakarta and São Paulo have their own price. That it is per GiB is quoted under what happens past the included transfer" },
 ]
 limits = [
   { metric = "memory_gb", value = 2, from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1' },
   { metric = "vcpu", value = 1, from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1' },
   { metric = "storage_gb", value = 50, from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1', past = { value = "cutoff", from = "disks", quote = "The local storage capacity of a Linode can only be increased by upgrading to a larger plan.", under = "", section = "Add additional storage" } },
-  { metric = "transfer_gb", value = 2000, unit = "GiB", from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1', note = "Linode counts transfer in GiB. The price of extra transfer has the quote", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs" } },
+  { metric = "transfer_gb", value = 2000, unit = "GiB", from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1', note = "In GiB, as quoted under what happens past it", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs", also = [{ from = "usage", quote = "The amount of network transfer this Linode has used, in GB, past your monthly quota.", section = "OpenAPI definition" }, { from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }] } },
 ]
 
 [[product.plans]]
@@ -1404,13 +1405,13 @@ id = "linode-4gb"
 name = "Linode 4GB"
 prices = [
   { id = "base", label = "Linode 4GB", value = 24, from = "types", quote = '"label": "Linode 4GB", "price": {"hourly": 0.036, "monthly": 24.0}' },
-  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "", also = [{ from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }], note = "Some regions, such as Jakarta, have their own price" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Jakarta and São Paulo have their own price. That it is per GiB is quoted under what happens past the included transfer" },
 ]
 limits = [
   { metric = "memory_gb", value = 4, from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2' },
   { metric = "vcpu", value = 2, from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2' },
   { metric = "storage_gb", value = 80, from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2', past = { value = "cutoff", from = "disks", quote = "The local storage capacity of a Linode can only be increased by upgrading to a larger plan.", under = "", section = "Add additional storage" } },
-  { metric = "transfer_gb", value = 4000, unit = "GiB", from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2', note = "Linode counts transfer in GiB. The price of extra transfer has the quote", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs" } },
+  { metric = "transfer_gb", value = 4000, unit = "GiB", from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2', note = "In GiB, as quoted under what happens past it", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs", also = [{ from = "usage", quote = "The amount of network transfer this Linode has used, in GB, past your monthly quota.", section = "OpenAPI definition" }, { from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }] } },
 ]
 
 # -----------------------------------------------------------------------------

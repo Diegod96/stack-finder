@@ -21,6 +21,13 @@ DISKS = f"{DOCS}/manage-disks-on-a-compute-instance"
 
 GIB = Decimal("1.073741824")  # GB
 
+# Published on 24 December 2026: dollars a month, and the transfer that is included.
+PUBLISHED = {
+    "linode/nanode-1gb": (5, 1000),
+    "linode/linode-2gb": (12, 2000),
+    "linode/linode-4gb": (24, 4000),
+}
+
 # Saved on 24 December 2026, cut down to what the list uses.
 PAGES = {
     f"{API}/linode/types": """{"data": [
@@ -40,6 +47,8 @@ PAGES = {
     "plan.",
     f"{DOCS}/network-transfer-usage-and-costs": "Any transfer usage that exceeds your monthly "
     "allotment is billed based on the service region",
+    "https://techdocs.akamai.com/linode-api/reference/get-linode-transfer.md": "The amount of "
+    "network transfer this Linode has used, in GB, past your monthly quota.",
     f"{DOCS}/create-a-compute-instance": "The root user is the main account and has access to the "
     "entire system, including files and commands.\n\nEach has an address, which is a public IPv4 "
     "address automatically assigned to your Linode. This address is included at no additional cost",
@@ -51,63 +60,87 @@ PAGES = {
 }
 
 
-def _as_published(plan: Plan) -> Plan:
-    """The plan as it was: two facts from the blocked page, and transfer counted in GB."""
-    old = {
-        slot: fact.model_copy(
-            update={"evidence": [e.model_copy(update={"url": BLOCKED}) for e in fact.evidence]}
-        )
-        for slot, fact in vendors.facts(plan)
-        if any(e.url in (TRANSFER, DISKS) for e in fact.evidence)
-    }
-    assert len(old) == 2  # extra transfer, and what happens when the disk is full
-    i, limit = next((i, x) for i, x in enumerate(plan.limits) if x.metric == "transfer_gb")
-    assert limit.value.value
-    was = NumberFact.model_validate(
-        limit.value.model_dump() | {"value": round(limit.value.value / GIB)}
+def _linode_only(monkeypatch: pytest.MonkeyPatch) -> dict[str, Plan]:
+    listing = vendors.listings()["linode"]
+    for module in (job, store):
+        monkeypatch.setattr(module, "listings", lambda: {"linode": listing})
+    return {p.id: p for p in listing.product.plans}
+
+
+def _transfer(plan: Plan) -> tuple[Slot, NumberFact]:
+    return next(
+        (Slot("limit", str(i)), x.value)
+        for i, x in enumerate(plan.limits)
+        if x.metric == "transfer_gb"
     )
-    plan = vendors.with_facts(plan, {**old, Slot("limit", str(i)): was})
-    next(p for p in plan.prices if p.id == "transfer").units = Decimal(1)
-    return plan
+
+
+def _amount(plan: Plan, price_id: str) -> Decimal:
+    price = next(p.price.value for p in plan.prices if p.id == price_id)
+    assert price
+    return price.amount
 
 
 async def test_published_facts_move_off_the_blocked_page(
     db: Conn, web: Web, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    listing = vendors.listings()["linode"]
-    for module in (job, store):
-        monkeypatch.setattr(module, "listings", lambda: {"linode": listing})
+    plans = _linode_only(monkeypatch)
     web.pages = PAGES
     web.now = datetime.now(UTC)
 
-    for plan in listing.product.plans:
-        await store.publish(db, _as_published(plan), replacing=None)
+    # As it was: two facts from the blocked page, and transfer counted in GB.
+    for plan_id, (_, included) in PUBLISHED.items():
+        plan = plans[plan_id]
+        old = {
+            slot: fact.model_copy(
+                update={"evidence": [e.model_copy(update={"url": BLOCKED}) for e in fact.evidence]}
+            )
+            for slot, fact in vendors.facts(plan)
+            if any(e.url in (TRANSFER, DISKS) for e in fact.evidence)
+        }
+        assert len(old) == 2  # extra transfer, and what happens when the disk is full
+        slot, fact = _transfer(plan)
+        old[slot] = fact.model_copy(update={"value": Decimal(included)})
+        plan = vendors.with_facts(plan, old)
+        next(p for p in plan.prices if p.id == "transfer").units = Decimal(1)
+        await store.publish(db, plan, replacing=None)
     # When the job published them. The file must be newer than this to replace them.
     await db.execute("update plan_versions set created_at = '2026-12-24T20:31:00Z'")
-    old = await store.published(db)
 
     assert await job.run(db) == []  # nothing moved, held or failed: every quote is on its page
     assert set(web.read) == set(PAGES)
     assert web.asked == []
     assert await store.held(db) == {}
     new = await store.published(db)
-    assert new.keys() == old.keys() == {p.id for p in listing.product.plans}
-    for plan_id, version in new.items():
-        before = dict(vendors.facts(old[plan_id].plan))
-        for slot, fact in vendors.facts(version.plan):
-            assert fact.status == before[slot].status
+    assert new.keys() == PUBLISHED.keys()
+    for plan_id, (dollars, included) in PUBLISHED.items():
+        plan = new[plan_id].plan
+        assert _amount(plan, "base") == dollars
+        assert _amount(plan, "transfer") == Decimal("0.005")
+        assert next(p.units for p in plan.prices if p.id == "transfer") == 1 / GIB
+        assert _transfer(plan)[1].value == included * GIB
+        for _, fact in vendors.facts(plan):
+            assert fact.status == "verified"
             assert all(e.url in PAGES and e.checked_at == web.now for e in fact.evidence)
-            if slot.part != "limit":
-                assert fact.value == before[slot].value
-        for was, now in zip(old[plan_id].plan.limits, version.plan.limits, strict=True):
-            assert was.value.value and now.value.value
-            size = GIB if now.metric == "transfer_gb" else 1
-            assert now.value.value == was.value.value * size
-        extra = next(p for p in version.plan.prices if p.id == "transfer")
-        assert extra.units == 1 / GIB
-        assert version.plan.prices_checked_at == web.now
+        assert plan.prices_checked_at == web.now
 
     web.tomorrow()
     assert await job.run(db) == []
     assert set(web.read) == {f"{API}/linode/types", TRANSFER}  # the docs once a week
+    assert web.asked == []
+
+
+async def test_a_new_transfer_price_needs_no_person(
+    db: Conn, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _linode_only(monkeypatch)
+    web.pages = PAGES
+    web.now = datetime.now(UTC)
+    assert await job.run(db) == []
+
+    web.tomorrow()
+    web.pages = PAGES | {TRANSFER: PAGES[TRANSFER].replace("0.005", "0.006")}
+    said = await job.run(db)
+    assert len(said) == 3 and all("transfer 0.005 USD -> 0.006 USD" in line for line in said)
+    assert await store.held(db) == {}
     assert web.asked == []

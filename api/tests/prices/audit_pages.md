@@ -293,6 +293,17 @@ Deploy Docker, a tool that enables you to create, deploy, and manage containers.
 <!-- page: https://api.linode.com/v4/network-transfer/prices -->
 {"data": [{"id": "distributed_network_transfer", "label": "Distributed Network Transfer", "price": {"hourly": 0.01, "monthly": null}, "region_prices": [], "transfer": 0}, {"id": "network_transfer", "label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}, "region_prices": [{"id": "id-cgk", "hourly": 0.015, "monthly": null}, {"id": "br-gru", "hourly": 0.007, "monthly": null}], "transfer": 0}], "page": 1, "pages": 1, "results": 2}
 
+<!-- page: https://techdocs.akamai.com/cloud-computing/docs/network-transfer-usage-and-costs -->
+# Usage costs
+
+Any transfer usage that exceeds your monthly allotment is billed based on the service region (see the [Pricing page](https://www.akamai.com/cloud/pricing)). If no transfer is included, all transfer is billed. Transfer usage is charged at the end of the billing period.
+
+<!-- page: https://techdocs.akamai.com/linode-api/reference/get-linode-transfer.md -->
+# OpenAPI definition
+
+                    "billable": {
+                      "description": "__Read-only__ The amount of network transfer this Linode has used, in GB, past your monthly quota.",
+
 <!-- page: https://techdocs.akamai.com/cloud-computing/docs/understanding-how-billing-works -->
 ## GB vs GiB conversion of bytes
 
