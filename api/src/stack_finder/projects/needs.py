@@ -34,7 +34,7 @@ FEATURES: dict[Feature, tuple[str, list[Category]]] = {
     "us_region": ("Hosted in the United States", ["database", "app_hosting", "server"]),
     "docker": ("Runs a Dockerfile", ["app_hosting", "server"]),
     "backups": ("Automatic backups", ["database"]),
-    "always_on": ("Never sleeps when it is quiet", ["database", "app_hosting"]),
+    "always_on": ("Stays on all the time", ["database", "app_hosting"]),
 }
 
 # Asked about when nothing was found. The most useful question comes first.
@@ -52,9 +52,9 @@ DEFAULTS: dict[Feature, Clue] = {
     "always_on": Clue(
         "unknown",
         "guess",
-        "Some cheap plans sleep when nobody is using them.",
+        "Some cheap plans sleep when nobody is using them, or expire.",
         [],
-        "Must it answer at once, even after a quiet hour?",
+        "Must it stay on all the time, even when nobody is using it?",
     ),
     "backups": Clue(
         "nice",

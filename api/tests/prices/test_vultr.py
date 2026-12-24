@@ -1,4 +1,4 @@
-"""Vultr's FAQ page blocks our reader, so its facts moved to docs.vultr.com."""
+"""Vultr's FAQ page blocks our reader, so its facts moved to docs.vultr.com. And its $3.50 plan."""
 
 from datetime import UTC, datetime
 
@@ -6,6 +6,9 @@ import pytest
 
 from stack_finder.db import Conn
 from stack_finder.prices import job, store, vendors
+from stack_finder.rules import decide
+from stack_finder.shapes import DecisionInputs, Feature, FeatureTest, Need
+from stack_finder.sizes import SIZES
 
 from .conftest import Web
 
@@ -27,6 +30,7 @@ FULL_DISK = (
 # Saved on 24 December 2026. The two data pages are cut down to what the list uses.
 PAGES = {
     "https://api.vultr.com/v2/plans": """{"plans":[
+{"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"locations":["ewr"]},
 {"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5,"hourly_cost":0.007},
 {"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048,"monthly_cost":10,"hourly_cost":0.014},
 {"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027}]}""",
@@ -60,8 +64,10 @@ async def test_published_facts_move_off_the_faq_page(
     web.pages = PAGES
     web.now = datetime.now(UTC)
 
-    # What was published before: the same values, with the FAQ page as proof. One plan is held.
-    for plan in listing.product.plans:
+    # What was published before: the same values, with the FAQ page as proof. One plan is held,
+    # and one was not on the list yet.
+    (added, *plans) = listing.product.plans
+    for plan in plans:
         faq = {
             slot: fact.model_copy(
                 update={"evidence": [e.model_copy(update={"url": FAQ}) for e in fact.evidence]}
@@ -82,9 +88,10 @@ async def test_published_facts_move_off_the_faq_page(
     assert web.asked == []
     assert await store.held(db) == {}
     new = await store.published(db)
-    assert new.keys() == old.keys()
+    assert added.id == "vultr/vc2-1c-0.5gb"
+    assert new.keys() == old.keys() | {added.id}
     for plan_id, version in new.items():
-        before = dict(vendors.facts(old[plan_id].plan))
+        before = dict(vendors.facts(old[plan_id].plan if plan_id in old else added))
         for slot, fact in vendors.facts(version.plan):
             assert (fact.status, fact.value) == (before[slot].status, before[slot].value)
             assert all(e.url in PAGES and e.checked_at == web.now for e in fact.evidence)
@@ -95,3 +102,28 @@ async def test_published_facts_move_off_the_faq_page(
     assert ROOT not in web.read  # no price on it, so once a week
     assert {OVERAGE, BACKUPS} <= set(web.read)
     assert web.asked == []
+
+
+def test_the_smallest_server_is_picked_only_where_it_is_sold() -> None:
+    products = [x.product for x in vendors.listings().values()]
+    size = next(s for s in SIZES if s.name == "side_project")
+
+    def pick(*features: Feature) -> str | None:
+        needs = [
+            Need(
+                id=name,
+                label=name,
+                categories=["server"],
+                test=FeatureTest(feature=name),
+                level="must",
+                source="person",
+                why="Because.",
+            )
+            for name in features
+        ]
+        inputs = DecisionInputs(category="server", needs=needs, size=size)
+        return decide(products, inputs, SIZES, datetime.now(UTC)).pick
+
+    assert pick("docker") == "vultr/vc2-1c-0.5gb"
+    assert pick("docker", "us_region") == "vultr/vc2-1c-0.5gb"
+    assert pick("docker", "eu_region") == "digitalocean-droplets/basic-512mb"
