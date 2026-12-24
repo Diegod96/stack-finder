@@ -18,8 +18,11 @@ from stack_finder.shapes import (
     Fact,
     Flip,
     Money,
+    MoneyFact,
+    NumberFact,
     Page,
     Plan,
+    Price,
     Product,
     ReaderSettings,
     Report,
@@ -56,6 +59,32 @@ def test_other_currencies_keep_an_exact_rate() -> None:
         Money(amount=small, currency="EUR", usd=Decimal(0), usd_rate=rate, usd_rate_date=today)
     with pytest.raises(ValidationError):
         Money(amount=small, currency="EUR", usd=small * rate)
+
+
+@pytest.mark.parametrize(
+    ("step", "smallest", "good"),
+    [("5", "1", True), ("5", None, True), (None, "1", True), ("0", None, False), ("5", "5", False)],
+)
+def test_storage_sold_in_steps(step: str | None, smallest: str | None, good: bool) -> None:
+    sold_in = (
+        NumberFact(status="verified", value=Decimal(step), evidence=[QUOTE])
+        if step
+        else NumberFact(status="unknown")
+    )
+    values: dict[str, Any] = {
+        "id": "disk",
+        "label": "Disk",
+        "kind": "usage",
+        "metric": "storage_gb",
+        "price": MoneyFact(status="unknown"),
+        "sold_in": sold_in,
+        "smallest_step": smallest,
+    }
+    if good:
+        Price(**values)
+    else:
+        with pytest.raises(ValidationError):
+            Price(**values)
 
 
 def test_a_plan_has_a_real_price() -> None:

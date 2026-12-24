@@ -680,6 +680,7 @@ export interface components {
          *
          *     usage: `price` x `units` x how much of `metric` is used past the plan's
          *     `pay_as_you_go` limit for that metric, or all of it if there is no such limit.
+         *     With `sold_in`: `price` x `units` x how many whole steps that takes.
          */
         Price: {
             /** Id */
@@ -705,7 +706,7 @@ export interface components {
             per: "hour" | "month" | "year";
             /**
              * Units
-             * @description Vendor units this plan uses, e.g. 0.25 when a price is per compute unit and this plan is a quarter of one. Keeps `price` equal to the quote
+             * @description Vendor units this plan uses, e.g. 0.25 when a price is per compute unit and this plan is a quarter of one. Keeps `price` equal to the quote. With `sold_in`, the vendor units in one whole step
              * @default 1
              */
             units: number;
@@ -721,11 +722,11 @@ export interface components {
              */
             per_process: boolean;
             price: components["schemas"]["MoneyFact"];
-            /** @description Usage only: sold in whole steps of this many, so what is charged for rounds up. 10 for storage added 10 GB at a time */
+            /** @description Usage only: sold in whole steps of this many, so what is charged for rounds up. 10 for storage added 10 GB at a time. If not verified, the bill is unknown */
             sold_in?: components["schemas"]["NumberFact"] | null;
             /**
              * Smallest Step
-             * @description A smaller first step, when the `sold_in` quote gives one: 1 for '1 GB or any multiple of 5 GB'
+             * @description A smaller first step, when the `sold_in` quote gives one: 1 for '1 GB or any multiple of 5 GB'. Costs its share of a whole step
              */
             smallest_step?: number | null;
         };

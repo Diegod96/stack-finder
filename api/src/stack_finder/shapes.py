@@ -167,6 +167,7 @@ class Price(Shape):
 
     usage: `price` x `units` x how much of `metric` is used past the plan's
     `pay_as_you_go` limit for that metric, or all of it if there is no such limit.
+    With `sold_in`: `price` x `units` x how many whole steps that takes.
     """
 
     id: str
@@ -181,7 +182,8 @@ class Price(Shape):
     units: Amount = Field(
         default=Decimal(1),
         description="Vendor units this plan uses, e.g. 0.25 when a price is per compute unit "
-        "and this plan is a quarter of one. Keeps `price` equal to the quote",
+        "and this plan is a quarter of one. Keeps `price` equal to the quote. "
+        "With `sold_in`, the vendor units in one whole step",
     )
     offsets: str | None = Field(
         default=None,
@@ -197,12 +199,12 @@ class Price(Shape):
     sold_in: NumberFact | None = Field(
         default=None,
         description="Usage only: sold in whole steps of this many, so what is charged for "
-        "rounds up. 10 for storage added 10 GB at a time",
+        "rounds up. 10 for storage added 10 GB at a time. If not verified, the bill is unknown",
     )
     smallest_step: Annotated[Amount, Field(gt=0)] | None = Field(
         default=None,
         description="A smaller first step, when the `sold_in` quote gives one: 1 for "
-        "'1 GB or any multiple of 5 GB'",
+        "'1 GB or any multiple of 5 GB'. Costs its share of a whole step",
     )
 
     @model_validator(mode="after")
@@ -213,6 +215,9 @@ class Price(Shape):
             raise ValueError("only a usage price is sold in steps")
         if self.smallest_step is not None and self.sold_in is None:
             raise ValueError("a smallest step needs `sold_in`")
+        step = self.sold_in.value if self.sold_in else None
+        if step is not None and not (self.smallest_step or 0) < step:
+            raise ValueError("a step is above 0, and above the smallest step")
         if self.offsets is not None and self.kind != "credit":
             raise ValueError("only a credit offsets a price")
         return self
