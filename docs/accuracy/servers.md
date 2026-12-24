@@ -12,7 +12,7 @@ Checked on 2026-12-24.
 
 - Wrong facts marked verified: 14 (12 show GiB as GB. 2 have a quote that does not prove the value)
 - Facts we show as unknown: 29 (28 `unknown` and 1 `failed`)
-- Sound picks: 1 of 2
+- Sound picks: 0 of 2 (first published as 1. See vaultwarden under Picks)
 
 These totals were first published as 136 right and 2 wrong. All three checks now use one rule: memory in GiB counts as GB, but disk or data transfer in GiB shown as GB is wrong, because 1 GiB is 1.07 GB. That moved 12 DigitalOcean rows from right to wrong (8, 9, 14, 16, 17, 22, 24, 25, 30, 32, 33 and 38). No pick changes.
 
@@ -107,17 +107,17 @@ None of the missed needs changes which server fits. All five vendors give a serv
 - **Setup tip:** wrong. It says to confirm "whether the project uses Postgres or MySQL, and whether it needs a monthly budget". Postgres is not an option, and neither answer would have produced a pick. `ai/explain.py` was not told that Docker was the blocker.
 - **Flip sentence:** there is none, which is right when there is no pick.
 
-### vaultwarden: sound
+### vaultwarden: not sound on cost, but it would work
 
 - **Saved result:** DigitalOcean Droplets 512 MiB, with Linode Nanode 1GB as runner-up.
-- **Why it is sound:** it meets the needs and sizes we used, and it costs the least of the 17 plans compared. Adding Docker as a proven must gives the same pick.
+- **Why it would work:** it meets the needs and sizes we used, and it costs the least of the 17 plans compared. Adding Docker as a proven must gives the same pick.
+- **Why it is not sound:** we left out a cheaper plan that also fits. Vultr [lists](https://api.vultr.com/v2/plans) `vc2-1c-0.5gb` at $3.50 with 0.5 GB of memory and 10 GB of disk, in New Jersey only. The app hosting picks fail for the same reason, so the same rule applies here.
 - **Cost by hand**, at 8 GB of transfer a month:
   - DigitalOcean 512 MiB: $4.00 + max(0, 8 - 500) x $0.01 = **$4.00**
   - Linode Nanode 1GB: $5.00 + max(0, 8 - 1000) x $0.005 = **$5.00**. The saved run had no overage rate for Linode. It does not matter here because 8 GB is far under the 1,000 GB included.
 - **Setup tip:** right. The linked page says "The default username on initial creation is `root` on most operating systems".
 - **Flip sentence:** right. "At 0.51 GB of memory instead of 0.5 GB, Linode Nanode 1GB and Vultr Cloud Compute vc2-1c-1gb tie for first place." The app counts 512 MiB as 0.5 GB, so above that the plan no longer fits, and both others cost $5.00 with 1 GB. In strict units 512 MiB is 0.537 GB, so the real switch would come slightly later.
 - **Little room:** we assume the app uses 0.5 GB of memory, which is the whole server. That leaves nothing for the operating system.
-- **Not compared:** Vultr also [lists a smaller plan](https://api.vultr.com/v2/plans), `vc2-1c-0.5gb`, at $3.50 with 0.5 GB of memory and 10 GB of disk. It was listed only in New Jersey. "Costs the least" is true only of the plans we compared.
 
 ## All facts
 

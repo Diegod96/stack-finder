@@ -8,20 +8,26 @@ This is the check from **before** the fixes. For the check after them, see [accu
 
 | Facts | Right | Wrong | Wrongly unknown | Could not check |
 |---|---|---|---|---|
-| 252 | 231 | 10 | 11 | 0 |
+| 252 | 229 | 12 | 11 | 0 |
 
 Checked on 2026-12-24.
 
-- Wrong facts marked verified: 10 (6 show GiB as GB. 3 have a quote that does not prove the value. For 1 no page states the value)
+- Wrong facts marked verified: 12 (6 show GiB as GB. 2 have the wrong value. 3 have a quote that does not prove the value. For 1 no page states the value)
 - Facts we show as unknown: 16 (15 unknown and 1 marked conflict)
 - Sound picks: 1 of 2
 
-These totals were first published as 237 right and 4 wrong. All three checks now use one rule: memory in GiB counts as GB, but disk or data transfer in GiB shown as GB is wrong, because 1 GiB is 1.07 GB. That moved six DigitalOcean storage rows from right to wrong (57, 58, 66, 67, 75 and 76). No pick changes.
+These totals were first published as 237 right and 4 wrong. Two things changed.
+
+- **One rule for units.** All three checks now use one rule: memory in GiB counts as GB, but disk or data transfer in GiB shown as GB is wrong, because 1 GiB is 1.07 GB. That moved six DigitalOcean storage rows from right to wrong (57, 58, 66, 67, 75 and 76).
+- **Two mistakes of ours.** We first judged rows 3 and 17 right. Aiven does let you choose Europe on those plans.
+
+No pick changes.
 
 ## Problems
 
 | ID | Tool and plans | Fact | Our value | Vendor's value | Quote | Link | Date | Result | Cause |
 |---|---|---|---|---|---|---|---|---|---|
+| 3, 17 | Aiven: developer free | feature.eu_region | false | true: you can choose Europe | "As with the Free tier, you can choose the geographical area (Asia Pacific, Australia, Europe or North America), but not the cloud provider or region." | [aiven.io/blog](https://aiven.io/blog/new-developer-tier-for-aiven-for-postgres) | 2026-12-24 | wrong | `prices/vendors.toml`: wrong value. Our quote says you cannot select a specific cloud or region. You can still choose a part of the world. The US rows (8 and 18) stay right, because the choice is North America, not a country. |
 | 12 | Aiven: developer | past.storage_gb | unknown | cutoff (writes stop) | "Aiven automatically detects when your service is running out of free space and stops further write operations by setting the `default_transaction_read_only` parameter to `ON`." | [aiven.io/docs/products/postgresql/howto/prevent-full-disk](https://aiven.io/docs/products/postgresql/howto/prevent-full-disk) | 2026-12-24 | wrongly unknown | `prices/vendors.toml`: the full-disk page is not in our source list. The pages we do list say nothing about it. |
 | 23 | Aiven: free | past.storage_gb | unknown | cutoff (writes stop) | "Aiven automatically detects when your service is running out of free space and stops further write operations by setting the `default_transaction_read_only` parameter to `ON`." | [aiven.io/docs/products/postgresql/howto/prevent-full-disk](https://aiven.io/docs/products/postgresql/howto/prevent-full-disk) | 2026-12-24 | wrongly unknown | `prices/vendors.toml`: the full-disk page is not in our source list. The pages we do list say nothing about it. |
 | 26 | Aiven: hobbyist | feature.backups | conflict | true (one backup) | "All Aiven services, except for Aiven for Apache Kafka®, have automatic encrypted backups." and "Single backup only for disaster recovery" | [aiven.io/docs/platform/concepts/service_backups](https://aiven.io/docs/platform/concepts/service_backups), [aiven.io/pricing?product=pg](https://aiven.io/pricing?product=pg) | 2026-12-24 | wrongly unknown | `prices/vendors.toml`: the two quotes answer different questions. "None" is a backup retention time. The other says there is a single backup. Free and Developer have the same evidence and show true. |
@@ -113,7 +119,7 @@ Some quotes from comparison tables join the row's label and the cell for that pl
 |---|---|---|---|---|---|---|---|---|
 | 1 | Aiven: developer | feature.always_on | true | true | "Developer tier services are not automatically powered off when inactive." | [aiven.io/docs/platform/concepts/service-pricing](https://aiven.io/docs/platform/concepts/service-pricing) | 2026-12-24 | right |
 | 2 | Aiven: developer | feature.backups | true | true | "A single node 1 CPU per virtual machine 1 GB RAM up to 8 GB disk storage Monitoring for metrics and logs Backups" | [aiven.io/docs/platform/concepts/service-pricing](https://aiven.io/docs/platform/concepts/service-pricing) | 2026-12-24 | right |
-| 3 | Aiven: developer | feature.eu_region | false | false | "Developer $5/month Get building 1 dedicated VM 1 CPU per VM 1 GB RAM per VM 8 GB total storage Cannot select a specific cloud or region" | [aiven.io/pricing?product=pg](https://aiven.io/pricing?product=pg) | 2026-12-24 | right |
+| 3 | Aiven: developer | feature.eu_region | false | true: you can choose Europe | "As with the Free tier, you can choose the geographical area (Asia Pacific, Australia, Europe or North America), but not the cloud provider or region." | [aiven.io/blog](https://aiven.io/blog/new-developer-tier-for-aiven-for-postgres) | 2026-12-24 | wrong |
 | 4 | Aiven: developer free hobbyist startup-4 | feature.listen_notify | unknown | not stated | none on the pages we read | [aiven.io/docs/products/postgresql/concepts/pg-connection-pooling](https://aiven.io/docs/products/postgresql/concepts/pg-connection-pooling), [aiven.io/docs/products/postgresql/reference/pg-connection-limits](https://aiven.io/docs/products/postgresql/reference/pg-connection-limits), [aiven.io/docs/products/postgresql/reference/advanced-params](https://aiven.io/docs/products/postgresql/reference/advanced-params) | 2026-12-24 | right |
 | 5 | Aiven: developer free hobbyist startup-4 | feature.pgvector | true | true | "pgvector designed for vector similarity search for PostgreSQL." | [aiven.io/docs/products/postgresql/reference/list-of-extensions](https://aiven.io/docs/products/postgresql/reference/list-of-extensions) | 2026-12-24 | right |
 | 6 | Aiven: developer free hobbyist startup-4 | feature.postgres | true | true | "Aiven for PostgreSQL® is a fully managed and hosted relational database service." | [aiven.io/docs/products/postgresql](https://aiven.io/docs/products/postgresql) | 2026-12-24 | right |
@@ -127,7 +133,7 @@ Some quotes from comparison tables join the row's label and the cell for that pl
 | 14 | Aiven: developer | price.transfer (Data transfer) | $0.00 per GB | $0.00 per GB | "Network traffic is not charged separately" | [aiven.io/docs/platform/concepts/service-pricing](https://aiven.io/docs/platform/concepts/service-pricing) | 2026-12-24 | right |
 | 15 | Aiven: free | feature.always_on | false | false | "Power off free services with no continuative activity on the service." | [aiven.io/docs/products/postgresql/concepts/pg-free-tier](https://aiven.io/docs/products/postgresql/concepts/pg-free-tier) | 2026-12-24 | right |
 | 16 | Aiven: free | feature.backups | true | true | "Monitoring for metrics and logs Backups" | [aiven.io/docs/products/postgresql/concepts/pg-free-tier](https://aiven.io/docs/products/postgresql/concepts/pg-free-tier) | 2026-12-24 | right |
-| 17 | Aiven: free | feature.eu_region | false | false | "Cannot select a specific cloud or region" | [aiven.io/pricing?product=pg](https://aiven.io/pricing?product=pg) | 2026-12-24 | right |
+| 17 | Aiven: free | feature.eu_region | false | true: you can choose Europe | "As with the Free tier, you can choose the geographical area (Asia Pacific, Australia, Europe or North America), but not the cloud provider or region." | [aiven.io/blog](https://aiven.io/blog/new-developer-tier-for-aiven-for-postgres) | 2026-12-24 | wrong |
 | 18 | Aiven: free | feature.us_region | false | false | "Cannot select a specific cloud or region" | [aiven.io/pricing?product=pg](https://aiven.io/pricing?product=pg) | 2026-12-24 | right |
 | 19 | Aiven: free | first_paid_price | $5.00 a month | $5.00 a month | "### Developer $5/month" | [aiven.io/pricing?product=pg](https://aiven.io/pricing?product=pg) | 2026-12-24 | right |
 | 20 | Aiven: free | limit.memory_gb | 1 GB | 1 GB | "RAM per VM 1 GB" | [aiven.io/pricing?product=pg](https://aiven.io/pricing?product=pg) | 2026-12-24 | right |
