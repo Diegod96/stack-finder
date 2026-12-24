@@ -173,7 +173,8 @@ export function explanationFor(report: Report, decision: Decision) {
   const explanation = report.explanation;
   if (!explanation || decision.outcome === "tie" || decision.pick !== report.decision.pick) return null;
   const unchanged = JSON.stringify(decision.inputs) === JSON.stringify(report.decision.inputs);
-  if (!decision.pick && !unchanged) return null;
+  // Code writes only a tip. Older reports hold an AI's guess at what to do, with a `why`.
+  if (!decision.pick && (!unchanged || explanation.why)) return null;
   return { ...explanation, why: unchanged ? explanation.why : null };
 }
 

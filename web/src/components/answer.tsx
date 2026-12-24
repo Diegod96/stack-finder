@@ -87,9 +87,7 @@ export function Answer(props: {
             <span className="sub">{about}</span>
           </p>
           <h2 id="answer" className="hero-title">No {CATEGORIES[category]} is proven to fit</h2>
-          <p className="hero-why">
-            {decision.summary} {words?.why}
-          </p>
+          <p className="hero-why">{decision.summary}</p>
           <div className="tip">
             <Icon name="bulb" />
             <p>

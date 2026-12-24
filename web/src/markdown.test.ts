@@ -156,14 +156,16 @@ test("a project that must never sleep is shown as busy all month", () => {
   assert.doesNotMatch(decisionMarkdown(report, copy), /730 hours \|/);
 });
 
-test("with no fit, the words about what blocked it are shown, but only for the same inputs", () => {
+test("with no fit, the tip about what blocked it is shown, but only for the same inputs", () => {
   const none = { ...report.decision, outcome: "no_verified_fit" as const, pick: null, runner_up: null };
-  const explanation = { why: "No plan has proof.", setup_tip: "Check the docs for Docker." };
+  const explanation = { why: "", setup_tip: "Check the docs for Docker." };
   const blocked = { ...report, decision: none, explanation };
   assert.match(decisionMarkdown(blocked, none), /Setup tip: Check the docs for Docker\./);
   const edited = structuredClone(none);
   edited.inputs.size.usage.storage_gb.value = 3;
   assert.equal(explanationFor(blocked, edited), null);
+  const older = { ...blocked, explanation: { why: "No proof.", setup_tip: "Is it Postgres or MySQL?" } };
+  assert.equal(explanationFor(older, none), null);
 });
 
 test("a check without its own proof uses the plan's saved fact", () => {
