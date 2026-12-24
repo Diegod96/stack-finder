@@ -33,7 +33,9 @@ def to_decimal(value: Fraction) -> Decimal:
 
 
 def dollars(value: Fraction) -> str:
-    """Half a cent rounds up, as on the page."""
+    """As on the page: half a cent rounds up, and a bill that is not zero never reads as zero."""
+    if 0 < value < Fraction(1, 200):
+        return "under $0.01"
     return f"${to_decimal(value).quantize(Decimal('0.01'), ROUND_HALF_UP):,}"
 
 

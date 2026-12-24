@@ -238,9 +238,10 @@ function vendorUnit(price: Price): { name: string; holds: number } | undefined {
 function stepWords(price: Price, unit?: { name: string; holds: number }): string {
   if (!price.sold_in) return "";
   if (price.sold_in.value == null) return ", sold in steps of an unknown size";
-  const { name, holds } = unit ?? { name: "GB", holds: 1 };
-  const smallest = price.smallest_step ? `, or just ${number(price.smallest_step / holds)} ${name}` : "";
-  return `, sold ${number(price.sold_in.value / holds)} ${name} at a time${smallest}`;
+  const words = (value: number) =>
+    unit ? `${number(value / unit.holds)} ${unit.name}` : amount(price.metric!, value);
+  const smallest = price.smallest_step ? `, or just ${words(price.smallest_step)}` : "";
+  return `, sold ${words(price.sold_in.value)} at a time${smallest}`;
 }
 
 const PERIOD = { hour: "an hour", month: "a month", year: "a year" };

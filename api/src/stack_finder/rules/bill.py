@@ -89,10 +89,10 @@ def step_of(price: Price) -> Fraction:
     return Fraction(price.sold_in.value) if price.sold_in and price.sold_in.value else Fraction(1)
 
 
-def _steps(price: Price, used: Fraction, whole_steps: bool) -> Fraction:
+def _steps(price: Price, used: Fraction, smooth: Metric | None) -> Fraction:
     """How many times `monthly` is charged."""
     exact = used / step_of(price)
-    if price.sold_in is None or not whole_steps:
+    if price.sold_in is None or price.metric == smooth:
         return exact
     if price.smallest_step is not None and used <= price.smallest_step:
         return Fraction(price.smallest_step) / step_of(price)
@@ -135,9 +135,9 @@ def _missing_limits(
 
 
 def cost(
-    plan: Plan, usage: Usage, category: Category, processes: int, *, whole_steps: bool = True
+    plan: Plan, usage: Usage, category: Category, processes: int, smooth: Metric | None = None
 ) -> Cost:
-    """Without `whole_steps`, part of a step costs its share. Only flip.py asks for that."""
+    """For the `smooth` metric, part of a step costs its share. Only flip.py asks for that."""
     missing: list[str] = []
     lines: list[tuple[str | None, str, Fraction]] = []
     charges: dict[str, Fraction] = {}
@@ -154,7 +154,7 @@ def cost(
             used = max(Fraction(0), usage[price.metric] - (included(plan, price.metric) or 0))
             if used == 0:
                 continue
-            used = _steps(price, used, whole_steps)
+            used = _steps(price, used, smooth)
         each = monthly(price, processes)
         if each is None:
             missing.append(_missing_price(price))

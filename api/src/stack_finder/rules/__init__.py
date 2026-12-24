@@ -63,11 +63,12 @@ def decide(
     ]
     charts = _charts(rules, [j for j in ordered if j.status == "fits"])
 
+    sleepers = {j.plan.id for j in ordered if counts_on_sleep(rules, j, usage)}
     results: list[PlanResult] = []
     for j in ordered:
         checked = j.plan.prices_checked_at
         age = None if checked is None else max(now - checked, timedelta(0))
-        busy = usage["active_hours"] if counts_on_sleep(rules, j, usage) else None
+        busy = usage["active_hours"] if j.plan.id in sleepers else None
         results.append(
             PlanResult(
                 plan_id=j.plan.id,
@@ -96,7 +97,7 @@ def decide(
         summary=" ".join(
             [
                 _summary(ordered, best, decided_by),
-                *(_good_to_know(rules, pick, usage) if pick else []),
+                *(_good_to_know(rules, pick, usage, pick.plan.id in sleepers) if pick else []),
             ]
         ),
     )
@@ -181,7 +182,7 @@ def _plans(count: int) -> str:
     return f"{count} plan{'' if count == 1 else 's'}"
 
 
-def _good_to_know(rules: Rules, pick: Judged, usage: Usage) -> list[str]:
+def _good_to_know(rules: Rules, pick: Judged, usage: Usage, sleeps: bool) -> list[str]:
     """What a person must know before they buy the pick, that no need has settled."""
     said: list[str] = []
     for need in rules.needs:
@@ -195,7 +196,7 @@ def _good_to_know(rules: Rules, pick: Judged, usage: Usage) -> list[str]:
                 if always_on
                 else f"{need.label}: not supported by this plan."
             )
-        elif always_on and counts_on_sleep(rules, pick, usage):
+        elif always_on and sleeps:
             busy = full("active_hours", usage["active_hours"])
             said.append(
                 f"This price is for only {busy} a month, so the plan must sleep when quiet."

@@ -539,20 +539,34 @@ async def test_the_words_never_say_a_plan_that_sleeps_stays_on(conn: Conn, ai: C
     product = next(p for p in report.products for x in p.plans if x.id == decision.pick)
     honest = {"why": f"{product.name} costs least.", "setup_tip": "x", "setup_tip_url": None}
 
-    async def models_for(why: str) -> list[str]:
+    async def models_for(words: str, field: str) -> list[str]:
         ai.asked.clear()
-        ai.replies = [message(honest | {"why": f"{product.name} {why}"}), message(honest)]
+        ai.replies = [message(honest | {field: f"{product.name} {words}"}), message(honest)]
         await explain(conn, "run", report.project, report.products, decision)
         return ai.models
 
-    wrong = ("has no sleeping when quiet.", "never sleeps.", "doesn't sleep.", "is always on.")
-    for why in wrong:
-        assert await models_for(why) == [CHEAP]
-    decision.summary += " This plan can sleep or stop by itself."
-    for why in wrong:
-        assert await models_for(why) == [CHEAP, STRONG]
-    for why in ("sleeps when quiet.", "is not always on."):
-        assert await models_for(why) == [CHEAP]
+    wrong = (
+        "has no sleeping when quiet.",
+        "never sleeps.",
+        "doesn't sleep.",
+        "is always on.",
+        "runs continuously even when idle.",
+        "stays awake.",
+    )
+    honest_words = (
+        "sleeps when quiet.",
+        "is not always on.",
+        "is wrong for an app that must never sleep.",
+        "stays awake while people are connected.",
+    )
+    for sleeps in (False, True):
+        for field in ("why", "setup_tip"):
+            for words in wrong:
+                expected = [CHEAP, STRONG] if sleeps else [CHEAP]
+                assert await models_for(words, field) == expected
+            for words in honest_words:
+                assert await models_for(words, field) == [CHEAP]
+        decision.summary += " This plan can sleep or stop by itself."
 
 
 async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai: Claude) -> None:
@@ -577,13 +591,14 @@ async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai
     assert facts["Locks held for a whole session"]["note"] == "Direct connections only"
     limits = [fact for fact in sent["pick"]["facts"] if fact["about"] == "memory_gb limit"]
     assert limits and {"plan_gives", "project_uses"} <= limits[0].keys()
+    assert sent["pick"]["usd_per_month"] in decision.summary
     needs = [need["need"] for need in sent["project"]["needs"]]
     assert "The open need" in needs
     assert not {"The other need", "The off need"} & {*needs}
     assert set(sent["runner_up"]) == {"tool", "plan", "usd_per_month"}
 
 
-async def test_with_no_fit_the_tip_is_told_what_blocked_it(conn: Conn, ai: Claude) -> None:
+async def test_with_no_fit_the_tip_is_about_what_blocked_it(conn: Conn, ai: Claude) -> None:
     # As in the server audit: the tip asked about Postgres, but the blocker was Docker.
     report = sample_report()
     inputs = report.decision.inputs.model_copy(
@@ -595,13 +610,12 @@ async def test_with_no_fit_the_tip_is_told_what_blocked_it(conn: Conn, ai: Claud
         }
     )
     decision = decide(report.products, inputs, report.sizes, report.created_at)
-    assert decision.outcome == "no_verified_fit"
-    ai.replies = [message({"why": "No proof.", "setup_tip": "Check it.", "setup_tip_url": None})]
-    assert (await explain(conn, "run", report.project, report.products, decision)).setup_tip
-    sent = _sent(ai)
-    assert "no proof for “The docker need”" in sent["summary"]
-    assert "The docker need: no proof either way." in sent["closest_plans"][0]["blocked_by"]
-    assert "postgres need" not in json.dumps(sent)
+    assert "no proof for “The docker need”" in decision.summary
+    words = await explain(conn, "run", report.project, report.products, decision)
+    assert words.setup_tip == (
+        "Quarry DB Starter comes closest. What stops it: The docker need: no proof either way."
+    )
+    assert not ai.asked  # Code knows the answer, so it costs nothing
 
 
 async def test_empty_table_row_does_not_crash_proof_check(conn: Conn, ai: Claude) -> None:

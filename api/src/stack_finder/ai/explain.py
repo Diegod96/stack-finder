@@ -2,13 +2,14 @@
 
 import json
 import re
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from pydantic import ValidationError
 
 from ..db import Conn
 from ..shapes import (
+    HOURS_PER_MONTH,
     AnyFact,
     Decision,
     Explanation,
@@ -22,6 +23,8 @@ from ..shapes import (
 )
 from .claude import CHEAP, STRONG, AIError, ask
 
+CENT = Decimal("0.01")
+
 SYSTEM = """\
 You explain a finished decision about which software plan to use. A program made the decision \
 from checked facts. You cannot change it, question it or suggest another plan.
@@ -34,14 +37,13 @@ repeat it.
 
 Write in plain, short sentences for someone who is not an expert:
 - `why`: two or three sentences on why this plan was picked for this project. Name the tool. If \
-nothing was picked, say what `summary` gives as the reason.
+plans are tied, say so.
 - `setup_tip`: the one thing this project is most likely to get wrong when setting up the picked \
 tool. Say what to do and why it matters here. Best is a fact with a `note` that says what to \
 switch on, switch off, add or connect to first. Next best is how to set up something in `needs` \
 that the project's code really uses. Last is an amount where `project_uses` is close to \
 `plan_gives`. Do not only restate a price, a limit or a feature. Do not bring up anything the \
-project does not need. If nothing was picked, give the one step that would settle what `summary` \
-says blocked the plans, and nothing else.
+project does not need.
 - `setup_tip_url`: the url of the fact the tip is based on, or null.
 
 Use only what is in the JSON. Copy numbers exactly and add no others.
@@ -61,8 +63,10 @@ SCHEMA: dict[str, Any] = {
 
 # Says the plan stays on. Wrong when the summary says it sleeps.
 _STAYS_ON = re.compile(
-    r"(?:\b(?:never|not|no|without)|n.t) (?:go(?:es)? to )?sleep"
-    r"|(?<!not )\balways[- ]on\b|\bstays (?:on|awake)\b",
+    r"(?<!must )(?:\b(?:never|not|no|without)|n.t) (?:go(?:es)? to )?sleep"
+    r"|(?<!not )\balways[- ]on\b"
+    r"|\b(?:stays|runs|keeps running) (?:on|up|awake|continuously|constantly|non-?stop|24/7"
+    r"|all the time|all month|around the clock)\b(?! (?:while|when|if|as long))",
     re.IGNORECASE,
 )
 
@@ -70,10 +74,12 @@ _STAYS_ON = re.compile(
 async def explain(
     conn: Conn, scope: str, project: Project, products: list[Product], decision: Decision
 ) -> Explanation:
-    """Put a decision that is already made into words.
+    """Put a decision that is already made into words. With no fit, code writes them.
 
     Raises AIError when no usable explanation came back. The decision stands without one.
     """
+    if decision.outcome == "no_verified_fit":
+        return _no_fit(products, decision)
     facts = _decision_facts(project, products, decision)
     text = json.dumps(facts, ensure_ascii=False)
     picked = next((p.name for p in products for plan in p.plans if plan.id == decision.pick), None)
@@ -94,7 +100,7 @@ async def explain(
             continue
         words = f"{result.why} {result.setup_tip}"
         names_pick = picked is None or picked.casefold() in result.why.casefold()
-        contradicts = "sleep" in decision.summary and _STAYS_ON.search(result.why)
+        contradicts = "sleep" in decision.summary and _STAYS_ON.search(words)
         if (
             result.why.strip()
             and names_pick
@@ -105,6 +111,19 @@ async def explain(
                 result.setup_tip_url = None
             return result
     raise AIError("Claude did not give a usable explanation")
+
+
+def _no_fit(products: list[Product], decision: Decision) -> Explanation:
+    """The summary has said what blocked the plans. The best next step is the nearest one, which
+    the rules list first."""
+    if not decision.results:
+        return Explanation(why="", setup_tip="Add a tool to compare.")
+    nearest = decision.results[0]
+    name = next(
+        f"{p.name} {plan.name}" for p in products for plan in p.plans if plan.id == nearest.plan_id
+    )
+    left = " ".join(nearest.reasons)
+    return Explanation(why="", setup_tip=f"{name} comes closest. What stops it: {left}")
 
 
 def _numbers(text: str) -> set[Decimal]:
@@ -128,7 +147,7 @@ def _decision_facts(
         return {
             "tool": product.name,
             "plan": plan.name,
-            "usd_per_month": None if usd is None else str(round(usd, 2)),
+            "usd_per_month": None if usd is None else str(usd.quantize(CENT, ROUND_HALF_UP)),
         }
 
     pick = decision.pick and about(decision.pick) | _proof(
@@ -154,12 +173,6 @@ def _decision_facts(
         "pick": pick or None,
         "runner_up": decision.runner_up and about(decision.runner_up),
         "tied": [f"{plans[i][0].name} {plans[i][1].name}" for i in decision.tied],
-        # The nearest to fitting come first.
-        "closest_plans": [
-            about(r.plan_id) | {"blocked_by": r.reasons} for r in decision.results[:3]
-        ]
-        if decision.outcome == "no_verified_fit"
-        else [],
         "what_would_change_it": decision.flip.sentence if decision.flip else None,
     }
 
@@ -170,6 +183,10 @@ def _proof(decision: Decision, plan: Plan, result: PlanResult, needs: list[Need]
     asked: dict[Feature, str] = {
         n.test.feature: n.label for n in needs if isinstance(n.test, FeatureTest)
     }
+    never_sleeps = any(
+        n.level == "must" and isinstance(n.test, FeatureTest) and n.test.feature == "always_on"
+        for n in needs
+    )
     facts: list[dict[str, Any]] = []
 
     def add(about: str, fact: AnyFact | None, **amounts: str) -> None:
@@ -185,6 +202,8 @@ def _proof(decision: Decision, plan: Plan, result: PlanResult, needs: list[Need]
     add("free up to", plan.free_up_to)
     for limit in plan.limits:
         uses = str(decision.inputs.size.usage[limit.metric].value)
+        if limit.metric == "active_hours" and never_sleeps:
+            uses = str(HOURS_PER_MONTH)
         gives = str(limit.value.value)
         add(f"{limit.metric} limit", limit.value, plan_gives=gives, project_uses=uses)
         add(f"past the {limit.metric} limit", limit.past_limit)

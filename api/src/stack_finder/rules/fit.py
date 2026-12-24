@@ -95,8 +95,10 @@ def _all_month(usage: Usage) -> Usage:
 
 def counts_on_sleep(rules: Rules, j: Judged, usage: Usage) -> bool:
     """The bill would be another one if the plan stayed on all month."""
-    all_month = cost(j.plan, _all_month(usage), rules.category, rules.processes)
-    return all_month.total != j.cost.total
+    awake = _all_month(usage)
+    return awake != usage and (
+        cost(j.plan, awake, rules.category, rules.processes).total != j.cost.total
+    )
 
 
 def room_to_grow(plan: Plan, usage: Usage) -> Fraction | float:

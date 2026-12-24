@@ -598,6 +598,11 @@ def test_credits_are_applied_in_the_same_order_however_they_are_listed() -> None
         assert [(line.price_id, line.usd) for line in lines] == [("fixed", 5), ("a", -4), ("b", -1)]
 
 
+def test_a_tiny_bill_never_reads_as_free() -> None:
+    assert "under $0.01 a month" in run(tool("ash", price("0.0015"))).summary
+    assert "$0.01 a month" in run(tool("ash", price("0.005"))).summary
+
+
 def test_a_bill_is_never_rounded() -> None:
     exact = "1.0000000000000000000000000001"
     found = only(tool("ash", price(exact)), needs=[budget("1")])
@@ -686,11 +691,49 @@ def test_flip_where_a_bill_jumps() -> None:
     assert sooner and (sooner.to_value, sooner.new_pick) == (Decimal("25.01"), "birch/plan")
 
 
-def test_flip_does_not_walk_every_step_of_an_endless_range() -> None:
+@pytest.mark.parametrize(
+    ("one", "other", "moving", "to"),
+    [
+        # Storage is held still, so its whole step is still charged.
+        (
+            [sold(*ONE_OR_FIVES), use("transfer_gb", "1")],
+            [price("5"), use("storage_gb", "0"), use("transfer_gb", "0")],
+            {"storage_gb": 2, "transfer_gb": (2, 2, 7)},
+            "3.51",
+        ),
+        # The two repeat the same differences, but only once neither is free.
+        (
+            [price("0.40"), use("storage_gb", "1")],
+            [sold("1", "1")],
+            {"storage_gb": (1, 1, 20)},
+            "5.61",
+        ),
+        # The difference shows at one amount in ten, as amounts have two decimals.
+        (
+            [sold("1", "0.033", "0.033")],
+            [price("0.031"), use("storage_gb", "1")],
+            {"storage_gb": ("0.01", "0.01", 1)},
+            "0.1",
+        ),
+    ],
+)
+def test_flip_between_steps(
+    one: list[Price], other: list[Price], moving: dict[str, Any], to: str
+) -> None:
+    free = price("5.50").price if to == "5.61" else None
+    plenty = [limit("transfer_gb", "1000")]
+    tools = [tool("ash", *one, limits=plenty, free=free)]
+    tools.append(tool("birch", *other, limits=plenty, free=free))
+    flip = run(*tools, at=size(**moving), uses=["ash"]).flip
+    assert flip and (flip.to_value, flip.new_pick) == (Decimal(to), "birch/plan")
+
+
+@pytest.mark.parametrize("nearly", ["1", "1.000001"])
+def test_flip_does_not_walk_every_step_of_an_endless_range(nearly: str) -> None:
     endless = [limit("transfer_gb", "1000")]
     same = [
-        tool(id, price(usd), sold("1", "0.1", "0.1"), limits=endless)
-        for id, usd in (("ash", "5"), ("birch", "5.05"))
+        tool(id, price(usd), sold(each, "0.1", "0.1"), limits=endless)
+        for id, usd, each in (("ash", "5", "1"), ("birch", "5.05", nearly))
     ]
     assert run(*same, at=size(storage_gb=(0, 10, 10**12))).flip is None
 
