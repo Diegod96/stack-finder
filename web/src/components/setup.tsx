@@ -65,25 +65,23 @@ export function SetupView(props: {
           />
         </section>
 
-        <div className="stack">
-          <Amounts
-            sizes={setup.sizes}
-            size={size}
-            start={start}
-            onSize={(name) => onEdit({ size: name })}
-            onChange={(metric, value) =>
-              replace({ ...size, usage: { ...size.usage, [metric]: { value, low: value, high: value } } })
-            }
-            onReset={() => replace(start)}
-          />
-          <Needs
-            needs={setup.needs}
-            original={project.needs}
-            category={category}
-            unknowns={project.unknowns ?? []}
-            onChange={(need) => onEdit({ needs: setup.needs.map((n) => (n.id === need.id ? need : n)) })}
-          />
-        </div>
+        <Amounts
+          sizes={setup.sizes}
+          size={size}
+          start={start}
+          onSize={(name) => onEdit({ size: name })}
+          onChange={(metric, value) =>
+            replace({ ...size, usage: { ...size.usage, [metric]: { value, low: value, high: value } } })
+          }
+          onReset={() => replace(start)}
+        />
+        <Needs
+          needs={setup.needs}
+          original={project.needs}
+          category={category}
+          unknowns={project.unknowns ?? []}
+          onChange={(need) => onEdit({ needs: setup.needs.map((n) => (n.id === need.id ? need : n)) })}
+        />
 
         <section className="card pad" aria-labelledby="tools" aria-busy={products.state === "loading"}>
           <h2 id="tools">Tools to compare</h2>

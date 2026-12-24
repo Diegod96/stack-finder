@@ -177,6 +177,12 @@ main {
 .intro .sub {
   margin-top: 4px;
 }
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);
+  align-items: start;
+  gap: 16px;
+}
 .named {
   display: flex;
   align-items: center;
@@ -1442,9 +1448,6 @@ code {
 .plan-list > li + li {
   border-top: 1px solid var(--line);
 }
-.plan-list h3 {
-  letter-spacing: inherit;
-}
 .plan-list button:not(.small) {
   width: 100%;
   justify-content: flex-start;
@@ -1528,6 +1531,8 @@ code {
 .proof {
   position: sticky;
   left: 0;
+  /* Above the shade at the table's edge. */
+  z-index: 4;
   width: 100cqw;
   padding: 16px 20px 20px;
   border-left: 3px solid var(--blue);
@@ -1603,6 +1608,7 @@ pre {
 }
 
 @media (max-width: 960px) {
+  .columns,
   .chart-row {
     grid-template-columns: minmax(0, 1fr);
   }

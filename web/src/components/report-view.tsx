@@ -249,31 +249,29 @@ export function ReportView(props: {
         </div>
       )}
 
-      <div className="stack">
-        <Amounts
-          sizes={sizes}
-          size={inputs.size}
-          start={start}
-          known={known}
-          onSize={switchSize}
-          onChange={(metric, value, dragging) =>
-            setSize(
-              `${METRICS[metric].name} set to ${amount(metric, value)}`,
-              { ...inputs.size, usage: { ...inputs.size.usage, [metric]: { value, low: value, high: value } } },
-              dragging ? metric : undefined,
-            )
-          }
-          onReset={() => setSize("Amounts reset", start)}
-        />
-        <Needs
-          needs={inputs.needs}
-          original={project.needs}
-          category={inputs.category}
-          unknowns={project.unknowns ?? []}
-          known={known}
-          onChange={setNeed}
-        />
-      </div>
+      <Amounts
+        sizes={sizes}
+        size={inputs.size}
+        start={start}
+        known={known}
+        onSize={switchSize}
+        onChange={(metric, value, dragging) =>
+          setSize(
+            `${METRICS[metric].name} set to ${amount(metric, value)}`,
+            { ...inputs.size, usage: { ...inputs.size.usage, [metric]: { value, low: value, high: value } } },
+            dragging ? metric : undefined,
+          )
+        }
+        onReset={() => setSize("Amounts reset", start)}
+      />
+      <Needs
+        needs={inputs.needs}
+        original={project.needs}
+        category={inputs.category}
+        unknowns={project.unknowns ?? []}
+        known={known}
+        onChange={setNeed}
+      />
 
       <div className={stale} aria-busy={state === "working"}>
         <Chart products={products} decision={decision} onProof={showProof} />

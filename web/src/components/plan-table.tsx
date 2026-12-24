@@ -160,6 +160,11 @@ export function PlanTable(props: {
 
   const fits = decision.results.filter((r) => r.status === "fits").length;
   const unset = decision.inputs.needs.some((n) => n.categories.includes(decision.inputs.category) && noBudget(n));
+  // Its column can go away, for example when a budget is undone.
+  const gone = !!open && !columns.some((c) => c.id === open.column);
+  useEffect(() => {
+    if (gone) onOpen(undefined);
+  }, [gone, onOpen]);
   const shared = { report, decision, columns, open, opener, onOpen, onClose: close };
   return (
     <section className="card" aria-labelledby="plans">
@@ -193,8 +198,14 @@ export function PlanTable(props: {
             <li><Status status="conflict">: the vendor’s pages disagree</Status></li>
             <li><Status status="failed">: the page did not load</Status></li>
           </ul>
-          {!narrow && hidden > 0 && (
-            <button type="button" className="small" onClick={showMore}>
+          {/* Keeps its space when no column is hidden, so the table stays put. */}
+          {!narrow && (
+            <button
+              type="button"
+              className="small"
+              style={{ visibility: hidden ? "visible" : "hidden" }}
+              onClick={showMore}
+            >
               {hidden} more {hidden === 1 ? "column" : "columns"}
               <Icon name="arrow" />
             </button>
@@ -290,47 +301,43 @@ function PlanList({ report, decision, columns, open, opener, onOpen, onClose }: 
   // The pick starts open. After that, each plan stays how the person left it.
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
   const choose = (id: string, show: boolean) => setChosen((now) => ({ ...now, [id]: show }));
+  // A proof opens its plan, which then stays open when the proof closes or another one opens.
+  if (open && !chosen[open.planId]) choose(open.planId, true);
   return (
     <ul className="plan-list">
       {decision.results.map((row) => {
         const id = row.plan_id;
         const { plan, product } = findPlan(products, id);
         const shown = open?.planId === id ? columns.find((c) => c.id === open.column) : undefined;
-        const unfolded = !!shown || (chosen[id] ?? id === decision.pick);
-        const cost = costCell(row, plan);
+        const unfolded = chosen[id] ?? id === decision.pick;
         return (
           <li key={id} className={id === decision.pick ? "picked" : undefined}>
-            <h3>
-              <button
-                type="button"
-                className="plan-head"
-                aria-expanded={unfolded}
-                onClick={() => {
-                  choose(id, !unfolded);
-                  if (shown) onOpen(undefined);
-                }}
-              >
-                <Logo product={product} />
-                <span className="plan-words">
-                  <span>
-                    {product.name} <span className="plan-label">{planLabel(product, plan)}</span>
-                  </span>
-                  <span className="row">
-                    <Verdict row={row} />
-                    <Rank row={row} decision={decision} />
-                  </span>
+            <button
+              type="button"
+              className="plan-head"
+              aria-expanded={unfolded}
+              onClick={() => {
+                choose(id, !unfolded);
+                if (shown) onOpen(undefined);
+              }}
+            >
+              <Logo product={product} />
+              <span className="plan-words">
+                <span>
+                  {product.name} <span className="plan-label">{planLabel(product, plan)}</span>
                 </span>
-                <span className="plan-price">
-                  {row.bill.usd === null ? <span className="plan-label">Unknown</span> : cost.text}
-                  <small>
-                    {row.bill.usd === null
-                      ? vendorCurrencies(plan).map((c) => `Billed in ${c}`).join(", ") || "a month"
-                      : "a month"}
-                  </small>
+                <span className="row">
+                  <Verdict row={row} />
+                  <Rank row={row} decision={decision} />
                 </span>
-                <Icon name="down" />
-              </button>
-            </h3>
+              </span>
+              <span className="plan-price">
+                {row.bill.usd === null ? <span className="plan-label">Unknown</span> : costCell(row, plan).text}
+                {row.bill.usd !== null && <small>a month</small>}
+                {vendorCurrencies(plan).map((c) => <small key={c}>Billed in {c}</small>)}
+              </span>
+              <Icon name="down" />
+            </button>
             {unfolded && (
               <ul className="facts">
                 {plan.region && (
@@ -349,10 +356,7 @@ function PlanList({ report, decision, columns, open, opener, onOpen, onClose }: 
                         className="fact"
                         aria-expanded={here}
                         aria-controls={here ? "proof" : undefined}
-                        onClick={() => {
-                          choose(id, true);
-                          onOpen(here ? undefined : { planId: id, column: column.id, jump: 0 });
-                        }}
+                        onClick={() => onOpen(here ? undefined : { planId: id, column: column.id, jump: 0 })}
                       >
                         <span className="fact-name">
                           {column.title}
@@ -364,16 +368,7 @@ function PlanList({ report, decision, columns, open, opener, onOpen, onClose }: 
                         <Icon name="next" />
                       </button>
                       {here && (
-                        <Proof
-                          row={row}
-                          column={column}
-                          report={report}
-                          decision={decision}
-                          onClose={() => {
-                            choose(id, true);
-                            onClose();
-                          }}
-                        />
+                        <Proof row={row} column={column} report={report} decision={decision} onClose={onClose} />
                       )}
                     </li>
                   );
