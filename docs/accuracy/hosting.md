@@ -2,6 +2,8 @@
 
 We checked every app hosting fact in the saved reports for `umami-software/umami` and `excalidraw/excalidraw-room` against the live vendor pages.
 
+This is the check from **before** the fixes. For the check after them, see [accuracy.md](../accuracy.md).
+
 ## 1. Totals
 
 | Facts | Right | Wrong | Wrongly unknown | Could not check |
