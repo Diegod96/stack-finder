@@ -27,6 +27,7 @@ FULL_DISK = (
     f"{DOCS}/products/compute/instances"
     "/how-do-i-recover-access-to-a-vultr-instance-that-is-at-100-disk-usage"
 )
+FREE_GB = "https://raw.githubusercontent.com/vultr/govultr/master/account_test.go"
 
 # Saved on 24 December 2026. The two data pages are cut down to what the list uses.
 PAGES = {
@@ -44,6 +45,7 @@ PAGES = {
 purchased bandwidth.
 
 * **Free Bandwidth**: Each month you receive a **2 TB** allotment of free bandwidth.""",
+    FREE_GB: '"free_bandwidth_credits": 2048,',
     BACKUPS: """# How Much Does It Cost to Enable Automatic Backups?
 
 Enabling Automatic Backups on a Vultr instance incurs an additional **20% charge** based on the \
