@@ -47,6 +47,12 @@ def price(usd: str | None, kind: Any = "fixed", id: str | None = None, **rest: A
     return Price(id=id or rest.get("metric", kind), label=id or kind, kind=kind, price=fact, **rest)
 
 
+def steps(size: str | None) -> NumberFact:
+    if size is None:
+        return NumberFact(status="unknown")
+    return NumberFact(status="verified", value=Decimal(size), evidence=[QUOTE])
+
+
 def use(metric: Metric, usd: str | None, **rest: Any) -> Price:
     return price(usd, "usage", metric=metric, **rest)
 
@@ -68,6 +74,7 @@ def tool(
     limits: list[Limit] | None = None,
     checked: datetime | None = NOW,
     category: Category = "database",
+    free: MoneyFact | None = None,
     **features: bool | None,
 ) -> Product:
     """A tool with one plan. Without `limits` it states plenty of storage and data transfer."""
@@ -85,6 +92,7 @@ def tool(
         prices=list(prices),
         limits=limits,
         features=facts,
+        free_up_to=free,
         prices_checked_at=checked,
     )
     return Product(
@@ -299,8 +307,26 @@ def test_a_price_without_an_exchange_rate_is_unknown() -> None:
 def test_no_fit() -> None:
     decision = run(tool("ash", price("5"), postgres=False), needs=[must("postgres")])
     assert (decision.outcome, decision.pick, decision.runner_up) == ("no_verified_fit", None, None)
-    assert decision.summary == "No verified fit. Plans checked: 1 ruled out."
+    assert decision.summary == (
+        "No verified fit among 1 plan. What blocked them: no support for “postgres” (1 plan)."
+    )
     assert decision.results[0].chart == {}
+
+
+def test_no_fit_names_what_blocked_the_most_plans() -> None:
+    # As in the server audit: only the proof about Docker was missing, and the summary did not say.
+    needs = [must("docker"), must("postgres", "unknown")]
+    tools = [tool(id, price("5"), postgres=False) for id in ("ash", "birch", "cedar")]
+    decision = run(*tools, tool("dogwood", price("5"), docker=False), needs=needs)
+    assert decision.summary == (
+        "No verified fit among 4 plans. What blocked them: "
+        "no proof for “docker” (3 plans), no support for “docker” (1 plan)."
+    )
+    small = tool("ash", price("5"), limits=[limit("memory_gb", "1"), limit("storage_gb", "50")])
+    old = tool("birch", price("5"), checked=NOW - timedelta(days=31))
+    assert run(small, old, at=size(memory_gb=2)).summary.endswith(
+        "What blocked them: less than 2 GB of memory (1 plan), prices too old to trust (1 plan)."
+    )
 
 
 def test_a_budget_removes_a_plan_only_when_it_is_a_must() -> None:
@@ -388,6 +414,138 @@ def test_hours_years_and_units() -> None:
     assert only(plan, size(memory_gb=2)).bill.usd == Decimal("21.76")
 
 
+def sold(price: str, step: str | None, units: str = "1", smallest: str | None = None) -> Price:
+    least = None if smallest is None else Decimal(smallest)
+    return use("storage_gb", price, sold_in=steps(step), units=Decimal(units), smallest_step=least)
+
+
+GIB = "0.215", "10.73741824", "10"  # $0.215 per GiB, 10 GiB at a time
+ONE_OR_FIVES = "0.30", "5", "5", "1"  # $0.30 per GB, 1 GB or any multiple of 5 GB
+
+
+@pytest.mark.parametrize(
+    ("step", "usd_by_use"),
+    [
+        (GIB, {"0": "0", "0.01": "2.15", "10.73741824": "2.15", "10.73741825": "4.30"}),
+        (ONE_OR_FIVES, {"0.5": "0.30", "1": "0.30", "1.01": "1.50", "2": "1.50", "5.01": "3.00"}),
+        (("0", None), {"0": "0", "7": "0"}),  # Free, so the step cannot matter
+        (("0.30", None), {"0": "0", "0.01": None}),
+    ],
+)
+def test_prices_sold_in_steps(step: Any, usd_by_use: dict[str, str | None]) -> None:
+    # Render's 2 GB of storage came to $0.60. It sells 5 GB, so the bill is $1.50.
+    plan = tool("ash", sold(*step))
+    beyond = [limit("storage_gb", "3", "pay_as_you_go"), limit("transfer_gb", "1000")]
+    past_three = tool("ash", sold(*step), limits=beyond)
+    for used, usd in usd_by_use.items():
+        expected = None if usd is None else Decimal(usd)
+        assert only(plan, size(storage_gb=used)).bill.usd == expected
+        # Only what is past the included amount is sold in steps.
+        assert only(past_three, size(storage_gb=Decimal(used) + 3)).bill.usd == expected
+
+
+def test_free_up_to_an_amount_and_all_of_it_past_that() -> None:
+    five = price("5").price
+    found = only(tool("ash", price("3.69"), use("transfer_gb", "0.02"), free=five))
+    assert (found.bill.usd, sum(line.usd for line in found.bill.lines)) == (0, 0)
+    assert found.bill.lines[-1].label == "Free up to $5.00 a month"
+    for usd, bill in (("5", "0"), ("5.01", "5.01")):
+        assert only(tool("ash", price(usd), free=five)).bill.usd == Decimal(bill)
+        assert only(tool("ash", price(usd, "minimum"), free=five)).bill.usd == Decimal(bill)
+    unknown = MoneyFact(status="unknown")
+    assert only(tool("ash", price("1"), free=unknown)).status == "missing_proof"
+    assert only(tool("ash", price("0"), free=unknown)).bill.usd == 0
+    # An unknown credit cannot matter while the whole bill is free.
+    credit = price(None, "credit")
+    assert only(tool("ash", price("4"), credit, free=five)).bill.usd == 0
+    assert only(tool("ash", price("6"), credit, free=five)).status == "missing_proof"
+
+
+def test_a_project_that_must_never_sleep_is_billed_all_month() -> None:
+    # As in the database audit: $7.86 for 270 hours, on a plan that would run for all 730.
+    hourly = use("active_hours", "0.106", units=Decimal("0.25"))
+    sleepy = tool("ash", hourly, use("storage_gb", "0.35"), always_on=True)
+    flat = tool("birch", price("10"), always_on=True)
+    at = size("side_project", storage_gb=2, active_hours=(100, 270, 730))
+    sizes = [at, size("launch", active_hours=500)]
+
+    def ask(level: str) -> Decision:
+        inputs = DecisionInputs(category="database", needs=[must("always_on", level)], size=at)
+        return decide([sleepy, flat], inputs, sizes, NOW)
+
+    asleep, awake = ask("unknown"), ask("must")
+    assert (asleep.pick, result(asleep, "ash").bill.usd) == ("ash/plan", Decimal("7.855"))
+    assert asleep.flip and asleep.flip.to_value == Decimal("350.95")
+    ash = result(awake, "ash")
+    assert (awake.pick, ash.bill.usd) == ("birch/plan", Decimal("20.045"))
+    assert [step.bill and step.bill.usd for step in ash.growth] == [
+        Decimal("20.045"),
+        Decimal("22.845"),
+    ]
+    assert ash.chart["needs_met"].extra_usd == Decimal("10.045")
+    assert awake.flip is None  # The hours are no longer in doubt
+    assert asleep.summary.endswith(
+        "This price is for only 270 hours of busy time a month, so the plan must sleep when quiet."
+    )
+    assert "only 270 hours" in result(asleep, "ash").checks[0].reason
+    assert awake.summary.endswith("$10.00 a month.")
+    assert ash.checks[0].reason == "always_on: supported."
+
+
+def _noted(text: str) -> Limit:
+    included = limit("transfer_gb", "5", "pay_as_you_go")
+    assert included.past_limit
+    included.past_limit.note = text
+    return included
+
+
+@pytest.mark.parametrize(
+    ("plan", "level", "says"),
+    [
+        (
+            tool("ash", price("0"), always_on=False),
+            "unknown",
+            "This plan does not stay on all the time: it can sleep or stop by itself.",
+        ),
+        (tool("ash", price("0"), always_on=False), "not_needed", None),
+        (tool("ash", price("0"), always_on=True), "unknown", None),
+        (tool("ash", price("0"), always_on=None), "unknown", None),
+        (
+            tool(
+                "ash",
+                use("transfer_gb", "0.15"),
+                limits=[limit("storage_gb", "50"), _noted("Without a card, everything stops")],
+            ),
+            "not_needed",
+            "This size goes past 5 GB of data transfer. Without a card, everything stops.",
+        ),
+        (
+            tool("ash", price("3.85"), free=price("5").price),
+            "not_needed",
+            "Past $5.00 a month, all of it is charged.",
+        ),
+    ],
+)
+def test_the_summary_says_what_to_know_about_the_pick(
+    plan: Product, level: str, says: str | None
+) -> None:
+    # As in the hosting audit: the pick slept, and nothing said so.
+    summary = run(plan, needs=[must("always_on", level)]).summary
+    assert summary.partition(" a month. ")[2] == (says or "")
+
+
+def test_the_summary_says_an_open_need_is_not_supported() -> None:
+    plan = tool("ash", price("5"), postgres=False)
+    summary = run(plan, needs=[must("postgres", "unknown")]).summary
+    assert summary.endswith("$5.00 a month. postgres: not supported by this plan.")
+
+
+def test_amounts_in_gib_are_said_in_the_vendors_unit() -> None:
+    limits = [limit("storage_gb", "50"), limit("transfer_gb", "53.6870912")]
+    found = only(tool("ash", price("5"), limits=limits), size(transfer_gb=60))
+    assert found.reasons == ["Needs 60 GB of data transfer. This plan stops at 53.69 GB (50 GiB)."]
+
+
 def test_a_monthly_minimum() -> None:
     plan = tool("ash", use("storage_gb", "0.4"), price("5", "minimum"))
     low, high = only(plan, size(storage_gb=10)).bill, only(plan, size(storage_gb=20)).bill
@@ -438,6 +596,11 @@ def test_credits_are_applied_in_the_same_order_however_they_are_listed() -> None
     for order in (credits, credits[::-1]):
         lines = only(tool("ash", price("5"), *order)).bill.lines
         assert [(line.price_id, line.usd) for line in lines] == [("fixed", 5), ("a", -4), ("b", -1)]
+
+
+def test_a_tiny_bill_never_reads_as_free() -> None:
+    assert "under $0.01 a month" in run(tool("ash", price("0.0015"))).summary
+    assert "$0.01 a month" in run(tool("ash", price("0.005"))).summary
 
 
 def test_a_bill_is_never_rounded() -> None:
@@ -515,6 +678,86 @@ def test_flip_at_the_exact_crossing() -> None:
     )
 
 
+def test_flip_where_a_bill_jumps() -> None:
+    flat = tool("birch", price("9"))
+    # $2.15 for each 10 GiB: the fifth step makes it 10.75.
+    stepped = run(tool("ash", sold(*GIB)), flat, at=size(storage_gb=(1, 10, 60))).flip
+    assert stepped and (stepped.to_value, stepped.new_pick) == (Decimal("42.95"), "birch/plan")
+    # Free until $5, which is 25 GB. Then all of it is charged, but that is still the cheapest.
+    free = tool("ash", use("storage_gb", "0.2"), free=price("5").price)
+    later = run(free, flat, at=size(storage_gb=(1, 10, 60))).flip
+    assert later and later.to_value == Decimal("45.01")
+    sooner = run(free, tool("birch", price("4")), at=size(storage_gb=(1, 10, 60))).flip
+    assert sooner and (sooner.to_value, sooner.new_pick) == (Decimal("25.01"), "birch/plan")
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "moving", "to"),
+    [
+        # Storage is held still, so its whole step is still charged.
+        (
+            [sold(*ONE_OR_FIVES), use("transfer_gb", "1")],
+            [price("5"), use("storage_gb", "0"), use("transfer_gb", "0")],
+            {"storage_gb": 2, "transfer_gb": (2, 2, 7)},
+            "3.51",
+        ),
+        # The two repeat the same differences, but only once neither is free.
+        (
+            [price("0.40"), use("storage_gb", "1")],
+            [sold("1", "1")],
+            {"storage_gb": (1, 1, 20)},
+            "5.61",
+        ),
+        # The difference shows at one amount in ten, as amounts have two decimals.
+        (
+            [sold("1", "0.033", "0.033")],
+            [price("0.031"), use("storage_gb", "1")],
+            {"storage_gb": ("0.01", "0.01", 1)},
+            "0.1",
+        ),
+        # Rounded up, both charge for 2 GB, which is past the end of the range.
+        (
+            [sold("2", "1")],
+            [price("1.75"), sold("1", "1")],
+            {"storage_gb": (0, "0.5", "1.4")},
+            "1.01",
+        ),
+    ],
+)
+def test_flip_between_steps(
+    one: list[Price], other: list[Price], moving: dict[str, Any], to: str
+) -> None:
+    free = price("5.50").price if to == "5.61" else None
+    plenty = [limit("transfer_gb", "1000")]
+    tools = [tool("ash", *one, limits=plenty, free=free)]
+    tools.append(tool("birch", *other, limits=plenty, free=free))
+    flip = run(*tools, at=size(**moving), uses=["ash"]).flip
+    assert flip and (flip.to_value, flip.new_pick) == (Decimal(to), "birch/plan")
+
+
+def test_flip_from_a_tie_to_one_of_two_that_take_turns() -> None:
+    flip = run(
+        tool("ash", sold("1", "1")),
+        tool("birch", sold("1", "2", "2")),
+        tool("cedar", price("20.5"), use("storage_gb", "0")),
+        tool("dogwood", price("20.5"), use("storage_gb", "0")),
+        at=size(storage_gb=(0, 50, 50)),
+    ).flip
+    # Ash and birch both cost $20 at 20 GB. Only ash costs $19 at 19 GB.
+    assert flip and (flip.to_value, flip.new_pick) == (Decimal("19"), "ash/plan")
+
+
+@pytest.mark.parametrize("first", [None, "0.03"])
+@pytest.mark.parametrize("nearly", ["1", "1.000001"])
+def test_flip_does_not_walk_every_step_of_an_endless_range(nearly: str, first: str | None) -> None:
+    endless = [limit("transfer_gb", "1000")]
+    same = [
+        tool(id, price(usd), sold(each, "0.1", "0.1", first), limits=endless)
+        for id, usd, each in (("ash", "5", "1"), ("birch", "5.05", nearly))
+    ]
+    assert run(*same, at=size(storage_gb=(0, 10, 10**12))).flip is None
+
+
 def test_flip_that_leaves_nothing_that_fits() -> None:
     limits = [limit("storage_gb", "12"), limit("transfer_gb", "50")]
     flip = run(tool("ash", price("5"), limits=limits), at=size(storage_gb=(1, 10, 40))).flip
@@ -554,7 +797,8 @@ def _winners(decision: Decision) -> set[str]:
 
 
 def test_flip_agrees_with_trying_every_step() -> None:
-    """Random tools with credits, minimums and limits. Walk 0.01 at a time and compare."""
+    """Random tools with credits, minimums, limits, steps and free amounts. Walk 0.01 at a time
+    and compare."""
     rng = random.Random(7)
     flips = 0
     for _ in range(60):
@@ -563,7 +807,13 @@ def test_flip_agrees_with_trying_every_step() -> None:
             past = rng.choice(["cutoff", "pay_as_you_go", "unknown"])
             prices = [price(str(rng.randint(0, 3)))]
             if past != "cutoff" or rng.random() < 0.5:
-                prices.append(use("storage_gb", rng.choice(["0", "1", "1.5", "3"])))
+                usd = rng.choice(["0", "1", "1.5", "3"])
+                smallest = rng.choice([None, "0.1"])
+                prices.append(
+                    sold(usd, rng.choice(["0.25", "0.33554432", None]), "0.5", smallest)
+                    if rng.random() < 0.5
+                    else use("storage_gb", usd)
+                )
                 if rng.random() < 0.5:
                     prices.append(price("1", "credit", offsets="storage_gb"))
             if rng.random() < 0.3:
@@ -575,7 +825,8 @@ def test_flip_agrees_with_trying_every_step() -> None:
                 prices.append(price(str(rng.randint(1, 4)), "minimum"))
             stated = limit("storage_gb", str(rng.randint(1, 8) / 4), past)
             transfer = limit("transfer_gb", str(rng.choice([15, 20, 30])))
-            tools.append(tool(id, *prices, limits=[stated, transfer]))
+            free = price(rng.choice(["1", "2.5", None])).price if rng.random() < 0.3 else None
+            tools.append(tool(id, *prices, limits=[stated, transfer], free=free))
         needs = [budget("4")] if rng.random() < 0.3 else []
         start = Decimal(rng.randint(20, 180)) / 100
         decision = run(*tools, needs=needs, at=size(storage_gb=(0, start, 2)))

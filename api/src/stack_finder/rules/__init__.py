@@ -1,5 +1,6 @@
 """Picks the winner. Owner: worker C. No AI, no network, no database, no clock."""
 
+from collections import Counter
 from datetime import datetime, timedelta
 from fractions import Fraction
 from typing import Literal, get_args
@@ -9,26 +10,27 @@ from ..shapes import (
     ChartPoint,
     Decision,
     DecisionInputs,
+    FeatureTest,
     GrowthStep,
     PlanResult,
     Product,
     Size,
     SizeName,
 )
-from .bill import amount, included, limits_on
+from .bill import Usage, amount, included, limits_on, past
 from .fit import (
     WARN_AFTER,
     Judged,
     Rules,
     breaks_first,
     check,
+    counts_on_sleep,
     in_order,
     judge,
-    usage_of,
     winners,
 )
 from .flip import nearest_flip
-from .words import dollars, plan_name, to_decimal
+from .words import dollars, full, plan_name, to_decimal
 
 
 def decide(
@@ -46,7 +48,7 @@ def decide(
         if product.category == inputs.category
         for plan in product.plans
     ]
-    usage = usage_of(inputs.size)
+    usage = rules.usage_of(inputs.size)
     ordered = in_order(rules, [judge(rules, *p, usage) for p in plans])
     best = winners(rules, ordered)
     pick = best[0] if len(best) == 1 else None
@@ -54,23 +56,29 @@ def decide(
 
     steps = [inputs.size if s.name == inputs.size.name else s for s in sizes]
     steps.sort(key=lambda s: get_args(SizeName).index(s.name))
-    growth = [(s, in_order(rules, [judge(rules, *p, usage_of(s)) for p in plans])) for s in steps]
+    used_at = [rules.usage_of(s) for s in steps]
+    growth = [
+        (s, used, in_order(rules, [judge(rules, *p, used) for p in plans]))
+        for s, used in zip(steps, used_at, strict=True)
+    ]
     charts = _charts(rules, [j for j in ordered if j.status == "fits"])
 
+    sleepers = {j.plan.id for j in ordered if counts_on_sleep(rules, j, usage)}
     results: list[PlanResult] = []
     for j in ordered:
         checked = j.plan.prices_checked_at
         age = None if checked is None else max(now - checked, timedelta(0))
+        busy = usage["active_hours"] if j.plan.id in sleepers else None
         results.append(
             PlanResult(
                 plan_id=j.plan.id,
                 product_id=j.product.id,
                 status=j.status,
                 reasons=j.reasons,
-                checks=[check(need, j.plan, j.cost) for need in rules.needs],
+                checks=[check(need, j.plan, j.cost, busy) for need in rules.needs],
                 bill=j.cost.as_bill(),
                 breaks_first=breaks_first(j.plan, usage),
-                growth=[_growth(j, size, at_size) for size, at_size in growth],
+                growth=[_growth(j, *step) for step in growth],
                 chart=charts.get(j.plan.id, {}),
                 price_age_days=None if age is None else age.days,
                 price_warning=age is not None and age > WARN_AFTER,
@@ -86,18 +94,23 @@ def decide(
         decided_by=decided_by,
         results=results,
         flip=nearest_flip(rules, plans, inputs.size, usage, best),
-        summary=_summary(ordered, best, decided_by),
+        summary=" ".join(
+            [
+                _summary(ordered, best, decided_by),
+                *(_good_to_know(rules, pick, usage, pick.plan.id in sleepers) if pick else []),
+            ]
+        ),
     )
 
 
-def _growth(plan: Judged, size: Size, at_size: list[Judged]) -> GrowthStep:
+def _growth(plan: Judged, size: Size, usage: Usage, at_size: list[Judged]) -> GrowthStep:
     same_product = [j for j in at_size if j.product.id == plan.product.id]
     itself = next(j for j in same_product if j.plan.id == plan.plan.id)
     # Best first, so this is the cheapest.
     fits = itself if itself.status == "fits" else same_product[0]
     return GrowthStep(
         size=size.name,
-        breaks_first=breaks_first(plan.plan, usage_of(size)),
+        breaks_first=breaks_first(plan.plan, usage),
         moves_to=fits.plan.id if fits.status == "fits" and fits is not itself else None,
         bill=fits.cost.as_bill() if fits.status == "fits" else None,
     )
@@ -144,17 +157,13 @@ def _decided_by(
 
 
 def _summary(ordered: list[Judged], best: list[Judged], decided_by: str | None) -> str:
+    if not ordered:
+        return "No verified fit. There were no plans to check."
     if not best:
-        counts = [
-            (sum(j.status == status for j in ordered), words)
-            for status, words in (
-                ("fails", "ruled out"),
-                ("missing_proof", "missing proof"),
-                ("price_too_old", "with prices too old to trust"),
-            )
-        ]
-        listed = ", ".join(f"{count} {words}" for count, words in counts if count)
-        return f"No verified fit. Plans checked: {listed or 'none'}."
+        counts = Counter(what for j in ordered for what in set(j.blockers))
+        most = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:3]
+        listed = ", ".join(f"{what} ({_plans(count)})" for what, count in most)
+        return f"No verified fit among {_plans(len(ordered))}. What blocked them: {listed}."
     names = [plan_name(j.product, j.plan) for j in best]
     bill = f"{dollars(best[0].cost.total or Fraction(0))} a month"
     if len(names) > 1:
@@ -167,3 +176,40 @@ def _summary(ordered: list[Judged], best: list[Judged], decided_by: str | None) 
         "person": f"was level with another plan and is the one you prefer: {bill}",
     }
     return f"{names[0]} {reasons[decided_by or 'cost']}."
+
+
+def _plans(count: int) -> str:
+    return f"{count} plan{'' if count == 1 else 's'}"
+
+
+def _good_to_know(rules: Rules, pick: Judged, usage: Usage, sleeps: bool) -> list[str]:
+    """What a person must know before they buy the pick, that no need has settled."""
+    said: list[str] = []
+    for need in rules.needs:
+        if need.level != "unknown" or not isinstance(need.test, FeatureTest):
+            continue
+        fact = pick.plan.features.get(need.test.feature)
+        always_on = need.test.feature == "always_on"
+        if fact and fact.value is False:
+            said.append(
+                "This plan does not stay on all the time: it can sleep or stop by itself."
+                if always_on
+                else f"{need.label}: not supported by this plan."
+            )
+        elif always_on and sleeps:
+            busy = full("active_hours", usage["active_hours"])
+            said.append(
+                f"This price is for only {busy} a month, so the plan must sleep when quiet."
+            )
+    for limit in pick.plan.limits:
+        value, after = amount(limit), limit.past_limit
+        if value is None or usage[limit.metric] <= value or past(limit) != "pay_as_you_go":
+            continue
+        if after and after.note:
+            said.append(f"This size goes past {full(limit.metric, value)}. {after.note}.")
+    free = pick.plan.free_up_to
+    if free and pick.cost.total == 0 and max(pick.cost.before_minimum, pick.cost.minimum) > 0:
+        said.append(f"Past {dollars(pick.cost.free_up_to)} a month, all of it is charged.")
+        if free.note:
+            said.append(f"{free.note}.")
+    return said
