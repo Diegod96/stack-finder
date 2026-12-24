@@ -68,7 +68,8 @@ async def read_github(source: ProjectSource) -> Project:
     if not files:
         unknowns.append("No files that show how the project is built were found")
     unknowns.append("How much data the project stores and sends")
-    found = [label for name, (label, _) in FEATURES.items() if name in findings.clues]
+    sure = {name for name, clue in findings.clues.items() if clue.level in ("must", "nice")}
+    found = [label for name, (label, _) in FEATURES.items() if name in sure]
     about_line = " ".join(str(about.get("description") or "").split())[:300].rstrip(".")
     in_code = f"Found in the code: {', '.join(found)}." if found else ""
     return Project(

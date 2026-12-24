@@ -53,6 +53,10 @@ def kept_folder(lines: list[str]) -> int | None:
 # --- Compose files -----------------------------------------------------------
 
 _WORKER = re.compile(r"worker|celery|sidekiq", re.I)
+# The options of a web server can say how many workers it has. That is still one web server.
+_RUNS_WORKER = re.compile(
+    r"^(?!.*\b(?:g|uv|hyper)icorn\b).*(?:(?<![\w-])[\w:-]*worker|celery|sidekiq)", re.I
+)
 _JOBS = re.compile(r"(^|[-_.])(jobs?|queues?|scheduler|cron|beat|consumers?)($|[-_.])", re.I)
 # These answer requests or keep data, even when only a proxy in front of them opens a port.
 _SERVES = re.compile(
@@ -113,20 +117,18 @@ def own_services(found: list[Service], full_name: str) -> list[Service]:
     return [service for service in found if own(service)]
 
 
-def workers(lines: list[str], full_name: str) -> list[Service]:
+def workers(found: list[Service], text: str, full_name: str) -> list[Service]:
     """Services that keep running beside the app and answer no requests."""
-    found = services(lines)
     own = own_services(found, full_name)
     open_to_all = [
         service.name for service in own if service.has("ports:") and not _PROXY.search(service.name)
     ]
-    text = "\n".join(lines)
     called = set(re.findall(r"//([\w.-]{1,60})", text))
     ended = set(re.findall(r"(?<![\w.-])([\w.-]{1,60}):\s+condition: service_completed", text))
 
     def works(service: Service) -> bool:
         name, command = service.name, service.value("command")
-        if _WORKER.search(name) or _WORKER.search(command):
+        if _WORKER.search(name) or (_RUNS_WORKER.search(command) and not service.has("ports:")):
             return True
         return (
             service in own
@@ -140,10 +142,13 @@ def workers(lines: list[str], full_name: str) -> list[Service]:
     return [service for service in found if works(service)]
 
 
-def data_folder(lines: list[str], full_name: str) -> int | None:
+def data_folder(found: list[Service], full_name: str) -> int | None:
     """The line where the project's own service is given a data folder that is kept."""
-    for service in own_services(services(lines), full_name):
+    for service in own_services(found, full_name):
+        inside = False
         for index, line in service.body:
-            if _DATA_FOLDER.match(line):
+            if key := re.match(r"\s*(\w+):\s*(?:#.*)?$", line):
+                inside = key[1] == "volumes"
+            elif inside and _DATA_FOLDER.match(line):
                 return index
     return None

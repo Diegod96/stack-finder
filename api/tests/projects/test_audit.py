@@ -158,18 +158,43 @@ async def test_audited_needs(
     assert proof is None or proof in lines(result, feature)
 
 
+ON_SQLITE = "Will it stay on SQLite, or does it need Postgres?"
+WILL_YOU = "Will you use Live connections (WebSockets)?"
+SQLITE_FILE = 'datasource db {\n  provider = "sqlite"\n  url = "file:./prod.db"\n}'
+POSTGRES = "services:\n  db:\n    image: postgres"
+
+
 @pytest.mark.parametrize(
-    ("project", "feature", "question"),
+    ("files", "feature", "question"),
     [
-        ("kuma", "mysql", "Which one will you run, SQLite or MySQL/MariaDB?"),
-        ("vault", "postgres", "Which one will you run, SQLite, Postgres or MySQL/MariaDB?"),
+        (KUMA, "mysql", "Which one will you run, SQLite or MySQL/MariaDB?"),
+        (VAULT, "postgres", "Which one will you run, SQLite, Postgres or MySQL/MariaDB?"),
+        ({"go.mod": "require gorm.io/driver/sqlite v1"}, "postgres", ON_SQLITE),
+        ({".env.example": "# DATABASE_URL=sqlite://a.db"}, "postgres", ON_SQLITE),
+        (
+            {"package.json": package("graphile-worker")},
+            "background_workers",
+            "Do its jobs run in their own process, apart from the web app?",
+        ),
+        ({"Cargo.toml": '[features]\na = ["axum/ws"]'}, "websockets", WILL_YOU),
+        # The settings say SQLite, and the Docker setup says Postgres.
+        (
+            {"prisma/schema.prisma": SQLITE_FILE, "compose.yml": POSTGRES},
+            "postgres",
+            "Which one will you run, SQLite or Postgres?",
+        ),
+        (
+            {"prisma/schema.prisma": SQLITE_FILE, "compose.yml": POSTGRES},
+            "persistent_disk",
+            "Is a SQLite file where real data lives?",
+        ),
     ],
 )
 async def test_the_question_fits_what_was_found(
-    web: Web, project: str, feature: Feature, question: str
+    web: Web, files: dict[str, str], feature: Feature, question: str
 ) -> None:
-    found = need(await read(web, PROJECTS[project]), feature)
-    assert found and found.question == question
+    found = need(await read(web, files), feature)
+    assert found and (found.level, found.question) == ("unknown", question)
 
 
 async def test_the_lock_is_shown_where_it_is_held(web: Web) -> None:
@@ -177,8 +202,47 @@ async def test_the_lock_is_shown_where_it_is_held(web: Web) -> None:
     assert lines(await read(web, PUB), "session_locks") == [held, waits]
 
 
+async def test_the_files_that_matter_are_read_first(web: Web) -> None:
+    """Pubplatform has more migrations and more code than the reader takes."""
+    triggers = "core/prisma/consolidated-triggers.sql"
+    files = PUB | {triggers: "PERFORM pg_notify('changes', 'x');"}
+    files |= {f"core/prisma/migrations/2024{n:04}_a/migration.sql": "SELECT 1;" for n in range(60)}
+    files |= {f"core/app/c/components/Button{n}.tsx": "" for n in range(200)}
+    project = await read(web, dict(sorted(files.items())))
+    assert {f"{triggers}:1", "core/app/api/sse/route.ts:1"} <= set(lines(project, "listen_notify"))
+    assert "core/lib/server/migrate.ts:1" in lines(project, "session_locks")
+
+
+async def test_a_must_is_kept_when_the_list_is_full(web: Web) -> None:
+    files = PUB | {
+        "core/package.json": package("socket.io"),
+        "Dockerfile": "FROM node\nVOLUME /data\nEXPOSE 3000",
+    }
+    project = await read(web, files)
+    kept = need(project, "always_on")
+    assert kept and kept.level == "must"
+    assert need(project, "websockets") is None
+    assert any("WebSockets" in note for note in project.unknowns)
+
+
+async def test_the_summary_names_only_what_was_found(web: Web) -> None:
+    assert (await read(web, ROOM)).summary.endswith(
+        "Found in the code: Live connections (WebSockets), Runs a Dockerfile."
+    )
+
+
+async def test_a_login_in_a_readme_is_not_copied(web: Web) -> None:
+    readme = "API_KEY=hunter2 npm start"
+    found = need(await read(web, {"Dockerfile": "FROM a", "README.md": readme}), "docker")
+    assert found and found.evidence[-1].snippet == "API_KEY=... npm start"
+
+
 COMPOSE = "services:\n  web:\n    build: .\n    ports: ['80:80']\n"
 CRON = 'import cron from "node-cron";\n'
+BOSS = 'import B from "pg-boss";\n'
+GRAPHILE = 'import { run } from "graphile-worker";\n'
+APSCHEDULER = "from apscheduler.schedulers.blocking import BlockingScheduler\n"
+DISK: Feature = "persistent_disk"
 
 
 @pytest.mark.parametrize(
@@ -195,6 +259,12 @@ CRON = 'import cron from "node-cron";\n'
         ({"Dockerfile": "FROM a", "README.md": "npm start"}, "docker", "nice"),
         ({"web/Dockerfile": "FROM a\nEXPOSE 1", "web/vercel.json": "{}"}, "docker", "nice"),
         ({"web/Dockerfile": "FROM a\nEXPOSE 1", "blog/vercel.json": "{}"}, "docker", "must"),
+        (
+            {"Dockerfile": "FROM a", "package.json": '{"scripts": {\n"start": "node a.js"\n}}'},
+            "docker",
+            "nice",
+        ),
+        ({"docker/Dockerfile": "FROM a"}, "docker", "must"),
         ({"tools/lint/Dockerfile": "FROM a"}, "docker", None),
         ({"Dockerfile.dev": "FROM a\nEXPOSE 80"}, "docker", None),
         ({"Dockerfile": "FROM a\nVOLUME /tmp"}, "persistent_disk", None),
@@ -210,7 +280,31 @@ CRON = 'import cron from "node-cron";\n'
             "unknown",
         ),
         ({"test-env/compose.yml": "services:\n  d:\n    image: postgres"}, "postgres", "unknown"),
-        ({"package.json": package("pg", "better-sqlite3"), **UMAMI}, "postgres", "must"),
+        (UMAMI | {"package.json": package("pg", "better-sqlite3")}, "postgres", "must"),
+        # The database it runs on can be set up in another file.
+        (
+            {
+                "package.json": package("pg", "mysql2"),
+                "a.ts": 'import { Pool } from "pg"; new Pool(config)',
+                "b.ts": "knex({ client: 'mysql2' })",
+            },
+            "postgres",
+            "unknown",
+        ),
+        ({"prisma/schema.prisma": SQLITE_FILE}, "persistent_disk", "must"),
+        ({"Cargo.toml": '[features]\na = ["diesel/postgres"]'}, "postgres", "unknown"),
+        (
+            {"Cargo.toml": '[features]\ndefault = ["a"]\na = ["diesel/postgres"]'},
+            "postgres",
+            "must",
+        ),
+        (
+            {"Cargo.toml": '[dependencies]\ntokio-postgres = { version = "1", optional = true }'},
+            "postgres",
+            "unknown",
+        ),
+        ({"compose.yml": f"{COMPOSE}    environment:\n      - A=https://a/data"}, DISK, None),
+        ({"compose.yml": f"{COMPOSE}    volumes:\n      - ./data:/app/data"}, DISK, "must"),
         # The app's own settings say where this Postgres is, so it is the app's.
         (
             KUMA | {"server/stats.js": 'require("pg").Pool(process.env.STATS_URL)'},
@@ -222,7 +316,17 @@ CRON = 'import cron from "node-cron";\n'
             "session_locks",
             "unknown",
         ),
+        (
+            UMAMI | {"a.ts": 'console.info("PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK")'},
+            "session_locks",
+            "must",
+        ),
         # Live connections.
+        (
+            {"a.ts": 'import { io } from "socket.io-client"; io(u, { transports: ["websocket"] })'},
+            "websockets",
+            None,
+        ),
         (
             ROOM | {"src/index.ts": '"socket.io"; ({ transports: ["websocket"] })'},
             "websockets",
@@ -258,7 +362,44 @@ CRON = 'import cron from "node-cron";\n'
             "unknown",
         ),
         ({"package.json": package("graphile-worker")}, "background_workers", "unknown"),
+        (
+            {"compose.yml": f"{COMPOSE}    command: gunicorn app:wsgi --workers 4"},
+            "background_workers",
+            "unknown",
+        ),
+        (
+            {"compose.yml": f"{COMPOSE}  api:\n    build: .\n    command: node worker.js"},
+            "background_workers",
+            "must",
+        ),
+        (
+            {"compose.yml": f"{COMPOSE}    command: sh -c 'node send.js & node web.js'"},
+            "background_workers",
+            "unknown",
+        ),
+        (UMAMI | {"a.ts": 'child_process.spawn("b")'}, "background_workers", "unknown"),
         # Never sleeps.
+        ({"a.ts": f"{GRAPHILE}run({{ pollInterval: 1000 }})"}, "always_on", "must"),
+        ({"a.ts": f"{GRAPHILE}run({{ pollInterval: 3600000 }})"}, "always_on", "unknown"),
+        ({"a.ts": f"{GRAPHILE}run({{ pollInterval }})"}, "always_on", "unknown"),
+        ({"a.ts": f"{BOSS}new B(a).work(q, f)"}, "always_on", "must"),
+        (
+            {"a.ts": f"{BOSS}new B(a).work(q, {{ pollingIntervalSeconds: 900 }}, f)"},
+            "always_on",
+            "unknown",
+        ),
+        ({"a.py": f"{APSCHEDULER}s.add_job(f, 'interval', seconds=30)"}, "always_on", "must"),
+        ({"a.py": f"{APSCHEDULER}s.add_job(f, 'interval', seconds=3600)"}, "always_on", "unknown"),
+        (
+            {"a.py": f"{APSCHEDULER}s.add_job(f, 'interval', hours=1, seconds=30)"},
+            "always_on",
+            "unknown",
+        ),
+        (
+            {"a.ts": f'{CRON}const example = "* * * * *";\ncron.schedule("0 * * * *", run)'},
+            "always_on",
+            "unknown",
+        ),
         ({"a.ts": f'{CRON}cron.schedule("*/5 * * * *", run)'}, "always_on", "must"),
         ({"a.ts": f'{CRON}cron.schedule("0 * * * *", run)'}, "always_on", "unknown"),
         ({"cron-tester.ts": f'{CRON}cron.schedule("* * * * *", run)'}, "always_on", "unknown"),
@@ -277,6 +418,14 @@ CRON = 'import cron from "node-cron";\n'
         (ROOM | {"src/long.ts": "x" * 3_000}, "postgres", "unknown"),
         (ROOM | {"src/store.ts": 'import "nedb"'}, "postgres", "unknown"),
         (ROOM | {"src/store.ts": 'import "nedb"'}, "backups", "nice"),
+        (ROOM | {"src/store.ts": 'fs.writeFileSync("/data/a.json", b)'}, "backups", "nice"),
+        (
+            {"package.json": package("pg"), "a.ts": "new Pool().query(a)"},
+            "session_locks",
+            "unknown",
+        ),
+        ({"package.json": package("pg"), "a.ts": "new Pool().query(a)"}, "backups", "nice"),
+        (ROOM | {"Dockerfile": "FROM a\nVOLUME /data"}, "postgres", "unknown"),
         (ROOM | {"src/jobs.ts": "new Worker()"}, "background_workers", "unknown"),
     ],
 )
@@ -293,10 +442,16 @@ async def test_close_calls(
         ("src/a.ts", "_"),
         ("README.md", "]("),
         ("README.md", "install "),
+        ("README.md", "npm start token"),
         (".env.example", "ENABLE_"),
         ("compose.yml", "services:\n a:\n  - :/data"),
         ("compose.yml", "services:\n" + "".join(f" a{n}:\n  build: .\n" for n in range(9_000))),
-        ("Cargo.toml", '[features]\na = ["sqlx/mysq\\u006c"]\n'),
+        (
+            "Cargo.toml",
+            "[features]\n" + "".join(f'a{n} = ["sqlx/mysq\\u006c"]\n' for n in range(6_000)),
+        ),
+        ("a.ts", CRON + "cron.schedule(a, "),
+        ("a.ts", CRON + "".join(f"cron.schedule(a{n}, b) " for n in range(8_000))),
     ],
 )
 async def test_hostile_files_are_quick(web: Web, path: str, text: str) -> None:

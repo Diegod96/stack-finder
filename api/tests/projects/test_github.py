@@ -50,7 +50,7 @@ async def test_sample_project_lock_is_found_with_its_line(
     }
     assert len(lock.evidence) == 1  # The unlock is not a second lock.
     assert lines(project, "postgres")[0] == "package.json:12"
-    assert lines(project, "docker") == ["Dockerfile:1"]
+    assert lines(project, "docker") == ["Dockerfile:1", "package.json:7"]
     assert "docker-compose.yml:4" in lines(project, "background_workers")
     assert project.name == "invoice-bell"
     assert project.commit == COMMIT
@@ -331,4 +331,5 @@ async def test_broken_files_and_too_many_needs(web: Web) -> None:
     said = "\n".join(project.unknowns)
     assert "package.json is not valid" in said
     assert "Lines too long to check in build.gradle, long.sql" in said
-    assert "Also found, but left off the list: Runs a Dockerfile" in said
+    assert "Also found, but left off the list: Vector search (pgvector)" in said
+    assert need(project, "docker")  # A must is kept before a question.

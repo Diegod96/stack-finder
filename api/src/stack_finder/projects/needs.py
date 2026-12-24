@@ -20,7 +20,7 @@ class Clue:
     question: str | None = None
 
 
-# In the order they are shown. When there are too many, the last ones found are left off.
+# In the order they are shown. When there are too many, a must is kept before anything else.
 FEATURES: dict[Feature, tuple[str, list[Category]]] = {
     "postgres": ("Postgres", ["database"]),
     "mysql": ("MySQL", ["database"]),
@@ -93,6 +93,7 @@ def build_needs(
             clues[name].level = "unknown"
             clues[name].question = f"Which one will you run, {_either(choices)}?"
             clues[name].why += f" It can also use {others}."
+    if servers and all(clues[name].level != "must" for name in servers):
         for name in ("session_locks", "listen_notify", "pgvector"):
             if name in clues and clues[name].level == "must" and clues[name].source == "code":
                 clues[name].level = "unknown"
@@ -107,6 +108,7 @@ def build_needs(
 
     room = MAX_NEEDS - 1  # The budget is always shown.
     found: list[Feature] = [n for n in FEATURES if n in clues and clues[n].level != "not_needed"]
+    found.sort(key=lambda name: clues[name].level != "must")
     notes = [f"Also found, but left off the list: {FEATURES[n][0]}" for n in found[room:]]
     shown = {name: clues[name] for name in found[:room]}
     # What is not needed takes the place of a guess, and is the first thing left off.
