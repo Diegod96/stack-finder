@@ -4,15 +4,18 @@ import argparse
 import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 
 from stack_finder.db import Conn
 from stack_finder.prices import add_commands, job, store, vendors
 from stack_finder.prices.vendors import Slot, facts, listings
-from stack_finder.shapes import Evidence, NumberFact, Plan
+from stack_finder.rules.bill import Cost, Usage, cost
+from stack_finder.rules.words import METRIC_NAMES
+from stack_finder.shapes import Evidence, Money, MoneyFact, NumberFact, Plan
 
-from .conftest import PRICES, Web
+from .conftest import DOCS, PRICES, Web
 
 GIB = Decimal("1.073741824")
 
@@ -129,13 +132,21 @@ async def test_a_new_price_per_gib_needs_no_ai_and_keeps_its_unit(db: Conn, acme
     assert acme.asked == []
 
 
-@pytest.mark.parametrize(("gib", "units"), [(20, 20), (10, 10)])
-async def test_new_steps_wait_for_a_person(db: Conn, acme: Web, gib: int, units: int) -> None:
+@pytest.mark.parametrize(
+    ("quote", "step", "units"),
+    [
+        ("steps of 20 GiB", 20 * GIB, 20),
+        ("steps of 10 GiB", 10 * GIB, 10),
+        ("steps of 1 GB", Decimal(1), 1 / GIB),  # as small as the first step was
+    ],
+)
+async def test_new_steps_wait_for_a_person(
+    db: Conn, acme: Web, quote: str, step: Decimal, units: Decimal
+) -> None:
     await job.run(db)
-    quote = f"steps of {gib} GiB"
     acme.edit(STEPS, quote)
     proof = Evidence(quote=quote, url=PRICES, section="Small", checked_at=datetime.now(UTC))
-    acme.answers["Small number"] = NumberFact(status="verified", value=gib * GIB, evidence=[proof])
+    acme.answers["Small number"] = NumberFact(status="verified", value=step, evidence=[proof])
     acme.tomorrow()
     (said,) = await job.run(db)
     assert said == "acme-db/small: held, the steps storage is sold in changed"
@@ -143,8 +154,9 @@ async def test_new_steps_wait_for_a_person(db: Conn, acme: Web, gib: int, units:
 
     assert await store.approve(db, "acme-db/small")
     storage = (await small(db)).prices[1]
-    assert storage.sold_in and storage.sold_in.value == gib * GIB
-    assert (storage.units, storage.smallest_step) == (units, None)  # the old quote gave the 1 GB
+    assert storage.sold_in and storage.sold_in.value == step
+    assert storage.units == pytest.approx(units, abs=Decimal("1e-20"))
+    assert storage.smallest_step is None  # the old quote gave the 1 GB
 
 
 async def test_a_new_free_amount_waits_for_a_person(
@@ -174,9 +186,16 @@ async def test_a_new_free_amount_waits_for_a_person(
     assert "1 GB or steps of 10 GiB" in shown
 
 
-@pytest.mark.parametrize(("quote", "gib", "smallest"), [(STEPS, 10, 1), ("20 GiB steps", 20, None)])
+@pytest.mark.parametrize(
+    ("quote", "step", "units", "smallest"),
+    [
+        (STEPS, 10 * GIB, 10, 1),
+        ("20 GiB steps", 20 * GIB, 20, None),
+        ("1 GB steps", Decimal(1), 1 / GIB, None),  # costs as much as with no known step
+    ],
+)
 async def test_steps_that_left_the_page_can_come_back(
-    db: Conn, acme: Web, quote: str, gib: int, smallest: int | None
+    db: Conn, acme: Web, quote: str, step: Decimal, units: Decimal, smallest: int | None
 ) -> None:
     await job.run(db)
     acme.edit(STEPS, "")
@@ -189,15 +208,62 @@ async def test_steps_that_left_the_page_can_come_back(
 
     acme.pages[PRICES] += quote
     proof = Evidence(quote=quote, url=PRICES, section="Small", checked_at=datetime.now(UTC))
-    acme.answers["Small number"] = NumberFact(status="verified", value=gib * GIB, evidence=[proof])
+    acme.answers["Small number"] = NumberFact(status="verified", value=step, evidence=[proof])
     acme.tomorrow()
     (said,) = await job.run(db)
     assert said.startswith("acme-db/small: held, ")
     assert "the steps storage is sold in changed" in said
     assert await store.approve(db, "acme-db/small")
     storage = (await small(db)).prices[1]
-    assert storage.sold_in and storage.sold_in.value == gib * GIB
-    assert (storage.units, storage.smallest_step) == (gib, smallest)
+    assert storage.sold_in and storage.sold_in.value == step
+    assert storage.units == pytest.approx(units, abs=Decimal("1e-20"))
+    assert storage.smallest_step == smallest
+
+
+async def test_new_words_about_what_is_free_stay_held_while_their_page_is_down(
+    db: Conn, acme: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listed = vendors.parse(
+        LIST.replace(
+            "sources.pricing",
+            f'sources.free = {{ url = "{DOCS}", covers = "docs" }}\nsources.pricing',
+        ).replace('value = 5, from = "pricing"', 'value = 5, from = "free"')
+    )
+    for module in (job, store):
+        monkeypatch.setattr(module, "listings", lambda: listed)
+    acme.pages[DOCS] = "# Small\n$5 of usage a month is free"
+    await job.run(db)
+    acme.pages[DOCS] = "# Small\n$5 of usage is free in your first month"
+    proof = Evidence(
+        quote="$5 of usage is free", url=DOCS, section="Small", checked_at=datetime.now(UTC)
+    )
+    five = Money(amount=Decimal(5), currency="USD", usd=Decimal(5))
+    acme.answers["None money"] = MoneyFact(status="verified", value=five, evidence=[proof])
+    acme.tomorrow()
+    (said,) = await job.run(db)
+    assert said == "acme-db/small: held, the quote for how much is free changed"
+
+    acme.failing[DOCS] = "timed_out"
+    acme.edit("$0.02 per GiB", "$0.021 per GiB")
+    acme.tomorrow()
+    await job.run(db)
+    assert set(await store.held(db)) == {"acme-db/small"}
+
+
+def test_a_plan_that_charges_from_the_first_gib_has_a_bill() -> None:
+    """CockroachDB: one price up to 10 TiB, and another past it that the list does not have."""
+    (plan,) = listings()["cockroachdb"].product.plans
+
+    def bill(gib: int) -> Cost:
+        usage: Usage = dict.fromkeys(METRIC_NAMES, Fraction(0))
+        usage["transfer_gb"] = gib * Fraction(GIB)
+        return cost(plan, usage, "database", 1)
+
+    nothing = bill(0).total
+    assert nothing is not None
+    for gib in (1, 10240):
+        assert bill(gib).total == nothing + gib * Fraction("0.09216")
+    assert bill(10241).total is None
 
 
 async def test_the_whole_list_replaces_what_was_published_before(db: Conn) -> None:

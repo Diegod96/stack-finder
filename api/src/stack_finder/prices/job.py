@@ -233,7 +233,7 @@ def _held_from(version: store.Version, hold: store.Held, in_file: dict[Slot, Any
     return {
         url
         for slot, fact in facts(version.plan)
-        if slot in waiting and _amount(fact) != _amount(waiting[slot])
+        if slot in waiting and _differs(slot, fact, waiting[slot])
         for url in _urls(fact if fact.evidence else in_file.get(slot, fact))
     }
 
@@ -377,8 +377,9 @@ def _question(plan: Plan, slot: Slot) -> str:
     words = _METRIC_WORDS[limit.metric]
     if slot.part == "past":
         return f"What happens past the limit of {words}?"
-    # A plan can have an included amount and a ceiling for the same thing.
-    if limit.past_limit and limit.past_limit.value in ("cutoff", "pause"):
+    # A plan can have an included amount and then a ceiling for the same thing.
+    second = limit.metric in {x.metric for x in plan.limits[: int(slot.key)]}
+    if second or (limit.past_limit and limit.past_limit.value in ("cutoff", "pause")):
         return f"What is the maximum {words}?"
     return f"How much {words} is included?"
 
@@ -404,6 +405,12 @@ def _amount(fact: AnyFact) -> object:
     return fact.status, fact.value
 
 
+def _differs(slot: Slot, a: AnyFact, b: AnyFact) -> bool:
+    """For steps and what is free, the words of the quote decide the bill too."""
+    words = slot.part in ("sold_in", "free_up_to") and _quotes(a) != _quotes(b)
+    return words or _amount(a) != _amount(b)
+
+
 def _moved(old: Plan, new: Plan) -> list[str]:
     before = dict(facts(old))
     return [
@@ -418,8 +425,8 @@ def _first_steps(plan: Plan, listed: Plan) -> None:
     ours = {p.id: p for p in listed.prices if p.sold_in}
     for price in plan.prices:
         if price.sold_in and (own := ours.get(price.id)) and own.sold_in:
-            same = _quotes(price.sold_in) == _quotes(own.sold_in)
-            price.smallest_step = own.smallest_step if same else None
+            changed = _differs(Slot("sold_in", price.id), price.sold_in, own.sold_in)
+            price.smallest_step = None if changed else own.smallest_step
 
 
 def _quotes(fact: AnyFact) -> list[str]:
@@ -432,7 +439,8 @@ def _odd_prices(old: Plan, new: Plan) -> list[str]:
     why = [
         f"{name_of(new, Slot('sold_in', b.id))} changed"
         for a, b in zip(old.prices, new.prices, strict=True)
-        if (a.units, a.smallest_step) != (b.units, b.smallest_step)
+        if (a.units, a.smallest_step, a.sold_in and _amount(a.sold_in))
+        != (b.units, b.smallest_step, b.sold_in and _amount(b.sold_in))
     ]
     for slot, fact in facts(new):
         was = before[slot]

@@ -449,6 +449,12 @@ async def test_true_words_about_something_else_prove_nothing(
         ),
         ("| Transfer per GiB |\n|---|\n| $0.02 |", "Transfer price?", "$0.02", "0.02 USD", None),
         ("| Transfer per GB |\n|---|\n| $0.02 |", "Transfer price?", "$0.02", "0.02 USD", "0.02"),
+        ("| Transfer Per GiB |\n|---|\n| $0.02 |", "Transfer price?", "$0.02", "0.02 USD", None),
+        ("Transfer is $0.02 per 1 GiB.", "Transfer price?", "$0.02 per 1 GiB", "0.02 USD", None),
+        ("The per-GiB transfer price is $0.02.", "Transfer price?", "is $0.02", "0.02 USD", None),
+        ("Transfer is $0.02 per 1 GB.", "Transfer price?", "$0.02 per 1 GB", "0.02 USD", "0.02"),
+        ("Transfer is $2 per 100 GB.", "Transfer price?", "$2 per 100 GB", "2 USD", None),
+        ("Transfer is $2 per 100 GB.", "Transfer price per 100 GB?", "$2 per 100 GB", "2 USD", "2"),
         # Another thing's price per GiB, though it is the same amount
         (
             "Transfer is $0.02 per GB, storage is $0.02 per GiB.",

@@ -32,6 +32,8 @@ Compute in $/vCPU-hour; storage and backups in $/GiB-month. A dash means the edi
 
 ## Data transfer
 
+Data transfer is billed per GiB on traffic leaving the cluster. Traffic into the cluster is free. Rates depend on where the traffic goes: within the same region, to another region, or to the internet. Internet egress rates decrease at higher monthly volumes.
+
 To the internet, per GiB by monthly volume:
 
 |Source region|First 10 TiB|Next 40 TiB|Next 100 TiB|Over 150 TiB|
@@ -290,11 +292,6 @@ Egress overage costs = US$0.005 per GB
 ### Can I add more RAM or local storage without upgrading my CPU?
 
 No, RAM and local disk storage are bundled into the specific VM size. You cannot purchase extra RAM or local disk space individually for an existing instance plan. If you need more of these specific resources, you must resize your instance to the next tier. However, you can add highly scalable auxiliary storage to any instance by attaching Block Storage volumes or using Object Storage.
-
-<!-- page: https://www.vultr.com/docs/one-click-minecraft/ -->
-## Use Cases
-
-- **Always-On Personal World**: Keep your world running 24/7 on a dedicated cloud instance with automatic backups and DDoS protection.
 
 <!-- page: https://docs.vultr.com/how-to-use-vultrs-docker-marketplace-application -->
 Docker is a platform for developing, shipping, and running applications in isolated containers. Containers package an application with its dependencies, ensuring consistent behavior across different environments. Docker simplifies deployment, scaling, and management of applications through lightweight, portable containers. The Vultr Docker Marketplace Application deploys Docker Community Edition (CE) with a pre-configured environment, enabling you to begin deploying containers immediately.

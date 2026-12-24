@@ -23,7 +23,6 @@ FULL_DISK = (
     f"{DOCS}/products/compute/instances"
     "/how-do-i-recover-access-to-a-vultr-instance-that-is-at-100-disk-usage"
 )
-MINECRAFT = "https://www.vultr.com/docs/one-click-minecraft/"
 
 # Saved on 24 December 2026. The two data pages are cut down to what the list uses.
 PAGES = {
@@ -49,8 +48,6 @@ the instance information page.""",
     "pre-configured environment.",
     FULL_DISK: "When disk space is full, services may fail to start, login sessions can be "
     "blocked, and even plan resizing may not succeed until space is freed.",
-    MINECRAFT: "- **Always-On Personal World**: Keep your world running 24/7 on a dedicated cloud "
-    "instance with automatic backups and DDoS protection.",
 }
 
 

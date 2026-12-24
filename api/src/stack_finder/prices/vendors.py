@@ -114,6 +114,7 @@ def _new_step(price: dict[str, Any], new: dict[str, Any]) -> None:
     step it is for one of `metric`, as when the list is loaded."""
     old, price["sold_in"] = price["sold_in"], new
     if old["value"] != new["value"]:
+        price["smallest_step"] = None  # The old quote gave it
         price["units"] = price["units"] * (new["value"] or 1) / (old["value"] or 1)
 
 

@@ -42,9 +42,11 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("aiven-postgres", "free developer hobbyist", "past storage_gb", "cutoff", "stops further"),
     ("aiven-postgres", "startup-4", "past storage_gb", "pay_as_you_go", "pay only for extra"),
     ("aiven-postgres", "hobbyist", "feature backups", True, "Single backup only"),
-    ("aiven-postgres", "startup-4", "past storage_gb", "pay_as_you_go", "at an additional cost"),
+    ("aiven-postgres", "startup-4", "past storage_gb", "pay_as_you_go", "business needs | Not"),
     ("cockroachdb", "", "feature always_on", False, "autoscale down to zero nodes"),
-    ("cockroachdb", "", "limit transfer_gb", 10240 * GIB, "First 10 TiB"),
+    ("cockroachdb", "", "limit transfer_gb", 0, "billed per GiB on traffic leaving"),
+    ("cockroachdb", "", "past transfer_gb", "pay_as_you_go", "billed per GiB on traffic leaving"),
+    ("cockroachdb", "", "ceiling transfer_gb", 10240 * GIB, "First 10 TiB"),
     ("cockroachdb", "", "limit vcpu", 2, "2 vCPU"),
     ("cockroachdb", "", "price storage", ("0.32", PER_GIB), "$/GiB-month"),
     ("cockroachdb", "", "price transfer", ("0.09216", PER_GIB), "internet, per GiB"),
@@ -96,17 +98,17 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("linode", "", "feature docker", True, "Deploy Docker"),
     ("linode", "", "past storage_gb", "cutoff", "cannot purchase extra"),
     ("linode", "", "price transfer", ("0.005", 1), "US$0.005 per GB"),
-    ("vultr", "", "feature always_on", True, "running 24/7"),
     ("vultr", "", "feature docker", True, "Docker Community Edition"),
     ("vultr", "", "past storage_gb", "cutoff", "disk space is full"),
 ]
 
 
 def fact_at(plan: Plan, where: str) -> tuple[Slot, AnyFact]:
-    """ "limit storage_gb" is the first limit on storage: what is included, not the ceiling."""
+    """ "limit storage_gb" is the first limit on storage, what is included. "ceiling" is last."""
     part, _, key = where.partition(" ")
-    if part in ("limit", "past"):
-        key = str([x.metric for x in plan.limits].index(key))  # type: ignore[arg-type]
+    if part in ("limit", "past", "ceiling"):
+        found = [str(i) for i, x in enumerate(plan.limits) if x.metric == key]
+        part, key = ("limit", found[-1]) if part == "ceiling" else (part, found[0])
     return Slot(part, key), dict(facts(plan))[Slot(part, key)]
 
 

@@ -608,7 +608,7 @@ prices = [
 limits = [
   { metric = "memory_gb", value = 4, from = "pricing", quote = "RAM per VM 4-192 GB", under = "Startup starting from $75/month", section = "PostgreSQL®" },
   { metric = "vcpu", value = 2, from = "pricing", quote = "CPU per VM 2-32", under = "Startup starting from $75/month", section = "PostgreSQL®" },
-  { metric = "storage_gb", value = 80, from = "pricing", quote = "Total storage 80 GB-11 TB", under = "Startup starting from $75/month", section = "PostgreSQL®", past = { value = "pay_as_you_go", from = "add_disk", quote = "You pay only for extra storage instead of upgrading compute resources.", under = "", section = "Scale disk storage for your Aiven for PostgreSQL® service", also = [{ from = "pricing", quote = "| Not available | Not available | Not available | Available at an additional cost |", section = "PostgreSQL®" }], note = "When you add storage. Until then, writes stop" } },
+  { metric = "storage_gb", value = 80, from = "pricing", quote = "Total storage 80 GB-11 TB", under = "Startup starting from $75/month", section = "PostgreSQL®", past = { value = "pay_as_you_go", from = "add_disk", quote = "You pay only for extra storage instead of upgrading compute resources.", under = "", section = "Scale disk storage for your Aiven for PostgreSQL® service", also = [{ from = "pricing", quote = "to meet your growing business needs | Not available | Not available | Not available | Available at an additional cost |", section = "PostgreSQL®" }], note = "When you add storage. Until then, writes stop" } },
 ]
 [product.plans.features]
 backups = { value = true, from = "backups", quote = "| Startup | 2 days |", section = "Backup retention time by plan\u200b" }
@@ -638,7 +638,7 @@ postgres = { note = "It speaks the Postgres protocol and most of its SQL, but it
 session_locks = { value = false, from = "compatibility", quote = "Session-scoped advisory locks are not supported.", section = "Advisory locks" }
 pgvector = { value = true, from = "vector", quote = "`VECTOR` functionality is compatible with the `pgvector` extension for PostgreSQL.", note = "Built in, not the extension itself" }
 backups = { value = true, from = "backups", quote = "By default, Cockroach Labs takes and retains managed backups in all Cloud clusters.", note = "Charged for, by the GiB kept. Not in the price" }
-always_on = { value = false, from = "capacity", quote = "with no active connections will autoscale down to zero nodes regardless of the provisioned capacity.", section = "Quickstart: Provision and adjust capacity", note = "An app that keeps a connection open keeps it running" }
+always_on = { value = false, from = "capacity", quote = "with no active connections will autoscale down to zero nodes regardless of the provisioned capacity.", section = "Quickstart: Provision and adjust capacity" }
 us_region = { value = true, from = "regions", quote = "| `us-east-1` | N. Virginia |", section = "AWS regions" }
 eu_region = { value = true, from = "regions", quote = "| `eu-central-1` | Frankfurt |", section = "AWS regions" }
 
@@ -654,6 +654,7 @@ prices = [
 limits = [
   { metric = "vcpu", value = 2, from = "pricing", quote = "$203/mo based on 2 vCPU · 100 GB", under = "", section = "Priced with transparency", note = "You choose the size. This list prices it at 2 vCPUs" },
   { metric = "memory_gb", note = "The page does not say" },
+  { metric = "transfer_gb", value = 0, from = "rates", quote = "Data transfer is billed per GiB on traffic leaving the cluster.", under = "", section = "Data transfer", note = "Nothing is included. Each GiB sent to the internet is charged for", past = { value = "pay_as_you_go", from = "rates", quote = "Data transfer is billed per GiB on traffic leaving the cluster.", under = "", section = "Data transfer" } },
   { metric = "transfer_gb", value = 10240, unit = "GiB", from = "rates", quote = "| Source region | First 10 TiB | Next 40 TiB | Next 100 TiB | Over 150 TiB |", under = "", section = "Data transfer", past = { note = "Past 10 TiB a month each GiB costs less, and this list has one price" } },
 ]
 
@@ -1427,7 +1428,6 @@ overage = { url = "https://docs.vultr.com/support/platform/billing/what-is-the-b
 backups = { url = "https://docs.vultr.com/support/platform/billing/how-much-does-it-cost-to-enable-automatic-backups", covers = "prices" }
 root = { url = "https://docs.vultr.com/support/products/compute/instances/why-did-i-not-receive-an-email-with-my-vultr-instance-root-password", covers = "docs" }
 regions = { url = "https://api.vultr.com/v2/regions", kind = "data", covers = "docs" }
-minecraft = { url = "https://www.vultr.com/docs/one-click-minecraft/", covers = "docs" }
 docker = { url = "https://docs.vultr.com/how-to-use-vultrs-docker-marketplace-application", covers = "docs" }
 full_disk = { url = "https://docs.vultr.com/support/products/compute/instances/how-do-i-recover-access-to-a-vultr-instance-that-is-at-100-disk-usage", covers = "docs" }
 
@@ -1436,7 +1436,6 @@ root_access = { value = true, from = "root", quote = "When you deploy a new inst
 backups = { value = true, from = "backups", quote = "Enabling Automatic Backups on a Vultr instance incurs an additional 20% charge based on the instance's base hourly or monthly price.", section = "How Much Does It Cost to Enable Automatic Backups?", note = "An extra you switch on. Not in the price" }
 us_region = { value = true, from = "regions", quote = '"id":"ewr","city":"New Jersey","country":"US"' }
 eu_region = { value = true, from = "regions", quote = '"id":"fra","city":"Frankfurt","country":"DE"' }
-always_on = { value = true, from = "minecraft", quote = "Always-On Personal World: Keep your world running 24/7 on a dedicated cloud instance", section = "Use Cases" }
 docker = { value = true, from = "docker", quote = "The Vultr Docker Marketplace Application deploys Docker Community Edition (CE) with a pre-configured environment" }
 
 [[product.plans]]

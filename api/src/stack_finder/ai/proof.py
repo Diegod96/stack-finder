@@ -435,7 +435,11 @@ def _charges(text: str) -> list[tuple[Decimal | None, str | None]]:
 _PERIOD = re.compile(
     r"\s*(?:/|per\b|an?\b|each\b)?\s*(hour|hr|day|dai|week|month|mo\b|year|yr|annu)", re.I
 )
-_PER = re.compile(r"\s*(?:/|\bper\b)\s*([A-Za-z]+)")
+_PER = re.compile(
+    rf"\s*(?:/|\b(?:per|an?|each|every)\b)[\s-]*(?:additional\s+|extra\s+)?"
+    rf"(?:({_NUMBER})[\s-]*)?([A-Za-z]+)",
+    re.I,
+)
 _PERIODS = {"hr": "hour", "dai": "day", "mo": "month", "yr": "year", "annu": "year"}
 
 
@@ -455,17 +459,21 @@ def _wrong_period(charge: tuple[Decimal, str], question: str, around: str) -> bo
 
 
 def _wrong_size(charge: tuple[Decimal, str], question: str, place: _Place) -> bool:
-    """ "$0.02 per GiB" is not a price per GB. A question that names no size means GB.
+    """ "$0.02 per GiB" and "$2 per 100 GB" are not prices per GB. A question that names no size
+    means GB.
 
     The size right after the price decides, then one beside it, then its column or sentence."""
-    asked = {u for w in re.findall(_UNIT, question) if (u := _unit(w)) in _POWER} or {"gb"}
+    named = {u for w in re.findall(_UNIT, question) if (u := _unit(w)) in _POWER} or {"gb"}
+    asked = {(Decimal(1), u) for u in named} | set(_quantities(question))
     after = [
         m[0]
         for c in _CHARGE.finditer(place.text)
         if charge in _charges(c[0]) and (m := _PER.match(place.text, c.end()))
     ]
     for text in (*after, place.text, *place.about):
-        if sizes := {u for w in _PER.findall(text) if (u := _unit(w)) in _POWER}:
+        if sizes := {
+            (_read(n or "1"), u) for n, w in _PER.findall(text) if (u := _unit(w)) in _POWER
+        }:
             return not sizes <= asked
     return False
 
@@ -483,13 +491,11 @@ def _money(
     charges = _charges(quote)
     if amount == 0 and re.search(r"\btrial\b", around, re.I):
         return None
-    topic = _topic(a)
+    topic, asked = _topic(a), _asked(a)
     proven = (
         charge in charges
         and any(
-            charge in _charges(p.text)
-            and _is_about(p, topic)
-            and not _wrong_size(charge, _asked(a), p)
+            charge in _charges(p.text) and _is_about(p, topic) and not _wrong_size(charge, asked, p)
             for p in places
         )
         and not _wrong_period(charge, a.question, around)
@@ -502,8 +508,8 @@ def _money(
             and _read(bare[0]) == amount
             and _currency(quote) == currency
             and (not topic or _mentions(quote, topic))
-            and not _wrong_size(charge, _asked(a), _Place(_visible(quote), []))
-            and not any(_wrong_size(charge, _asked(a), p) for p in places if bare[0] in p.text)
+            and not _wrong_size(charge, asked, _Place(_visible(quote), []))
+            and not any(_wrong_size(charge, asked, p) for p in places if bare[0] in p.text)
         ) or (amount == 0 and _is_free(a, quote, around) and _uses(page, currency))
     if not proven:
         return None
