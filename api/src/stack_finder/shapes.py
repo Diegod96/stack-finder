@@ -194,11 +194,25 @@ class Price(Shape):
         "when `background_workers` is a must, for the web app and one worker",
     )
     price: MoneyFact
+    sold_in: NumberFact | None = Field(
+        default=None,
+        description="Usage only: sold in whole steps of this many, so what is charged for "
+        "rounds up. 10 for storage added 10 GB at a time",
+    )
+    smallest_step: Annotated[Amount, Field(gt=0)] | None = Field(
+        default=None,
+        description="A smaller first step, when the `sold_in` quote gives one: 1 for "
+        "'1 GB or any multiple of 5 GB'",
+    )
 
     @model_validator(mode="after")
     def _metric_matches_kind(self) -> Self:
         if (self.metric is not None) != (self.kind == "usage"):
             raise ValueError("usage prices, and only usage prices, name a metric")
+        if self.sold_in is not None and self.kind != "usage":
+            raise ValueError("only a usage price is sold in steps")
+        if self.smallest_step is not None and self.sold_in is None:
+            raise ValueError("a smallest step needs `sold_in`")
         if self.offsets is not None and self.kind != "credit":
             raise ValueError("only a credit offsets a price")
         return self
@@ -246,6 +260,11 @@ class Plan(Shape):
     )
     first_paid_price: MoneyFact | None = Field(
         default=None, description="Free plans only: monthly price of the next plan up"
+    )
+    free_up_to: MoneyFact | None = Field(
+        default=None,
+        description="The whole bill is $0 up to this much a month. Past it, all of it is "
+        "charged, not only the rest",
     )
     prices_checked_at: AwareDatetime | None = Field(
         description="Last time the price page was read and matched. None if never"

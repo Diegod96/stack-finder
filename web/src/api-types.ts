@@ -619,6 +619,8 @@ export interface components {
             };
             /** @description Free plans only: monthly price of the next plan up */
             first_paid_price?: components["schemas"]["MoneyFact"] | null;
+            /** @description The whole bill is $0 up to this much a month. Past it, all of it is charged, not only the rest */
+            free_up_to?: components["schemas"]["MoneyFact"] | null;
             /**
              * Prices Checked At
              * @description Last time the price page was read and matched. None if never
@@ -719,6 +721,13 @@ export interface components {
              */
             per_process: boolean;
             price: components["schemas"]["MoneyFact"];
+            /** @description Usage only: sold in whole steps of this many, so what is charged for rounds up. 10 for storage added 10 GB at a time */
+            sold_in?: components["schemas"]["NumberFact"] | null;
+            /**
+             * Smallest Step
+             * @description A smaller first step, when the `sold_in` quote gives one: 1 for '1 GB or any multiple of 5 GB'
+             */
+            smallest_step?: number | null;
         };
         /**
          * Product
