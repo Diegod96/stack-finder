@@ -8,6 +8,10 @@ To prevent this situation, Aiven automatically detects when your service is runn
 
 Adding or removing disk storage does not disrupt the running service. You pay only for extra storage instead of upgrading compute resources.
 
+### Change storage on a running service[​](https://aiven.io/docs/products/postgresql/howto/scale-disk-storage#change-storage-on-a-running-service)
+
+For example, if your service has a 80-GiB disk and you would like to add an extra 10-GiB disk, use:
+
 <!-- page: https://aiven.io/pricing?product=pg -->
 ## PostgreSQL®
 
@@ -15,6 +19,7 @@ Adding or removing disk storage does not disrupt the running service. You pay on
 | --- | --- | --- | --- | --- | --- | --- |
 | Restore to any point in time (PITR) | Single backup only for disaster recovery | Single backup only for disaster recovery | Single backup only for disaster recovery | 2 days | 14 days | 30 days |
 | Dynamic disk sizing Add or remove additional storage to meet your growing business needs | Not available | Not available | Not available | Available at an additional cost | Available at an additional cost | Available at an additional cost |
+| Total storage | 1 GB | 8 GB | 8 GB | 80 GB-11 TB | 80 GB-11 TB | 80 GB-11 TB |
 
 <!-- page: https://www.cockroachlabs.com/docs/cockroachcloud/plan-your-cluster -->
 ### Quickstart: Provision and adjust capacity
@@ -29,6 +34,7 @@ Compute in $/vCPU-hour; storage and backups in $/GiB-month. A dash means the edi
 |Region|Mission Critical compute|Standard compute|Provisioned storage|Standard storage|Backup storage|
 |---|---|---|---|---|---|
 |N. Virginia (us-east-1)|$0.162|$0.092|$0.155|$0.32|$0.023|
+|Ireland (eu-west-1)|$0.168|$0.099|$0.1705|$0.35|$0.023|
 
 ## Data transfer
 
@@ -78,6 +84,11 @@ You can add storage in 10 GiB increments up to the maximum for the plan, and you
 | Service type | Spin-down behavior (per docs) | Free plan available |
 | --- | --- | --- |
 | Render Postgres | No idle spin-down. Note other limitations, including 1 GB of storage and a 30-day expiration. | Yes |
+| [Background workers](https://render.com/docs/background-workers) | Run continuously and receive no incoming network traffic | No |
+
+## Short answer
+
+Only web services on the Free compute plan spin down after inactivity. Paid compute plans do *not* spin down.
 
 <!-- page: https://render.com/docs/free -->
 ### Upgrading to a paid instance
@@ -93,6 +104,10 @@ Render **spins down** a Free web service that goes 15 minutes without receiving 
 **Free Render Postgres databases expire 30 days after creation.** An expired Free database is inaccessible unless you upgrade it to a paid compute plan.
 
 After a Free database expires, you have a grace period of 14 days to upgrade it to a paid compute plan. After the grace period, Render **deletes** the database (along with all of its data).
+
+## Create a Free instance
+
+   - Other service types don't support Free instances.
 
 <!-- page: https://render.com/docs/compute-plans -->
 #### Web service plans
@@ -245,6 +260,8 @@ eu-central HEL1
 
 ap-southeast SIN
 
+Cloud servers located in the EU include at least 20 TB of included traffic. For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.
+
 ## CPX12
 
 eu-central FSN1 NBG1
@@ -253,6 +270,8 @@ eu-central HEL1
 
 ap-southeast SIN
 
+Cloud servers located in the EU include at least 20 TB of included traffic. For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.
+
 ## CPX22
 
 eu-central NBG1
@@ -260,6 +279,8 @@ eu-central NBG1
 eu-central HEL1
 
 ap-southeast SIN
+
+Cloud servers located in the EU include at least 20 TB of included traffic. For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.
 
 <!-- page: https://docs.hetzner.com/cloud/servers/faq/ -->
 ## How can I increase the primary disk of my cloud server?
@@ -321,3 +342,139 @@ Docker is a platform for developing, shipping, and running applications in isola
 
 <!-- page: https://docs.vultr.com/support/products/compute/instances/how-do-i-recover-access-to-a-vultr-instance-that-is-at-100-disk-usage -->
 If you’re unable to log in to your Vultr instance even after using the web console the issue may be caused by 100% disk usage. When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.
+
+<!-- page: https://aiven.io/blog/new-developer-tier-for-aiven-for-postgres -->
+### Do I get to choose where the service runs?
+
+As with the Free tier, you can choose the geographical area (Asia Pacific, Australia, Europe or North America), but not the cloud provider or region. If that’s a requirement, the selection is available in the Professional level plans.
+
+<!-- page: https://aiven.io/docs/platform/reference/list_of_clouds -->
+## DigitalOcean[​](https://aiven.io/docs/platform/reference/list_of_clouds#digitalocean)
+
+| north america | do-nyc | United States, New York: New York |
+| europe | do-fra | Europe, Germany: Frankfurt |
+
+<!-- page: https://aiven.io/pricing.md -->
+## Published plan rates
+
+Smallest plan per tier, in USD, in DigitalOcean, New York (do-nyc). Free, Developer, and Hobbyist columns show monthly prices; other columns show hourly prices. All paid plans are billed by the hour.
+
+### Startup
+
+- 1 node, on any supported cloud and region.
+
+<!-- page: https://www.cockroachlabs.com/blog/embedded-durable-execution-dbos-cockroachdb/ -->
+### 1. **Disable** `LISTEN/NOTIFY`![Copy Icon](https://www.cockroachlabs.com/images/icons/copy-icon.svg)
+
+PostgreSQL’s `LISTEN/NOTIFY` mechanism is used by DBOS to wake up waiting workflows without polling. CockroachDB does not implement this mechanism, so it must be disabled explicitly; DBOS falls back to polling automatically:
+
+<!-- page: https://www.cockroachlabs.com/docs/cockroachcloud/regions -->
+## AWS regions
+
+| North America | `us-east-1` | N. Virginia |
+|  | `eu-west-1` | Ireland |
+
+<!-- page: https://docs.digitalocean.com/products/databases/postgresql/details/availability/ -->
+# PostgreSQL Availability
+
+| PostgreSQL Machine Type | NYC1 | NYC2 | NYC3 | AMS3 | SFO2 | SFO3 | SGP1 | LON1 | FRA1 | TOR1 | BLR1 | SYD1 | ATL1 | RIC1 | MKC1 | MEM1 |
+| Shared CPU | ✓ | ✓ | ✓ | ✓ | ◐ Premium AMD CPUs are not available. | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ Only Premium CPUs are available. | ◐ Only Premium Intel CPUs are available. | ◐ Only Premium Intel CPUs are available. | ◐ Only AMDv5 CPUs are available. |
+
+<!-- page: https://neon.com/docs/introduction/scale-to-zero.md -->
+# Scale to Zero
+
+Neon compute scales to zero after an _inactive_ period of 5 minutes. For Neon Free plan users, this setting is fixed. Paid plan users can disable the scale-to-zero setting to maintain an always-active compute.
+
+<!-- page: https://planetscale.com/docs/plans/regions -->
+### AWS regions
+
+- AWS eu-west-1 (Dublin) — `eu-west`
+- AWS us-east-1 (Northern Virginia) — `us-east`
+
+<!-- page: https://planetscale.com/pricing.md?region=eu-west -->
+### Postgres EBS non-HA (single node)
+
+| SKU     | Architecture | vCPU | Memory  | Monthly price (USD) |
+| ------- | ------------ | ---- | ------- | ------------------- |
+| PS-10   | arm64        | 1/8  | 1 GiB   | $13                 |
+| PS-20   | arm64        | 1/4  | 2 GiB   | $19                 |
+| PS-40   | arm64        | 1/2  | 4 GiB   | $31                 |
+
+<!-- page: https://api.planetscale.com/www/storage-rates?region=eu-west -->
+{"rate":"0.138"}
+
+<!-- page: https://api.planetscale.com/www/egress-rates?region=eu-west -->
+{"rate":"0.06"}
+
+<!-- page: https://supabase.com/docs/guides/platform/free-project-pausing -->
+# Project Pausing
+
+Projects under a paid plan cannot be paused and are not subject to automatic pausing for inactivity. To pause a project currently under a paid plan, first transfer the project to an organization on the Free plan.
+
+<!-- page: https://docs.digitalocean.com/developer-center/deploy-an-app-using-websockets-to-app-platform/ -->
+## Step 8: Validate the App's Deployment
+
+Now that you have deployed a websocket based app, you'll want to validate not only that the app is running but also that it accepts and handles websocket connections.
+
+<!-- page: https://fly.io/docs/about/pricing/ -->
+## Everything we bill for
+
+Prices are in USD. Machine prices in this table are for Ashburn, Virginia (`iad`) and Secaucus, NJ (`ewr`), our lowest-priced regions. Machine prices vary by region; see [Started Fly Machines](https://docs.fly.io/about/pricing#started-fly-machines) for the full list. Monthly Machine prices assume 30 days of continuous runtime. Machines are billed by the second while they’re running, so an always-on Machine costs slightly more in a 31-day month.
+| Started Machine, `shared-cpu-1x` with 512MB RAM | $3.69/month |  |
+| Started Machine, `shared-cpu-2x` with 2GB RAM | $13.39/month |  |
+
+### An app running in three regions
+
+| One `shared-cpu-1x` 1GB Machine in Frankfurt (`fra`) | $7.73 |
+
+<!-- page: https://docs.fly.io/launch/autostop-autostart -->
+## Configure autostop/autostart
+
+  - If `"off"`, Fly Proxy will never stop Machines. If `"stop"`, Fly Proxy stops Machines when the app has excess capacity. If `"suspend"`, Fly Proxy suspends Machines (if possible) when the app has excess capacity. Starting a Machine from a `suspended` state is faster than starting a Machine from a `stopped` state, but there are [some caveats](https://community.fly.io/t/autosuspend-is-here-machine-suspension-is-enabled-everywhere/20942) that you should know about.
+
+## Scale to zero
+
+Scale to zero is autostop/autostart with no Machines kept running. With these settings in `fly.toml`, Fly Proxy stops all of your app’s Machines when there’s no traffic and starts one again when a request arrives. They’re what `fly launch` writes by default. Set `internal_port` to the port your app listens on.
+
+<!-- page: https://docs.fly.io/reference/regions -->
+## Fly.io Regions
+
+| fra | Frankfurt, Germany | ✓ | ✓ |
+| iad | Ashburn, Virginia (US) | ✓ | ✓ |
+
+<!-- page: https://fly.io/pricing.md -->
+### Machines — compute
+
+| Preset | Per hour | Per month |
+| --- | --- | --- |
+| shared-cpu-2x · 512MB | $0.0061 | $4.39 |
+
+### Machines — compute by region
+
+| Region | Code | Multiplier | shared-cpu-1x · 256MB | performance-1x · 2GB |
+| --- | --- | --- | --- | --- |
+| Frankfurt, Germany | fra | 1.154 | $2.53 | $38.08 |
+
+<!-- page: https://devcenter.heroku.com/articles/container-registry-and-runtime -->
+### Unsupported Dockerfile Commands
+
+- `VOLUME` - Volume mounting is not supported. The [filesystem of the dyno is ephemeral](https://devcenter.heroku.com/articles/dynos#ephemeral-filesystem).
+
+<!-- page: https://northflank.com/docs/v1/application/use-cases/run-background-tasks -->
+# Run background tasks
+
+Run work outside a request to your web application. Choose a service for a continuous worker or a job for a task that ends.
+
+<!-- page: https://api.northflank.com/v1/plans -->
+{"data":{"plans":[{"id":"nf-compute-20","name":"nf-compute-20","type":["deployment"],"currency":"usd","cpuResource":0.2,"ramResource":512,"configuration":{"type":"northflank","resources":{"cpu":{"resources":{"limit":0.2}},"memory":{"resources":{"limit":512}}}},"amountPerHour":0.008,"amountPerMonth":5.4},{"id":"nf-compute-10","name":"nf-compute-10","type":["deployment"],"currency":"usd","cpuResource":0.1,"ramResource":256,"configuration":{"type":"northflank","resources":{"cpu":{"resources":{"limit":0.1}},"memory":{"resources":{"limit":256}}}},"amountPerHour":0.004,"amountPerMonth":2.7}]}}
+
+<!-- page: https://api.aiven.io/v1/service_types -->
+{"service_types":{"pg":{"service_plans":[{"service_type":"pg","service_plan":"hobbyist","regions":{"do-fra":{"disk_space_mb":8192,"price_usd":"0.016","node_cpu_count":1,"node_memory_mb":1024},"do-nyc":{"disk_space_mb":8192,"price_usd":"0.016","node_cpu_count":1,"node_memory_mb":1024}}},{"service_type":"pg","service_plan":"startup-4","regions":{"do-fra":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"},"do-nyc":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"}}}]}}}
+
+<!-- page: https://api.vultr.com/v2/plans -->
+{"plans":[{"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{},"gpu_brand":"none"},{"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027,"monthly_cost_preemptible":20,"hourly_cost_preemptible":0.027,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{"sao":{"monthly_cost":30,"hourly_cost":0.041,"monthly_cost_preemptible":30,"hourly_cost_preemptible":0.041}},"gpu_brand":"none"}]}
+
+<!-- page: https://docs.vultr.com/support/platform/billing/how-are-bandwidth-caps-calculated -->
+Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth. For billing purposes, each month has **672 hours**, with the exception of GPU servers and Vultr VX1™ Cloud Compute, which are billed in **730-hour** months. Bandwidth allocations are made hourly throughout the month.
+
+* **Free Bandwidth**: Each month you receive a **2 TB** allotment of free bandwidth. There is **no carryover** of unused free bandwidth between months.

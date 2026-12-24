@@ -450,7 +450,7 @@ DISK: Feature = "persistent_disk"
             )
             for start in ("node a.js & node b.js", "pm2 start all", "run-p web jobs")
         ),
-        # Never sleeps.
+        # Stays on all the time.
         ({"a.py": f"{APSCHEDULER}s.add_job(f, 'interval', seconds = 30)"}, "always_on", "must"),
         (
             {"a.py": f"{APSCHEDULER}s.add_job(f, 'interval', seconds=60 * 60)"},

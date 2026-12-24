@@ -252,18 +252,19 @@ async def test_new_words_about_what_is_free_stay_held_while_their_page_is_down(
 
 def test_a_plan_that_charges_from_the_first_gib_has_a_bill() -> None:
     """CockroachDB: one price up to 10 TiB, and another past it that the list does not have."""
-    (plan,) = listings()["cockroachdb"].product.plans
+    plans = listings()["cockroachdb"].product.plans
 
-    def bill(gib: int) -> Cost:
+    def bill(plan: Plan, gib: int) -> Cost:
         usage: Usage = dict.fromkeys(METRIC_NAMES, Fraction(0))
         usage["transfer_gb"] = gib * Fraction(GIB)
         return cost(plan, usage, "database", 1)
 
-    nothing = bill(0).total
-    assert nothing is not None
-    for gib in (1, 10240):
-        assert bill(gib).total == nothing + gib * Fraction("0.09216")
-    assert bill(10241).total is None
+    for plan in plans:
+        nothing = bill(plan, 0).total
+        assert nothing is not None
+        for gib in (1, 10240):
+            assert bill(plan, gib).total == nothing + gib * Fraction("0.09216")
+        assert bill(plan, 10241).total is None
 
 
 async def test_a_yes_that_became_a_no_in_the_list_is_not_held(
