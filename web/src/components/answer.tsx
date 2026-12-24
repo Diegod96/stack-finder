@@ -77,6 +77,7 @@ export function Answer(props: {
 
   if (!decision.pick) {
     const { noBudget } = props;
+    const words = explanationFor(report, decision);
     const usd = noBudget?.pick ? result(noBudget, noBudget.pick).bill.usd : null;
     return (
       <section className="card hero" aria-labelledby="answer">
@@ -86,7 +87,9 @@ export function Answer(props: {
             <span className="sub">{about}</span>
           </p>
           <h2 id="answer" className="hero-title">No {CATEGORIES[category]} is proven to fit</h2>
-          <p className="hero-why">{decision.summary}</p>
+          <p className="hero-why">
+            {decision.summary} {words?.why}
+          </p>
           <div className="tip">
             <Icon name="bulb" />
             <p>
@@ -99,7 +102,8 @@ export function Answer(props: {
                   </button>
                 </>
               ) : (
-                "Try turning off a must-have you can live without, or change the project size."
+                (words?.setup_tip ??
+                "Try turning off a must-have you can live without, or change the project size.")
               )}{" "}
               <a href="#left-out">See what failed or is unknown</a>
             </p>

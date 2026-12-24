@@ -7,6 +7,7 @@ from math import inf
 from typing import Literal
 
 from ..shapes import (
+    HOURS_PER_MONTH,
     Break,
     BudgetTest,
     Category,
@@ -44,13 +45,19 @@ class Rules:
             if n.level == "must" and isinstance(n.test, BudgetTest)
         ]
         self.budget = min(budgets, default=None)
-        workers = any(
-            n.level == "must"
-            and isinstance(n.test, FeatureTest)
-            and n.test.feature == "background_workers"
+        musts = {
+            n.test.feature
             for n in self.needs
-        )
+            if n.level == "must" and isinstance(n.test, FeatureTest)
+        }
+        workers = "background_workers" in musts
         self.processes = 2 if workers and self.category == "app_hosting" else 1
+        self.always_on = "always_on" in musts
+
+    def usage_of(self, size: Size) -> Usage:
+        """A project that must never sleep is busy all month, whatever the size says."""
+        usage: Usage = {m: Fraction(size.usage[m].value) for m in METRIC_NAMES}
+        return _all_month(usage) if self.always_on else usage
 
     def plan_to_judge(self, plan: Plan) -> Plan:
         """Disk is ignored for app hosting."""
@@ -71,6 +78,7 @@ class Judged:
     cost: Cost
     status: Status
     reasons: list[str]
+    blockers: list[str]  # The same reasons in words that many plans can share
     already_used: bool
     room: Fraction | float
 
@@ -81,8 +89,14 @@ class Judged:
         return (inf if total is None else total, not self.already_used, -self.room)
 
 
-def usage_of(size: Size) -> Usage:
-    return {metric: Fraction(size.usage[metric].value) for metric in METRIC_NAMES}
+def _all_month(usage: Usage) -> Usage:
+    return {**usage, "active_hours": Fraction(HOURS_PER_MONTH)}
+
+
+def counts_on_sleep(rules: Rules, j: Judged, usage: Usage) -> bool:
+    """The bill would be another one if the plan stayed on all month."""
+    all_month = cost(j.plan, _all_month(usage), rules.category, rules.processes)
+    return all_month.total != j.cost.total
 
 
 def room_to_grow(plan: Plan, usage: Usage) -> Fraction | float:
@@ -123,45 +137,51 @@ def _does_not_fit(metric: Metric, value: Fraction, use: Fraction, what: str) -> 
 def judge(rules: Rules, product: Product, plan: Plan, usage: Usage) -> Judged:
     """`plan` comes from `rules.plan_to_judge`."""
     bill = cost(plan, usage, rules.category, rules.processes)
-    fails: list[str] = []
-    missing: list[str] = []
+    # What blocks the plan, and the whole reason.
+    fails: list[tuple[str, str]] = []
+    missing: list[tuple[str, str]] = []
     for need in rules.needs:
         if need.level != "must" or not isinstance(need.test, FeatureTest):
             continue
         fact = plan.features.get(need.test.feature)
         if fact is None or fact.value is None:
-            missing.append(f"{need.label}: no proof either way.")
+            missing.append((f"no proof for “{need.label}”", f"{need.label}: no proof either way."))
         elif not fact.value:
-            fails.append(f"{need.label}: not supported.")
+            fails.append((f"no support for “{need.label}”", f"{need.label}: not supported."))
     for limit in plan.limits:
         value, use = amount(limit), usage[limit.metric]
         if value is None:
             if limit.past_limit is None:
                 name = METRIC_NAMES[limit.metric]
-                missing.append(not_proven(f"{name} size", limit.value) + ".")
+                why = not_proven(f"{name} size", limit.value)
+                missing.append((f"no proof of the {name.lower()} size", f"{why}."))
         elif use > value and past(limit) in ("cutoff", "pause"):
-            fails.append(_does_not_fit(limit.metric, value, use, past(limit)))
+            why = _does_not_fit(limit.metric, value, use, past(limit))
+            fails.append((f"less than {full(limit.metric, use)}", why))
     if rules.budget is not None and bill.total is not None and bill.total > rules.budget:
-        fails.append(_over_budget(bill.total, rules.budget))
-    missing += [f"{what}." for what in bill.missing]
+        over = f"over the {dollars(rules.budget)} budget"
+        fails.append((over, _over_budget(bill.total, rules.budget)))
+    missing += [("a bill that cannot be worked out", f"{what}.") for what in bill.missing]
     if plan.prices_checked_at is None:
-        missing.append("The prices have never been checked.")
+        missing.append(("prices never checked", "The prices have never been checked."))
 
     status: Status = "fits"
-    reasons: list[str] = []
+    blocked: list[tuple[str, str]] = []
     if fails:
-        status, reasons = "fails", fails
+        status, blocked = "fails", fails
     elif missing:
-        status, reasons = "missing_proof", missing
+        status, blocked = "missing_proof", missing
     elif plan.prices_checked_at and rules.now - plan.prices_checked_at > TOO_OLD_AFTER:
         days = (rules.now - plan.prices_checked_at).days
-        status, reasons = "price_too_old", [f"Prices were last checked {days} days ago."]
+        why = f"Prices were last checked {days} days ago."
+        status, blocked = "price_too_old", [("prices too old to trust", why)]
     return Judged(
         product=product,
         plan=plan,
         cost=bill,
         status=status,
-        reasons=reasons,
+        reasons=[why for _, why in blocked],
+        blockers=[what for what, _ in blocked],
         already_used=product.id in rules.uses,
         room=room_to_grow(plan, usage),
     )
@@ -171,11 +191,15 @@ def _over_budget(total: Fraction, budget: Fraction) -> str:
     return f"The bill is {dollars(total)} a month, over the {dollars(budget)} budget."
 
 
-def check(need: Need, plan: Plan, bill: Cost) -> Check:
+def check(need: Need, plan: Plan, bill: Cost, busy: Fraction | None = None) -> Check:
+    """`busy` is the busy hours a month when the bill counts on the plan sleeping after them."""
     if isinstance(need.test, FeatureTest):
         fact = plan.features.get(need.test.feature)
         value = fact.value if fact else None
         words = {True: "supported", False: "not supported", None: "no proof either way"}
+        if busy is not None and need.test.feature == "always_on":
+            hours = full("active_hours", busy)
+            words[True] += f", but this price is for only {hours} a month"
         return Check(
             need_id=need.id,
             status="unknown" if value is None else "pass" if value else "fail",

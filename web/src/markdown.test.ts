@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { Decision, Report } from "./api";
+import type { Decision, Price, Report } from "./api";
 import {
   parseNumber,
+  amount,
   amountCell,
+  costCell,
   explanationFor,
   findPlan,
   needCell,
@@ -105,6 +107,62 @@ test("a price keeps its period, its units and its small amounts", () => {
   assert.equal(priceWords(storage), "$0.0000001 per busy hour, times 0.25 vendor units");
   storage.units = 0.00001;
   assert.equal(priceWords(storage), "$0.0000001 per busy hour, times 0.00001 vendor units");
+});
+
+test("prices are shown in the vendor's own unit and steps", () => {
+  const { plan } = findPlan(structuredClone(report).products, "harbor-postgres/1gb");
+  const storage = plan.prices.find((p) => p.metric === "storage_gb")!;
+  const evidence = [{ ...storage.price.evidence[0], quote: "in increments of 10 GiB" }];
+  const steps = (value: number) => ({ status: "verified" as const, value, evidence });
+  const cases: [Partial<Price>, string | RegExp][] = [
+    [{ units: 1 }, "$0.30 per GB a month"],
+    [{ units: 0.9313225746154785 }, "$0.30 per GiB a month"],
+    [{ units: 0.001 }, "$0.30 per TB a month"],
+    [{ units: 10, sold_in: steps(10.73741824) }, "$0.30 per GiB a month, sold 10 GiB at a time"],
+    [{ units: 5, sold_in: steps(5), smallest_step: 1 }, "$0.30 per GB a month, sold 5 GB at a time, or just 1 GB"],
+    [{ units: 5, sold_in: { status: "unknown", evidence: [] } }, /sold in steps of an unknown size$/],
+  ];
+  for (const [change, words] of cases) {
+    const price = { ...storage, sold_in: null, smallest_step: null, ...change };
+    if (typeof words === "string") assert.equal(priceWords(price), words);
+    else assert.match(priceWords(price)!, words);
+  }
+  Object.assign(storage, { units: 10, sold_in: steps(10.73741824) });
+  assert.ok(amountCell(plan, "storage_gb").quotes.some((q) => q.evidence.quote === "in increments of 10 GiB"));
+  storage.sold_in = { status: "unknown", evidence: [] };
+  assert.equal(amountCell(plan, "storage_gb").status, "unknown");
+  assert.equal(amount("transfer_gb", 53.6870912), "53.69 GB (50 GiB)");
+  assert.equal(amount("transfer_gb", 53.69), "53.69 GB");
+});
+
+test("a plan that is free up to an amount says so, with its quote", () => {
+  const copy = structuredClone(report);
+  const { plan } = findPlan(copy.products, "harbor-postgres/1gb");
+  const evidence = [{ ...plan.prices[0].price.evidence[0], quote: "$5 of usage every month" }];
+  plan.free_up_to = { status: "verified", value: { amount: 5, currency: "USD", usd: 5 }, evidence };
+  const words = "The whole bill is $0 up to $5.00 a month. Past that, all of it is charged.";
+  const free = costCell(result(copy.decision, plan.id), plan).quotes[0];
+  assert.deepEqual([free.evidence.quote, free.price], ["$5 of usage every month", words]);
+  assert.ok(decisionMarkdown(copy, copy.decision).includes(`"$5 of usage every month" (${words})`));
+});
+
+test("a project that must never sleep is shown as busy all month", () => {
+  const copy = structuredClone(report.decision);
+  const need = copy.inputs.needs[0];
+  copy.inputs.needs.push({ ...need, id: "always-on", test: { type: "feature", feature: "always_on" } });
+  assert.match(decisionMarkdown(report, copy), /\| Busy hours \| 730 hours \| All month, as it must never sleep \|/);
+  copy.inputs.needs.at(-1)!.level = "unknown";
+  assert.doesNotMatch(decisionMarkdown(report, copy), /730 hours \|/);
+});
+
+test("with no fit, the words about what blocked it are shown, but only for the same inputs", () => {
+  const none = { ...report.decision, outcome: "no_verified_fit" as const, pick: null, runner_up: null };
+  const explanation = { why: "No plan has proof.", setup_tip: "Check the docs for Docker." };
+  const blocked = { ...report, decision: none, explanation };
+  assert.match(decisionMarkdown(blocked, none), /Setup tip: Check the docs for Docker\./);
+  const edited = structuredClone(none);
+  edited.inputs.size.usage.storage_gb.value = 3;
+  assert.equal(explanationFor(blocked, edited), null);
 });
 
 test("a check without its own proof uses the plan's saved fact", () => {

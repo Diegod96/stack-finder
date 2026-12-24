@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -8,16 +9,20 @@ from conftest import Claude, message
 from stack_finder.ai import AIError, explain, find_facts, set_limit
 from stack_finder.ai.claude import CHEAP, STRONG
 from stack_finder.db import Conn
+from stack_finder.rules import decide
 from stack_finder.sample import sample_report
 from stack_finder.shapes import (
     AnyFact,
     FactAsk,
     FailureReason,
+    FeatureTest,
     Money,
+    Need,
     Page,
     Product,
     ReaderSettings,
     Section,
+    YesNoFact,
 )
 
 PRODUCT = Product(
@@ -509,6 +514,94 @@ async def test_explains_the_pick_and_cannot_change_it(conn: Conn, ai: Claude) ->
     with pytest.raises(AIError):
         await run()
     assert decision.model_dump_json() == before
+
+
+def _sent(ai: Claude) -> dict[str, Any]:
+    return json.loads(ai.asked[-1]["messages"][0]["content"][0]["text"])
+
+
+def _need(id: str, feature: Any, level: Any, categories: Any = ("database",)) -> Need:
+    return Need(
+        id=id,
+        label=f"The {id} need",
+        categories=list(categories),
+        test=FeatureTest(feature=feature),
+        level=level,
+        source="guess",
+        why=f"Why {id}.",
+    )
+
+
+async def test_the_words_never_say_a_plan_that_sleeps_stays_on(conn: Conn, ai: Claude) -> None:
+    # As in the database audit: "no sleeping when quiet", for a price that counts on sleeping.
+    report = sample_report()
+    decision = report.decision
+    product = next(p for p in report.products for x in p.plans if x.id == decision.pick)
+    honest = {"why": f"{product.name} costs least.", "setup_tip": "x", "setup_tip_url": None}
+
+    async def models_for(why: str) -> list[str]:
+        ai.asked.clear()
+        ai.replies = [message(honest | {"why": f"{product.name} {why}"}), message(honest)]
+        await explain(conn, "run", report.project, report.products, decision)
+        return ai.models
+
+    wrong = ("has no sleeping when quiet.", "never sleeps.", "doesn't sleep.", "is always on.")
+    for why in wrong:
+        assert await models_for(why) == [CHEAP]
+    decision.summary += " This plan can sleep or stop by itself."
+    for why in wrong:
+        assert await models_for(why) == [CHEAP, STRONG]
+    for why in ("sleeps when quiet.", "is not always on."):
+        assert await models_for(why) == [CHEAP]
+
+
+async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai: Claude) -> None:
+    # As in the hosting audit: a tip about a disk, for an app that stores nothing.
+    report = sample_report()
+    decision = report.decision
+    product, plan = next((p, x) for p in report.products for x in p.plans if x.id == decision.pick)
+    quote = plan.prices[0].price.evidence[0]
+    plan.features["persistent_disk"] = YesNoFact(status="verified", value=False, evidence=[quote])
+    plan.features["session_locks"].note = "Direct connections only"
+    decision.inputs.needs += [
+        _need("open", "always_on", "unknown"),
+        _need("other", "docker", "must", ["server"]),
+        _need("off", "mysql", "not_needed"),
+    ]
+    good = {"why": f"{product.name} costs least.", "setup_tip": "x", "setup_tip_url": None}
+    ai.replies = [message(good)]
+    await explain(conn, "run", report.project, report.products, decision)
+    sent = _sent(ai)
+    facts = {fact["about"]: fact for fact in sent["pick"]["facts"]}
+    assert "persistent_disk" not in facts
+    assert facts["Locks held for a whole session"]["note"] == "Direct connections only"
+    limits = [fact for fact in sent["pick"]["facts"] if fact["about"] == "memory_gb limit"]
+    assert limits and {"plan_gives", "project_uses"} <= limits[0].keys()
+    needs = [need["need"] for need in sent["project"]["needs"]]
+    assert "The open need" in needs
+    assert not {"The other need", "The off need"} & {*needs}
+    assert set(sent["runner_up"]) == {"tool", "plan", "usd_per_month"}
+
+
+async def test_with_no_fit_the_tip_is_told_what_blocked_it(conn: Conn, ai: Claude) -> None:
+    # As in the server audit: the tip asked about Postgres, but the blocker was Docker.
+    report = sample_report()
+    inputs = report.decision.inputs.model_copy(
+        update={
+            "needs": [
+                _need("docker", "docker", "must"),
+                _need("postgres", "postgres", "unknown", ["server"]),
+            ]
+        }
+    )
+    decision = decide(report.products, inputs, report.sizes, report.created_at)
+    assert decision.outcome == "no_verified_fit"
+    ai.replies = [message({"why": "No proof.", "setup_tip": "Check it.", "setup_tip_url": None})]
+    assert (await explain(conn, "run", report.project, report.products, decision)).setup_tip
+    sent = _sent(ai)
+    assert "no proof for “The docker need”" in sent["summary"]
+    assert "The docker need: no proof either way." in sent["closest_plans"][0]["blocked_by"]
+    assert "postgres need" not in json.dumps(sent)
 
 
 async def test_empty_table_row_does_not_crash_proof_check(conn: Conn, ai: Claude) -> None:

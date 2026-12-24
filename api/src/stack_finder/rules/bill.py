@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
+from math import ceil
 
 from ..shapes import (
     HOURS_PER_MONTH,
@@ -15,23 +16,27 @@ from ..shapes import (
     Plan,
     Price,
 )
-from .words import METRIC_NAMES, full, not_proven, to_decimal
+from .words import METRIC_NAMES, dollars, full, not_proven, to_decimal
 
 Usage = dict[Metric, Fraction]
 
 
 @dataclass(frozen=True)
 class Cost:
-    """The bill is the larger of `before_minimum` and `minimum`, unless something is missing."""
+    """The bill is the larger of `before_minimum` and `minimum`, unless something is missing.
+    It is $0 when that is no more than `free_up_to`."""
 
     before_minimum: Fraction
     minimum: Fraction
+    free_up_to: Fraction
     lines: list[tuple[str | None, str, Fraction]]
     missing: list[str]
 
     @property
     def total(self) -> Fraction | None:
-        return None if self.missing else max(self.before_minimum, self.minimum)
+        if self.missing:
+            return None
+        return after_free(max(self.before_minimum, self.minimum), self.free_up_to)
 
     def as_bill(self) -> Bill:
         return Bill(
@@ -39,6 +44,10 @@ class Cost:
             lines=[BillLine(price_id=i, label=n, usd=to_decimal(usd)) for i, n, usd in self.lines],
             missing=self.missing,
         )
+
+
+def after_free(usd: Fraction, free_up_to: Fraction) -> Fraction:
+    return Fraction(0) if usd <= free_up_to else usd
 
 
 def limits_on(plan: Plan, metric: Metric) -> list[Limit]:
@@ -62,7 +71,7 @@ def included(plan: Plan, metric: Metric) -> Fraction | None:
 
 
 def monthly(price: Price, processes: int) -> Fraction | None:
-    """Dollars a month, for each unit of `metric` when it is a usage price."""
+    """Dollars a month, for each unit of `metric`, or each whole step, when it is a usage price."""
     if price.price.value is None or price.price.value.usd is None:
         return None
     months = {"hour": Fraction(HOURS_PER_MONTH), "month": Fraction(1), "year": Fraction(1, 12)}
@@ -73,6 +82,21 @@ def monthly(price: Price, processes: int) -> Fraction | None:
         * (1 if already_monthly else months[price.per])
         * (processes if price.per_process else 1)
     )
+
+
+def step_of(price: Price) -> Fraction:
+    """How much of `metric` one `monthly` price buys."""
+    return Fraction(price.sold_in.value) if price.sold_in and price.sold_in.value else Fraction(1)
+
+
+def _steps(price: Price, used: Fraction, whole_steps: bool) -> Fraction:
+    """How many times `monthly` is charged."""
+    exact = used / step_of(price)
+    if price.sold_in is None or not whole_steps:
+        return exact
+    if price.smallest_step is not None and used <= price.smallest_step:
+        return Fraction(price.smallest_step) / step_of(price)
+    return Fraction(ceil(exact))
 
 
 def _missing_price(price: Price) -> str:
@@ -110,7 +134,10 @@ def _missing_limits(
     return found
 
 
-def cost(plan: Plan, usage: Usage, category: Category, processes: int) -> Cost:
+def cost(
+    plan: Plan, usage: Usage, category: Category, processes: int, *, whole_steps: bool = True
+) -> Cost:
+    """Without `whole_steps`, part of a step costs its share. Only flip.py asks for that."""
     missing: list[str] = []
     lines: list[tuple[str | None, str, Fraction]] = []
     charges: dict[str, Fraction] = {}
@@ -127,9 +154,12 @@ def cost(plan: Plan, usage: Usage, category: Category, processes: int) -> Cost:
             used = max(Fraction(0), usage[price.metric] - (included(plan, price.metric) or 0))
             if used == 0:
                 continue
+            used = _steps(price, used, whole_steps)
         each = monthly(price, processes)
         if each is None:
             missing.append(_missing_price(price))
+        elif each and price.sold_in and price.sold_in.value is None:
+            missing.append(not_proven(f'The step "{price.label}" is sold in', price.sold_in))
         elif price.kind == "minimum":
             minimums[price.id] = each
         else:
@@ -163,10 +193,24 @@ def cost(plan: Plan, usage: Usage, category: Category, processes: int) -> Cost:
                 lines.append((price.id, price.label, -lowered))
     total -= whole_bill
     minimum = max(minimums.values(), default=Fraction(0))
-    missing += _credits_that_matter(credits, charges, minimums, whole_bill)
-    if minimum > left and not missing:
-        lines.append((None, "Up to the monthly minimum", minimum - left))
-    return Cost(total, minimum, lines, missing)
+    free = plan.free_up_to
+    free_up_to = Fraction(0)
+    if free and free.value and free.value.usd is not None:
+        free_up_to = Fraction(free.value.usd)
+    elif free and max(total, minimum) > 0:
+        missing.append(
+            "The exchange rate for the free amount is not known"
+            if free.value
+            else not_proven("How much a month is free", free)
+        )
+    missing += _credits_that_matter(credits, charges, minimums, whole_bill, free_up_to)
+    if not missing:
+        if minimum > left:
+            lines.append((None, "Up to the monthly minimum", minimum - left))
+        if 0 < max(left, minimum) <= free_up_to:
+            free_line = f"Free up to {dollars(free_up_to)} a month"
+            lines.append((None, free_line, -max(left, minimum)))
+    return Cost(total, minimum, free_up_to, lines, missing)
 
 
 def _credits_that_matter(
@@ -174,6 +218,7 @@ def _credits_that_matter(
     charges: dict[str, Fraction],
     minimums: dict[str, Fraction],
     whole_bill: Fraction,
+    free_up_to: Fraction,
 ) -> list[str]:
     """An unknown credit matters only if the bill would change were it as large as possible."""
     left = {id for id, usd in (charges | minimums).items() if usd}
@@ -185,8 +230,7 @@ def _credits_that_matter(
     def bill(without: set[str | None]) -> Fraction:
         used = sum((usd for id, usd in charges.items() if id not in without), Fraction(0))
         least = max((usd for id, usd in minimums.items() if id not in without), default=0)
-        return max(
-            Fraction(0), Fraction(least), Fraction(0) if None in without else used - whole_bill
-        )
+        charged = Fraction(0) if None in without else used - whole_bill
+        return after_free(max(Fraction(0), Fraction(least), charged), free_up_to)
 
     return [_missing_price(price) for price in unknown] if bill(wiped) != bill(set()) else []
