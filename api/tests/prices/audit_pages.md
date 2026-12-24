@@ -290,14 +290,31 @@ Deploy Docker, a tool that enables you to create, deploy, and manage containers.
 
 - **Recommended plans:** All plan types and sizes can be used.
 
-<!-- page: https://www.akamai.com/cloud/pricing/cpu -->
-## Shared CPU plans
+<!-- page: https://api.linode.com/v4/network-transfer/prices -->
+{"data": [{"id": "distributed_network_transfer", "label": "Distributed Network Transfer", "price": {"hourly": 0.01, "monthly": null}, "region_prices": [], "transfer": 0}, {"id": "network_transfer", "label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}, "region_prices": [{"id": "id-cgk", "hourly": 0.015, "monthly": null}, {"id": "br-gru", "hourly": 0.007, "monthly": null}], "transfer": 0}], "page": 1, "pages": 1, "results": 2}
 
-Egress overage costs = US$0.005 per GB
+<!-- page: https://techdocs.akamai.com/cloud-computing/docs/network-transfer-usage-and-costs -->
+# Usage costs
 
-### Can I add more RAM or local storage without upgrading my CPU?
+Any transfer usage that exceeds your monthly allotment is billed based on the service region (see the [Pricing page](https://www.akamai.com/cloud/pricing)). If no transfer is included, all transfer is billed. Transfer usage is charged at the end of the billing period.
 
-No, RAM and local disk storage are bundled into the specific VM size. You cannot purchase extra RAM or local disk space individually for an existing instance plan. If you need more of these specific resources, you must resize your instance to the next tier. However, you can add highly scalable auxiliary storage to any instance by attaching Block Storage volumes or using Object Storage.
+<!-- page: https://techdocs.akamai.com/linode-api/reference/get-linode-transfer.md -->
+# OpenAPI definition
+
+                    "billable": {
+                      "description": "__Read-only__ The amount of network transfer this Linode has used, in GB, past your monthly quota.",
+                    "quota": {
+                      "description": "__Read-only__ The amount of network transfer this Linode adds to your transfer pool, in GB, for the current month's billing cycle.",
+
+<!-- page: https://techdocs.akamai.com/cloud-computing/docs/understanding-how-billing-works -->
+## GB vs GiB conversion of bytes
+
+Akamai uses two different standards of bytes conversion, depending on the billed product. Most Akamai products, including CDN and NetStorage, use the base-10 (decimal) conversion. This means: 1 GB = 1,000,000,000 bytes (1 billion bytes). Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion, where 1 GB is 230 bytes. While often referred to colloquially as gigabytes, these are technically **gibibytes (GiB)**, as defined by the International Electrotechnical Commission (IEC). Similarly, 1 TB is 240 bytes i.e. 1024 GBs. When products are using the base-2 conversion of bytes, you may encounter the terms GB and GiB used interchangeably, but always assume the calculation is based on the binary powers of 2.
+
+<!-- page: https://techdocs.akamai.com/cloud-computing/docs/manage-disks-on-a-compute-instance -->
+## Add additional storage
+
+The local storage capacity of a Linode can only be increased by upgrading to a larger plan. This lets you increase the size of existing disks or add additional disks. [Block Storage](https://techdocs.akamai.com/docs/block-storage) volumes can also be used to add additional storage, though these volumes are separate from a Linode's local disks and, for some use cases, may be less performant.
 
 <!-- page: https://docs.vultr.com/how-to-use-vultrs-docker-marketplace-application -->
 Docker is a platform for developing, shipping, and running applications in isolated containers. Containers package an application with its dependencies, ensuring consistent behavior across different environments. Docker simplifies deployment, scaling, and management of applications through lightweight, portable containers. The Vultr Docker Marketplace Application deploys Docker Community Edition (CE) with a pre-configured environment, enabling you to begin deploying containers immediately.

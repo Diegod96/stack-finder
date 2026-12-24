@@ -99,8 +99,11 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("lightsail", "", "feature docker", True, "install Docker"),
     ("lightsail", "", "past storage_gb", "cutoff", "device is full"),
     ("linode", "", "feature docker", True, "Deploy Docker"),
-    ("linode", "", "past storage_gb", "cutoff", "cannot purchase extra"),
-    ("linode", "", "price transfer", ("0.005", 1), "US$0.005 per GB"),
+    ("linode", "", "past storage_gb", "cutoff", "only be increased by upgrading"),
+    ("linode", "", "price transfer", ("0.005", PER_GIB), '"hourly": 0.005'),
+    ("linode", "", "past transfer_gb", "pay_as_you_go", "adds to your transfer pool, in GB"),
+    ("linode", "", "past transfer_gb", "pay_as_you_go", "in GB, past your monthly quota"),
+    ("linode", "", "past transfer_gb", "pay_as_you_go", "gibibytes (GiB)"),
     ("vultr", "", "feature docker", True, "Docker Community Edition"),
     ("vultr", "", "past storage_gb", "cutoff", "disk space is full"),
 ]
