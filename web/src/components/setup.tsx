@@ -65,7 +65,7 @@ export function SetupView(props: {
           />
         </section>
 
-        <div className="columns">
+        <div className="stack">
           <Amounts
             sizes={setup.sizes}
             size={size}

@@ -249,7 +249,7 @@ export function ReportView(props: {
         </div>
       )}
 
-      <div className="columns">
+      <div className="stack">
         <Amounts
           sizes={sizes}
           size={inputs.size}
