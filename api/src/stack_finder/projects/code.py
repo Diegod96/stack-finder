@@ -7,11 +7,22 @@ import tokenize
 import tomllib
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from ..shapes import CodeRef, Feature, UsedTool
-from .needs import Clue
+from .containers import COMPOSE as _COMPOSE
+from .containers import DOCKERFILE as _DOCKERFILE
+from .containers import (
+    Service,
+    app_dockerfile,
+    data_folder,
+    kept_folder,
+    own_services,
+    services,
+    workers,
+)
+from .needs import FEATURES, Clue
 
 MAX_EVIDENCE = 3
 MAX_LINE = 2_000  # Longer lines are generated code.
@@ -20,15 +31,16 @@ MAX_LINE = 2_000  # Longer lines are generated code.
 
 # Not proof that the app does something, or not written by its authors.
 _SKIP_DIR = re.compile(
-    r"(^|/)(node_modules|vendor|third_party|packaging|dist|build|out|target|coverage|\.next|\.github"
-    r"|\.devcontainer|docs?|documentation|website|tests?|__tests__|testing|testdata|specs?|e2e"
+    r"(^|/)(node_modules|vendor|third_party|dist|build|out|target|coverage|\.next|\.github"
+    r"|\.devcontainer|docs?(-?site)?|documentation|website|tests?([-_][^/]*)?|__tests__|testing|testdata|specs?|e2e"
     r"|cypress|playwright|fixtures?|__mocks__|mocks?|examples?|samples?|benchmarks?|stories)/",
     re.I,
 )
 _SKIP_FILE = re.compile(
-    r"(^|/)(test_[^/]*|(tests?|specs?)\.\w+|conftest\.py|[^/]*[._-](test|tests|spec|stories)\.\w+|[^/]*\.(min|d)\.\w+"
+    r"(^|/)(test_[^/]*|(tests?|specs?)\.\w+|conftest\.py|[^/]*[._-](test|tests|tester|spec|stories)\.\w+|[^/]*\.(min|d)\.\w+"
     r"|[^/]*requirements[^/]*(dev|test|lint|docs?)[^/]*|(dev|test|lint|docs?)[^/]*\.txt"
-    r"|[^/]*compose[^/]*\btest[^/]*)$",
+    r"|[^/]*compose[^/]*\btest[^/]*"
+    r"|(Docker|Container)file\.(dev|test|ci|e2e|lint|local|debug|base|j2|tmpl|template|example)\w*)$",
     re.I,
 )
 _MANIFEST = re.compile(
@@ -36,8 +48,7 @@ _MANIFEST = re.compile(
     r"\.txt|Gemfile|go\.mod|Cargo\.toml|composer\.json|mix\.exs|pom\.xml|build\.gradle(\.kts)?"
     r"|[^/]+\.csproj)$"
 )
-_COMPOSE = re.compile(r"(^|/)(docker-)?compose[^/]*\.ya?ml$")
-_DOCKERFILE = re.compile(r"(^|/)(Dockerfile|Containerfile)$")
+_README = re.compile(r"^readme(\.\w+)?$", re.I)
 _ENV_EXAMPLE = re.compile(r"(^|/)\.?env[^/]*\.(example|sample|template|dist)$")
 _DB_CONFIG = re.compile(
     r"(^|/)([^/]+\.prisma|drizzle\.config\.\w+|config/database\.yml|db/schema\.rb"
@@ -46,10 +57,15 @@ _DB_CONFIG = re.compile(
 _SOURCE = re.compile(r"\.(js|jsx|ts|tsx|mjs|cjs|py|rb|go|rs|java|kt|cs|php|ex|exs|scala)$")
 # Old projects have hundreds of these. Kept apart so they cannot crowd out the app's own code.
 _MIGRATION = re.compile(r"(^|/)(migrations?|migrate|alembic/versions)/")
+_HARMLESS = re.compile(
+    r"\.(md|mdx|txt|rst|json|lock|sum|css|scss|sass|less|html?|svg|png|jpe?g|gif|webp|ico|pdf"
+    r"|woff2?|ttf|otf|map|csv)$|(^|/)(\.|(LICEN[CS]E|COPYING|NOTICE|AUTHORS|CODEOWNERS)$)",
+    re.I,
+)
 _ENTRY = re.compile(r"(^|/)(server|main|index|app)$")
 _DATABASE_WORDS = re.compile(
     r"advisory|locks?|postgres|pg|db|database|sql|queue|workers?|jobs?|listen|notify|pubsub"
-    r"|migrat\w*|scheduler?|cron|leader|vector|extensions?"
+    r"|migrat\w*|scheduler?|cron|leader|vector|extensions?|sse|triggers?"
 )
 _APP_WORDS = re.compile(
     r"server|main|app|store|storage|repo|repository|models?|sockets?|websockets?|realtime"
@@ -77,7 +93,7 @@ _USED = re.compile(rf"(^|/)({'|'.join(re.escape(name) for name in USED_FILES)})$
 
 
 def kind_of(path: str) -> str | None:
-    """manifest, config, database or source. None when the file is not worth reading."""
+    """manifest, config, readme, database or source. None when the file is not worth reading."""
     if _SKIP_DIR.search(path) or _SKIP_FILE.search(path):
         return None
     if _MANIFEST.search(path):
@@ -86,9 +102,16 @@ def kind_of(path: str) -> str | None:
         rule.search(path) for rule in (_COMPOSE, _DOCKERFILE, _ENV_EXAMPLE, _DB_CONFIG, _USED)
     ):
         return "config"
+    if _README.search(path):
+        return "readme"
     if path.endswith(".sql") or (_SOURCE.search(path) and _MIGRATION.search(path)):
         return "database"
     return "source" if _SOURCE.search(path) else None
+
+
+def could_be_code(path: str) -> bool:
+    """False for tests, pictures, settings of tools and other files that say nothing about needs."""
+    return not (_SKIP_DIR.search(path) or _SKIP_FILE.search(path) or _HARMLESS.search(path))
 
 
 def reading_order(path: str) -> tuple[int, int, str]:
@@ -100,6 +123,11 @@ def reading_order(path: str) -> tuple[int, int, str]:
     folder, _, name = path.rpartition("/")
     # Files that start a program show what it does, so read those near the top.
     score = 6 if path.count("/") <= 2 and _ENTRY.search(path.rpartition(".")[0]) else 0
+    if kind_of(path) == "database":
+        # Every migration is in a folder with that name, so only the rest of its path says more.
+        # A file that holds the whole database comes first, and one that undoes a change last.
+        before, _, folder = f"{folder}/".rpartition("migrations/")
+        score = -20 if "down." in name else 0 if before else 20
     for part, weight in ((words(folder), 1), (words(name)[:-1], 2)):
         score += 3 * weight * any(_DATABASE_WORDS.fullmatch(word) for word in part)
         score += weight * any(_APP_WORDS.fullmatch(word) for word in part)
@@ -227,6 +255,28 @@ def _cargo_lines(name: str, features: list[str], lines: list[str]) -> list[int]:
     ]
 
 
+def _always_built(raw: str) -> set[str]:
+    """The Rust packages and features that are in the app unless somebody turns them off."""
+    data = tomllib.loads(raw)
+    features = _table(data, "features")
+    on: set[str] = set()
+    todo = ["default"]
+    while todo:
+        if (item := todo.pop()) not in on:
+            on.add(item)
+            todo += map(str, features.get(item, []))
+    chosen = {item.removeprefix("dep:").partition("/")[0] for item in on if "?/" not in item}
+    built = {item for item in on if "?/" not in item}
+    for table in (_table(data, "dependencies"), _table(data, "workspace", "dependencies")):
+        for package, wanted in table.items():
+            if package in chosen or not _table(wanted, "optional"):
+                chosen.add(package)
+                built |= {package, *(f"{package}/{f}" for f in _table(wanted, "features"))}
+    # "sqlx?/postgres" only counts when something else brings in sqlx.
+    built |= {item.replace("?/", "/") for item in on if item.partition("?/")[0] in chosen}
+    return built
+
+
 def _known(names: Iterable[str]) -> list[str]:
     """The packages a rule knows, once each however they are spelled."""
     return list({n.lower(): n for n in names if n.lower() in _KNOWN}.values())
@@ -274,6 +324,11 @@ def packages(path: str, raw: str, lines: list[str]) -> Iterator[tuple[str, int]]
                 yield package, _line_of(package, lines, section)
     elif name == "Cargo.toml":
         data = tomllib.loads(raw)
+        # Optional databases are often listed as features of the app itself.
+        listed = [str(item) for wanted in _table(data, "features").values() for item in wanted]
+        for item in dict.fromkeys(listed):
+            if (feature := item.replace("?/", "/")) in _KNOWN:
+                yield feature, next((i for i, line in enumerate(lines) if item in line), 0)
         tables = (_table(data, "dependencies"), _table(data, "workspace", "dependencies"))
         for table in tables:
             for package, wanted in table.items():
@@ -319,14 +374,15 @@ _PACKAGE_FACTS: dict[Feature, tuple[str, str]] = {
         "The app connects to Postgres with the {} package.",
         "pg postgres @neondatabase/serverless @vercel/postgres @supabase/supabase-js "
         "psycopg psycopg2 psycopg2-binary psycopg-binary asyncpg pg8000 "
-        "github.com/lib/pq github.com/jackc/pgx tokio-postgres sqlx/postgres diesel/postgres "
-        "sea-orm/sqlx-postgres postgrex postgresql npgsql "
-        "npgsql.entityframeworkcore.postgresql ext-pdo_pgsql ext-pgsql",
+        "github.com/lib/pq github.com/jackc/pgx gorm.io/driver/postgres "
+        "tokio-postgres sqlx/postgres diesel/postgres sea-orm/sqlx-postgres postgrex "
+        "postgresql npgsql npgsql.entityframeworkcore.postgresql ext-pdo_pgsql ext-pgsql",
     ),
     "mysql": (
         "The app connects to MySQL with the {} package.",
         "mysql mysql2 mysqlclient pymysql aiomysql @planetscale/database "
-        "github.com/go-sql-driver/mysql sqlx/mysql diesel/mysql sea-orm/sqlx-mysql myxql "
+        "github.com/go-sql-driver/mysql gorm.io/driver/mysql "
+        "sqlx/mysql diesel/mysql sea-orm/sqlx-mysql myxql "
         "mysql-connector-j mysql-connector-java mysqlconnector ext-pdo_mysql ext-mysqli",
     ),
     "pgvector": ("The app uses the {} package.", "pgvector github.com/pgvector/pgvector-go"),
@@ -340,12 +396,18 @@ _PACKAGE_FACTS: dict[Feature, tuple[str, str]] = {
     ),
     "websockets": (
         "The app keeps live connections open with the {} package.",
-        "socket.io channels",
+        "channels rocket_ws actix-ws axum/ws",
     ),
 }
-_SQLITE = set("better-sqlite3 sqlite3 github.com/mattn/go-sqlite3 modernc.org/sqlite".split())
+# These can run inside the web app or apart from it, so they only raise the question.
+_QUEUES = set("graphile-worker pg-boss bullmq bull good_job solid_queue delayed_job oban".split())
+_SQLITE = set(
+    "better-sqlite3 sqlite3 aiosqlite github.com/mattn/go-sqlite3 modernc.org/sqlite "
+    "gorm.io/driver/sqlite rusqlite "
+    "sqlx/sqlite diesel/sqlite sea-orm/sqlx-sqlite ext-pdo_sqlite".split()
+)
 _KNOWN = {name for _, listed in _PACKAGE_FACTS.values() for name in listed.split()}
-_KNOWN |= _SQLITE | USED_PACKAGES.keys()
+_KNOWN |= _SQLITE | _QUEUES | USED_PACKAGES.keys() | {"socket.io"}
 
 
 # --- Rules over lines --------------------------------------------------------
@@ -357,6 +419,7 @@ class Rule:
     files: Callable[[str], bool]
     pattern: re.Pattern[str]
     why: str
+    names_database: bool = False  # Stronger than a package, which can be there for other reasons.
 
 
 def _in(rule: re.Pattern[str]) -> Callable[[str], bool]:
@@ -380,6 +443,16 @@ _LISTEN = Rule(
     "The code waits for messages from Postgres.",
 )
 
+# Counts only when a database server was found, and the lock was not turned off.
+# https://www.prisma.io/docs/orm/prisma-migrate/workflows/development-and-production
+_PRISMA_LOCK_OFF = r"PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK\s*[:= ]\s*[\"']?(?:1|true)\b"
+_PRISMA = Rule(
+    "session_locks",
+    lambda path: _app_code(path) or path.endswith("package.json"),
+    re.compile(rf"^(?!.*{_PRISMA_LOCK_OFF}).*\bprisma migrate deploy\b"),
+    "Prisma takes a database lock for the whole session while it updates the tables.",
+)
+
 # The rules that find a database come first.
 RULES = [
     Rule(
@@ -387,12 +460,14 @@ RULES = [
         _in(_DB_CONFIG),
         re.compile(r"""\b(?:provider|dialect|adapter)\s*[=:]\s*["']?postgres(?:ql)?\b"""),
         "The database settings name Postgres.",
+        names_database=True,
     ),
     Rule(
         "mysql",
         _in(_DB_CONFIG),
         re.compile(r"""\b(?:provider|dialect|adapter)\s*[=:]\s*["']?mysql2?\b"""),
         "The database settings name MySQL.",
+        names_database=True,
     ),
     Rule(
         "postgres",
@@ -407,24 +482,29 @@ RULES = [
         "The Django settings name MySQL.",
     ),
     Rule(
-        "postgres", _in(_COMPOSE), re.compile(_POSTGRES_IMAGE), "The Docker setup starts Postgres."
+        "postgres",
+        _in(_COMPOSE),
+        re.compile(_POSTGRES_IMAGE),
+        "The Docker setup starts Postgres.",
+        names_database=True,
     ),
     Rule(
         "mysql",
         _in(_COMPOSE),
         re.compile(r"""^\s*image:\s*["']?(?:\S*/)?(?:mysql|mariadb)(?![\w-])"""),
         "The Docker setup starts MySQL.",
+        names_database=True,
     ),
     Rule(
         "postgres",
         _in(_ENV_EXAMPLE),
-        re.compile(r"\bpostgres(?:ql)?(?:\+\w+)?://"),
+        re.compile(r"\bpostgres(?:ql)?(?:\+\w+)?://|\bDB_CONNECTION=pgsql"),
         "The example settings point to Postgres.",
     ),
     Rule(
         "mysql",
         _in(_ENV_EXAMPLE),
-        re.compile(r"\bmysql2?(?:\+\w+)?://"),
+        re.compile(r"\b(?:mysql2?|mariadb)(?:\+\w+)?://|\bDB_CONNECTION=(?:mysql|mariadb)"),
         "The example settings point to MySQL.",
     ),
     # pg_advisory_xact_lock ends with its transaction, so it is not a session lock.
@@ -440,6 +520,7 @@ RULES = [
         re.compile(r"\bGET_LOCK\s*\("),
         "The code takes a MySQL lock that lasts for the whole session.",
     ),
+    _PRISMA,
     Rule(
         "listen_notify",
         _app_code,
@@ -457,18 +538,6 @@ RULES = [
             re.I,
         ),
         "The database setup turns on pgvector.",
-    ),
-    Rule(
-        "background_workers",
-        _in(_COMPOSE),
-        re.compile(r"^\s+command:.*\b(?:worker|celery|sidekiq)\b", re.I),
-        "The Docker setup starts a separate worker.",
-    ),
-    Rule(
-        "background_workers",
-        _in(_COMPOSE),
-        re.compile(r"^(?: {2}| {4}|\t)[\w-]*worker[\w-]*:\s*$", re.I),
-        "The Docker setup starts a separate worker.",
     ),
     Rule(
         "background_workers",
@@ -500,6 +569,151 @@ RULES = [
 ]
 
 
+# --- Clues that need more than one line --------------------------------------
+
+_SQLITE_FILE = re.compile(r"""\burl\s*[:=]\s*["']file:(?!:memory:|[^"']*\bmode=memory)""")
+_SQLITE_LINE = re.compile(
+    r"""\b(?:provider|dialect|adapter)\s*[=:]\s*["']?sqlite|django\.db\.backends\.sqlite3"""
+    rf"""|\bsqlite3?:|=\s*["']?(?:sqlite\b|file:\S+\.(?:db|sqlite))|{_SQLITE_FILE.pattern}"""
+)
+_DATABASE_LINK = re.compile(r"\b(?:postgres(?:ql)?|mysql2?|mariadb|sqlite3?|mongodb)(?:\+\w+)?:")
+_COMMENTED_SETTING = re.compile(r"\s*#+\s*[A-Z][A-Z0-9_]*=\S")
+# Knex and Sequelize name the database they run on.
+_CLIENTS = {
+    "pg": "postgres",
+    "postgres": "postgres",
+    "mysql": "mysql",
+    "mariadb": "mysql",
+    "sqlite": "sqlite",
+}
+_CLIENT = re.compile(
+    rf"""\b(?:client|dialect)\s*[:=]\s*["'](?:better-)?({"|".join(_CLIENTS)})\w*["']"""
+)
+_SOMEONE_ELSES = re.compile(
+    r"(?<![\w.])(?![\w.]{0,99}(?:conf|settings|options|opts|env|secret|database|db)\w{0,30}\.)"
+    r"(?!this\.\w+\b(?!\.))[\w.]{1,99}\.\w{0,30}connection_?string\b",
+    re.I,
+)
+_TRANSPORTS = re.compile(r"\btransports\s*:\s*\[([^\]]{0,200})\]")
+_WEBSOCKET_SWITCH = re.compile(r"[#\s]*\w*(?:ENABLE\w*WEBSOCKET|WEBSOCKETS?_ENABLED)\w*\s*=", re.I)
+
+# Code that wakes itself up every few minutes, so the app and its database are never quiet.
+_IMPORT = r"""(?:\bfrom|\bimport|\brequire\()\s*["']"""
+_OFTEN = (
+    r"""(?:["'`](?:(?:\*|\d+|\*/\d+) )?\*(?:/[1-5])?(?: \*){4}["'`]"""
+    r"""|["'`]@every (?:[12]?\d?\ds|[1-5]m)["'`])"""
+)
+_JOB = re.compile(
+    r"(?:\bnew Cron(?:Job)?|\.schedule|\bscheduleJob|@Cron|\.add_job|\.AddFunc)\(([^)]{0,300})"
+)
+_JOB_OFTEN = re.compile(
+    rf"{_OFTEN}|^(?!.*\b(?:weeks|days|hours|minutes)\s*=).*\bseconds\s*=\s*[12]?\d?\d\s*(?:,|$)"
+    r"|^(?!.*\b(?:weeks|days|hours)\s*=).*\bminutes\s*=\s*[1-5]\s*(?:,|$)",
+    re.S,
+)
+_JOB_LIBRARY = re.compile(
+    rf"{_IMPORT}(?:croner|node-cron|cron|node-schedule|@nestjs/schedule)[\"']"
+    r"|\bimport apscheduler\b|\bfrom apscheduler\b|robfig/cron"
+)
+_NOT_THE_APP = re.compile(r"(^|/)(scripts?|tools?|dev|extra)/", re.I)  # Run by hand.
+# Each needs its library, and no setting that could make it ask less often. Then the proof.
+_NEVER_QUIET = [
+    (
+        re.compile(r"""\brun\b[^;]{0,200}["']graphile-worker["']"""),
+        re.compile(r"\bpreset\b|\bpollInterval\b(?!\s*:\s*[12]?\d{1,5}\s*[,}\n])"),
+        re.compile(r"(?<![.\w])run\(\{|\bpollInterval\s*:"),
+        "The graphile-worker queue keeps asking the database for work, day and night.",
+    ),
+    (
+        re.compile(rf"{_IMPORT}pg-boss[\"']"),
+        re.compile(r"\bnewJobCheckInterval|\bpollingInterval\w*\b(?!\s*:\s*[12]?\d{1,2}\s*[,}\n])"),
+        re.compile(r"\.work\("),
+        "The pg-boss queue keeps asking the database for work, day and night.",
+    ),
+]
+
+_WITHOUT_DOCKER = re.compile(
+    r"\b(?:non-|without )docker\b|\bfrom source\b|\bpre-?(?:compiled|built) binar"
+    r"|\b(?:debian|rpm|homebrew)\b[^.]{0,20}\bpackages?\b"
+    r"|\b(?:build|compile|install)\b[^.]{0,60}\byourself\b"
+    r"|\bpm2 start\b|\bsystemctl (?:start|enable)\b|\bjava -jar\b|\bmake install\b"
+    r"|\b(?:npm|yarn|pnpm|bun)(?: run)? (?:start|serve)(?![\w:-])|\bnode [\w./-]+\.[cm]?js\b"
+    r"|\b(?:gunicorn|uvicorn) \w|\bcargo (?:install|build --release)|\bgo (?:install|build)\b",
+    re.I,
+)
+_NOT_A_WAY = re.compile(
+    r"\b(?:not|never|cannot|can't|don't|isn't|no longer|unsupported)\b"
+    r"|\bdocker (?:run|exec|compose|build)\b",
+    re.I,
+)
+
+_WRITES_FILES = re.compile(
+    r"writeFile|appendFile|createWriteStream|\bopen\([^)\n]{0,200}[\"'][wax]b?\+?[\"']"
+    r"|\bos\.(?:Create|WriteFile|OpenFile)\b|\bFile\.(?:write|open)\b|fs::write|File::create"
+    r"|file_put_contents|\bfopen\b|write_(?:text|bytes)\("
+)
+# Any of these words means the app may keep data somewhere, or run something beside itself.
+_MAY_KEEP_DATA = re.compile(
+    r"sql|postgres|psycopg|mongo|redis|maria|database|prisma|knex|sequelize|typeorm|drizzle"
+    r"|supabase|firebase|firestore|dynamo|cassandra|elastic|leveldb|rocksdb|hibernate|jdbc"
+    r"|valkey|neo4j|clickhouse|badger|\bpg\b"
+    r"|\b(?:\w{0,30}db|\w{0,30}(?<!f)orm|diesel|ecto)\b",
+    re.I,
+)
+_KEEPS_DATA = set("postgres mysql pgvector session_locks listen_notify persistent_disk".split())
+_WORKERS = re.compile(r"worker|queue|celery|sidekiq|huey|supervisor", re.I)
+_MAY_RUN_MORE = re.compile(
+    rf"{_WORKERS.pattern}|cron|schedul|child_process|(?<!re)spawn|cluster|concurrently|npm-run-all",
+    re.I,
+)
+
+# These start something beside the app, inside the same container.
+_STARTS_MORE = re.compile(
+    r"\s&(?:\s|$)|\bconcurrently\b|\brun-p\b|--parallel\b|\bpm2\b|foreman|honcho|overmind|\bs6-",
+    re.M,
+)
+_NEW_PROCESS = re.compile(r"child_process|(?<!re)spawn|\bfork\(|\bnew Worker\(")
+# A start command that any host can run, in the package.json beside the Dockerfile.
+_START = re.compile(
+    r"(?:cross-env )?(?:\w+=\S+ )*"
+    r"(?:node|next|nuxt|nest|remix-serve|react-router-serve|tsx|bun|deno)\b"
+)
+
+
+def _runs_by_itself(raw: str) -> bool:
+    try:
+        return bool(_START.match(str(_table(json.loads(raw), "scripts", "start"))))
+    except (ValueError, RecursionError):
+        return False
+
+
+def _often(text: str) -> Iterator[int]:
+    """Where a timed job is given a time that comes round at least every five minutes."""
+    names: set[str] = set()
+    for job in _JOB.finditer(text):
+        if often := _JOB_OFTEN.search(job[1]):
+            yield job.start(1) + often.start()
+        # The time can have a name, and be written down somewhere else in the file.
+        names.update(re.findall(r"(\w+)\s*$", "\n".join(job[1].split(",")[:2]), re.M))
+    for given in re.finditer(rf"""\b(\w+)["']?\s*:?[:=]\s*({_OFTEN})""", text):
+        if given[1] in names:
+            yield given.start(2)
+
+
+def _with_options(raw: list[str], kept: list[str]) -> list[str]:
+    """Example settings often show the choices as comments. They count when none was made."""
+    if any(_DATABASE_LINK.search(line) for line in kept):
+        return kept
+    pairs = zip(raw, kept, strict=True)
+    return [line if _COMMENTED_SETTING.match(line) else rest for line, rest in pairs]
+
+
+def _only_waits(lines: list[str], index: int) -> bool:
+    """A lock dropped on the next line only waits for whoever really holds it."""
+    after = next((line for line in lines[index + 1 :] if line.strip()), "")
+    return "advisory_unlock" in after
+
+
 # --- Putting it together -----------------------------------------------------
 
 
@@ -510,21 +724,30 @@ class Repo:
     full_name: str
     commit: str
     files: dict[str, str]
+    partial: set[str]  # The kinds of file that were not all read.
+    dockerfile: str = ""  # The file that a Dockerfile at the top links to.
 
 
 @dataclass
 class Findings:
     clues: dict[Feature, Clue] = field(default_factory=dict[Feature, Clue])
+    sqlite: list[CodeRef] = field(default_factory=list[CodeRef])
     uses: list[UsedTool] = field(default_factory=list[UsedTool])
     unknowns: list[str] = field(default_factory=list[str])
 
 
 # Settings files can hold a real login. Never copy one.
+_SECRET_NAME = (
+    r"(?:password|passwd|pwd|secret|token|credential"
+    r"|(?:api|access|private|auth|encryption)[_-]?key)"
+)
 _SECRET = re.compile(
-    r"""(\w://|(?:password|passwd|pwd|secret|token)\w*["']?\s*[:=]\s*)"""
-    r"""(?:"[^"]*"|'[^']*'|[^\s,}]+)""",
+    rf"""(\w://)\S+|({_SECRET_NAME}\w{{0,40}}["']?\s{{0,9}}[:=]\s{{0,9}}"""
+    rf"""|(?<!\S)--?[\w-]{{0,40}}{_SECRET_NAME}[\w-]{{0,40}}\s{{1,9}})"""
+    r"""(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,}]+)""",
     re.I,
 )
+_LEVELS = ("unknown", "nice", "must")
 
 
 def analyse(repo: Repo) -> Findings:
@@ -532,9 +755,13 @@ def analyse(repo: Repo) -> Findings:
     result = Findings()
     raw_lines = {path: text.split("\n") for path, text in repo.files.items()}
     lines = {path: without_comments(path, text).split("\n") for path, text in repo.files.items()}
+    for path in filter(_ENV_EXAMPLE.search, repo.files):
+        lines[path] = _with_options(raw_lines[path], lines[path])
+    source = {path: "\n".join(lines[path]) for path in repo.files if kind_of(path) == "source"}
+    compose = {path: services(lines[path]) for path in repo.files if _COMPOSE.search(path)}
 
     def ref(path: str, index: int) -> CodeRef:
-        snippet = _SECRET.sub(r"\1...", raw_lines[path][index].strip())[:200]
+        snippet = _SECRET.sub(r"\1\2...", raw_lines[path][index].strip()[:1000])[:200]
         return CodeRef(
             path=path,
             line=index + 1,
@@ -543,74 +770,260 @@ def analyse(repo: Repo) -> Findings:
             f"#L{index + 1}",
         )
 
-    def add(feature: Feature, path: str, index: int, why: str) -> None:
-        clue = result.clues.setdefault(feature, Clue("must", "code", why))
-        found = ref(path, index)
-        if found not in clue.evidence and len(clue.evidence) < MAX_EVIDENCE:
-            clue.evidence.append(found)
+    def add(
+        feature: Feature,
+        path: str,
+        index: int,
+        why: str,
+        level: Literal["must", "nice", "unknown"] = "must",
+        question: str | None = None,
+    ) -> None:
+        """Keep the strongest clue, and only the proof that is as strong."""
+        found, clue = ref(path, index), result.clues.get(feature)
+        if clue is None or _LEVELS.index(level) > _LEVELS.index(clue.level):
+            result.clues[feature] = Clue(level, "code", why, [found], question)
+        elif level == clue.level and len(clue.evidence) < MAX_EVIDENCE:
+            clue.evidence += [found] if found not in clue.evidence else []
 
     def use(product_id: str, path: str, index: int) -> None:
         if all(tool.product_id != product_id for tool in result.uses):
             result.uses.append(UsedTool(product_id=product_id, evidence=[ref(path, index)]))
 
-    sqlite: tuple[str, int] | None = None
+    # Packages.
+    drivers: dict[Feature, set[str]] = {}
     for path, text in repo.files.items():
         if kind_of(path) != "manifest":
             continue
         try:
             found = list(packages(path, text, lines[path]))
+            built = _always_built(text) if path.endswith("Cargo.toml") else {p for p, _ in found}
         except (ValueError, RecursionError, AttributeError, TypeError):
             result.unknowns.append(f"{path} is not valid, so its packages could not be read")
+            repo.partial.add("manifest")
             continue
         for package, index in found:
             for feature, (why, listed) in _PACKAGE_FACTS.items():
                 if package.lower() in listed.split():
-                    add(feature, path, index, why.format(package))
+                    if package in built:
+                        add(feature, path, index, why.format(package))
+                    else:
+                        why = f"The app can be built with {package}, but is not unless asked."
+                        question = f"Will you use {FEATURES[feature][0]}?"
+                        add(feature, path, index, why, "unknown", question)
+                    drivers.setdefault(feature, set()).add(package)
             if package in USED_PACKAGES:
                 use(USED_PACKAGES[package], path, index)
             if package.lower() in _SQLITE:
-                sqlite = sqlite or (path, index)
+                result.sqlite.append(ref(path, index))
+            if package == "socket.io":
+                why = (
+                    "The app keeps live connections open. Socket.IO also works without WebSockets."
+                )
+                add("websockets", path, index, why, "nice")
+            if package == "graphile-worker":
+                why = (
+                    "The graphile-worker queue is quicker when Postgres can tell it about new jobs."
+                )
+                add("listen_notify", path, index, why, "nice")
+            if package.lower() in _QUEUES:
+                why = f"The {package} queue runs jobs in the background."
+                question = "Do its jobs run in their own process, apart from the web app?"
+                add("background_workers", path, index, why, "unknown", question)
 
+    # A package can be there to talk to other people's databases. Then the code names other
+    # databases as its own, and this one's address is part of a record the app keeps.
+    own = {_CLIENTS[m[1]] for text in source.values() for m in _CLIENT.finditer(text)}
+    for feature in ("postgres", "mysql"):
+        names = "|".join(map(re.escape, drivers.get(feature, ())))
+        if not own or not names or feature in own:
+            continue
+        importing = [t for t in source.values() if re.search(rf"""["'](?:{names})["']""", t)]
+        if importing and all(map(_SOMEONE_ELSES.search, importing)):
+            del result.clues[feature]
+
+    # Single lines.
+    names_one = False
+    sqlite_files: list[tuple[str, int]] = []
+    lock_off = any(
+        re.search(_PRISMA_LOCK_OFF, line[:MAX_LINE]) and not line.lstrip().startswith("#")
+        for path in filter(_app_code, lines)
+        for line in lines[path]
+    )
     for rule in RULES:
         if rule is _LISTEN and "postgres" not in result.clues:
             continue
-        for path in filter(rule.files, repo.files):
-            for index, line in enumerate(lines[path]):
-                if len(line) > MAX_LINE:
-                    continue
-                if rule.pattern.search(line):
-                    add(rule.feature, path, index, rule.why)
+        if rule is _PRISMA and (lock_off or not result.clues.keys() & {"postgres", "mysql"}):
+            continue
+        hits = [
+            (path, index)
+            for path in filter(rule.files, repo.files)
+            for index, line in enumerate(lines[path])
+            if len(line) <= MAX_LINE and rule.pattern.search(line)
+        ]
+        if rule.feature == "session_locks":
+            hits.sort(key=lambda hit: _only_waits(lines[hit[0]], hit[1]))
+        for path, index in hits:
+            if _ENV_EXAMPLE.search(path) and raw_lines[path][index].lstrip().startswith("#"):
+                question = f"Does it need {FEATURES[rule.feature][0]}?"
+                add(rule.feature, path, index, rule.why, "unknown", question)
+            else:
+                add(rule.feature, path, index, rule.why)
+                names_one |= rule.names_database
+    for path in repo.files:
+        if _DB_CONFIG.search(path) or _ENV_EXAMPLE.search(path) or path.endswith(".py"):
+            hits = [i for i, line in enumerate(lines[path]) if _SQLITE_LINE.search(line[:MAX_LINE])]
+            result.sqlite += [ref(path, index) for index in hits]
+            if hits and path.endswith((".prisma", ".ts", ".js")):
+                in_file = [i for i in hits if _SQLITE_FILE.search(lines[path][i][:MAX_LINE])]
+                sqlite_files += [(path, index) for index in in_file]
+    servers = result.clues.keys() & {"postgres", "mysql"}
+    if names_one and len(servers) == 1 and not sqlite_files:
+        result.sqlite.clear()  # Used beside the real database, or only while developing.
+    if not servers:
+        for path, index in sqlite_files:
+            why = "The database settings keep the data in a SQLite file."
+            add("persistent_disk", path, index, why)
 
-    if "postgres" not in result.clues:
-        if sqlite and "mysql" not in result.clues and "persistent_disk" not in result.clues:
-            add("persistent_disk", *sqlite, "The app uses SQLite, which keeps its data in a file.")
-            result.clues["persistent_disk"].level = "unknown"
-            result.clues["persistent_disk"].question = "Is a SQLite file where real data lives?"
+    # Live connections.
+    for path, text in source.items():
+        # A file that also connects to other servers does not say whose options these are.
+        if re.search(r"""["']socket\.io["']""", text) and "socket.io-client" not in text:
+            for match in _TRANSPORTS.finditer(text):
+                index = text.count("\n", 0, match.start())
+                if "polling" in match[1]:
+                    why = "The app keeps live connections open, and also allows plain polling."
+                    add("websockets", path, index, why, "nice")
+                elif "websocket" in match[1]:
+                    add("websockets", path, index, "The code allows only WebSockets.")
+    for path in filter(_ENV_EXAMPLE.search, repo.files):
+        for index, line in enumerate(raw_lines[path]):
+            if _WEBSOCKET_SWITCH.match(line[:MAX_LINE]) and (
+                clue := result.clues.get("websockets")
+            ):
+                clue.level = "nice"
+                clue.why = "The app keeps live connections open, but they can be turned off."
+                clue.evidence = [*clue.evidence[: MAX_EVIDENCE - 1], ref(path, index)]
+                break
+
+    for path, text in source.items():
+        if _NOT_THE_APP.search(path):
+            continue
+        for library, may_rest, proof, why in _NEVER_QUIET:
+            if library.search(text) and not may_rest.search(text):
+                for index, line in enumerate(lines[path]):
+                    if len(line) <= MAX_LINE and proof.search(line):
+                        add("always_on", path, index, why)
+        if _JOB_LIBRARY.search(text):
+            why = (
+                "The app runs a timed job inside its own process every few minutes, day and night."
+            )
+            for start in _often(text):
+                add("always_on", path, text.count("\n", 0, start), why)
 
     # JSON and TOML packages are read by a real parser, so long lines there are no problem.
     long = [
         path
         for path in lines
         if (_app_code(path) or not path.endswith((".json", ".toml", "Pipfile")))
+        and kind_of(path) != "readme"
         and any(len(line) > MAX_LINE for line in lines[path])
     ]
     if long:
         more = f" and {len(long) - 3} more files" if len(long) > 3 else ""
         result.unknowns.append(f"Lines too long to check in {', '.join(long[:3])}{more}")
+        repo.partial.add("source")
 
-    without_docker = False
+    # Containers.
+    dockerfiles = {
+        path: lines[path]
+        for path in repo.files
+        if _DOCKERFILE.search(path) or path == repo.dockerfile
+    }
+    if image := app_dockerfile(dockerfiles, repo.dockerfile):
+        add("docker", *image, "The project ships with a Dockerfile.")
+        if (index := kept_folder(lines[image[0]])) is not None:
+            add("persistent_disk", image[0], index, "The container has a folder that must be kept.")
+    for path, found in compose.items():
+        for worker in workers(found, "\n".join(lines[path]), repo.full_name):
+            why = "The Docker setup starts a second process beside the app."
+            add("background_workers", path, worker.line, why)
+        if (index := data_folder(found, repo.full_name)) is not None:
+            add(
+                "persistent_disk", path, index, "The Docker setup keeps the app's data in a folder."
+            )
     for path in repo.files:
         first = next((i for i, line in enumerate(lines[path]) if line.strip()), 0)
         if match := _USED.search(path):
             use(USED_FILES[match[2]], path, first)
-        without_docker |= path in ("vercel.json", "netlify.toml", "Procfile")
-        if _DOCKERFILE.search(path) and "docker" not in result.clues:
-            start = next(
-                (i for i, x in enumerate(lines[path]) if re.match(r"\s*FROM\s+\S", x, re.I)), None
-            )
-            if start is not None:
-                add("docker", path, start, "The project ships with a Dockerfile.")
-    if without_docker and "docker" in result.clues:
-        result.clues["docker"].level = "nice"
-        result.clues["docker"].why += " It is also set up to run without one."
+        folder, _, name = path.rpartition("/")
+        beside = not folder or bool(image and folder == image[0].rpartition("/")[0])
+        host = beside and name in ("vercel.json", "netlify.toml", "Procfile")
+        other_way = first if host else None
+        if beside and name == "package.json" and _runs_by_itself(repo.files[path]):
+            other_way = _line_of("start", lines[path], r'"scripts"\s*:')
+        if kind_of(path) == "readme":
+            for index, line in enumerate(raw_lines[path]):
+                line = re.sub(r"\]\([^)]*\)", "]", line[:MAX_LINE])  # Not where a link goes.
+                if _WITHOUT_DOCKER.search(line) and not _NOT_A_WAY.search(line):
+                    other_way = index
+                    break
+        if other_way is not None and (clue := result.clues.get("docker")):
+            clue.level = "nice"
+            clue.why = "The project ships with a Dockerfile. It is also set up to run without one."
+            clue.evidence = [*clue.evidence[: MAX_EVIDENCE - 1], ref(path, other_way)]
+
+    _rule_out(repo, result, lines, compose, ref)
     return result
+
+
+def _rule_out(
+    repo: Repo,
+    result: Findings,
+    lines: dict[str, list[str]],
+    compose: dict[str, list[Service]],
+    ref: Callable[[str, int], CodeRef],
+) -> None:
+    """Says what the app does not need, only when enough was read to prove it."""
+
+    def no(feature: Feature, evidence: list[CodeRef], why: str) -> None:
+        if evidence and feature not in result.clues:
+            result.clues[feature] = Clue("not_needed", "code", why, evidence[:MAX_EVIDENCE])
+
+    code = {path: "\n".join(lines[path]) for path in repo.files if kind_of(path) != "readme"}
+    # One service of the project's own is the whole app, however many files were not read.
+    # A worker can still run inside it, so nothing may mention one or start one.
+    setup = [text for path, text in code.items() if kind_of(path) in ("manifest", "config")]
+    starts_more = any(_WORKERS.search(text) or _STARTS_MORE.search(text) for text in setup) or any(
+        _NEW_PROCESS.search(text)
+        for path, text in code.items()
+        if kind_of(path) == "source" and not _NOT_THE_APP.search(path)
+    )
+    if not repo.partial & {"manifest", "config"} and not starts_more:
+        own = {path: own_services(found, repo.full_name) for path, found in compose.items()}
+        if all(len(found) < 2 for found in own.values()):
+            only = [ref(path, service.line) for path, found in own.items() for service in found]
+            no(
+                "background_workers",
+                only,
+                "The project's Docker setup runs the app as one service.",
+            )
+
+    manifests = [path for path in code if kind_of(path) == "manifest"]
+    if repo.partial or not manifests or all(kind_of(path) != "source" for path in code):
+        return
+
+    def line_with(path: str, pattern: str) -> list[CodeRef]:
+        found = [i for i, line in enumerate(lines[path]) if re.search(pattern, line[:MAX_LINE])]
+        return [ref(path, index) for index in found[:1]]
+
+    keeps_data = result.sqlite or result.clues.keys() & _KEEPS_DATA
+    if not keeps_data and not any(_MAY_KEEP_DATA.search(text) for text in code.values()):
+        listed = [found for path in manifests for found in line_with(path, "depend|require")]
+        no("postgres", listed, "All the code was read, and none of it uses a database.")
+        no("session_locks", listed, "There is no database, so there is no such lock.")
+        if not any(_WRITES_FILES.search(text) for text in code.values()):
+            no("backups", listed, "There is no database to back up.")
+    if not starts_more and not any(_MAY_RUN_MORE.search(text) for text in code.values()):
+        start = [found for path in manifests for found in line_with(path, r'"start"\s*:')]
+        if len(start) == 1:
+            no("background_workers", start, "All the code was read, and one command starts it all.")

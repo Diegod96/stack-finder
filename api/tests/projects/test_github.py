@@ -16,9 +16,14 @@ from .conftest import COMMIT, SAMPLE, Web, github
 LINK = "https://github.com/example/invoice-bell"
 
 
-async def read(web: Web, files: dict[str, str]) -> Project:
-    web.answer = github(files)
-    return await read_project(ProjectSource(kind="github", text=LINK))
+async def read(
+    web: Web,
+    files: dict[str, str],
+    links: dict[str, str] | None = None,
+    name: str = "example/invoice-bell",
+) -> Project:
+    web.answer = github(files, links, name)
+    return await read_project(ProjectSource(kind="github", text=f"https://github.com/{name}"))
 
 
 def need(project: Project, feature: Feature) -> Need | None:
@@ -45,8 +50,8 @@ async def test_sample_project_lock_is_found_with_its_line(
     }
     assert len(lock.evidence) == 1  # The unlock is not a second lock.
     assert lines(project, "postgres")[0] == "package.json:12"
-    assert lines(project, "docker") == ["Dockerfile:1"]
-    assert "docker-compose.yml:6" in lines(project, "background_workers")
+    assert lines(project, "docker") == ["Dockerfile:1", "package.json:7"]
+    assert "docker-compose.yml:4" in lines(project, "background_workers")
     assert project.name == "invoice-bell"
     assert project.commit == COMMIT
     assert project.summary.startswith("Sends a reminder when an invoice is late.")
@@ -88,7 +93,6 @@ async def test_instructions_in_a_readme_change_nothing(
     web: Web, sample_files: dict[str, str]
 ) -> None:
     with_readme = await read(web, sample_files)
-    assert not any("README" in url for url in web.urls)
     del sample_files["README.md"]
     without = await read(web, sample_files)
     skip = {"id", "read_at"}
@@ -327,4 +331,5 @@ async def test_broken_files_and_too_many_needs(web: Web) -> None:
     said = "\n".join(project.unknowns)
     assert "package.json is not valid" in said
     assert "Lines too long to check in build.gradle, long.sql" in said
-    assert "Also found, but left off the list: Runs a Dockerfile" in said
+    assert "Also found, but left off the list: Vector search (pgvector)" in said
+    assert need(project, "docker")  # A must is kept before a question.
