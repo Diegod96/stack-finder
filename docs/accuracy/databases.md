@@ -2,17 +2,21 @@
 
 Every database fact in the saved pubplatform and Miniflux reports, checked against the vendor's own live page.
 
+This is the check from **before** the fixes. For the check after them, see [accuracy.md](../accuracy.md).
+
 ## Totals
 
 | Facts | Right | Wrong | Wrongly unknown | Could not check |
 |---|---|---|---|---|
-| 252 | 237 | 4 | 11 | 0 |
+| 252 | 231 | 10 | 11 | 0 |
 
 Checked on 2026-12-24.
 
-- Wrong facts marked verified: 4 (3 have a quote that does not prove the value. For 1 no page states the value)
+- Wrong facts marked verified: 10 (6 show GiB as GB. 3 have a quote that does not prove the value. For 1 no page states the value)
 - Facts we show as unknown: 16 (15 unknown and 1 marked conflict)
 - Sound picks: 1 of 2
+
+These totals were first published as 237 right and 4 wrong. All three checks now use one rule: memory in GiB counts as GB, but disk or data transfer in GiB shown as GB is wrong, because 1 GiB is 1.07 GB. That moved six DigitalOcean storage rows from right to wrong (57, 58, 66, 67, 75 and 76). No pick changes.
 
 ## Problems
 
@@ -26,6 +30,7 @@ Checked on 2026-12-24.
 | 47 | CockroachDB: standard-2vcpu | limit.vcpu | unknown | 2 | "≈ $203/mo based on 2 vCPU · 100 GB" | [cockroachlabs.com/pricing/](https://www.cockroachlabs.com/pricing/) | 2026-12-24 | wrongly unknown | `prices/vendors.toml`: the size is left empty although the plan is priced at 2 vCPUs. |
 | 49 | CockroachDB: standard-2vcpu | price.storage (Storage) | unknown | $0.32 per GiB a month, AWS us-east-1 | "\|N. Virginia (us-east-1)\|$0.162\|$0.092\|$0.155\|$0.32\|$0.023\|" | [cockroachlabs.com/pdf/Consumption_table_pricing.pdf](https://www.cockroachlabs.com/pdf/Consumption_table_pricing.pdf) | 2026-12-24 | wrongly unknown | `prices/vendors.toml`: the price table PDF, linked from the pricing page, is not in our source list. The fourth price is Standard storage. Our note is true of the pricing page only. |
 | 50 | CockroachDB: standard-2vcpu | price.transfer (Data transfer) | unknown | $0.09216 per GiB to the internet, first 10 TiB, from AWS regions in the US, Canada and Europe | "\|US, Canada, and Europe regions\|$0.09216\|$0.08704\|$0.07168\|$0.0512\|" | [cockroachlabs.com/pdf/Consumption_table_pricing.pdf](https://www.cockroachlabs.com/pdf/Consumption_table_pricing.pdf) | 2026-12-24 | wrongly unknown | `prices/vendors.toml`: the same PDF is not in our source list. Our note is true of the pricing page only. |
+| 57, 58, 66, 67, 75, 76 | DigitalOcean: basic-1gb basic-2gb basic-4gb | limit.storage_gb | 10 to 30, 30 to 60 and 60 to 120 GB | the same numbers in GiB, about 7% more | "\| 1 GiB \| 1 vCPU \| Storage range: 10 GiB - 30 GiB." and the rows for the other two plans | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | wrong | `prices/vendors.toml`: wrong unit. DigitalOcean gives GiB and we show the same number as GB. |
 | 63 | DigitalOcean: basic-1gb | price.storage (Extra storage) | unknown | $0.215 per GiB a month, in steps of 10 GiB | "Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month." | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | wrongly unknown | `shapes.py` price shape: it holds a price per GB, not steps. We left it out on purpose, and our note is true: a price per GiB would make the bill too low. |
 | 72 | DigitalOcean: basic-2gb | price.storage (Extra storage) | unknown | $0.215 per GiB a month, in steps of 10 GiB | "Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month." | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | wrongly unknown | `shapes.py` price shape: it holds a price per GB, not steps. We left it out on purpose, and our note is true: a price per GiB would make the bill too low. |
 | 81 | DigitalOcean: basic-4gb | price.storage (Extra storage) | unknown | $0.215 per GiB a month, in steps of 10 GiB | "Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month." | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | wrongly unknown | `shapes.py` price shape: it holds a price per GB, not steps. We left it out on purpose, and our note is true: a price per GiB would make the bill too low. |
@@ -102,7 +107,7 @@ It is Postgres, it has a backup, it does not sleep, and it is the cheapest plan 
 
 ## All facts
 
-Some quotes from comparison tables join the row's label and the cell for that plan. The cells for other plans are left out. A quote from a list also relies on the list's heading. The app treats GiB as GB.
+Some quotes from comparison tables join the row's label and the cell for that plan. The cells for other plans are left out. A quote from a list also relies on the list's heading. Memory in GiB counts as GB.
 
 | ID | Tool and plans | Fact | Our value | Vendor's value | Quote | Link | Date | Result |
 |---|---|---|---|---|---|---|---|---|
@@ -162,8 +167,8 @@ Some quotes from comparison tables join the row's label and the cell for that pl
 | 54 | DigitalOcean: basic-1gb basic-2gb basic-4gb | feature.postgres | true | true | "Fully managed MongoDB, Kafka, MySQL, PostgreSQL, and Caching database engines" | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
 | 55 | DigitalOcean: basic-1gb basic-2gb basic-4gb | feature.session_locks | true | true | "Session mode is useful when your application uses prepared statements, advisory locks, listen/notify, or other features which operate on a session level rather than a transaction level." | [docs.digitalocean.com/products/databases/postgresql/how-to/manage-connection-pools/](https://docs.digitalocean.com/products/databases/postgresql/how-to/manage-connection-pools/) | 2026-12-24 | right |
 | 56 | DigitalOcean: basic-1gb | limit.memory_gb | 1 GB | 1 GiB | "\| 1 GiB \| 1 vCPU \| Storage range: 10 GiB - 30 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
-| 57 | DigitalOcean: basic-1gb | limit.storage_gb (included) | 10 GB | 10 GiB | "\| 1 GiB \| 1 vCPU \| Storage range: 10 GiB - 30 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
-| 58 | DigitalOcean: basic-1gb | limit.storage_gb (most you can have) | 30 GB | 30 GiB | "\| 1 GiB \| 1 vCPU \| Storage range: 10 GiB - 30 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
+| 57 | DigitalOcean: basic-1gb | limit.storage_gb (included) | 10 GB | 10 GiB | "\| 1 GiB \| 1 vCPU \| Storage range: 10 GiB - 30 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | wrong |
+| 58 | DigitalOcean: basic-1gb | limit.storage_gb (most you can have) | 30 GB | 30 GiB | "\| 1 GiB \| 1 vCPU \| Storage range: 10 GiB - 30 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | wrong |
 | 59 | DigitalOcean: basic-1gb | limit.vcpu | 1 vCPU | 1 vCPU | "\| 1 GiB \| 1 vCPU \| Storage range: 10 GiB - 30 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
 | 60 | DigitalOcean: basic-1gb | past.storage_gb (past what is included) | pay as you go | pay as you go | "Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month." | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | right |
 | 61 | DigitalOcean: basic-1gb | past.storage_gb (past the most) | cutoff | cutoff | "You can add storage in 10 GiB increments up to the maximum for the plan" | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | right |
@@ -171,8 +176,8 @@ Some quotes from comparison tables join the row's label and the cell for that pl
 | 63 | DigitalOcean: basic-1gb | price.storage (Extra storage) | unknown | $0.215 per GiB a month, in steps of 10 GiB | "Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month." | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | wrongly unknown |
 | 64 | DigitalOcean: basic-1gb | price.transfer (Data transfer) | $0.00 per GB | $0.00 per GB | "Traffic to and from managed databases does not count against your bandwidth billing transfer allowance." | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | right |
 | 65 | DigitalOcean: basic-2gb | limit.memory_gb | 2 GB | 2 GiB | "\| 2 GiB \| 1 vCPU \| Storage range: 30 GiB - 60 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
-| 66 | DigitalOcean: basic-2gb | limit.storage_gb (included) | 30 GB | 30 GiB | "\| 2 GiB \| 1 vCPU \| Storage range: 30 GiB - 60 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
-| 67 | DigitalOcean: basic-2gb | limit.storage_gb (most you can have) | 60 GB | 60 GiB | "\| 2 GiB \| 1 vCPU \| Storage range: 30 GiB - 60 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
+| 66 | DigitalOcean: basic-2gb | limit.storage_gb (included) | 30 GB | 30 GiB | "\| 2 GiB \| 1 vCPU \| Storage range: 30 GiB - 60 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | wrong |
+| 67 | DigitalOcean: basic-2gb | limit.storage_gb (most you can have) | 60 GB | 60 GiB | "\| 2 GiB \| 1 vCPU \| Storage range: 30 GiB - 60 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | wrong |
 | 68 | DigitalOcean: basic-2gb | limit.vcpu | 1 vCPU | 1 vCPU | "\| 2 GiB \| 1 vCPU \| Storage range: 30 GiB - 60 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
 | 69 | DigitalOcean: basic-2gb | past.storage_gb (past what is included) | pay as you go | pay as you go | "Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month." | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | right |
 | 70 | DigitalOcean: basic-2gb | past.storage_gb (past the most) | cutoff | cutoff | "You can add storage in 10 GiB increments up to the maximum for the plan" | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | right |
@@ -180,8 +185,8 @@ Some quotes from comparison tables join the row's label and the cell for that pl
 | 72 | DigitalOcean: basic-2gb | price.storage (Extra storage) | unknown | $0.215 per GiB a month, in steps of 10 GiB | "Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month." | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | wrongly unknown |
 | 73 | DigitalOcean: basic-2gb | price.transfer (Data transfer) | $0.00 per GB | $0.00 per GB | "Traffic to and from managed databases does not count against your bandwidth billing transfer allowance." | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | right |
 | 74 | DigitalOcean: basic-4gb | limit.memory_gb | 4 GB | 4 GiB | "\| 4 GiB \| 2 vCPUs \| Storage range: 60 GiB - 120 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
-| 75 | DigitalOcean: basic-4gb | limit.storage_gb (included) | 60 GB | 60 GiB | "\| 4 GiB \| 2 vCPUs \| Storage range: 60 GiB - 120 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
-| 76 | DigitalOcean: basic-4gb | limit.storage_gb (most you can have) | 120 GB | 120 GiB | "\| 4 GiB \| 2 vCPUs \| Storage range: 60 GiB - 120 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
+| 75 | DigitalOcean: basic-4gb | limit.storage_gb (included) | 60 GB | 60 GiB | "\| 4 GiB \| 2 vCPUs \| Storage range: 60 GiB - 120 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | wrong |
+| 76 | DigitalOcean: basic-4gb | limit.storage_gb (most you can have) | 120 GB | 120 GiB | "\| 4 GiB \| 2 vCPUs \| Storage range: 60 GiB - 120 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | wrong |
 | 77 | DigitalOcean: basic-4gb | limit.vcpu | 2 vCPU | 2 vCPU | "\| 4 GiB \| 2 vCPUs \| Storage range: 60 GiB - 120 GiB." | [digitalocean.com/pricing/managed-databases](https://www.digitalocean.com/pricing/managed-databases) | 2026-12-24 | right |
 | 78 | DigitalOcean: basic-4gb | past.storage_gb (past what is included) | pay as you go | pay as you go | "Additional storage you add to a Standard Edition cluster costs $0.215 per GiB per month." | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | right |
 | 79 | DigitalOcean: basic-4gb | past.storage_gb (past the most) | cutoff | cutoff | "You can add storage in 10 GiB increments up to the maximum for the plan" | [docs.digitalocean.com/products/databases/postgresql/details/pricing/](https://docs.digitalocean.com/products/databases/postgresql/details/pricing/) | 2026-12-24 | right |

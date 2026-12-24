@@ -6,7 +6,7 @@ Give it a public GitHub link, a live site or a description. It works out what th
 
 The first version covers databases, app hosting and servers.
 
-Status: just started. The page shows a made-up sample.
+Status: it works on real projects, on a private site. We checked its facts and picks by hand on six of them: [how accurate it is](docs/accuracy.md).
 
 ## Run it
 
