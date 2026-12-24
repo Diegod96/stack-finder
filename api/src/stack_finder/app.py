@@ -98,7 +98,9 @@ async def create_run(request: RunRequest) -> Run:
 
 @app.get("/api/unfinished-runs", include_in_schema=False)
 async def get_unfinished_runs() -> list[str]:
-    """For cloud/, which keeps this process awake until there are none."""
+    """For cloud/, which keeps this process awake until there are none. Goes on with any that
+    nothing is working on, such as one whose end could not be saved."""
+    await workflow.resume_unfinished_runs(database_url())
     async with _conn() as conn:
         return await workflow.unfinished_runs(conn)
 

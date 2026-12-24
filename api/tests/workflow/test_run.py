@@ -296,6 +296,41 @@ async def test_a_run_that_takes_too_long_is_ended(db: Conn, db_url: str, world: 
     assert await workflow.unfinished_runs(db) == []
 
 
+async def test_asking_what_is_unfinished_goes_on_with_it(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.hang_on = {"beta"}
+    started = await workflow.start_run(db, request(), db_url=db_url)
+    async with asyncio.timeout(20):
+        await world.hanging.wait()
+    await workflow.stop_background_runs()  # nothing works on it now, but it is still `running`
+    world.hang_on = set()
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as http:
+        assert (await http.get("/api/unfinished-runs")).json() == [started.id]
+        assert (await finished(db, started.id)).status == "done"
+        assert (await http.get("/api/unfinished-runs")).json() == []
+
+
+async def test_waiting_for_another_process_does_not_end_its_run(
+    db: Conn, db_url: str, world: World
+) -> None:
+    world.hang_on = {"beta"}
+    started = await workflow.start_run(db, request(), db_url=db_url)
+    async with asyncio.timeout(20):
+        await world.hanging.wait()
+    await workflow.stop_background_runs()
+    await db.execute("update runs set created_at = now() - interval '61 minutes'")
+    await db.execute("select pg_advisory_lock(hashtextextended(%s, 0))", [started.id])
+    await db.commit()
+    await workflow.resume_unfinished_runs(db_url)
+    await asyncio.sleep(1)
+    assert await workflow.unfinished_runs(db) == [started.id]
+    await db.execute("select pg_advisory_unlock_all()")
+    await db.commit()
+    assert (await finished(db, started.id)).status == "failed"
+
+
 async def test_runs_can_start_together(db: Conn, db_url: str, world: World) -> None:
     runs = [await workflow.start_run(db, request(), db_url=db_url) for _ in range(4)]
     assert {(await finished(db, r.id)).status for r in runs} == {"done"}

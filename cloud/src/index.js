@@ -83,8 +83,9 @@ export class Api extends Service {
     };
   }
 
-  beforeStart() {
-    return this.ctx.container.interceptOutboundHttp(
+  async beforeStart() {
+    await this.lookLater(); // it goes on with unfinished runs when it starts
+    await this.ctx.container.interceptOutboundHttp(
       "reader.internal",
       this.ctx.exports.ReaderGateway,
     );
@@ -99,14 +100,18 @@ export class Api extends Service {
         { status: 429 },
       );
     }
-    await this.ready();
-    // Before the run exists, so that nothing can be started and then forgotten.
-    if (starts) await this.lookLater();
     const headers = new Headers();
     const type = request.headers.get("content-type");
     if (type) headers.set("content-type", type);
     const body = request.body ? await request.arrayBuffer() : undefined;
-    return this.send(pathname + search, { method: request.method, headers, body });
+    await this.ready();
+    // Before and after, so that no run can be started and then forgotten, whatever goes wrong.
+    if (starts) await this.lookLater();
+    try {
+      return await this.send(pathname + search, { method: request.method, headers, body });
+    } finally {
+      if (starts) await this.lookLater();
+    }
   }
 
   async mayStart() {
@@ -132,12 +137,17 @@ export class Api extends Service {
       const signal = AbortSignal.timeout(10_000);
       const response = await this.send("/api/unfinished-runs", { signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const unfinished = await response.json();
+      if (!Array.isArray(unfinished)) throw new Error("not a list");
       failures = 0;
-      if ((await response.json()).length) await this.lookLater();
+      if (unfinished.length) await this.lookLater();
     } catch (error) {
       console.error(`could not check on the runs: ${error}`);
       if (++failures < MOST_FAILURES) await this.lookLater();
-      else failures = 0;
+      else {
+        failures = 0;
+        await this.ctx.storage.deleteAlarm();
+      }
     }
     await this.ctx.storage.put("failures", failures);
   }
