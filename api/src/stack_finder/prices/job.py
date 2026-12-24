@@ -265,13 +265,21 @@ async def _changed(
 
 
 async def _read_since(conn: Conn, id: str, good: dict[str, Page]) -> bool:
-    """Another run, such as a person's comparison, saved a newer copy of one of these pages."""
+    """Another run, such as a person's comparison, saved a newer copy of one of these pages.
+
+    Until the next commit, no other run can save this product.
+    """
+    await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"prices:{id}"])
     rows = await conn.execute(
-        "select url, last_tried_at from source_checks "
-        "where product_id = %s and last_failure is null",
+        "select url, greatest(last_checked_at, "
+        "case when last_failure is null then last_tried_at end) "
+        "from source_checks where product_id = %s",
         [id],
     )
-    return any(url in good and at > good[url].fetched_at for url, at in await rows.fetchall())
+    return any(
+        url in good and at is not None and at > good[url].fetched_at
+        for url, at in await rows.fetchall()
+    )
 
 
 async def _save_check(conn: Conn, id: str, page: Page, content_hash: str | None) -> None:

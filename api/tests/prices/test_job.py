@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -85,11 +86,30 @@ async def test_an_older_page_never_replaces_a_newer_one(db: Conn, web: Web) -> N
     web.now += timedelta(days=2)
     web.edit("$20", "$24.50")
     await refresh(db)
-    web.now -= timedelta(days=1)  # a slow run that read its pages before the one above
+    web.now += timedelta(days=2)
+    web.failing[PRICES] = "timed_out"
+    await run(db)  # a failure after it does not hide the newer copy
+    web.failing.clear()
+    web.now -= timedelta(days=3)  # a slow run that read its pages before both of the above
     web.pages[PRICES] = old
     assert await run(db) == ["acme-db: skipped, another run read newer pages"]
     assert (await price(db)).amount == Decimal("24.50")
     assert await states(db) == ["replaced", "published"]
+
+
+async def test_a_run_that_saves_at_the_same_time_is_seen(db: Conn, db_url: str, web: Web) -> None:
+    await refresh(db)
+    await db.commit()
+    web.edit("$20", "$24.50")
+    async with await Conn.connect(db_url) as other:
+        assert not await job._read_since(other, "acme-db", {})
+        slow = asyncio.create_task(run(db))
+        await asyncio.sleep(0.5)
+        assert not slow.done()  # it waits for the other run to save
+        await other.execute("update source_checks set last_checked_at = now() + interval '1 day'")
+        await other.commit()
+        assert await slow == ["acme-db: skipped, another run read newer pages"]
+    assert (await price(db)).amount == 20
 
 
 async def test_the_ai_reads_what_code_cannot(db: Conn, web: Web) -> None:
