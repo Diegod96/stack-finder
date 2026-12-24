@@ -73,7 +73,9 @@ export function Chart(props: {
       });
     } else {
       const must = decision.inputs.needs.filter((n) => n.level === "must").map((n) => n.id);
-      const blocked = row.checks.find((c) => c.status !== "pass" && must.includes(c.need_id));
+      // The proof that rules it out, not a fact that is only unknown.
+      const wanted = row.status === "fails" ? "fail" : "unknown";
+      const blocked = row.checks.find((c) => c.status === wanted && must.includes(c.need_id));
       const column = row.status === "price_too_old" ? "age" : blocked ? `need:${blocked.need_id}` : "result";
       out.push({ row, why: row.reasons.join(" "), column });
     }

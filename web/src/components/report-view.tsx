@@ -168,10 +168,10 @@ export function ReportView(props: {
             <h1 ref={heading} tabIndex={-1}>
               Which {CATEGORIES[inputs.category]} for {project.name}?
             </h1>
-            {report.id === "sample" ? (
-              <span className="badge amber">Made-up sample. Vendors, prices and quotes are invented</span>
-            ) : (
-              report.recorded && <span className="badge">Recorded run from {day(report.created_at)}</span>
+            {report.recorded && (
+              <span className="badge amber">
+                Recorded run of a real project, {day(report.created_at)}. It cost {money(report.research_cost_usd)}
+              </span>
             )}
           </div>
           <p className="sub">

@@ -6,6 +6,8 @@ Give it a public GitHub link, a live site or a description. It works out what th
 
 The first version covers databases, app hosting and servers.
 
+To see it work, open the page and press **Open the demo**: a recorded run of a real public project. It needs no keys and makes no AI calls.
+
 Status: it works on real projects, on a private site. We checked its facts and picks by hand on six of them: [how accurate it is](docs/accuracy.md).
 
 ## Run it

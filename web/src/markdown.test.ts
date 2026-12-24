@@ -27,7 +27,7 @@ const launch: Decision = sample("decisions").launch;
 
 test("the file holds the inputs, pick, reasons, table and dated quotes", () => {
   const file = decisionMarkdown(report, report.decision);
-  assert.match(file, /made-up sample/);
+  assert.match(file, /From a recorded run of a real project, \d+ Dec 2026/);
   assert.match(file, /\*\*Harbor 1 GB\*\*, \$20\.35 a month/);
   assert.match(file, /Runner-up: Juniper Postgres Pro 1 GB, \$25\.00 a month/);
   assert.match(file, /At 26\.6 GB of data transfer/);
