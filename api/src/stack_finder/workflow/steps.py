@@ -234,6 +234,9 @@ class Steps:
     async def explain(self, state: State) -> State:
         decision = Decision.model_validate(state.get("decision"))
         async with connect(self.db_url) as conn:
+            if decision.outcome == "tie":
+                await self._say(conn, "explaining", "The plans tie, so there is no pick to explain")
+                return {"explanation": None}
             try:
                 explanation = await ai.explain(
                     conn, self.run_id, self.request.project, products_of(state), decision

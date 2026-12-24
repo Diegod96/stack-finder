@@ -77,6 +77,7 @@ export function Answer(props: {
 
   if (!decision.pick) {
     const { noBudget } = props;
+    const words = explanationFor(report, decision);
     const usd = noBudget?.pick ? result(noBudget, noBudget.pick).bill.usd : null;
     return (
       <section className="card hero" aria-labelledby="answer">
@@ -99,7 +100,8 @@ export function Answer(props: {
                   </button>
                 </>
               ) : (
-                "Try turning off a must-have you can live without, or change the project size."
+                (words?.setup_tip ??
+                "Try turning off a must-have you can live without, or change the project size.")
               )}{" "}
               <a href="#left-out">See what failed or is unknown</a>
             </p>
