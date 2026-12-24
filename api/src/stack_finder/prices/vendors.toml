@@ -327,7 +327,7 @@ vendor = "Render"
 category = "database"
 url = "https://render.com"
 logo = { file = "render.png", from = "https://dashboard.render.com/favicon-light.png" }
-checked = 2026-12-24T20:08:00Z
+checked = 2026-12-24T20:22:00Z
 
 [product.sources]
 pricing = { url = "https://render.com/pricing.md", kind = "data", covers = "prices" }
@@ -366,7 +366,7 @@ limits = [
 ]
 [product.plans.features]
 backups = { value = false, from = "free", quote = "Free Render Postgres databases don't support any form of backups.", under = "", section = "Other limitations" }
-always_on = { value = true, from = "sleep", quote = "| Render Postgres | No idle spin-down. Note other limitations, including 1 GB of storage and a 30-day expiration.", under = "", section = "Background workers, cron jobs, and Postgres", note = "But a free database expires after 30 days, and is deleted 14 days later" }
+always_on = { value = false, from = "free", quote = "Free Render Postgres databases expire 30 days after creation.", under = "", section = "30-day limit", also = [{ from = "free", quote = "After a Free database expires, you have a grace period of 14 days to upgrade it to a paid compute plan. After the grace period, Render deletes the database", section = "30-day limit" }], note = "It never sleeps, but it expires after 30 days and is deleted 14 days later" }
 [product.plans.first_paid_price]
 value = 6
 from = "pricing"

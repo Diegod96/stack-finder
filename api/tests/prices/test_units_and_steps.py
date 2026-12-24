@@ -15,7 +15,7 @@ from stack_finder.rules.bill import Cost, Usage, cost
 from stack_finder.rules.words import METRIC_NAMES
 from stack_finder.shapes import Evidence, Money, MoneyFact, NumberFact, Plan
 
-from .conftest import DOCS, PRICES, Web
+from .conftest import DOCS, PRICES, VENDORS, Web
 
 GIB = Decimal("1.073741824")
 
@@ -264,6 +264,26 @@ def test_a_plan_that_charges_from_the_first_gib_has_a_bill() -> None:
     for gib in (1, 10240):
         assert bill(gib).total == nothing + gib * Fraction("0.09216")
     assert bill(10241).total is None
+
+
+async def test_a_yes_that_became_a_no_in_the_list_is_not_held(
+    db: Conn, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listed = vendors.parse(VENDORS.replace("value = true", "value = false"))
+    for module in (job, store):
+        monkeypatch.setattr(module, "listings", lambda: listed)
+    for plan in vendors.parse(VENDORS)["acme-db"].product.plans:
+        assert plan.features["session_locks"].value is True
+        await store.publish(db, plan, replacing=None)
+    await db.execute("update plan_versions set created_at = '2026-11-30T00:00:00Z'")
+    for _ in range(3):
+        said = await job.run(db)
+        assert not any("held" in x or "session_locks" in x for x in said)
+        now = await store.published(db, "acme-db")
+        assert [v.plan.features["session_locks"].value for v in now.values()] == [False, False]
+        web.tomorrow()
+    assert web.asked == []
+    assert await store.held(db) == {}
 
 
 async def test_the_whole_list_replaces_what_was_published_before(db: Conn) -> None:

@@ -35,6 +35,7 @@ PAGES = _pages()
 GIB = Decimal("1.073741824")  # GB
 PER_GIB = 1 / GIB
 GIB_PRICE = "per GiB"
+PAID = "0.1c-256mb 0.5c-1g 1c-2g 1c-4g"
 
 # product, its plans (all of them when empty), part of the plan, value, words the quote must hold
 CASES: list[tuple[str, str, str, object, str]] = [
@@ -56,7 +57,9 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("digitalocean-postgres", "basic-4gb", "limit storage_gb", 60 * GIB, "60 GiB - 120 GiB"),
     ("neon", "", "feature postgres", True, "Services include"),
     ("planetscale-postgres", "", "feature always_on", True, "don't scale to zero, though Postgres"),
-    ("render-postgres", "", "feature always_on", True, "No idle spin-down"),
+    ("render-postgres", PAID, "feature always_on", True, "No idle spin-down"),
+    ("render-postgres", "free", "feature always_on", False, "expire 30 days after creation"),
+    ("render-postgres", "free", "feature always_on", False, "Render deletes the database"),
     ("render-postgres", "free 0.1c-256mb", "limit vcpu", Decimal("0.1"), "0.1 CPU"),
     ("render-postgres", "0.1c-256mb 1c-4g", "sold_in storage", 5, "1 GB or any multiple of 5"),
     ("render-postgres", "0.1c-256mb 1c-4g", "price storage", ("0.30", 5), "$0.30/GB"),

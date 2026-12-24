@@ -79,6 +79,21 @@ You can add storage in 10 GiB increments up to the maximum for the plan, and you
 | --- | --- | --- |
 | Render Postgres | No idle spin-down. Note other limitations, including 1 GB of storage and a 30-day expiration. | Yes |
 
+<!-- page: https://render.com/docs/free -->
+### Upgrading to a paid instance
+
+To remove the Free instance limitations described below, you can upgrade your service to any paid compute plan. See Changing a service's compute plan.
+
+### Spinning down on idle
+
+Render **spins down** a Free web service that goes 15 minutes without receiving any inbound traffic. This includes both HTTP requests and WebSocket messages from existing connections.
+
+### 30-day limit
+
+**Free Render Postgres databases expire 30 days after creation.** An expired Free database is inaccessible unless you upgrade it to a paid compute plan.
+
+After a Free database expires, you have a grace period of 14 days to upgrade it to a paid compute plan. After the grace period, Render **deletes** the database (along with all of its data).
+
 <!-- page: https://render.com/docs/compute-plans -->
 #### Web service plans
 
@@ -184,15 +199,6 @@ If an app has an Eco web dyno, and that dyno receives no web traffic in a 30-min
 ### 1. Cold starts and function timeouts
 
 Now, with Northflank, your code runs in a container that stays up. It’s already running when a request comes in, so there’s nothing to spin up. You’re not limited by a fixed timeout. And even if your handler takes a few minutes, that’s fine. It just keeps going.
-
-<!-- page: https://render.com/docs/free -->
-### Upgrading to a paid instance
-
-To remove the Free instance limitations described below, you can upgrade your service to any paid compute plan. See Changing a service's compute plan.
-
-### Spinning down on idle
-
-Render **spins down** a Free web service that goes 15 minutes without receiving any inbound traffic. This includes both HTTP requests and WebSocket messages from existing connections.
 
 <!-- page: https://www.digitalocean.com/compute -->
 ## Frequently asked questions
