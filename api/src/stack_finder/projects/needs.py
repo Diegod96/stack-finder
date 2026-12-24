@@ -20,7 +20,7 @@ class Clue:
     question: str | None = None
 
 
-# In the order they are shown. When there are too many, the last ones found are left off.
+# In the order they are shown. When there are too many, a must is kept before anything else.
 FEATURES: dict[Feature, tuple[str, list[Category]]] = {
     "postgres": ("Postgres", ["database"]),
     "mysql": ("MySQL", ["database"]),
@@ -73,24 +73,47 @@ DEFAULTS: dict[Feature, Clue] = {
 }
 
 
+def _either(names: list[str]) -> str:
+    return " or ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
+
+
 def build_needs(
-    clues: dict[Feature, Clue], budget: Decimal | None = None
+    clues: dict[Feature, Clue], budget: Decimal | None = None, sqlite: list[CodeRef] | None = None
 ) -> tuple[list[Need], list[str]]:
     """The needs, and a note for each thing that was found but did not fit on the list."""
     clues = dict(clues)
-    databases = [clue for name, clue in clues.items() if name in ("postgres", "mysql")]
-    if len(databases) == 2 and all(clue.level == "must" for clue in databases):
-        for clue in databases:
-            clue.level = "unknown"
-            clue.question = "Which one will you run, Postgres or MySQL?"
-            clue.why += " MySQL and Postgres are both there, so either could be the one."
+    names: dict[Feature, str] = {"postgres": "Postgres", "mysql": "MySQL/MariaDB"}
+    servers: list[Feature] = [
+        n for n in names if n in clues and (clues[n].level == "must" or clues[n].evidence)
+    ]
+    choices = ["SQLite"] * bool(sqlite) + [names[name] for name in servers]
+    if len(choices) > 1:
+        for name in servers:
+            others = " and ".join(choice for choice in choices if choice != names[name])
+            clues[name].level = "unknown"
+            clues[name].question = f"Which one will you run, {_either(choices)}?"
+            clues[name].why += f" It can also use {others}."
+    if servers and all(clues[name].level != "must" for name in servers):
+        for name in ("session_locks", "listen_notify", "pgvector"):
+            if name in clues and clues[name].level == "must" and clues[name].source == "code":
+                clues[name].level = "unknown"
+                clues[name].question = "Is this still needed on the database you will run?"
+    if sqlite:
+        why = "The app can keep its data in a SQLite file."
+        question = "Is a SQLite file where real data lives?"
+        clues.setdefault("persistent_disk", Clue("unknown", "code", why, sqlite[:3], question))
+        if not servers:
+            question = "Will it stay on SQLite, or does it need Postgres?"
+            clues["postgres"] = Clue("unknown", "code", why, sqlite[:3], question)
 
     room = MAX_NEEDS - 1  # The budget is always shown.
-    found: list[Feature] = [name for name in FEATURES if name in clues]
+    found: list[Feature] = [n for n in FEATURES if n in clues and clues[n].level != "not_needed"]
+    found.sort(key=lambda name: clues[name].level != "must")
     notes = [f"Also found, but left off the list: {FEATURES[n][0]}" for n in found[room:]]
     shown = {name: clues[name] for name in found[:room]}
-    for name, clue in DEFAULTS.items():
-        needless = name == "postgres" and "mysql" in shown and shown["mysql"].level == "must"
+    # What is not needed takes the place of a guess, and is the first thing left off.
+    for name, clue in {**DEFAULTS, **clues}.items():
+        needless = name == "postgres" and name not in clues and bool(servers)
         if len(shown) < room and name not in shown and not needless:
             shown[name] = clue
 
