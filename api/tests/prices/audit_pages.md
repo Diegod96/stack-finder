@@ -21,12 +21,11 @@ For example, if your service has a 80-GiB disk and you would like to add an extr
 | Dynamic disk sizing Add or remove additional storage to meet your growing business needs | Not available | Not available | Not available | Available at an additional cost | Available at an additional cost | Available at an additional cost |
 | Total storage | 1 GB | 8 GB | 8 GB | 80 GB-11 TB | 80 GB-11 TB | 80 GB-11 TB |
 
-<!-- page: https://www.cockroachlabs.com/docs/cockroachcloud/plan-your-cluster -->
-### Quickstart: Provision and adjust capacity
-
-You can decrease the provisioned capacity only three times within a 7-day period. You can increase the provisioned capacity at any time.Clusters with no active connections will autoscale down to zero nodes regardless of the provisioned capacity.
-
 <!-- page: https://www.cockroachlabs.com/pdf/Consumption_table_pricing.pdf -->
+## Managed backups
+
+Backup storage is billed per GiB-month for the backup data held in the month, at the rates in the tables below. The volume held depends on your backup frequency (5 minutes to 24 hours; default 1 hour) and retention (2 to 365 days; default 30 days). Backups are retained, and billed, for the retention period after a cluster is deleted.
+
 ## Rates by cloud and region
 
 Compute in $/vCPU-hour; storage and backups in $/GiB-month. A dash means the edition is not offered in that region.
@@ -368,12 +367,6 @@ Smallest plan per tier, in USD, in DigitalOcean, New York (do-nyc). Free, Develo
 
 PostgreSQL’s `LISTEN/NOTIFY` mechanism is used by DBOS to wake up waiting workflows without polling. CockroachDB does not implement this mechanism, so it must be disabled explicitly; DBOS falls back to polling automatically:
 
-<!-- page: https://www.cockroachlabs.com/docs/cockroachcloud/regions -->
-## AWS regions
-
-| North America | `us-east-1` | N. Virginia |
-|  | `eu-west-1` | Ireland |
-
 <!-- page: https://docs.digitalocean.com/products/databases/postgresql/details/availability/ -->
 # PostgreSQL Availability
 
@@ -390,6 +383,10 @@ Neon compute scales to zero after an _inactive_ period of 5 minutes. For Neon Fr
 
 - AWS eu-west-1 (Dublin) — `eu-west`
 - AWS us-east-1 (Northern Virginia) — `us-east`
+
+### Azure regions
+
+- Azure westeurope (Netherlands) — `azure-westeurope`
 
 <!-- page: https://planetscale.com/pricing.md?region=eu-west -->
 ### Postgres EBS non-HA (single node)
@@ -472,9 +469,64 @@ Run work outside a request to your web application. Choose a service for a conti
 {"service_types":{"pg":{"service_plans":[{"service_type":"pg","service_plan":"hobbyist","regions":{"do-fra":{"disk_space_mb":8192,"price_usd":"0.016","node_cpu_count":1,"node_memory_mb":1024},"do-nyc":{"disk_space_mb":8192,"price_usd":"0.016","node_cpu_count":1,"node_memory_mb":1024}}},{"service_type":"pg","service_plan":"startup-4","regions":{"do-fra":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"},"do-nyc":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"}}}]}}}
 
 <!-- page: https://api.vultr.com/v2/plans -->
-{"plans":[{"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{},"gpu_brand":"none"},{"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027,"monthly_cost_preemptible":20,"hourly_cost_preemptible":0.027,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{"sao":{"monthly_cost":30,"hourly_cost":0.041,"monthly_cost_preemptible":30,"hourly_cost_preemptible":0.041}},"gpu_brand":"none"}]}
+{"plans":[{"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{},"gpu_brand":"none"},{"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5},{"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048,"monthly_cost":10},{"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027,"monthly_cost_preemptible":20,"hourly_cost_preemptible":0.027,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{"sao":{"monthly_cost":30,"hourly_cost":0.041,"monthly_cost_preemptible":30,"hourly_cost_preemptible":0.041}},"gpu_brand":"none"}]}
 
 <!-- page: https://docs.vultr.com/support/platform/billing/how-are-bandwidth-caps-calculated -->
 Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth. For billing purposes, each month has **672 hours**, with the exception of GPU servers and Vultr VX1™ Cloud Compute, which are billed in **730-hour** months. Bandwidth allocations are made hourly throughout the month.
 
 * **Free Bandwidth**: Each month you receive a **2 TB** allotment of free bandwidth. There is **no carryover** of unused free bandwidth between months.
+
+<!-- page: https://docs.cockroachlabs.com/docs/continuum/faq.md -->
+### How does Continuum Cloud relate to CockroachDB and CockroachDB Cloud?
+
+Continuum Cloud is built on CockroachDB. Every cluster on Continuum Cloud is a CockroachDB cluster, and CockroachDB documentation applies to SQL and database behavior on every Continuum Cloud cluster. Continuum Cloud is enabled per organization: new CockroachDB Cloud organizations use Continuum Cloud, and the same user can belong to Continuum Cloud and other Cloud organizations.
+
+### Which cloud providers and regions does each edition support?
+
+| Cloud | Region | Standard | Mission Critical |
+| - | - | - | - |
+| AWS | N. Virginia (us-east-1) | ✓ | ✓ |
+| AWS | Ireland (eu-west-1) | ✓ | ✓ |
+
+<!-- page: https://www.cockroachlabs.com/docs/stable/postgresql-compatibility -->
+### Advisory locks
+
+In a cluster that is upgrading to v26.3, the advisory lock functions return an error until the upgrade is finalized. Session-scoped advisory locks are not supported. The session-scoped functions fall into two groups:
+
+<!-- page: https://www.cockroachlabs.com/docs/stable/vector -->
+`VECTOR` functionality is compatible with the [`pgvector`](https://github.com/pgvector/pgvector) extension for PostgreSQL.
+
+<!-- page: https://docs.hetzner.com/robot/general/traffic/ -->
+# Traffic
+
+## Traffic
+
+All root servers have a dedicated 1 GBit uplink by default and with it unlimited traffic. Inclusive monthly traffic for servers with 10Gbit uplink is 20TB. There is no bandwidth limitation. We will charge € 1 ($1.20)/TB for overusage.
+
+For some cloud products and colocation products, there are different amounts of included traffic. See below.
+
+| Resource Name | Traffic[1](https://docs.hetzner.com/robot/general/traffic/#fn-1) |
+| --- | --- |
+| CPX Cloud Server | 20 TB for EU 0.5-5 TB for SIN locations, depending on plan 1-5 TB for US locations, depending on plan |
+
+## Exceeding traffic for cloud servers, cloud load balancers, dedicated root servers with a 10 Gbit uplink, and colocation racks
+
+If customers go over the traffic limit, then we charge them for the additional traffic in blocks of 100 MB. That is equal to 0.0001 TB.
+
+<!-- page: https://planetscale.com/pricing.md?region=azure-westeurope -->
+### Postgres EBS non-HA (single node)
+
+| SKU     | Architecture | vCPU | Memory  | Monthly price (USD) |
+| ------- | ------------ | ---- | ------- | ------------------- |
+| PS-10   | x86-64       | 1/8  | 1 GiB   | $12                 |
+
+<!-- page: https://api.planetscale.com/www/storage-rates?region=azure-westeurope -->
+{"rate":"0.148"}
+
+<!-- page: https://api.planetscale.com/www/egress-rates?region=azure-westeurope -->
+{"rate":"0.06"}
+
+<!-- page: https://raw.githubusercontent.com/vultr/govultr/master/account_test.go -->
+					"instance_bandwidth_credits": 1,
+					"free_bandwidth_credits": 2048,
+					"purchased_bandwidth_credits": 0,

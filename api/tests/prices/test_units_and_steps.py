@@ -267,6 +267,19 @@ def test_a_plan_that_charges_from_the_first_gib_has_a_bill() -> None:
         assert bill(plan, 10241).total is None
 
 
+def test_hetzner_charges_one_euro_for_each_1000_gb_in_blocks_of_100_mb() -> None:
+    for plan in listings()["hetzner-cloud"].product.plans:
+        transfer = next(p for p in plan.prices if p.id == "transfer").price.value
+        assert transfer and transfer.usd and (transfer.amount, transfer.currency) == (1, "EUR")
+        usage: Usage = dict.fromkeys(METRIC_NAMES, Fraction(0))
+        usage["transfer_gb"] = Fraction(20000)
+        base = cost(plan, usage, "server", 1).total
+        usage["transfer_gb"] = Fraction("22500.01")
+        more = cost(plan, usage, "server", 1).total
+        assert base is not None and more is not None
+        assert more - base == Fraction("2.5001") * Fraction(transfer.usd)
+
+
 async def test_a_yes_that_became_a_no_in_the_list_is_not_held(
     db: Conn, web: Web, monkeypatch: pytest.MonkeyPatch
 ) -> None:

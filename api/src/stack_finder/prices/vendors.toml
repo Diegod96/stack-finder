@@ -238,7 +238,7 @@ vendor = "PlanetScale"
 category = "database"
 url = "https://planetscale.com"
 logo = { file = "planetscale.png", from = "https://planetscale.com/docs/mintlify-assets/_mintlify/favicons/planetscale-2/_bFyi8IG4CeLblEd/_generated/favicon/android-chrome-192x192.png" }
-checked = 2026-12-24T21:29:00Z
+checked = 2026-12-24T21:44:00Z
 
 [product.sources]
 catalog = { url = "https://planetscale.com/pricing.md", kind = "data", covers = "prices" }
@@ -246,6 +246,9 @@ pricing = { url = "https://planetscale.com/docs/postgres/pricing", covers = "pri
 catalog_eu = { url = "https://planetscale.com/pricing.md?region=eu-west", kind = "data", covers = "prices" }
 storage_eu = { url = "https://api.planetscale.com/www/storage-rates?region=eu-west", kind = "data", covers = "prices" }
 transfer_eu = { url = "https://api.planetscale.com/www/egress-rates?region=eu-west", kind = "data", covers = "prices" }
+catalog_azure = { url = "https://planetscale.com/pricing.md?region=azure-westeurope", kind = "data", covers = "prices" }
+storage_azure = { url = "https://api.planetscale.com/www/storage-rates?region=azure-westeurope", kind = "data", covers = "prices" }
+transfer_azure = { url = "https://api.planetscale.com/www/egress-rates?region=azure-westeurope", kind = "data", covers = "prices" }
 pgbouncer = { url = "https://planetscale.com/docs/postgres/connecting/pgbouncer", covers = "docs" }
 compatibility = { url = "https://planetscale.com/docs/postgres/postgres-compatibility", covers = "docs" }
 extensions = { url = "https://planetscale.com/docs/postgres/extensions", covers = "docs" }
@@ -348,6 +351,27 @@ limits = [
 [product.plans.features]
 us_region = { value = false, from = "regions", quote = "AWS eu-west-1 (Dublin)", under = "", section = "AWS regions" }
 eu_region = { value = true, from = "regions", quote = "AWS eu-west-1 (Dublin)", under = "", section = "AWS regions" }
+
+# Cheaper than Dublin up to about 110 GB of storage. PS-20 and PS-40 cost more here than there.
+[[product.plans]]
+id = "ps-10-azure-eu"
+under = "PS-10"
+name = "PS-10 in Azure Netherlands"
+region = "Azure westeurope"
+prices = [
+  { id = "base", label = "PS-10, one node, x86-64", value = 12, from = "catalog_azure", quote = "| PS-10 | x86-64 | 1/8 | 1 GiB | $12 |", section = "Postgres EBS non-HA (single node)" },
+  { id = "storage", label = "Extra storage, per GB", kind = "usage", metric = "storage_gb", value = 0.148, from = "storage_azure", quote = '"rate":"0.148"', under = "" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "transfer_azure", quote = '"rate":"0.06"', under = "" },
+]
+limits = [
+  { metric = "memory_gb", value = 1, from = "catalog_azure", quote = "| PS-10 | x86-64 | 1/8 | 1 GiB | $12 |", section = "Postgres EBS non-HA (single node)" },
+  { metric = "vcpu", value = 0.125, from = "catalog_azure", quote = "| PS-10 | x86-64 | 1/8 | 1 GiB | $12 |", section = "Postgres EBS non-HA (single node)" },
+  { metric = "storage_gb", value = 10, from = "pricing", quote = "First 10 GB included with each cluster", under = "", section = "Storage types explained", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional storage is billed separately from your cluster instance configuration", under = "", section = "Storage types explained" } },
+  { metric = "transfer_gb", value = 100, from = "pricing", quote = "| Production | 100 GB per month |", under = "", section = "Public traffic", past = { value = "pay_as_you_go", from = "pricing", quote = "Network egress beyond the included amount", under = "", section = "Overview" } },
+]
+[product.plans.features]
+us_region = { value = false, from = "regions", quote = "Azure westeurope (Netherlands)", under = "", section = "Azure regions" }
+eu_region = { value = true, from = "regions", quote = "Azure westeurope (Netherlands)", under = "", section = "Azure regions" }
 
 [[product.plans]]
 id = "ps-20-eu"
@@ -703,6 +727,8 @@ eu_region = { value = true, from = "clouds", quote = "| europe | do-fra | Europe
 # -----------------------------------------------------------------------------
 
 # Left out: Basic, which is no longer sold, and the free credit, which is a 30-day trial.
+# These prices are for Cockroach Continuum, the only one new customers can buy. It runs the same
+# database as CockroachDB Cloud, but a page about how Cloud is run or sold proves nothing here.
 
 [[product]]
 id = "cockroachdb"
@@ -711,27 +737,25 @@ vendor = "Cockroach Labs"
 category = "database"
 url = "https://www.cockroachlabs.com"
 logo = { file = "cockroachdb.png", from = "https://www.cockroachlabs.com/icon1.png" }
-checked = 2026-12-24T21:29:00Z
+checked = 2026-12-24T21:44:00Z
 
 [product.sources]
 pricing = { url = "https://www.cockroachlabs.com/pricing/", covers = "prices" }
 compatibility = { url = "https://www.cockroachlabs.com/docs/stable/postgresql-compatibility", covers = "docs" }
 vector = { url = "https://www.cockroachlabs.com/docs/stable/vector", covers = "docs" }
-backups = { url = "https://www.cockroachlabs.com/docs/cockroachcloud/managed-backups", covers = "docs" }
-regions = { url = "https://www.cockroachlabs.com/docs/cockroachcloud/regions", covers = "docs" }
-capacity = { url = "https://www.cockroachlabs.com/docs/cockroachcloud/plan-your-cluster", covers = "docs" }
+faq = { url = "https://docs.cockroachlabs.com/docs/continuum/faq.md", covers = "docs" }
 listen = { url = "https://www.cockroachlabs.com/blog/embedded-durable-execution-dbos-cockroachdb/", covers = "docs" }
 rates = { url = "https://www.cockroachlabs.com/pdf/Consumption_table_pricing.pdf", covers = "prices" }
 
 [product.features]
 postgres = { note = "It speaks the Postgres protocol and most of its SQL, but it is a different database" }
-session_locks = { value = false, from = "compatibility", quote = "Session-scoped advisory locks are not supported.", section = "Advisory locks" }
-listen_notify = { value = false, from = "listen", quote = "CockroachDB does not implement this mechanism, so it must be disabled explicitly", section = "1. Disable LISTEN/NOTIFYCopy Icon" }
-pgvector = { value = true, from = "vector", quote = "`VECTOR` functionality is compatible with the `pgvector` extension for PostgreSQL.", note = "Built in, not the extension itself" }
-backups = { value = true, from = "backups", quote = "By default, Cockroach Labs takes and retains managed backups in all Cloud clusters.", note = "Charged for, by the GiB kept. Not in the price" }
-always_on = { value = false, from = "capacity", quote = "with no active connections will autoscale down to zero nodes regardless of the provisioned capacity.", section = "Quickstart: Provision and adjust capacity" }
-us_region = { value = true, from = "regions", quote = "| `us-east-1` | N. Virginia |", section = "AWS regions" }
-eu_region = { value = false, from = "regions", quote = "| `us-east-1` | N. Virginia |", section = "AWS regions", note = "This is the US price. Ireland costs more and has its own plan" }
+session_locks = { value = false, from = "compatibility", quote = "Session-scoped advisory locks are not supported.", section = "Advisory locks", also = [{ from = "faq", quote = "CockroachDB documentation applies to SQL and database behavior on every Continuum Cloud cluster.", section = "How does Continuum Cloud relate to CockroachDB and CockroachDB Cloud?" }] }
+listen_notify = { value = false, from = "listen", quote = "CockroachDB does not implement this mechanism, so it must be disabled explicitly", section = "1. Disable LISTEN/NOTIFYCopy Icon", also = [{ from = "faq", quote = "CockroachDB documentation applies to SQL and database behavior on every Continuum Cloud cluster.", section = "How does Continuum Cloud relate to CockroachDB and CockroachDB Cloud?" }] }
+pgvector = { value = true, from = "vector", quote = "`VECTOR` functionality is compatible with the `pgvector` extension for PostgreSQL.", also = [{ from = "faq", quote = "CockroachDB documentation applies to SQL and database behavior on every Continuum Cloud cluster.", section = "How does Continuum Cloud relate to CockroachDB and CockroachDB Cloud?" }], note = "Built in, not the extension itself" }
+backups = { value = true, from = "rates", quote = "The volume held depends on your backup frequency (5 minutes to 24 hours; default 1 hour) and retention (2 to 365 days; default 30 days).", section = "Managed backups", note = "Charged for, by the GiB kept. Not in the price" }
+always_on = { note = "The pages about Cockroach Continuum do not say whether it sleeps when idle. An idle cluster is charged for all the same" }
+us_region = { value = true, from = "faq", quote = "| Cloud | Region | Standard | Mission Critical | | AWS | N. Virginia (us-east-1) | ✓ |", section = "Which cloud providers and regions does each edition support?" }
+eu_region = { value = false, from = "faq", quote = "| Cloud | Region | Standard | Mission Critical | | AWS | N. Virginia (us-east-1) | ✓ |", section = "Which cloud providers and regions does each edition support?", note = "This is the US price. Ireland costs more and has its own plan" }
 
 [[product.plans]]
 id = "standard-2vcpu"
@@ -766,8 +790,8 @@ limits = [
   { metric = "transfer_gb", value = 10240, unit = "GiB", from = "rates", quote = "| Source region | First 10 TiB | Next 40 TiB | Next 100 TiB | Over 150 TiB |", under = "", section = "Data transfer", past = { note = "Each GiB past 10 TiB a month costs less: $0.08704 for the next 40 TiB, $0.07168 for the next 100 TiB, then $0.0512. This list can hold only one price" } },
 ]
 [product.plans.features]
-us_region = { value = false, from = "regions", quote = "| `eu-west-1` | Ireland |", under = "", section = "AWS regions" }
-eu_region = { value = true, from = "regions", quote = "| `eu-west-1` | Ireland |", under = "", section = "AWS regions" }
+us_region = { value = false, from = "faq", quote = "| AWS | Ireland (eu-west-1) | ✓ |", under = "", section = "Which cloud providers and regions does each edition support?", also = [{ from = "faq", quote = "| Cloud | Region | Standard | Mission Critical |", section = "Which cloud providers and regions does each edition support?" }] }
+eu_region = { value = true, from = "faq", quote = "| AWS | Ireland (eu-west-1) | ✓ |", under = "", section = "Which cloud providers and regions does each edition support?", also = [{ from = "faq", quote = "| Cloud | Region | Standard | Mission Critical |", section = "Which cloud providers and regions does each edition support?" }] }
 
 # ===== App hosting ===========================================================
 
@@ -1439,13 +1463,14 @@ vendor = "Hetzner"
 category = "server"
 url = "https://www.hetzner.com/cloud"
 logo = { file = "hetzner.ico", from = "https://www.hetzner.com/favicon.ico" }
-checked = 2026-12-24T21:29:00Z
+checked = 2026-12-24T21:44:00Z
 
 [product.sources]
 pricing = { url = "https://www.hetzner.com/cloud/regular-performance", covers = "prices" }
 faq = { url = "https://docs.hetzner.com/cloud/servers/faq/", covers = "docs" }
 backups = { url = "https://docs.hetzner.com/cloud/servers/backups-snapshots/overview/", covers = "docs" }
 locations = { url = "https://docs.hetzner.com/cloud/general/locations/", covers = "docs" }
+traffic = { url = "https://docs.hetzner.com/robot/general/traffic/", covers = "prices" }
 docker = { url = "https://docs.hetzner.com/cloud/apps/list/docker-ce", covers = "docs" }
 
 [product.features]
@@ -1461,7 +1486,7 @@ name = "CPX02"
 region = "Helsinki (hel1)"
 prices = [
   { id = "base", label = "CPX02, excl. VAT", currency = "EUR", value = 5.49, from = "pricing", quote = "1 AMD 1 GB 20 GB NVMe from /month € 5.49 per month, excl. VAT", section = "CPX02" },
-  { id = "transfer", label = "Extra data transfer", kind = "usage", metric = "transfer_gb", note = "The page says € 1.00 per hour for each extra TB, which cannot be right as written" },
+  { id = "transfer", label = "Extra data transfer, per TB", kind = "usage", metric = "transfer_gb", units = 0.001, currency = "EUR", value = 1, from = "traffic", quote = "We will charge € 1 ($1.20)/TB for overusage.", under = "", section = "Traffic", also = [{ from = "traffic", quote = "| CPX Cloud Server | 20 TB for EU", section = "Traffic" }, { from = "traffic", quote = "For some cloud products and colocation products, there are different amounts of included traffic.", section = "Traffic" }], sold_in = { value = 0.1, under = "", from = "traffic", quote = "we charge them for the additional traffic in blocks of 100 MB. That is equal to 0.0001 TB.", section = "Exceeding traffic for cloud servers, cloud load balancers, dedicated root servers with a 10 Gbit uplink, and colocation racks" }, note = "A TB is 1000 GB here. The server's own page says € 1.00 per hour for each extra TB, which cannot be right as written" },
 ]
 limits = [
   { metric = "memory_gb", value = 1, from = "pricing", quote = "1 AMD 1 GB 20 GB NVMe", section = "CPX02" },
@@ -1478,7 +1503,7 @@ name = "CPX12"
 region = "Helsinki (hel1)"
 prices = [
   { id = "base", label = "CPX12, excl. VAT", currency = "EUR", value = 9.99, from = "pricing", quote = "1 AMD 2 GB 40 GB NVMe from /month € 9.99 per month, excl. VAT", section = "CPX12" },
-  { id = "transfer", label = "Extra data transfer", kind = "usage", metric = "transfer_gb", note = "The page says € 1.00 per hour for each extra TB, which cannot be right as written" },
+  { id = "transfer", label = "Extra data transfer, per TB", kind = "usage", metric = "transfer_gb", units = 0.001, currency = "EUR", value = 1, from = "traffic", quote = "We will charge € 1 ($1.20)/TB for overusage.", under = "", section = "Traffic", also = [{ from = "traffic", quote = "| CPX Cloud Server | 20 TB for EU", section = "Traffic" }, { from = "traffic", quote = "For some cloud products and colocation products, there are different amounts of included traffic.", section = "Traffic" }], sold_in = { value = 0.1, under = "", from = "traffic", quote = "we charge them for the additional traffic in blocks of 100 MB. That is equal to 0.0001 TB.", section = "Exceeding traffic for cloud servers, cloud load balancers, dedicated root servers with a 10 Gbit uplink, and colocation racks" }, note = "A TB is 1000 GB here. The server's own page says € 1.00 per hour for each extra TB, which cannot be right as written" },
 ]
 limits = [
   { metric = "memory_gb", value = 2, from = "pricing", quote = "1 AMD 2 GB 40 GB NVMe", section = "CPX12" },
@@ -1495,7 +1520,7 @@ name = "CPX22"
 region = "Helsinki (hel1)"
 prices = [
   { id = "base", label = "CPX22, excl. VAT", currency = "EUR", value = 16.99, from = "pricing", quote = "2 AMD 4 GB 80 GB NVMe from /month € 16.99 per month, excl. VAT", section = "CPX22" },
-  { id = "transfer", label = "Extra data transfer", kind = "usage", metric = "transfer_gb", note = "The page says € 1.00 per hour for each extra TB, which cannot be right as written" },
+  { id = "transfer", label = "Extra data transfer, per TB", kind = "usage", metric = "transfer_gb", units = 0.001, currency = "EUR", value = 1, from = "traffic", quote = "We will charge € 1 ($1.20)/TB for overusage.", under = "", section = "Traffic", also = [{ from = "traffic", quote = "| CPX Cloud Server | 20 TB for EU", section = "Traffic" }, { from = "traffic", quote = "For some cloud products and colocation products, there are different amounts of included traffic.", section = "Traffic" }], sold_in = { value = 0.1, under = "", from = "traffic", quote = "we charge them for the additional traffic in blocks of 100 MB. That is equal to 0.0001 TB.", section = "Exceeding traffic for cloud servers, cloud load balancers, dedicated root servers with a 10 Gbit uplink, and colocation racks" }, note = "A TB is 1000 GB here. The server's own page says € 1.00 per hour for each extra TB, which cannot be right as written" },
 ]
 limits = [
   { metric = "memory_gb", value = 4, from = "pricing", quote = "2 AMD 4 GB 80 GB NVMe", section = "CPX22" },
@@ -1678,11 +1703,14 @@ vendor = "Vultr"
 category = "server"
 url = "https://www.vultr.com/products/cloud-compute/"
 logo = { file = "vultr.png", from = "https://www.vultr.com/apple-touch-icon.png" }
-checked = 2026-12-24T21:29:00Z
+checked = 2026-12-24T21:44:00Z
 
 [product.sources]
 plans = { url = "https://api.vultr.com/v2/plans", kind = "data", covers = "prices" }
 caps = { url = "https://docs.vultr.com/support/platform/billing/how-are-bandwidth-caps-calculated", covers = "prices" }
+# An example reply in Vultr's own API client. The one on www.vultr.com/api also says 2048, but that
+# site blocks our reader.
+free_gb = { url = "https://raw.githubusercontent.com/vultr/govultr/master/account_test.go", covers = "docs" }
 overage = { url = "https://docs.vultr.com/support/platform/billing/what-is-the-bandwidth-overage-rate", covers = "prices" }
 backups = { url = "https://docs.vultr.com/support/platform/billing/how-much-does-it-cost-to-enable-automatic-backups", covers = "prices" }
 root = { url = "https://docs.vultr.com/support/products/compute/instances/why-did-i-not-receive-an-email-with-my-vultr-instance-root-password", covers = "docs" }
@@ -1702,14 +1730,14 @@ id = "vc2-1c-0.5gb"
 name = "vc2-1c-0.5gb"
 region = "New Jersey (ewr)"
 prices = [
-  { id = "base", label = "vc2-1c-0.5gb", value = 3.5, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5', note = "At most 5 of these per account" },
+  { id = "base", label = "vc2-1c-0.5gb", value = 3.5, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5', note = "Vultr means this one for early development and testing. It cannot be ordered through the API, and an account can have at most 5" },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" },
 ]
 limits = [
   { metric = "memory_gb", value = 0.5, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1' },
   { metric = "storage_gb", value = 10, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 2512, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "512 GB with the server, and 2 TB a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 2560, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "512 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 [product.plans.features]
 eu_region = { value = false, from = "plans", quote = '"locations":["ewr"]', note = "Sold in New Jersey only" }
@@ -1725,7 +1753,7 @@ limits = [
   { metric = "memory_gb", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1' },
   { metric = "storage_gb", value = 25, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 3024, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "1024 GB with the server, and 2 TB a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 3072, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "1024 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 [[product.plans]]
@@ -1739,7 +1767,7 @@ limits = [
   { metric = "memory_gb", value = 2, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1' },
   { metric = "storage_gb", value = 55, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 4048, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "2048 GB with the server, and 2 TB a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 4096, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "2048 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 [[product.plans]]
@@ -1753,7 +1781,7 @@ limits = [
   { metric = "memory_gb", value = 4, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096' },
   { metric = "vcpu", value = 2, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2' },
   { metric = "storage_gb", value = 80, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 5072, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "3072 GB with the server, and 2 TB a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 5120, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "3072 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 # -----------------------------------------------------------------------------
