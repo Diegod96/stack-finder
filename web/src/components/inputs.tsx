@@ -224,25 +224,29 @@ export function Amounts(props: {
   const unit = (m: Metric) => (m === "transfer_gb" ? "GB / mo" : m === "vcpu" ? "" : m === "active_hours" ? "hours / mo" : "GB");
   return (
     <section className="card pad" aria-labelledby="amounts">
-      <div className="spread">
-        <h2 id="amounts">Project size</h2>
-        {edited && (
-          <button type="button" className="link" onClick={props.onReset}>
-            Reset amounts
-          </button>
-        )}
+      <div className="size-head">
+        <div>
+          <div className="row">
+            <h2 id="amounts">Project size</h2>
+            {edited && (
+              <button type="button" className="link" onClick={props.onReset}>
+                Reset amounts
+              </button>
+            )}
+          </div>
+          <p className="sub">
+            These amounts are guesses. Drag or type to change one, and it counts as exact.
+            {known && " The blue stretch is where today’s answer holds."}
+          </p>
+        </div>
+        <Choice
+          legend="Project size"
+          name="size"
+          value={size.name}
+          options={props.sizes.map((s) => ({ value: s.name, label: s.label }))}
+          onChange={props.onSize}
+        />
       </div>
-      <p className="sub">
-        These amounts are guesses. Drag or type to change one, and it counts as exact.
-        {known && " The blue stretch is where today’s answer holds."}
-      </p>
-      <Choice
-        legend="Project size"
-        name="size"
-        value={size.name}
-        options={props.sizes.map((s) => ({ value: s.name, label: s.label }))}
-        onChange={props.onSize}
-      />
       <ul className="amounts">
         {SLIDERS.map((metric) => (
           <Slider

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Decision, Metric, Need, PlanResult, Report } from "@/api";
 import {
   amount,
@@ -43,7 +43,7 @@ function columnsFor(report: Report, decision: Decision): Column[] {
     { id: "result", title: "Result", kind: "result" },
     { id: "cost", title: "Monthly cost", kind: "cost" },
     ...needs
-      .filter((n) => n.categories.includes(category))
+      .filter((n) => n.categories.includes(category) && !noBudget(n))
       .map((need) => ({ id: `need:${need.id}`, title: need.label, kind: "need", need }) as const),
     ...tableMetrics(report.products).map(
       (metric) => ({ id: metric, title: METRICS[metric].name, kind: "amount", metric }) as const,
@@ -73,6 +73,36 @@ function cellFor(column: Column, row: PlanResult, report: Report): Cell {
   }
 }
 
+/** With no budget set, its column would say "Not set" on every row. */
+const noBudget = (n: Need) => n.test.type === "budget" && n.level === "unknown";
+
+const NARROW = "(max-width: 680px)";
+function watchNarrow(changed: () => void) {
+  const query = matchMedia(NARROW);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+}
+function useNarrow(): boolean {
+  return useSyncExternalStore(watchNarrow, () => matchMedia(NARROW).matches, () => false);
+}
+
+/** The columns past the right edge. One that only loses its empty side padding is not hidden. */
+function hiddenColumns(box: HTMLElement): HTMLElement[] {
+  const edge = box.getBoundingClientRect().right + 12;
+  return [...box.querySelectorAll<HTMLElement>("thead th")].filter((th) => th.getBoundingClientRect().right > edge);
+}
+
+type Shared = {
+  report: Report;
+  decision: Decision;
+  columns: Column[];
+  open?: OpenCell;
+  /** The button of the open cell. */
+  opener: RefObject<HTMLButtonElement | null>;
+  onOpen: (cell?: OpenCell) => void;
+  onClose: () => void;
+};
+
 export function PlanTable(props: {
   report: Report;
   decision: Decision;
@@ -82,8 +112,10 @@ export function PlanTable(props: {
   const { report, decision, open, onOpen } = props;
   const { products } = report;
   const columns = columnsFor(report, decision);
+  const narrow = useNarrow();
   const scroll = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const [hidden, setHidden] = useState(0);
   const jump = open?.jump ?? 0;
 
   // A "See proof" link somewhere else on the page brings the person here.
@@ -91,13 +123,37 @@ export function PlanTable(props: {
     if (!jump) return;
     const box = scroll.current;
     const cell = opener.current;
-    if (!box || !cell) return;
-    const fixed = box.querySelector("th")!.offsetWidth;
-    box.scrollLeft = cell.parentElement!.offsetLeft - fixed - 8;
+    if (!cell) return;
+    if (box) box.scrollLeft = cell.parentElement!.offsetLeft - box.querySelector("th")!.offsetWidth - 8;
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     cell.focus({ preventScroll: true });
     cell.scrollIntoView({ block: "center", inline: "nearest", behavior: still ? "auto" : "smooth" });
   }, [jump]);
+
+  // Counts the columns past the right edge, so the page can say they are there.
+  useEffect(() => {
+    const box = scroll.current;
+    if (!box) return;
+    const count = () => setHidden(hiddenColumns(box).length);
+    const watch = new ResizeObserver(count);
+    watch.observe(box);
+    watch.observe(box.querySelector("table")!);
+    box.addEventListener("scroll", count, { passive: true });
+    return () => {
+      watch.disconnect();
+      box.removeEventListener("scroll", count);
+      setHidden(0);
+    };
+  }, [narrow]);
+
+  function showMore() {
+    const box = scroll.current!;
+    // This button goes away at the last column, so the keyboard moves on to the table.
+    box.focus({ preventScroll: true });
+    // The first cut-off column lands just right of the plan names, which stay in place.
+    const [next] = hiddenColumns(box);
+    if (next) box.scrollLeft = next.offsetLeft - box.querySelector("th")!.offsetWidth;
+  }
 
   function close() {
     opener.current?.focus({ preventScroll: true });
@@ -105,13 +161,23 @@ export function PlanTable(props: {
   }
 
   const fits = decision.results.filter((r) => r.status === "fits").length;
+  const unset = decision.inputs.needs.some((n) => n.categories.includes(decision.inputs.category) && noBudget(n));
+  // Its column can go away, for example when a budget is undone.
+  const gone = !!open && !columns.some((c) => c.id === open.column);
+  useEffect(() => {
+    if (gone) onOpen(undefined);
+  }, [gone, onOpen]);
+  const shared = { report, decision, columns, open, opener, onOpen, onClose: close };
   return (
     <section className="card" aria-labelledby="plans">
       <div className="pad">
         <h2 id="plans">Compare all plans</h2>
         <p className="sub">
-          {fits} of {decision.results.length} plans fit. We compared {products.map((p) => p.name).join(", ")}. Open
-          any cell to see your need beside the vendor’s own words.
+          {fits} of {decision.results.length} plans fit. We compared {products.map((p) => p.name).join(", ")}.{" "}
+          {narrow
+            ? "Open a plan to see its facts, then a fact to see the vendor’s own words."
+            : "Open any cell to see your need beside the vendor’s own words."}
+          {unset && " Budget is not set."}
         </p>
         {decision.results.map((row) => {
           const old = oldPrice(row);
@@ -127,100 +193,230 @@ export function PlanTable(props: {
             )
           );
         })}
-        <ul className="key">
-          <li><Status status="verified">: quote found on the vendor’s page</Status></li>
-          <li><Status status="unknown">: not stated</Status></li>
-          <li><Status status="conflict">: the vendor’s pages disagree</Status></li>
-          <li><Status status="failed">: the page did not load</Status></li>
-        </ul>
+        <div className="table-key">
+          <ul className="key">
+            <li><Status status="verified">: quote found on the vendor’s page</Status></li>
+            <li><Status status="unknown">: not stated</Status></li>
+            <li><Status status="conflict">: the vendor’s pages disagree</Status></li>
+            <li><Status status="failed">: the page did not load</Status></li>
+          </ul>
+          {/* Keeps its space when no column is hidden, so the table stays put. */}
+          {!narrow && (
+            <button
+              type="button"
+              className="small"
+              style={{ visibility: hidden ? "visible" : "hidden" }}
+              onClick={showMore}
+            >
+              {hidden} more {hidden === 1 ? "column" : "columns"}
+              <Icon name="arrow" />
+            </button>
+          )}
+        </div>
       </div>
-      <div ref={scroll} className="scroll" role="region" aria-labelledby="plans" tabIndex={0}>
-        <table className="plans">
-          <thead>
-            <tr>
-              <th scope="col">Plan</th>
-              {columns.map((c) => (
-                <th scope="col" key={c.id}>
-                  {c.title}
-                  {c.kind === "need" && <small>{LEVELS[c.need.level]}</small>}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {decision.results.map((row) => {
-              const { plan, product } = findPlan(products, row.plan_id);
-              const shown = open?.planId === row.plan_id ? columns.find((c) => c.id === open.column) : undefined;
-              return (
-                <Fragment key={row.plan_id}>
-                  <tr className={row.plan_id === decision.pick ? "picked" : undefined}>
-                    <th scope="row">
-                      <span className="named">
-                        <Logo product={product} />
-                        <span>
-                          {product.name} <span className="plan-label">{planLabel(product, plan)}</span>
-                          {plan.region && <small>{plan.region}</small>}
-                          {row.plan_id === decision.pick && <span className="badge blue">Pick</span>}
-                          {row.plan_id === decision.runner_up && <span className="badge">Runner-up</span>}
-                        </span>
-                      </span>
-                    </th>
-                    {columns.map((column) => {
-                      const cell = cellFor(column, row, report);
-                      const here = shown === column;
-                      const old = column.kind === "age" && oldPrice(row);
-                      return (
-                        <td key={column.id}>
-                          <button
-                            type="button"
-                            ref={here ? opener : undefined}
-                            className="cell"
-                            aria-expanded={here}
-                            aria-controls={here ? "proof" : undefined}
-                            onClick={() =>
-                              onOpen(here ? undefined : { planId: row.plan_id, column: column.id, jump: 0 })
-                            }
-                          >
-                            <span className="sr">
-                              {planName(products, row.plan_id)}, {column.title}:{" "}
-                            </span>
-                            {column.kind === "result" ? (
-                              <span className={`verdict ${row.status}`}>
-                                <Icon name={RESULT_ICONS[row.status]} />
-                                {cell.text}
-                              </span>
-                            ) : (
-                              <span className={/^(No|Over budget)$/.test(cell.text) ? "no" : "value"}>
-                                {cell.status && cell.text === STATUSES[cell.status] ? (
-                                  <Status status={cell.status} />
-                                ) : (
-                                  cell.text
-                                )}
-                              </span>
-                            )}
-                            {column.kind === "cost" &&
-                              vendorCurrencies(plan).map((c) => <small key={c}>Billed in {c}</small>)}
-                            {old && <span className="warning"><Icon name="clock" />{old}</span>}
-                            {cell.status && cell.text !== STATUSES[cell.status] && <Status status={cell.status} />}
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                  {shown && (
-                    <tr className="proof-row">
-                      <td colSpan={columns.length + 1}>
-                        <Proof row={row} column={shown} report={report} decision={decision} onClose={close} />
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      {narrow ? (
+        <PlanList {...shared} />
+      ) : (
+        <div className={hidden ? "wide more" : "wide"}>
+          <div ref={scroll} className="scroll" role="region" aria-labelledby="plans" tabIndex={0}>
+            <WideTable {...shared} />
+          </div>
+        </div>
+      )}
     </section>
+  );
+}
+
+function WideTable({ report, decision, columns, open, opener, onOpen, onClose }: Shared) {
+  const { products } = report;
+  return (
+    <table className="plans">
+      <thead>
+        <tr>
+          <th scope="col">Plan</th>
+          {columns.map((c) => (
+            <th scope="col" key={c.id}>
+              {c.title}
+              {c.kind === "need" && <small>{LEVELS[c.need.level]}</small>}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {decision.results.map((row) => {
+          const { plan, product } = findPlan(products, row.plan_id);
+          const shown = open?.planId === row.plan_id ? columns.find((c) => c.id === open.column) : undefined;
+          return (
+            <Fragment key={row.plan_id}>
+              <tr className={row.plan_id === decision.pick ? "picked" : undefined}>
+                <th scope="row">
+                  <span className="named">
+                    <Logo product={product} />
+                    <span>
+                      {product.name} <span className="plan-label">{planLabel(product, plan)}</span>
+                      {plan.region && <small>{plan.region}</small>}
+                      <Rank row={row} decision={decision} />
+                    </span>
+                  </span>
+                </th>
+                {columns.map((column) => {
+                  const here = shown === column;
+                  return (
+                    <td key={column.id}>
+                      <button
+                        type="button"
+                        ref={here ? opener : undefined}
+                        className="cell"
+                        aria-expanded={here}
+                        aria-controls={here ? "proof" : undefined}
+                        onClick={() =>
+                          onOpen(here ? undefined : { planId: row.plan_id, column: column.id, jump: 0 })
+                        }
+                      >
+                        <span className="sr">
+                          {planName(products, row.plan_id)}, {column.title}:{" "}
+                        </span>
+                        <CellText column={column} row={row} report={report} />
+                      </button>
+                    </td>
+                  );
+                })}
+              </tr>
+              {shown && (
+                <tr className="proof-row">
+                  <td colSpan={columns.length + 1}>
+                    <Proof row={row} column={shown} report={report} decision={decision} onClose={onClose} />
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+/** The same facts on a small screen: one plan at a time, and nothing to scroll sideways. */
+function PlanList({ report, decision, columns, open, opener, onOpen, onClose }: Shared) {
+  const { products } = report;
+  // The pick starts open. After that, each plan stays how the person left it.
+  const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  const choose = (id: string, show: boolean) => setChosen((now) => ({ ...now, [id]: show }));
+  // A proof opens its plan, which then stays open when the proof closes or another one opens.
+  if (open && !chosen[open.planId]) choose(open.planId, true);
+  return (
+    <ul className="plan-list">
+      {decision.results.map((row) => {
+        const id = row.plan_id;
+        const { plan, product } = findPlan(products, id);
+        const shown = open?.planId === id ? columns.find((c) => c.id === open.column) : undefined;
+        const unfolded = chosen[id] ?? id === decision.pick;
+        const cost = costCell(row, plan);
+        return (
+          <li key={id} className={id === decision.pick ? "picked" : undefined}>
+            <button
+              type="button"
+              className="plan-head"
+              aria-expanded={unfolded}
+              aria-controls={unfolded ? `facts-${id}` : undefined}
+              onClick={() => {
+                choose(id, !unfolded);
+                if (shown) onOpen(undefined);
+              }}
+            >
+              <Logo product={product} />
+              <span className="plan-words">
+                <span>
+                  {product.name} <span className="plan-label">{planLabel(product, plan)}</span>
+                </span>
+                <span className="row">
+                  <Verdict row={row} />
+                  <Rank row={row} decision={decision} />
+                </span>
+              </span>
+              <span className="plan-price">
+                {row.bill.usd === null ? <Status status={cost.status ?? "unknown"} /> : cost.text}
+                {row.bill.usd !== null && <small>a month</small>}
+                {vendorCurrencies(plan).map((c) => <small key={c}>Billed in {c}</small>)}
+              </span>
+              <Icon name="down" />
+            </button>
+            {unfolded && (
+              <ul id={`facts-${id}`} className="facts" aria-label={planName(products, id)}>
+                {plan.region && (
+                  <li className="region">
+                    <span>Region</span>
+                    <span>{plan.region}</span>
+                  </li>
+                )}
+                {columns.map((column) => {
+                  const here = shown === column;
+                  return (
+                    <li key={column.id}>
+                      <button
+                        type="button"
+                        ref={here ? opener : undefined}
+                        className="fact"
+                        aria-expanded={here}
+                        aria-controls={here ? "proof" : undefined}
+                        onClick={() => onOpen(here ? undefined : { planId: id, column: column.id, jump: 0 })}
+                      >
+                        <span className="fact-name">
+                          {column.title}
+                          {column.kind === "need" && <small>{LEVELS[column.need.level]}</small>}
+                        </span>
+                        <span className="fact-value">
+                          <CellText column={column} row={row} report={report} />
+                        </span>
+                        <Icon name="next" />
+                      </button>
+                      {here && (
+                        <Proof row={row} column={column} report={report} decision={decision} onClose={onClose} />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Rank({ row, decision }: { row: PlanResult; decision: Decision }) {
+  if (row.plan_id === decision.pick) return <span className="badge blue">Pick</span>;
+  if (row.plan_id === decision.runner_up) return <span className="badge">Runner-up</span>;
+  return null;
+}
+
+function Verdict({ row }: { row: PlanResult }) {
+  return (
+    <span className={`verdict ${row.status}`}>
+      <Icon name={RESULT_ICONS[row.status]} />
+      {RESULTS[row.status]}
+    </span>
+  );
+}
+
+/** What a cell says before it is opened. */
+function CellText({ column, row, report }: { column: Column; row: PlanResult; report: Report }) {
+  if (column.kind === "result") return <Verdict row={row} />;
+  const cell = cellFor(column, row, report);
+  const old = column.kind === "age" && oldPrice(row);
+  const bare = cell.status && cell.text === STATUSES[cell.status];
+  return (
+    <>
+      <span className={/^(No|Over budget)$/.test(cell.text) ? "no" : "value"}>
+        {bare && cell.status ? <Status status={cell.status} /> : cell.text}
+      </span>
+      {column.kind === "cost" &&
+        vendorCurrencies(findPlan(report.products, row.plan_id).plan).map((c) => <small key={c}>Billed in {c}</small>)}
+      {old && <span className="warning"><Icon name="clock" />{old}</span>}
+      {cell.status && !bare && <Status status={cell.status} />}
+    </>
   );
 }
 
