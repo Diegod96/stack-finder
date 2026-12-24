@@ -1328,13 +1328,14 @@ code {
 
 /* Table and proof */
 .scroll {
-  container-type: inline-size;
   position: relative;
   overflow-x: auto;
   border-top: 1px solid var(--line);
   border-radius: 0 0 15px 15px;
 }
 .wide {
+  /* Not on .scroll: older browsers would then paint the edge shade over an open proof. */
+  container-type: inline-size;
   position: relative;
   overflow: hidden;
   border-radius: 0 0 15px 15px;
