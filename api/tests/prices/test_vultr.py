@@ -110,7 +110,10 @@ async def test_published_facts_move_off_the_faq_page(
 
 
 def test_the_smallest_server_is_picked_only_where_it_is_sold() -> None:
-    products = [x.product for x in vendors.listings().values()]
+    listings = vendors.listings()
+    products = [x.product for x in listings.values()]
+    checked = listings["vultr"].product.plans[0].prices_checked_at
+    assert checked
     size = next(s for s in SIZES if s.name == "side_project")
 
     def pick(*features: Feature) -> str | None:
@@ -127,7 +130,7 @@ def test_the_smallest_server_is_picked_only_where_it_is_sold() -> None:
             for name in features
         ]
         inputs = DecisionInputs(category="server", needs=needs, size=size)
-        return decide(products, inputs, SIZES, datetime.now(UTC)).pick
+        return decide(products, inputs, SIZES, checked).pick
 
     assert pick("docker") == "vultr/vc2-1c-0.5gb"
     assert pick("docker", "us_region") == "vultr/vc2-1c-0.5gb"

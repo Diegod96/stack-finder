@@ -29,8 +29,8 @@ date = 2026-12-22
 # ===== Databases =============================================================
 
 # Where Europe costs more, it has plans of its own: a plan has one price, and two plans with the
-# same bill are a tie. So two plans that would tie are not split: PS-5, where only extra storage
-# costs more, says yes to Europe, and Fly.io's Free plans, where the $5 runs out sooner, say no.
+# same bill are a tie. So PS-5 and Fly.io's Free plans, which cost the same there at first, are
+# not split. Their notes say what costs more. Past that point, a bill for Europe is too low.
 
 [[product]]
 id = "neon"
@@ -39,7 +39,7 @@ vendor = "Neon"
 category = "database"
 url = "https://neon.com"
 logo = { file = "neon.png", from = "https://neon.com/apple-touch-icon.png" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 pricing = { url = "https://neon.com/pricing", covers = "prices" }
@@ -132,7 +132,7 @@ vendor = "Supabase"
 category = "database"
 url = "https://supabase.com"
 logo = { file = "supabase.png", from = "https://supabase.com/favicon/apple-icon-180x180.png" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 pricing = { url = "https://supabase.com/pricing", covers = "prices" }
@@ -238,7 +238,7 @@ vendor = "PlanetScale"
 category = "database"
 url = "https://planetscale.com"
 logo = { file = "planetscale.png", from = "https://planetscale.com/docs/mintlify-assets/_mintlify/favicons/planetscale-2/_bFyi8IG4CeLblEd/_generated/favicon/android-chrome-192x192.png" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 catalog = { url = "https://planetscale.com/pricing.md", kind = "data", covers = "prices" }
@@ -524,7 +524,7 @@ vendor = "DigitalOcean"
 category = "database"
 url = "https://www.digitalocean.com/products/managed-databases-postgresql"
 logo = { file = "digitalocean.png", from = "https://cloud.digitalocean.com/apple-touch-icon.png" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 pricing = { url = "https://www.digitalocean.com/pricing/managed-databases", covers = "prices" }
@@ -596,8 +596,10 @@ vendor = "Aiven"
 category = "database"
 url = "https://aiven.io/postgresql"
 logo = { file = "aiven.png", from = "https://aiven.io/favicons/apple-touch-icon.png" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
+# The base prices are the monthly ones Aiven states. It bills by the hour, so a month can differ by
+# up to 3%.
 [product.sources]
 pricing = { url = "https://aiven.io/pricing?product=pg", covers = "prices" }
 billing = { url = "https://aiven.io/docs/platform/concepts/service-pricing", covers = "prices" }
@@ -709,7 +711,7 @@ vendor = "Cockroach Labs"
 category = "database"
 url = "https://www.cockroachlabs.com"
 logo = { file = "cockroachdb.png", from = "https://www.cockroachlabs.com/icon1.png" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 pricing = { url = "https://www.cockroachlabs.com/pricing/", covers = "prices" }
@@ -776,7 +778,7 @@ vendor = "Render"
 category = "app_hosting"
 url = "https://render.com"
 logo = { file = "render.png", from = "https://dashboard.render.com/favicon-light.png" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 pricing = { url = "https://render.com/pricing.md", kind = "data", covers = "prices" }
@@ -934,7 +936,8 @@ limits = [
 
 # -----------------------------------------------------------------------------
 # Fly.io's Free plan is listed at two sizes that fit in its $5 when they are always on. The third,
-# shared-cpu-2x with 512MB, would only tie with the second.
+# shared-cpu-2x with 512MB, is left out: it would tie with the second for almost every project,
+# and only helps one that needs a second vCPU.
 
 [[product]]
 id = "fly-io"
@@ -943,7 +946,7 @@ vendor = "Fly.io"
 category = "app_hosting"
 url = "https://fly.io"
 logo = { file = "fly-io.ico", from = "https://fly.io/favicon.ico" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 pricing = { url = "https://fly.io/docs/about/pricing/", covers = "prices" }
@@ -980,7 +983,7 @@ limits = [
   { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
 ]
 [product.plans.features]
-eu_region = { value = false, from = "regions", quote = "| iad | Ashburn, Virginia (US) |", under = "", section = "Fly.io Regions", note = "This is the US price. The Free plan works in Frankfurt too, but machines cost 15% more there" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions", note = "This machine costs $2.53 in Frankfurt, so the $5 is used up sooner. Past it, the whole month is billed" }
 [product.plans.free_up_to]
 value = 5
 from = "free"
@@ -1003,7 +1006,7 @@ limits = [
   { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
 ]
 [product.plans.features]
-eu_region = { value = false, from = "regions", quote = "| iad | Ashburn, Virginia (US) |", under = "", section = "Fly.io Regions", note = "This is the US price. The Free plan works in Frankfurt too, but machines cost 15% more there" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions", note = "This machine costs $4.26 in Frankfurt, so the $5 is used up sooner. Past it, the whole month is billed" }
 [product.plans.free_up_to]
 value = 5
 from = "free"
@@ -1176,7 +1179,7 @@ vendor = "DigitalOcean"
 category = "app_hosting"
 url = "https://www.digitalocean.com/products/app-platform"
 logo = { file = "digitalocean.png", from = "https://cloud.digitalocean.com/apple-touch-icon.png" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 pricing = { url = "https://docs.digitalocean.com/products/app-platform/details/pricing/", covers = "prices" }
@@ -1257,7 +1260,7 @@ vendor = "Salesforce"
 category = "app_hosting"
 url = "https://www.heroku.com"
 logo = { file = "heroku.png", from = "https://www.herokucdn.com/favicons/apple-touch-icon-180x180.png" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 pricing = { url = "https://www.heroku.com/pricing/", covers = "prices" }
@@ -1342,7 +1345,7 @@ vendor = "Northflank"
 category = "app_hosting"
 url = "https://northflank.com"
 logo = { file = "northflank.ico", from = "https://northflank.com/favicon.ico" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 pricing = { url = "https://northflank.com/pricing", covers = "prices" }
@@ -1436,7 +1439,7 @@ vendor = "Hetzner"
 category = "server"
 url = "https://www.hetzner.com/cloud"
 logo = { file = "hetzner.ico", from = "https://www.hetzner.com/favicon.ico" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 pricing = { url = "https://www.hetzner.com/cloud/regular-performance", covers = "prices" }
@@ -1675,7 +1678,7 @@ vendor = "Vultr"
 category = "server"
 url = "https://www.vultr.com/products/cloud-compute/"
 logo = { file = "vultr.png", from = "https://www.vultr.com/apple-touch-icon.png" }
-checked = 2026-12-24T21:23:00Z
+checked = 2026-12-24T21:29:00Z
 
 [product.sources]
 plans = { url = "https://api.vultr.com/v2/plans", kind = "data", covers = "prices" }
@@ -1706,7 +1709,7 @@ limits = [
   { metric = "memory_gb", value = 0.5, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1' },
   { metric = "storage_gb", value = 10, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 2512, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "512 GB with the server, and 2 TB a month that all your servers share", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 2512, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "512 GB with the server, and 2 TB a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 [product.plans.features]
 eu_region = { value = false, from = "plans", quote = '"locations":["ewr"]', note = "Sold in New Jersey only" }
@@ -1722,7 +1725,7 @@ limits = [
   { metric = "memory_gb", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1' },
   { metric = "storage_gb", value = 25, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 3024, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "1024 GB with the server, and 2 TB a month that all your servers share", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 3024, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "1024 GB with the server, and 2 TB a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 [[product.plans]]
@@ -1736,7 +1739,7 @@ limits = [
   { metric = "memory_gb", value = 2, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1' },
   { metric = "storage_gb", value = 55, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 4048, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "2048 GB with the server, and 2 TB a month that all your servers share", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 4048, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "2048 GB with the server, and 2 TB a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 [[product.plans]]
@@ -1750,7 +1753,7 @@ limits = [
   { metric = "memory_gb", value = 4, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096' },
   { metric = "vcpu", value = 2, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2' },
   { metric = "storage_gb", value = 80, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 5072, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "3072 GB with the server, and 2 TB a month that all your servers share", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 5072, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }], note = "3072 GB with the server, and 2 TB a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 
 # -----------------------------------------------------------------------------

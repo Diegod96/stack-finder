@@ -107,7 +107,7 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("digitalocean-app-platform", "", "feature websockets", True, "handles websocket connections"),
     ("fly-io", "", "feature always_on", True, "will never stop Machines"),
     ("fly-io", "", "feature always_on", True, "what `fly launch` writes by default"),
-    ("fly-io", "free-256mb free-512mb", "feature eu_region", False, "Ashburn"),
+    ("fly-io", "free-256mb free-512mb", "feature eu_region", True, "Frankfurt"),
     ("fly-io", "shared-1x-256mb shared-2x-2gb", "feature eu_region", False, "Ashburn"),
     ("fly-io", "shared-1x-256mb-eu", "feature eu_region", True, "Frankfurt"),
     ("fly-io", "shared-1x-256mb-eu", "feature us_region", False, "Frankfurt"),
