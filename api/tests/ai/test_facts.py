@@ -552,12 +552,12 @@ async def test_the_words_never_say_a_plan_that_sleeps_stays_on(conn: Conn, ai: C
         "is always on.",
         "runs continuously even when idle.",
         "stays awake.",
+        "stays on when it is quiet.",
     )
     honest_words = (
         "sleeps when quiet.",
         "is not always on.",
         "is wrong for an app that must never sleep.",
-        "stays awake while people are connected.",
     )
     for sleeps in (False, True):
         for field in ("why", "setup_tip"):
@@ -596,6 +596,16 @@ async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai
     assert "The open need" in needs
     assert not {"The other need", "The off need"} & {*needs}
     assert set(sent["runner_up"]) == {"tool", "plan", "usd_per_month"}
+
+
+async def test_a_tiny_bill_is_not_sent_as_free(conn: Conn, ai: Claude) -> None:
+    report = sample_report()
+    result = next(r for r in report.decision.results if r.plan_id == report.decision.pick)
+    result.bill.usd = Decimal("0.001")
+    name = next(p.name for p in report.products for x in p.plans if x.id == report.decision.pick)
+    ai.replies = [message({"why": f"{name} costs least.", "setup_tip": "x", "setup_tip_url": None})]
+    await explain(conn, "run", report.project, report.products, report.decision)
+    assert _sent(ai)["pick"]["usd_per_month"] == "under 0.01"
 
 
 async def test_with_no_fit_the_tip_is_about_what_blocked_it(conn: Conn, ai: Claude) -> None:

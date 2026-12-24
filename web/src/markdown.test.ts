@@ -120,7 +120,9 @@ test("prices are shown in the vendor's own unit and steps", () => {
     [{ units: 0.001 }, "$0.30 per TB a month"],
     [{ units: 10, sold_in: steps(10.73741824) }, "$0.30 per GiB a month, sold 10 GiB at a time"],
     [{ units: 5, sold_in: steps(5), smallest_step: 1 }, "$0.30 per GB a month, sold 5 GB at a time, or just 1 GB"],
-    [{ metric: "active_hours", sold_in: steps(10) }, "$0.30 per busy hour, sold 10 hours at a time"],
+    [{ metric: "active_hours", units: 10, sold_in: steps(10) }, "$0.30 per busy hour, sold 10 hours at a time"],
+    [{ metric: "active_hours", units: 1, sold_in: steps(10) }, "$0.30 per 10 hours, sold 10 hours at a time"],
+    [{ units: 1, sold_in: steps(5) }, "$0.30 per 5 GB a month, sold 5 GB at a time"],
     [{ units: 5, sold_in: { status: "unknown", evidence: [] } }, /sold in steps of an unknown size$/],
   ];
   for (const [change, words] of cases) {

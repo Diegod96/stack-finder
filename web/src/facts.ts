@@ -252,10 +252,13 @@ function perWords(price: Price): string {
   // Transfer and busy hours are monthly totals already, so `per` means nothing for them.
   const total = price.metric === "transfer_gb" || price.metric === "active_hours";
   const unit = vendorUnit(price);
-  const per = price.metric ? `per ${unit?.name ?? PER[price.metric]}` : "";
+  // Without a unit we know the name of, say how much one vendor unit buys.
+  const buys = price.sold_in?.value ? price.sold_in.value / price.units : null;
+  const block = !unit && buys && !same(buys, 1) ? amount(price.metric!, buys) : null;
+  const per = price.metric ? `per ${unit?.name ?? block ?? PER[price.metric]}` : "";
   return (
     [per, total ? "" : PERIOD[price.per]].filter(Boolean).join(" ") +
-    (unit || price.units === 1 ? "" : `, times ${number(price.units, 20)} vendor units`) +
+    (unit || buys || price.units === 1 ? "" : `, times ${number(price.units, 20)} vendor units`) +
     stepWords(price, unit) +
     (price.per_process ? ", for each process" : "")
   );

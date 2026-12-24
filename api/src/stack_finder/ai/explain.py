@@ -37,7 +37,7 @@ repeat it.
 
 Write in plain, short sentences for someone who is not an expert:
 - `why`: two or three sentences on why this plan was picked for this project. Name the tool. If \
-plans are tied, say so.
+`summary` says the plan can sleep, do not say when it stays on.
 - `setup_tip`: the one thing this project is most likely to get wrong when setting up the picked \
 tool. Say what to do and why it matters here. Best is a fact with a `note` that says what to \
 switch on, switch off, add or connect to first. Next best is how to set up something in `needs` \
@@ -65,8 +65,8 @@ SCHEMA: dict[str, Any] = {
 _STAYS_ON = re.compile(
     r"(?<!must )(?:\b(?:never|not|no|without)|n.t) (?:go(?:es)? to )?sleep"
     r"|(?<!not )\balways[- ]on\b"
-    r"|\b(?:stays|runs|keeps running) (?:on|up|awake|continuously|constantly|non-?stop|24/7"
-    r"|all the time|all month|around the clock)\b(?! (?:while|when|if|as long))",
+    r"|\b(?:stays|remains|runs|keeps running) (?:on|up|awake|continuously|constantly|non-?stop|24/7"
+    r"|all the time|all month|around the clock)\b",
     re.IGNORECASE,
 )
 
@@ -126,6 +126,12 @@ def _no_fit(products: list[Product], decision: Decision) -> Explanation:
     return Explanation(why="", setup_tip=f"{name} comes closest. What stops it: {left}")
 
 
+def _dollars(usd: Decimal) -> str:
+    """As in the summary, so a tiny bill is not called free."""
+    cents = usd.quantize(CENT, ROUND_HALF_UP)
+    return "under 0.01" if usd and not cents else str(cents)
+
+
 def _numbers(text: str) -> set[Decimal]:
     found = re.findall(r"\d+(?:,\d{3})*(?:\.\d+)?", text)
     return {Decimal(n.replace(",", "")) for n in found}
@@ -147,7 +153,7 @@ def _decision_facts(
         return {
             "tool": product.name,
             "plan": plan.name,
-            "usd_per_month": None if usd is None else str(usd.quantize(CENT, ROUND_HALF_UP)),
+            "usd_per_month": None if usd is None else _dollars(usd),
         }
 
     pick = decision.pick and about(decision.pick) | _proof(
@@ -172,7 +178,6 @@ def _decision_facts(
         "decided_by": decision.decided_by,
         "pick": pick or None,
         "runner_up": decision.runner_up and about(decision.runner_up),
-        "tied": [f"{plans[i][0].name} {plans[i][1].name}" for i in decision.tied],
         "what_would_change_it": decision.flip.sentence if decision.flip else None,
     }
 

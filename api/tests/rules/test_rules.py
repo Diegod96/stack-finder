@@ -715,6 +715,13 @@ def test_flip_where_a_bill_jumps() -> None:
             {"storage_gb": ("0.01", "0.01", 1)},
             "0.1",
         ),
+        # Rounded up, both charge for 2 GB, which is past the end of the range.
+        (
+            [sold("2", "1")],
+            [price("1.75"), sold("1", "1")],
+            {"storage_gb": (0, "0.5", "1.4")},
+            "1.01",
+        ),
     ],
 )
 def test_flip_between_steps(
@@ -728,11 +735,24 @@ def test_flip_between_steps(
     assert flip and (flip.to_value, flip.new_pick) == (Decimal(to), "birch/plan")
 
 
+def test_flip_from_a_tie_to_one_of_two_that_take_turns() -> None:
+    flip = run(
+        tool("ash", sold("1", "1")),
+        tool("birch", sold("1", "2", "2")),
+        tool("cedar", price("20.5"), use("storage_gb", "0")),
+        tool("dogwood", price("20.5"), use("storage_gb", "0")),
+        at=size(storage_gb=(0, 50, 50)),
+    ).flip
+    # Ash and birch both cost $20 at 20 GB. Only ash costs $19 at 19 GB.
+    assert flip and (flip.to_value, flip.new_pick) == (Decimal("19"), "ash/plan")
+
+
+@pytest.mark.parametrize("first", [None, "0.03"])
 @pytest.mark.parametrize("nearly", ["1", "1.000001"])
-def test_flip_does_not_walk_every_step_of_an_endless_range(nearly: str) -> None:
+def test_flip_does_not_walk_every_step_of_an_endless_range(nearly: str, first: str | None) -> None:
     endless = [limit("transfer_gb", "1000")]
     same = [
-        tool(id, price(usd), sold(each, "0.1", "0.1"), limits=endless)
+        tool(id, price(usd), sold(each, "0.1", "0.1", first), limits=endless)
         for id, usd, each in (("ash", "5", "1"), ("birch", "5.05", nearly))
     ]
     assert run(*same, at=size(storage_gb=(0, 10, 10**12))).flip is None

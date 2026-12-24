@@ -117,21 +117,33 @@ def _changes(
     turns: set[Fraction] = set()
     for plan in plans:
         turns.update(limits[plan.id])
+        turns.update(_first_steps(plan, metric))
         bill, minimum, free = bills[plan.id]
         # Where a credit runs out or a minimum stops mattering, an unknown credit starts to.
         for end in _credits_run_out(rules, plan, metric):
             turns |= {end} | bill.edges(end - bill.repeats, end)
         for flat in (minimum, free, *budget):
-            turns.update(_crossings(bill, flat, set()))
+            turns.update(_crossings([(bill, flat)], set()))
     for one, other in (*pairs, *((b, a) for a, b in pairs)):
         room = other_room[other.id]
         if isinstance(room, Fraction) and room > 0:
             turns.update(limit / room for limit in limits[one.id])
     yield from turns
-    for one, other in pairs:
-        for mine in bills[one.id][:2]:
-            for theirs in bills[other.id][:2]:
-                yield from _crossings(mine, theirs, turns)
+    lines = [
+        (mine, theirs)
+        for one, other in pairs
+        for mine in bills[one.id][:2]
+        for theirs in bills[other.id][:2]
+    ]
+    yield from _crossings(lines, turns, tied=len(rivals) > 1)
+
+
+def _first_steps(plan: Plan, metric: Metric) -> Iterator[Fraction]:
+    """Where a smaller first step starts and ends."""
+    start = included(plan, metric) or Fraction(0)
+    for price in plan.prices:
+        if price.metric == metric and price.smallest_step:
+            yield from (start, start + Fraction(price.smallest_step))
 
 
 @dataclass(frozen=True)
@@ -145,7 +157,8 @@ class _Line:
     # The amounts between two others where the next step starts, and how often they repeat.
     edges: Callable[[Fraction, Fraction], set[Fraction]] = lambda left, right: set()
     repeats: Fraction = Fraction(0)
-    # The one step and where in it the edges fall, when everything is charged by that step.
+    # The one step and where in it the edges fall, when everything is charged by that step. A
+    # smaller first step does not count: `_first_steps` has its ends.
     rhythm: tuple[Fraction, Fraction] | None = None
 
 
@@ -198,7 +211,7 @@ def _bill(
         edges=edges,
         repeats=reduce(_common, map(step_of, stepped), Fraction(0)),
         rhythm=(step_of(prices[0]), start % step_of(prices[0]))
-        if stepped == prices and len(prices) == 1 and not prices[0].smallest_step
+        if stepped == prices and len(prices) == 1
         else None,
     )
     here = at(low)
@@ -216,18 +229,48 @@ def _credits_run_out(rules: Rules, plan: Plan, metric: Metric) -> Iterator[Fract
             yield (included(plan, metric) or 0) + credit / each * step_of(price)
 
 
-def _crossings(one: _Line, other: _Line, turns: set[Fraction]) -> Iterator[Fraction]:
+def _crossings(
+    pairs: list[tuple[_Line, _Line]], turns: set[Fraction], *, tied: bool = False
+) -> Iterator[Fraction]:
     """`turns` are the other places where the answer can change."""
+    parallel: list[tuple[_Line, _Line, Fraction, Fraction]] = []
+    found = {point for one, other in pairs for point in _meetings(one, other, parallel)}
+    yield from found
+    # Bills that rise equally fast repeat the same differences between two turns, so the ends are
+    # enough. Amounts have two decimals, so those must line up too. A pick only has to be beaten
+    # by one plan. A tie ends when one plan beats all others, so then all pairs count together.
+    shared = Fraction(1, 100)
+    if tied:
+        turns = turns | found
+        for one, other, _, _ in parallel:
+            shared = _common(shared, _common(one.repeats, other.repeats))
+    for one, other, low, high in parallel:
+        repeats = 2 * _common(_common(one.repeats, other.repeats), shared)
+        cuts = sorted({low, high} | {t for t in turns if low < t < high})
+        for start, end in pairwise(cuts):
+            if end - start <= 2 * repeats:
+                yield from _step_crossings(one, other, start, end)
+            else:
+                yield from _step_crossings(one, other, start, start + repeats)
+                yield from _step_crossings(one, other, end - repeats, end)
+
+
+def _meetings(
+    one: _Line, other: _Line, parallel: list[tuple[_Line, _Line, Fraction, Fraction]]
+) -> Iterator[Fraction]:
+    """Where two bills cross. Stretches where they rise equally fast are added to `parallel`."""
     steps = one.step + other.step
     in_step = one.rhythm is not None and one.rhythm == other.rhythm
     for left, right, base, slope in one.stretches:
         for other_left, other_right, other_base, other_slope in other.stretches:
             low, high = max(left, other_left), min(right, other_right)
+            if low > high:
+                continue
             gap, tilt = base - other_base, slope - other_slope
             if in_step:
                 # Both charge for the same rounded-up amount, so they cross once, like straight
-                # lines, and it shows within a step of there.
-                if not tilt or not low <= (point := -gap / tilt) <= high:
+                # lines. That amount is less than a step past the real one, so look that far.
+                if not tilt or not low <= (point := -gap / tilt) <= high + one.repeats:
                     continue
                 low = max(one.stretches[0][0], point - one.repeats)
                 high = min(one.stretches[-1][1], point + one.repeats)
@@ -244,16 +287,7 @@ def _crossings(one: _Line, other: _Line, turns: set[Fraction]) -> Iterator[Fract
             elif tilt:
                 yield from _step_crossings(one, other, low, high)
             else:
-                # Bills that rise equally fast repeat the same differences between two turns, so
-                # the ends are enough. Amounts have two decimals, so those must line up too.
-                repeats = 2 * _common(_common(one.repeats, other.repeats), Fraction(1, 100))
-                cuts = sorted({low, high} | {t for t in turns if low < t < high})
-                for start, end in pairwise(cuts):
-                    if end - start <= 2 * repeats:
-                        yield from _step_crossings(one, other, start, end)
-                    else:
-                        yield from _step_crossings(one, other, start, start + repeats)
-                        yield from _step_crossings(one, other, end - repeats, end)
+                parallel.append((one, other, low, high))
 
 
 def _common(one: Fraction, other: Fraction) -> Fraction:
