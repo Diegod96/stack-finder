@@ -77,16 +77,19 @@ function cellFor(column: Column, row: PlanResult, report: Report): Cell {
 const noBudget = (n: Need) => n.test.type === "budget" && n.level === "unknown";
 
 const NARROW = "(max-width: 680px)";
+function watchNarrow(changed: () => void) {
+  const query = matchMedia(NARROW);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+}
 function useNarrow(): boolean {
-  return useSyncExternalStore(
-    (changed) => {
-      const query = matchMedia(NARROW);
-      query.addEventListener("change", changed);
-      return () => query.removeEventListener("change", changed);
-    },
-    () => matchMedia(NARROW).matches,
-    () => false,
-  );
+  return useSyncExternalStore(watchNarrow, () => matchMedia(NARROW).matches, () => false);
+}
+
+/** The columns past the right edge. One that only loses its empty side padding is not hidden. */
+function hiddenColumns(box: HTMLElement): HTMLElement[] {
+  const edge = box.getBoundingClientRect().right + 12;
+  return [...box.querySelectorAll<HTMLElement>("thead th")].filter((th) => th.getBoundingClientRect().right > edge);
 }
 
 type Shared = {
@@ -131,11 +134,7 @@ export function PlanTable(props: {
   useEffect(() => {
     const box = scroll.current;
     if (!box) return;
-    const count = () => {
-      // A column that only loses its empty side padding is not hidden.
-      const edge = box.getBoundingClientRect().right + 12;
-      setHidden([...box.querySelectorAll("thead th")].filter((th) => th.getBoundingClientRect().right > edge).length);
-    };
+    const count = () => setHidden(hiddenColumns(box).length);
     const watch = new ResizeObserver(count);
     watch.observe(box);
     watch.observe(box.querySelector("table")!);
@@ -143,6 +142,7 @@ export function PlanTable(props: {
     return () => {
       watch.disconnect();
       box.removeEventListener("scroll", count);
+      setHidden(0);
     };
   }, [narrow]);
 
@@ -150,7 +150,9 @@ export function PlanTable(props: {
     const box = scroll.current!;
     // This button goes away at the last column, so the keyboard moves on to the table.
     box.focus({ preventScroll: true });
-    box.scrollLeft += box.clientWidth - box.querySelector("th")!.offsetWidth;
+    // The first cut-off column lands just right of the plan names, which stay in place.
+    const [next] = hiddenColumns(box);
+    if (next) box.scrollLeft = next.offsetLeft - box.querySelector("th")!.offsetWidth;
   }
 
   function close() {
@@ -310,12 +312,14 @@ function PlanList({ report, decision, columns, open, opener, onOpen, onClose }: 
         const { plan, product } = findPlan(products, id);
         const shown = open?.planId === id ? columns.find((c) => c.id === open.column) : undefined;
         const unfolded = chosen[id] ?? id === decision.pick;
+        const cost = costCell(row, plan);
         return (
           <li key={id} className={id === decision.pick ? "picked" : undefined}>
             <button
               type="button"
               className="plan-head"
               aria-expanded={unfolded}
+              aria-controls={unfolded ? `facts-${id}` : undefined}
               onClick={() => {
                 choose(id, !unfolded);
                 if (shown) onOpen(undefined);
@@ -332,14 +336,14 @@ function PlanList({ report, decision, columns, open, opener, onOpen, onClose }: 
                 </span>
               </span>
               <span className="plan-price">
-                {row.bill.usd === null ? <span className="plan-label">Unknown</span> : costCell(row, plan).text}
+                {row.bill.usd === null ? <Status status={cost.status ?? "unknown"} /> : cost.text}
                 {row.bill.usd !== null && <small>a month</small>}
                 {vendorCurrencies(plan).map((c) => <small key={c}>Billed in {c}</small>)}
               </span>
               <Icon name="down" />
             </button>
             {unfolded && (
-              <ul className="facts">
+              <ul id={`facts-${id}`} className="facts" aria-label={planName(products, id)}>
                 {plan.region && (
                   <li className="region">
                     <span>Region</span>
