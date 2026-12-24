@@ -362,8 +362,13 @@ def _question(plan: Plan, slot: Slot) -> str:
             return f"What is the price per {price.per}?{where}"
         per = f" Per {price.per}." if price.kind != "usage" else ""
         return f"What is the price of: {price.label}?{where}{per}"
+    if slot.part == "sold_in":
+        words = next(_METRIC_WORDS[p.metric] for p in plan.prices if p.id == slot.key and p.metric)
+        return f"What increments of {words} can you buy?"
     if slot.part == "first_paid":
         return "What is the monthly price of the cheapest paid plan?"
+    if slot.part == "free_up_to":
+        return "How much usage is free each month?"
     if slot.part == "feature":
         return f"Does it offer {_FEATURE_WORDS.get(slot.key, slot.key.replace('_', ' '))}?"
     limit = plan.limits[int(slot.key)]
@@ -384,7 +389,10 @@ def _name(plan: Plan, slot: Slot) -> str:
         return plan.limits[int(slot.key)].metric
     if slot.part == "past":
         return f"what happens past {plan.limits[int(slot.key)].metric}"
-    return "the first paid price" if slot.part == "first_paid" else slot.key
+    if slot.part == "sold_in":
+        return f"the steps {slot.key} is sold in"
+    whole_plan = {"first_paid": "the first paid price", "free_up_to": "how much is free"}
+    return whole_plan.get(slot.part, slot.key)
 
 
 def _amount(fact: AnyFact) -> object:
@@ -404,8 +412,13 @@ def _moved(old: Plan, new: Plan) -> list[str]:
 
 
 def _odd_prices(old: Plan, new: Plan) -> list[str]:
+    """Prices that moved a lot, and any change to the steps one is sold in."""
     before = dict(facts(old))
-    why: list[str] = []
+    why = [
+        f"{_name(new, Slot('sold_in', b.id))} changed"
+        for a, b in zip(old.prices, new.prices, strict=True)
+        if (a.units, a.smallest_step) != (b.units, b.smallest_step)
+    ]
     for slot, fact in facts(new):
         was = before[slot]
         if not (isinstance(fact, MoneyFact) and isinstance(was, MoneyFact)):

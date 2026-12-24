@@ -1,0 +1,175 @@
+"""Prices per GiB or sold in steps, and plans that are free up to an amount."""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+
+from stack_finder.db import Conn
+from stack_finder.prices import job, store, vendors
+from stack_finder.prices.vendors import Slot, facts, listings
+from stack_finder.shapes import Evidence, NumberFact, Plan
+
+from .conftest import PRICES, Web
+
+GIB = Decimal("1.073741824")
+
+LIST = f"""
+rates = {{}}
+[[product]]
+id = "acme-db"
+name = "Acme DB"
+vendor = "Acme"
+category = "database"
+url = "https://acme.example.com"
+checked = 2026-12-01T00:00:00Z
+sources.pricing = {{ url = "{PRICES}", covers = "prices" }}
+
+[[product.plans]]
+id = "small"
+name = "Small"
+free_up_to = {{ value = 5, from = "pricing", quote = "$5 of usage a month is free" }}
+limits = [
+  {{ metric = "memory_gb", value = 1, from = "pricing", quote = "1 GiB of memory" }},
+  {{ metric = "storage_gb", value = 10, unit = "GiB", from = "pricing", quote = "10 GiB of disk" }},
+]
+[[product.plans.prices]]
+id = "transfer"
+label = "Transfer, per GiB"
+kind = "usage"
+metric = "transfer_gb"
+value = 0.02
+unit = "GiB"
+from = "pricing"
+quote = "$0.02 per GiB of transfer"
+[[product.plans.prices]]
+id = "storage"
+label = "Storage, per GiB"
+kind = "usage"
+metric = "storage_gb"
+value = 0.20
+unit = "GiB"
+from = "pricing"
+quote = "$0.20 per GiB of storage"
+smallest_step = 1
+sold_in = {{ value = 10, unit = "GiB", from = "pricing", quote = "1 GB or steps of 10 GiB" }}
+"""
+
+PAGE = """# Small
+$5 of usage a month is free
+1 GiB of memory
+10 GiB of disk
+$0.02 per GiB of transfer
+$0.20 per GiB of storage
+1 GB or steps of 10 GiB
+"""
+
+
+@pytest.fixture
+def acme(web: Web, monkeypatch: pytest.MonkeyPatch) -> Web:
+    listed = vendors.parse(LIST)
+    for module in (job, store):
+        monkeypatch.setattr(module, "listings", lambda: listed)
+    web.pages[PRICES] = PAGE
+    return web
+
+
+async def small(db: Conn) -> Plan:
+    return (await store.published(db, "acme-db"))["acme-db/small"].plan
+
+
+def amounts(plan: Plan) -> dict[Slot, object]:
+    return {slot: vendors.shown(fact) for slot, fact in facts(plan)}
+
+
+def test_the_list_keeps_the_vendors_numbers_and_turns_gib_into_gb() -> None:
+    plan = vendors.parse(LIST)["acme-db"].product.plans[0]
+    transfer, storage = plan.prices
+    assert [x.value.value for x in plan.limits] == [1, 10 * GIB]  # memory is the same in both
+    assert transfer.price.value and transfer.price.value.amount == Decimal("0.02")
+    assert transfer.units == Decimal("0.931322574615478515625")  # GiB in one GB
+    assert storage.sold_in and storage.sold_in.value == 10 * GIB
+    assert (storage.units, storage.smallest_step) == (10, 1)
+    assert plan.free_up_to and plan.free_up_to.value and plan.free_up_to.value.amount == 5
+
+
+async def test_old_published_facts_move_over_and_stay_quiet(db: Conn, acme: Web) -> None:
+    new = vendors.parse(LIST)["acme-db"].product.plans[0]
+    old = new.model_copy(deep=True)
+    old.free_up_to = None
+    old.limits[1].value.value = Decimal(10)
+    for price in old.prices:
+        price.units, price.sold_in, price.smallest_step = Decimal(1), None, None
+    await store.publish(db, old, replacing=None)
+    await db.execute("update plan_versions set created_at = '2026-11-30T00:00:00Z'")
+
+    for _ in range(3):
+        assert await job.run(db) == []
+        assert amounts(await small(db)) == amounts(new)
+        assert [(p.units, p.smallest_step) for p in (await small(db)).prices] == [
+            (pytest.approx(p.units), p.smallest_step) for p in new.prices
+        ]
+        acme.tomorrow()
+    assert acme.asked == []
+    assert await store.held(db) == {}
+
+
+async def test_a_new_price_per_gib_needs_no_ai_and_keeps_its_unit(db: Conn, acme: Web) -> None:
+    await job.run(db)
+    units = (await small(db)).prices[0].units
+    acme.edit("$0.02 per GiB", "$0.022 per GiB")
+    acme.edit("$5 of usage", "$6 of usage")
+    acme.tomorrow()
+    assert await job.run(db) == [
+        "acme-db/small: published, transfer 0.02 USD -> 0.022 USD, how much is free 5 USD -> 6 USD"
+    ]
+    assert (await small(db)).prices[0].units == units
+    assert acme.asked == []
+
+
+@pytest.mark.parametrize(("gib", "units"), [(20, 20), (10, 10)])
+async def test_new_steps_wait_for_a_person(db: Conn, acme: Web, gib: int, units: int) -> None:
+    await job.run(db)
+    quote = f"steps of {gib} GiB"
+    acme.edit("1 GB or steps of 10 GiB", quote)
+    proof = Evidence(quote=quote, url=PRICES, section="Small", checked_at=datetime.now(UTC))
+    acme.answers["Small number"] = NumberFact(status="verified", value=gib * GIB, evidence=[proof])
+    acme.tomorrow()
+    (said,) = await job.run(db)
+    assert said == "acme-db/small: held, the steps storage is sold in changed"
+    assert [a.question for a in acme.asked] == ["What increments of storage in GB can you buy?"]
+
+    assert await store.approve(db, "acme-db/small")
+    storage = (await small(db)).prices[1]
+    assert storage.sold_in and storage.sold_in.value == gib * GIB
+    assert (storage.units, storage.smallest_step) == (units, None)  # the old quote gave the 1 GB
+
+
+async def test_steps_that_left_the_page_are_held_as_unknown(db: Conn, acme: Web) -> None:
+    await job.run(db)
+    acme.edit("1 GB or steps of 10 GiB\n", "")
+    acme.tomorrow()
+    (said,) = await job.run(db)
+    assert "the quote for the steps storage is sold in is gone" in said
+    assert (await small(db)).prices[1].sold_in == vendors.with_facts(await small(db), {}).prices[
+        1
+    ].sold_in  # still the published one
+
+
+async def test_the_whole_list_replaces_what_was_published_before(db: Conn) -> None:
+    """Nothing is held or lost when the file is newer, whatever facts a plan had."""
+    for listing in listings().values():
+        for plan in listing.product.plans:
+            old = plan.model_copy(deep=True)
+            old.free_up_to, old.features = None, {}
+            for price in old.prices:
+                price.units, price.sold_in, price.smallest_step = Decimal(1), None, None
+            old.limits = old.limits[:1]
+            await store.publish(db, old, replacing=None)
+    await db.execute("update plan_versions set created_at = '2026-12-01T00:00:00Z'")
+    for listing in listings().values():
+        await store.adopt_file(db, listing)
+        now = await store.published(db, listing.product.id)
+        for plan in listing.product.plans:
+            assert amounts(now[plan.id].plan) == amounts(plan)
+    assert await store.held(db) == {}

@@ -18,6 +18,12 @@ ROOT = (
     "/why-did-i-not-receive-an-email-with-my-vultr-instance-root-password"
 )
 
+DOCKER = "https://docs.vultr.com/how-to-use-vultrs-docker-marketplace-application"
+FULL_DISK = (
+    f"{DOCS}/products/compute/instances"
+    "/how-do-i-recover-access-to-a-vultr-instance-that-is-at-100-disk-usage"
+)
+
 # Saved on 24 December 2026. The two data pages are cut down to what the list uses.
 PAGES = {
     "https://api.vultr.com/v2/plans": """{"plans":[
@@ -38,6 +44,10 @@ instance\u2019s base hourly or monthly price.""",
 When you deploy a new instance, Vultr automatically generates a random root password. You can \
 view this password securely from the Vultr Console by selecting your instance and navigating to \
 the instance information page.""",
+    DOCKER: "The Vultr Docker Marketplace Application deploys Docker Community Edition (CE) with a "
+    "pre-configured environment.",
+    FULL_DISK: "When disk space is full, services may fail to start, login sessions can be "
+    "blocked, and even plan resizing may not succeed until space is freed.",
 }
 
 

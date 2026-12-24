@@ -381,12 +381,12 @@ def test_an_included_amount_and_a_ceiling_are_not_mixed_up() -> None:
 
 
 async def test_amounts_left_out_on_purpose_are_not_asked(db: Conn) -> None:
-    """On the real list. DigitalOcean sells storage in steps, which a price per GB would hide."""
+    """On the real list. Only Aiven's signed-in console gives the price of its extra storage."""
     listed = {p.id: p for p in await prices.list_products(db, category="database")}
-    ocean = Missing(listed["digitalocean-postgres"], request())
-    assert all(a.answer != "money" for a in ocean.asks)
     aiven = Missing(listed["aiven-postgres"], request())
-    assert any(a.answer == "past_limit" for a in aiven.asks)  # "The page does not say"
+    assert all(a.answer != "money" for a in aiven.asks)
+    cockroach = Missing(listed["cockroachdb"], request())
+    assert any(a.answer == "number" for a in cockroach.asks)  # "The page does not say"
 
 
 async def test_stories_are_saved_on_the_report_without_changing_the_pick(

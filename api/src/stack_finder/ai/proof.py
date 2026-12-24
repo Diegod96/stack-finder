@@ -340,6 +340,7 @@ def _quantities(text: str) -> list[tuple[Decimal, str]]:
 def _number(
     value: Decimal, a: FactAsk, quote: str, around: str, places: list[_Place]
 ) -> Decimal | None:
+    """The number asked for, in the unit asked for. 10 GiB of disk is 10.73741824 GB."""
     # "per month" is how often, not the unit asked for.
     asked = re.sub(
         rf"(?:\b(?:per|an?|each|every)\s+|/\s*)(?:{_TIMES})\b", " ", a.question, flags=re.I
@@ -352,25 +353,43 @@ def _number(
         if (n, unit) not in on_page:  # the quote cut "5 million" to "5"
             continue
         if _measure(unit):
-            proven = any(value in _converted(n, unit, to) for to in wanted)
+            proven = next(
+                (x for to in wanted if (x := _converted(value, n, unit, to, topic)) is not None),
+                None,
+            )
         elif len(in_quote) == 1 or (not wanted and _stem(unit) in topic):
-            proven = value == n and (bool(wanted & named) if wanted else bool(topic))
+            known = bool(wanted & named) if wanted else bool(topic)
+            proven = value if value == n and known else None
         else:
-            proven = False
-        if proven and any((n, unit) in _quantities(p.text) and _is_about(p, topic) for p in places):
-            return value
+            proven = None
+        if proven is not None and any(
+            (n, unit) in _quantities(p.text) and _is_about(p, topic) for p in places
+        ):
+            return proven
     return None
 
 
-def _converted(n: Decimal, unit: str, to: str) -> set[Decimal]:
-    """Bytes convert, by 1000 or 1024. Nothing else does."""
+def _bytes(unit: str) -> Decimal:
+    return Decimal(1024 if unit.endswith("ib") else 1000) ** _POWER[unit]
+
+
+def _converted(value: Decimal, n: Decimal, unit: str, to: str, topic: set[str]) -> Decimal | None:
+    """`n` of `unit` in `to`, when that is what `value` says. Only bytes convert.
+
+    Memory is sold in powers of 1024 under either name, so there a GiB and a GB are the same.
+    For anything else the page's unit decides, also when `value` mixed 1000 and 1024 up.
+    """
     if unit == to:
-        return {n}
-    if unit in _POWER and to in _POWER:
-        binary = unit[1:] == to[1:] == "ib"
-        steps = _POWER[unit] - _POWER[to]
-        return {n * Decimal(size) ** steps for size in ((1024,) if binary else (1000, 1024))}
-    return set()
+        return n if value == n else None
+    if unit not in _POWER or to not in _POWER:
+        return None
+    steps = _POWER[unit] - _POWER[to]
+    sizes = (1024,) if unit[1:] == to[1:] == "ib" else (1000, 1024)
+    loose = value in {n * Decimal(size) ** steps for size in sizes}
+    if "memory" in topic:
+        return value if loose else None
+    exact = n * _bytes(unit) / _bytes(to)
+    return exact if loose or value in (exact, round(exact, 2)) else None
 
 
 # --- Money ---------------------------------------------------------------------
@@ -411,6 +430,7 @@ def _charges(text: str) -> list[tuple[Decimal | None, str | None]]:
 _PERIOD = re.compile(
     r"\s*(?:/|per\b|an?\b|each\b)?\s*(hour|hr|day|dai|week|month|mo\b|year|yr|annu)", re.I
 )
+_PER_SIZE = re.compile(r"\s*(?:/|per\b)\s*([KMGT]i?B)\b")
 _PERIODS = {"hr": "hour", "dai": "day", "mo": "month", "yr": "year", "annu": "year"}
 
 
@@ -425,6 +445,16 @@ def _wrong_period(charge: tuple[Decimal, str], question: str, around: str) -> bo
     for m in _CHARGE.finditer(around):
         after = _PERIOD.match(around, m.end())
         if asked and after and charge in _charges(m[0]) and not _periods(after[1]) & asked:
+            return True
+    return False
+
+
+def _wrong_size(charge: tuple[Decimal, str], question: str, around: str) -> bool:
+    """ "$0.02 per GiB" is not a price per GB. A question that names no size means GB."""
+    asked = {u for w in re.findall(_UNIT, question) if (u := _unit(w)) in _POWER} or {"gb"}
+    for m in _CHARGE.finditer(around):
+        after = _PER_SIZE.match(around, m.end())
+        if after and charge in _charges(m[0]) and _unit(after[1]) not in asked:
             return True
     return False
 
@@ -447,6 +477,7 @@ def _money(
         charge in charges
         and any(charge in _charges(p.text) and _is_about(p, topic) for p in places)
         and not _wrong_period(charge, a.question, around)
+        and not _wrong_size(charge, a.question, around)
     )
     if not charges:
         # "Price (USD) | 25": one bare number, and the quote itself names the currency.
