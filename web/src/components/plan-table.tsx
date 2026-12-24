@@ -13,6 +13,7 @@ import {
   METRICS,
   money,
   needCell,
+  neverSleeps,
   number,
   oldPrice,
   planLabel,
@@ -492,6 +493,14 @@ function ProjectSide({ column, row, decision }: { column: Column; row: PlanResul
           <dd>{row.bill.usd === null ? "Unknown" : money(row.bill.usd)}</dd>
         </div>
       </dl>
+    );
+  }
+  if (column.kind === "amount" && column.metric === "active_hours" && neverSleeps(decision.inputs)) {
+    return (
+      <>
+        <p className="lead">{amount("active_hours", 730)} a month</p>
+        <p className="sub">The project must never sleep, so it counts as busy all month.</p>
+      </>
     );
   }
   if (column.kind === "amount") {

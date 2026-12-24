@@ -1,17 +1,20 @@
 """Finds the smallest change to one amount that changes the pick.
 
 As one amount moves, the answer can only change at a few exact points: a limit, a place where
-two bills cross, a place where a bill crosses the budget, or a place where two plans have the
-same room to grow. Work those points out exactly, then ask the real ranking at each one.
+two bills cross, a place where a bill crosses the budget or what is free, a place where a bill
+jumps by a step, or a place where two plans have the same room to grow. Work those points out
+exactly, then ask the real ranking at each one.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from fractions import Fraction
-from itertools import pairwise
-from math import ceil, floor
+from functools import reduce
+from itertools import combinations, pairwise
+from math import ceil, floor, gcd, lcm
 
 from ..shapes import Flip, Metric, Plan, Product, Size
-from .bill import Usage, amount, cost, included, limits_on, monthly
+from .bill import Cost, Usage, amount, cost, included, limits_on, monthly, step_of
 from .fit import Judged, Rules, in_order, judge, room_to_grow, winners
 from .words import METRIC_NAMES, full, plan_name, short, to_decimal
 
@@ -27,7 +30,7 @@ def nearest_flip(
     for place, metric in enumerate(METRIC_NAMES):
         start = usage[metric]
         low, high = Fraction(size.usage[metric].low), Fraction(size.usage[metric].high)
-        if low == high:
+        if low == high or (metric == "active_hours" and rules.always_on):
             continue
         # The pick stays until it stops fitting or is beaten, so only its own crossings matter.
         rivals = [j.plan for j in now] if len(now) == 1 else [plan for _, plan in plans]
@@ -103,39 +106,116 @@ def _changes(
     limits = {
         p.id: [v for x in limits_on(p, metric) if (v := amount(x)) is not None] for p in plans
     }
-    bills = {p.id: list(_stretches(rules, p, metric, usage, low, high)) for p in plans}
+    bills = {p.id: _bill(rules, p, metric, usage, low, high) for p in plans}
     other_room = {p.id: room_to_grow(p, _at(usage, metric, Fraction(0))) for p in plans}
-    budget = [] if rules.budget is None else [(low, high, rules.budget, Fraction(0))]
+    budget = [] if rules.budget is None else [_flat(rules.budget, low, high)]
+    pairs = (
+        [(plan, rivals[0]) for plan in plans if plan.id != rivals[0].id]
+        if len(rivals) == 1
+        else list(combinations(plans, 2))
+    )
+    turns: set[Fraction] = set()
     for plan in plans:
-        yield from limits[plan.id]
+        turns.update(limits[plan.id])
+        turns.update(_first_steps(plan, metric))
+        bill, minimum, free = bills[plan.id]
         # Where a credit runs out or a minimum stops mattering, an unknown credit starts to.
-        yield from _credits_run_out(rules, plan, metric)
-        yield from _crossings(bills[plan.id], bills[plan.id])
-        yield from _crossings(bills[plan.id], budget)
-        for rival in rivals:
-            yield from _crossings(bills[plan.id], bills[rival.id])
-            for one, other in ((plan, rival), (rival, plan)):
-                room = other_room[other.id]
-                if isinstance(room, Fraction) and room > 0:
-                    yield from (limit / room for limit in limits[one.id])
+        for end in _credits_run_out(rules, plan, metric):
+            turns |= {end} | bill.edges(end - bill.repeats, end)
+        for flat in (minimum, free, *budget):
+            turns.update(_crossings([(bill, flat)], set()))
+    for one, other in (*pairs, *((b, a) for a, b in pairs)):
+        room = other_room[other.id]
+        if isinstance(room, Fraction) and room > 0:
+            turns.update(limit / room for limit in limits[one.id])
+    yield from turns
+    lines = [
+        (mine, theirs)
+        for one, other in pairs
+        for mine in bills[one.id][:2]
+        for theirs in bills[other.id][:2]
+    ]
+    yield from _crossings(lines, turns, tied=len(rivals) > 1)
 
 
-def _stretches(
+def _first_steps(plan: Plan, metric: Metric) -> Iterator[Fraction]:
+    """Where a smaller first step starts and ends."""
+    start = included(plan, metric) or Fraction(0)
+    for price in plan.prices:
+        if price.metric == metric and price.smallest_step:
+            yield from (start, start + Fraction(price.smallest_step))
+
+
+@dataclass(frozen=True)
+class _Line:
+    """Dollars as one amount moves. `stretches` charge for part of a step. What is really
+    charged, `at`, is for the whole step, so it is up to `step` dollars more."""
+
+    stretches: list[Stretch]
+    at: Callable[[Fraction], Fraction]
+    step: Fraction = Fraction(0)
+    # The amounts between two others where the next step starts, and how often they repeat.
+    edges: Callable[[Fraction, Fraction], set[Fraction]] = lambda left, right: set()
+    repeats: Fraction = Fraction(0)
+    # The one step and where in it the edges fall, when everything is charged by that step. A
+    # smaller first step does not count: `_first_steps` has its ends.
+    rhythm: tuple[Fraction, Fraction] | None = None
+
+
+def _flat(usd: Fraction, low: Fraction, high: Fraction) -> _Line:
+    return _Line([(low, high, usd, Fraction(0))], lambda _: usd)
+
+
+def _straight(
+    at: Callable[[Fraction], Fraction], left: Fraction, right: Fraction
+) -> tuple[Fraction, Fraction]:
+    """Dollars at zero and for each unit, from two places inside a straight stretch."""
+    a, b = left + (right - left) / 3, right - (right - left) / 3
+    at_a = at(a)
+    slope = (at(b) - at_a) / (b - a)
+    return at_a - slope * a, slope
+
+
+def _bill(
     rules: Rules, plan: Plan, metric: Metric, usage: Usage, low: Fraction, high: Fraction
-) -> Iterator[Stretch]:
-    """The bill before its minimum, and the minimum, between every place it can bend."""
+) -> tuple[_Line, _Line, _Line]:
+    """The bill before its minimum, the minimum, and how much is free."""
+
+    # Unknown bills count too: an extra point costs a check, a missed one is a wrong answer.
+    def at(value: Fraction, smooth: Metric | None = None) -> Cost:
+        there = _at(usage, metric, value)
+        return cost(plan, there, rules.category, rules.processes, smooth)
+
+    start = included(plan, metric) or Fraction(0)
+    prices = [p for p in plan.prices if p.metric == metric]
+    stepped = [p for p in prices if p.sold_in and p.sold_in.value]
+
+    def edges(left: Fraction, right: Fraction) -> set[Fraction]:
+        found = {start} | {start + Fraction(p.smallest_step or 0) for p in stepped}
+        for size in map(step_of, stepped):
+            first = max(0, ceil((left - start) / size))
+            found |= {start + n * size for n in range(first, floor((right - start) / size) + 1)}
+        return {edge for edge in found if stepped and left <= edge <= right}
+
     bends = {v for x in limits_on(plan, metric) if (v := amount(x)) is not None}
-    bends |= set(_credits_run_out(rules, plan, metric))
-    edges = sorted({low, high} | {b for b in bends if low < b < high})
-    for left, right in pairwise(edges):
-        # Unknown bills count too: an extra point costs a check, a missed one is a wrong answer.
-        a, b = left + (right - left) / 3, right - (right - left) / 3
-        at_a, at_b = (
-            cost(plan, _at(usage, metric, x), rules.category, rules.processes) for x in (a, b)
-        )
-        slope = (at_b.before_minimum - at_a.before_minimum) / (b - a)
-        yield left, right, at_a.before_minimum - slope * a, slope
-        yield left, right, at_a.minimum, Fraction(0)
+    # Cut at today's amount too, so the steps nearest to it are at the end of a stretch.
+    bends |= {usage[metric], *_credits_run_out(rules, plan, metric)}
+    cuts = sorted({low, high} | {b for b in bends if low < b < high})
+    line = _Line(
+        stretches=[
+            (left, right, *_straight(lambda x: at(x, metric).before_minimum, left, right))
+            for left, right in pairwise(cuts)
+        ],
+        at=lambda x: at(x).before_minimum,
+        step=sum((monthly(p, rules.processes) or Fraction(0) for p in stepped), Fraction(0)),
+        edges=edges,
+        repeats=reduce(_common, map(step_of, stepped), Fraction(0)),
+        rhythm=(step_of(prices[0]), start % step_of(prices[0]))
+        if stepped == prices and len(prices) == 1
+        else None,
+    )
+    here = at(low)
+    return line, _flat(here.minimum, low, high), _flat(here.free_up_to, low, high)
 
 
 def _credits_run_out(rules: Rules, plan: Plan, metric: Metric) -> Iterator[Fraction]:
@@ -146,13 +226,93 @@ def _credits_run_out(rules: Rules, plan: Plan, metric: Metric) -> Iterator[Fract
                 (monthly(c, rules.processes) or 0 for c in plan.prices if c.offsets == price.id),
                 Fraction(0),
             )
-            yield (included(plan, metric) or 0) + credit / each
+            yield (included(plan, metric) or 0) + credit / each * step_of(price)
 
 
-def _crossings(some: list[Stretch], others: list[Stretch]) -> Iterator[Fraction]:
-    for left, right, base, slope in some:
-        for other_left, other_right, other_base, other_slope in others:
-            if slope != other_slope:
-                point = (other_base - base) / (slope - other_slope)
-                if max(left, other_left) <= point <= min(right, other_right):
-                    yield point
+def _crossings(
+    pairs: list[tuple[_Line, _Line]], turns: set[Fraction], *, tied: bool = False
+) -> Iterator[Fraction]:
+    """`turns` are the other places where the answer can change."""
+    parallel: list[tuple[_Line, _Line, Fraction, Fraction]] = []
+    found = {point for one, other in pairs for point in _meetings(one, other, parallel)}
+    yield from found
+    # Bills that rise equally fast repeat the same differences between two turns, so the ends are
+    # enough. Amounts have two decimals, so those must line up too. A pick only has to be beaten
+    # by one plan. A tie ends when one plan beats all others, so then all pairs count together.
+    shared = Fraction(1, 100)
+    if tied:
+        turns = turns | found
+        for one, other, _, _ in parallel:
+            shared = _common(shared, _common(one.repeats, other.repeats))
+    for one, other, low, high in parallel:
+        repeats = 2 * _common(_common(one.repeats, other.repeats), shared)
+        cuts = sorted({low, high} | {t for t in turns if low < t < high})
+        for start, end in pairwise(cuts):
+            if end - start <= 2 * repeats:
+                yield from _step_crossings(one, other, start, end)
+            else:
+                yield from _step_crossings(one, other, start, start + repeats)
+                yield from _step_crossings(one, other, end - repeats, end)
+
+
+def _meetings(
+    one: _Line, other: _Line, parallel: list[tuple[_Line, _Line, Fraction, Fraction]]
+) -> Iterator[Fraction]:
+    """Where two bills cross. Stretches where they rise equally fast are added to `parallel`."""
+    steps = one.step + other.step
+    in_step = one.rhythm is not None and one.rhythm == other.rhythm
+    for left, right, base, slope in one.stretches:
+        for other_left, other_right, other_base, other_slope in other.stretches:
+            low, high = max(left, other_left), min(right, other_right)
+            if low > high:
+                continue
+            gap, tilt = base - other_base, slope - other_slope
+            if in_step:
+                # Both charge for the same rounded-up amount, so they cross once, like straight
+                # lines. That amount is less than a step past the real one, so look that far.
+                if not tilt or not low <= (point := -gap / tilt) <= high + one.repeats:
+                    continue
+                low = max(one.stretches[0][0], point - one.repeats)
+                high = min(one.stretches[-1][1], point + one.repeats)
+            elif tilt:
+                # The two can only meet while one is less than a step above the other.
+                ends = sorted(((-one.step - gap) / tilt, (other.step - gap) / tilt))
+                low, high = max(low, ends[0]), min(high, ends[1])
+            elif not steps or not -one.step <= gap <= other.step:
+                continue
+            if low > high:
+                continue
+            if not steps:
+                yield low  # The same as `high`
+            elif tilt:
+                yield from _step_crossings(one, other, low, high)
+            else:
+                parallel.append((one, other, low, high))
+
+
+def _common(one: Fraction, other: Fraction) -> Fraction:
+    """The smallest amount that is a whole number of both. 0 stands for no step."""
+    if not one or not other:
+        return one or other
+    top = lcm(one.numerator, other.numerator)
+    return Fraction(top, gcd(one.denominator, other.denominator))
+
+
+def _step_crossings(one: _Line, other: _Line, low: Fraction, high: Fraction) -> Iterator[Fraction]:
+    """Only where one goes from below the other to level or above, or back."""
+    yield from (low, high)
+    cuts = sorted({low, high} | one.edges(low, high) | other.edges(low, high))
+    before: int | None = None
+    for left, right in pairwise(cuts):
+        base, slope = _straight(one.at, left, right)
+        other_base, other_slope = _straight(other.at, left, right)
+        gap, tilt = base - other_base, slope - other_slope
+        if before is not None and before != _sign(gap + tilt * left):
+            yield left
+        before = _sign(gap + tilt * right)
+        if tilt and left <= -gap / tilt <= right:
+            yield -gap / tilt
+
+
+def _sign(value: Fraction) -> int:
+    return (value > 0) - (value < 0)

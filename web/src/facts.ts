@@ -2,6 +2,7 @@
 import type {
   CellStatus,
   Decision,
+  DecisionInputs,
   Evidence,
   FailureReason,
   Metric,
@@ -78,9 +79,35 @@ export function number(value: number, maximumFractionDigits = 4): string {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits }).format(value);
 }
 
+const GIB = 1.073741824;
+/** Vendor units, by how many of our GB each one holds. */
+const UNITS: [number, string][] = [
+  [1, "GB"],
+  [GIB, "GiB"],
+  [1000, "TB"],
+  [1024 * GIB, "TiB"],
+];
+const same = (a: number, b: number) => Math.abs(a - b) < b * 1e-9;
+
+/** 53.6870912 GB is "53.69 GB (50 GiB)", since the vendor wrote 50 GiB. */
 export function amount(metric: Metric, value: number): string {
+  const gib = Math.round((value / GIB) * 4) / 4;
+  if ((metric === "storage_gb" || metric === "transfer_gb") && gib > 0 && same(value / GIB, gib)) {
+    return `${number(value, 2)} GB (${number(gib)} GiB)`;
+  }
   if (metric === "vcpu") return `${number(value)} ${value === 1 ? "processor" : "processors"}`;
   return `${number(value)} ${metric === "active_hours" ? "hours" : "GB"}`;
+}
+
+/** The busy hours are not used when the project must never sleep: the bill is for all month. */
+export function neverSleeps({ needs, category }: DecisionInputs): boolean {
+  return needs.some(
+    (n) =>
+      n.level === "must" &&
+      n.categories.includes(category) &&
+      n.test.type === "feature" &&
+      n.test.feature === "always_on",
+  );
 }
 
 export function day(iso: string): string {
@@ -140,12 +167,15 @@ export function result(decision: Decision, planId: string): PlanResult {
   return found;
 }
 
-/** The AI wrote its words for the first answer only. Don't show them for a different one. */
+/** The AI wrote its words for the first answer only. Don't show them for a different one. With no
+ *  pick, the tip is about what blocked the plans, so it goes with the first inputs too. */
 export function explanationFor(report: Report, decision: Decision) {
   const explanation = report.explanation;
-  if (!explanation || !decision.pick || decision.pick !== report.decision.pick) return null;
-  const same = JSON.stringify(decision.inputs) === JSON.stringify(report.decision.inputs);
-  return { ...explanation, why: same ? explanation.why : null };
+  if (!explanation || decision.outcome === "tie" || decision.pick !== report.decision.pick) return null;
+  const unchanged = JSON.stringify(decision.inputs) === JSON.stringify(report.decision.inputs);
+  // Code writes only a tip. Older reports hold an AI's guess at what to do, with a `why`.
+  if (!decision.pick && (!unchanged || explanation.why)) return null;
+  return { ...explanation, why: unchanged ? explanation.why : null };
 }
 
 // --- Table cells -------------------------------------------------------------
@@ -197,16 +227,39 @@ const PER = {
   vcpu: "processor",
 };
 
+/** What the vendor counts in: "GB", "GiB", "TB". Undefined when it is something else. */
+function vendorUnit(price: Price): { name: string; holds: number } | undefined {
+  if (price.metric !== "storage_gb" && price.metric !== "transfer_gb") return undefined;
+  const holds = (price.sold_in?.value ?? 1) / price.units;
+  const name = UNITS.find(([size]) => same(holds, size))?.[1];
+  return name ? { name, holds } : undefined;
+}
+
+/** ", sold 5 GB at a time, or just 1 GB". */
+function stepWords(price: Price, unit?: { name: string; holds: number }): string {
+  if (!price.sold_in) return "";
+  if (price.sold_in.value == null) return ", sold in steps of an unknown size";
+  const words = (value: number) =>
+    unit ? `${number(value / unit.holds)} ${unit.name}` : amount(price.metric!, value);
+  const smallest = price.smallest_step ? `, or just ${words(price.smallest_step)}` : "";
+  return `, sold ${words(price.sold_in.value)} at a time${smallest}`;
+}
+
 const PERIOD = { hour: "an hour", month: "a month", year: "a year" };
 
 /** What the price is for: "per GB a month", "a month, for each process". */
 function perWords(price: Price): string {
   // Transfer and busy hours are monthly totals already, so `per` means nothing for them.
   const total = price.metric === "transfer_gb" || price.metric === "active_hours";
-  const words = [price.metric ? `per ${PER[price.metric]}` : "", total ? "" : PERIOD[price.per]];
+  const unit = vendorUnit(price);
+  // Without a unit we know the name of, say how much one vendor unit buys.
+  const buys = price.sold_in?.value ? price.sold_in.value / price.units : null;
+  const block = !unit && buys && !same(buys, 1) ? amount(price.metric!, buys) : null;
+  const per = price.metric ? `per ${unit?.name ?? block ?? PER[price.metric]}` : "";
   return (
-    words.filter(Boolean).join(" ") +
-    (price.units === 1 ? "" : `, times ${number(price.units, 20)} vendor units`) +
+    [per, total ? "" : PERIOD[price.per]].filter(Boolean).join(" ") +
+    (unit || buys || price.units === 1 ? "" : `, times ${number(price.units, 20)} vendor units`) +
+    stepWords(price, unit) +
     (price.per_process ? ", for each process" : "")
   );
 }
@@ -218,7 +271,22 @@ export function priceWords(price: Price): string | undefined {
 
 function priceQuotes(price: Price): Quote[] {
   const words = priceWords(price);
-  return price.price.evidence.map((evidence) => ({ about: price.label, evidence, price: words }));
+  return [
+    ...price.price.evidence.map((evidence) => ({ about: price.label, evidence, price: words })),
+    ...(price.sold_in?.evidence ?? []).map((evidence) => ({ about: `${price.label}, sold in steps`, evidence })),
+  ];
+}
+
+function priceFacts(price: Price): AnyFact[] {
+  return price.sold_in ? [price.price, price.sold_in] : [price.price];
+}
+
+/** "The whole bill is $0 up to $5.00 a month. Past that, all of it is charged." */
+export function freeWords(plan: Plan): string | undefined {
+  const free = plan.free_up_to?.value;
+  return free
+    ? `The whole bill is $0 up to ${vendorPrice(free, "a month")}. Past that, all of it is charged.`
+    : undefined;
 }
 
 export function needCell(row: PlanResult, plan: Plan, need: Need): Cell {
@@ -259,7 +327,7 @@ export function amountCell(plan: Plan, metric: Metric): Cell {
   const prices = plan.prices.filter((p) => p.metric === metric);
   const facts: AnyFact[] = [
     ...limits.flatMap((l) => (l.past_limit ? [l.value, l.past_limit] : [l.value])),
-    ...prices.map((p) => p.price),
+    ...prices.flatMap(priceFacts),
   ];
   if (!facts.length) {
     return { status: "unknown", text: "Unknown", quotes: [], notes: [`${name} is not listed.`] };
@@ -297,14 +365,20 @@ export function amountCell(plan: Plan, metric: Metric): Cell {
 }
 
 export function costCell(row: PlanResult, plan: Plan): Cell {
-  const prices = plan.prices.map((p) => p.price);
-  const broken = worst(prices.map((p) => p.status));
+  const free = plan.free_up_to;
+  const facts: AnyFact[] = [...plan.prices.flatMap(priceFacts), ...(free ? [free] : [])];
+  const broken = worst(facts.map((f) => f.status));
+  const freeQuotes = (free?.evidence ?? []).map((evidence) => ({
+    about: "Free up to an amount",
+    evidence,
+    price: freeWords(plan),
+  }));
   const known = row.bill.usd !== null;
   return {
     status: known ? "verified" : broken === "verified" ? "unknown" : broken,
     text: row.bill.usd === null ? "Unknown" : money(row.bill.usd),
-    quotes: uniqueQuotes(plan.prices.flatMap(priceQuotes)),
-    notes: unique([...row.bill.missing, ...prices.flatMap(notes)]),
+    quotes: uniqueQuotes([...freeQuotes, ...plan.prices.flatMap(priceQuotes)]),
+    notes: unique([...row.bill.missing, ...facts.flatMap(notes)]),
   };
 }
 

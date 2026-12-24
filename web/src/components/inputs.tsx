@@ -6,6 +6,7 @@ import {
   headline,
   METRIC_NAMES,
   METRICS,
+  neverSleeps,
   number,
   planName,
   SOURCES,
@@ -278,7 +279,9 @@ export function Amounts(props: {
                 />
               </div>
               <p id={`${metric}-range`} className="sub">
-                {likely(metric, size)}
+                {metric === "active_hours" && known && neverSleeps(known.decision.inputs)
+                  ? "Not used now. The project must never sleep, so all 730 hours count."
+                  : likely(metric, size)}
               </p>
             </li>
           ))}

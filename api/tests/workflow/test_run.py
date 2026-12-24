@@ -249,6 +249,16 @@ async def test_a_decision_stands_without_an_explanation(
     assert "No written explanation" in run.events[-1].message
 
 
+async def test_a_tie_asks_for_no_explanation(db: Conn, db_url: str, world: World) -> None:
+    beta, gamma = world.products[1].plans[0], world.products[2].plans[0]
+    gamma.prices = [p.model_copy(deep=True) for p in beta.prices]
+    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await finished(db, run.id)
+    assert run.status == "done" and run.report
+    assert run.report.decision.outcome == "tie"
+    assert run.report.explanation is None and not world.explained
+
+
 async def test_without_the_ai_missing_facts_stay_unknown(
     db: Conn, db_url: str, world: World
 ) -> None:
