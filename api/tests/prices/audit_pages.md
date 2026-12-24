@@ -303,6 +303,8 @@ Any transfer usage that exceeds your monthly allotment is billed based on the se
 
                     "billable": {
                       "description": "__Read-only__ The amount of network transfer this Linode has used, in GB, past your monthly quota.",
+                    "quota": {
+                      "description": "__Read-only__ The amount of network transfer this Linode adds to your transfer pool, in GB, for the current month's billing cycle.",
 
 <!-- page: https://techdocs.akamai.com/cloud-computing/docs/understanding-how-billing-works -->
 ## GB vs GiB conversion of bytes

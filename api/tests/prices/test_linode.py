@@ -48,7 +48,9 @@ PAGES = {
     f"{DOCS}/network-transfer-usage-and-costs": "Any transfer usage that exceeds your monthly "
     "allotment is billed based on the service region",
     "https://techdocs.akamai.com/linode-api/reference/get-linode-transfer.md": "The amount of "
-    "network transfer this Linode has used, in GB, past your monthly quota.",
+    "network transfer this Linode has used, in GB, past your monthly quota.\n\nThe amount of "
+    "network transfer this Linode adds to your transfer pool, in GB, for the current month's "
+    "billing cycle.",
     f"{DOCS}/create-a-compute-instance": "The root user is the main account and has access to the "
     "entire system, including files and commands.\n\nEach has an address, which is a public IPv4 "
     "address automatically assigned to your Linode. This address is included at no additional cost",

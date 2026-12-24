@@ -101,6 +101,7 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("linode", "", "feature docker", True, "Deploy Docker"),
     ("linode", "", "past storage_gb", "cutoff", "only be increased by upgrading"),
     ("linode", "", "price transfer", ("0.005", PER_GIB), '"hourly": 0.005'),
+    ("linode", "", "past transfer_gb", "pay_as_you_go", "adds to your transfer pool, in GB"),
     ("linode", "", "past transfer_gb", "pay_as_you_go", "in GB, past your monthly quota"),
     ("linode", "", "past transfer_gb", "pay_as_you_go", "gibibytes (GiB)"),
     ("vultr", "", "feature docker", True, "Docker Community Edition"),
