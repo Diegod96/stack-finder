@@ -14,10 +14,11 @@ const NEXT = {
 
 function Breaks({ step: { breaks_first: b } }: { step: GrowthStep }) {
   if (!b) return <p>No known limit is passed.</p>;
+  const { name } = METRICS[b.metric];
   const machine = b.metric === "memory_gb" || b.metric === "vcpu";
   return (
     <p>
-      <strong>{METRICS[b.metric].name} breaks first.</strong> Needs {amount(b.metric, b.usage)}, the plan has{" "}
+      <strong>{name} {name.endsWith("s") ? "break" : "breaks"} first.</strong> Needs {amount(b.metric, b.usage)}, the plan has{" "}
       {amount(b.metric, b.limit)}. {!machine && NEXT[b.past_limit]}
     </p>
   );

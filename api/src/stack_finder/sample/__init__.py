@@ -1,4 +1,5 @@
-"""A made-up report. The vendors, prices and project are invented; links go to example.com."""
+"""Two saved reports. `sample` is for tests: its vendors, prices and project are invented.
+`demo` is a real run on a real public project, with its real quotes, dates and AI cost."""
 
 import json
 from importlib.resources import files
@@ -10,6 +11,12 @@ _folder = files("stack_finder") / "sample"
 
 def sample_report() -> Report:
     return Report.model_validate_json((_folder / "report.json").read_bytes())
+
+
+def demo_report() -> Report:
+    """demo.json is the run's own report, unchanged. Only its id and `recorded` are set here."""
+    report = Report.model_validate_json((_folder / "demo.json").read_bytes())
+    return report.model_copy(update={"id": "demo", "recorded": True})
 
 
 def sample_decisions() -> dict[SizeName, Decision]:

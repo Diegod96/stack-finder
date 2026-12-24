@@ -197,7 +197,7 @@ test("a late answer never replaces a newer choice", async () => {
 
   let answer: (r: Report) => void = () => {};
   const slow = world({ getReport: () => new Promise((done) => (answer = done)) });
-  const opening = slow.flow.openSample();
+  const opening = slow.flow.openDemo();
   slow.flow.reset();
   answer(report);
   await opening;

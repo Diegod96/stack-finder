@@ -57,9 +57,7 @@ export function decisionMarkdown(report: Report, decision: Decision): string {
   const add = (...blocks: string[]) => out.push(...blocks);
 
   add(`# Choosing a ${CATEGORIES[inputs.category]} for ${plain(project.name)}`);
-  if (report.id === "sample") {
-    add("**This is a made-up sample. The vendors, prices and quotes are invented.**");
-  }
+  if (report.recorded) add(`**From a recorded run of a real project, ${day(report.created_at)}.**`);
   add(`Facts as of ${day(report.created_at)}. ${plain(project.summary)}`);
 
   add("## The answer");

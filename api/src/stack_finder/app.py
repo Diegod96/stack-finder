@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 from . import prices, projects, rules, workflow
 from .db import Conn, database_url
-from .sample import sample_report
+from .sample import demo_report, sample_report
 from .shapes import (
     Category,
     DecideRequest,
@@ -117,6 +117,8 @@ async def get_run(run_id: str) -> Run:
 @app.get("/api/reports/{report_id}")
 async def get_report(report_id: str) -> Report:
     """A finished report. `sample` is always there."""
+    if report_id == "demo":
+        return demo_report()
     if report_id == "sample":
         return sample_report()
     async with _conn() as conn:

@@ -28,7 +28,7 @@ export type Setup = {
 
 export type Flow =
   | { step: "start"; error?: string }
-  | { step: "reading"; what: "project" | "sample" }
+  | { step: "reading"; what: "project" | "demo" }
   | {
       step: "setup";
       setup: Setup;
@@ -211,14 +211,14 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       }
     },
 
-    async openSample() {
+    async openDemo() {
       const signal = begin();
-      set({ step: "reading", what: "sample" });
+      set({ step: "reading", what: "demo" });
       try {
-        const report = await api.getReport("sample", signal);
+        const report = await api.getReport("demo", signal);
         if (!signal.aborted) set({ step: "report", report });
       } catch (error) {
-        if (!signal.aborted) set({ step: "start", error: `The sample did not open. ${words(error)}` });
+        if (!signal.aborted) set({ step: "start", error: `The demo did not open. ${words(error)}` });
       }
     },
 

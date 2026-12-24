@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from stack_finder import workflow
 from stack_finder.app import app
 from stack_finder.db import Conn, migrate
-from stack_finder.sample import sample_decisions, sample_report
+from stack_finder.sample import demo_report, sample_decisions, sample_report
 from stack_finder.shapes import (
     Evidence,
     Fact,
@@ -181,6 +181,36 @@ async def test_database_holds_shapes(db: Conn, db_url: str) -> None:
     )
     row = await (await db.execute("select report from reports")).fetchone()
     assert row and Report.model_validate(row[0]) == report
+
+
+async def test_the_demo_needs_no_database_no_ai_and_never_goes_stale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("DATABASE_URL", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        report = (await client.get("/api/reports/demo")).json()
+        saved, picks = report["decision"], set[str]()
+        for size in report["sizes"]:
+            body = {"report_id": "demo", "inputs": saved["inputs"] | {"size": size}}
+            decision = (await client.post("/api/decide", json=body)).json()
+            picks.add(decision["pick"])
+            assert not any(r["price_warning"] for r in decision["results"])
+            if size == saved["inputs"]["size"]:
+                assert decision == saved
+    assert report["recorded"] and report["research_cost_usd"] > 0
+    assert len(picks) > 1
+
+
+def test_the_demo_shows_a_plan_ruled_out_by_the_lock_with_both_proofs() -> None:
+    report = demo_report()
+    decision = report.decision
+    lock = next(n for n in decision.inputs.needs if n.id == "session-locks")
+    assert lock.level == "must" and lock.evidence
+    failed = [
+        c for r in decision.results for c in r.checks if c.need_id == lock.id and c.status == "fail"
+    ]
+    assert failed and all(c.evidence for c in failed)
 
 
 async def test_api_serves_the_sample(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:

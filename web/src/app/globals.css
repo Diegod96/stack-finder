@@ -419,6 +419,7 @@ button.link:hover:not(:disabled) {
   height: 13px;
 }
 .verdict {
+  align-items: baseline;
   font-size: inherit;
   font-weight: 600;
 }
@@ -591,6 +592,7 @@ main > .change {
   color: var(--soft);
 }
 .ask input {
+  text-overflow: ellipsis;
   flex: 1;
   min-width: 0;
   padding: 0;
@@ -1107,6 +1109,10 @@ code {
 }
 .plot .name {
   font-weight: 600;
+  /* Keeps a name readable where it crosses the line. */
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 4px;
 }
 .grid {
   stroke: var(--line);
@@ -1375,10 +1381,14 @@ code {
 .plans th,
 .plans td {
   padding: 0;
-  border-bottom: 1px solid var(--line);
 }
-.plans tbody tr:last-child > * {
-  border-bottom: 0;
+/* On top, so the next row's sticky name can never cover it. */
+.plans tbody tr > * {
+  border-top: 1px solid var(--line);
+}
+/* "PS-10" moves to the next line whole. */
+.plans .plan-label {
+  display: inline-block;
 }
 .plans thead th {
   min-width: 88px;
@@ -1666,9 +1676,15 @@ pre {
   }
   .left-out li > :nth-child(n + 3) {
     grid-column: 2;
+    justify-self: start;
   }
   .stories {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .start-on {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
   }
   .proof {
     padding: 14px 12px 16px;

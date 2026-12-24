@@ -73,7 +73,9 @@ export function Chart(props: {
       });
     } else {
       const must = decision.inputs.needs.filter((n) => n.level === "must").map((n) => n.id);
-      const blocked = row.checks.find((c) => c.status !== "pass" && must.includes(c.need_id));
+      // The proof that rules it out, not a fact that is only unknown.
+      const wanted = row.status === "fails" ? "fail" : "unknown";
+      const blocked = row.checks.find((c) => c.status === wanted && must.includes(c.need_id));
       const column = row.status === "price_too_old" ? "age" : blocked ? `need:${blocked.need_id}` : "result";
       out.push({ row, why: row.reasons.join(" "), column });
     }
@@ -222,7 +224,7 @@ function Plot(props: {
     const text = d.id === pick ? `Pick: ${d.name}` : d.name;
     const long = text.length * 6.8;
     const left = Math.min(Math.max(2, x(d.cost) - long - 6), width - long);
-    const label = { text, left, right: left + long, y: y(d.gets) - 12 };
+    const label = { text, left, right: left + long, y: y(d.gets) - 17 };
     const clash = names.some(
       (n) => Math.abs(n.y - label.y) < 17 && n.left < label.right + 6 && label.left < n.right + 6,
     );
@@ -257,7 +259,7 @@ function Plot(props: {
           >
             <g aria-hidden="true">
               <text className="axis" x={0} y={12}>
-                {SIDES[side]}
+                {SIDES[side]}, low end stretched
               </text>
               {rows.map((a) => (
                 <g key={a}>

@@ -31,7 +31,7 @@ export default function Home() {
     return () => control.reset();
   }, [control]);
   const runId =
-    flow.step === "running" ? flow.runId : flow.step === "report" && flow.report.id !== "sample" ? flow.report.id : null;
+    flow.step === "running" ? flow.runId : flow.step === "report" && flow.report.id !== "demo" ? flow.report.id : null;
   useEffect(() => {
     if (flow === START || (flow.step === "start" && !flow.error)) return;
     history.replaceState(null, "", runId ? `?run=${encodeURIComponent(runId)}` : location.pathname);
@@ -80,8 +80,8 @@ export default function Home() {
               {reading === "project" ? "Reading" : "Read project"}
             </button>
           </form>
-          <button type="button" onClick={control.openSample} disabled={busy}>
-            {reading === "sample" ? "Opening" : "Open the sample"}
+          <button type="button" onClick={control.openDemo} disabled={busy}>
+            {reading === "demo" ? "Opening" : "Open the demo"}
           </button>
           <button type="button" className="ghost" onClick={toggleTheme} aria-label="Switch between light and dark">
             <Icon name="theme" />
@@ -92,8 +92,8 @@ export default function Home() {
         {flow.step === "start" && flow.error && <p role="alert" className="change bad">{flow.error}</p>}
         {reading && (
           <p role="status" className="card pad reading">
-            {reading === "sample"
-              ? "Opening the made-up sample"
+            {reading === "demo"
+              ? "Opening the demo, a recorded run of a real project"
               : "Reading your project. We only read a few files, and never run any code."}
           </p>
         )}
@@ -152,7 +152,7 @@ function Welcome() {
           <span>With its cost, the runner-up and what would change it.</span>
         </li>
       </ol>
-      <p className="sub">Just looking? Open the sample. It is made up, and says so.</p>
+      <p className="sub">Just looking? Open the demo. It is a recorded run of a real project.</p>
     </section>
   );
 }

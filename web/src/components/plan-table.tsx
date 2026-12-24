@@ -131,6 +131,12 @@ export function PlanTable(props: {
     cell.scrollIntoView({ block: "center", inline: "nearest", behavior: still ? "auto" : "smooth" });
   }, [jump]);
 
+  // Another size is a new answer, so the results and costs come back into view.
+  const size = decision.inputs.size.name;
+  useEffect(() => {
+    if (scroll.current) scroll.current.scrollLeft = 0;
+  }, [size]);
+
   // Counts the columns past the right edge, so the page can say they are there.
   useEffect(() => {
     const box = scroll.current;
