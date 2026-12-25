@@ -1,2 +1,292 @@
 # ===== Email services ========================================================
-# None yet. rates.toml says how to write one.
+
+# Every bill counts emails sent. Where a vendor also counts received ones, a note says so.
+# No vendor but Resend says whether part of a thousand extra emails is charged as a whole thousand.
+# The others are charged by the email here, which can be too low by less than the price of 1,000.
+
+[[product]]
+id = "resend"
+name = "Resend"
+vendor = "Resend"
+category = "email"
+url = "https://resend.com"
+logo = { file = "resend.png", from = "https://resend.com/static/favicons/favicon@180x180.png" }
+checked = 2026-12-25T02:10:00Z
+
+[product.sources]
+pricing = { url = "https://resend.com/pricing", covers = "prices" }
+pricing_help = { url = "https://resend.com/docs/knowledge-base/what-is-resend-pricing", covers = "prices" }
+quotas = { url = "https://resend.com/docs/knowledge-base/account-quotas-and-limits", covers = "docs" }
+bounced = { url = "https://resend.com/docs/webhooks/emails/bounced", covers = "docs" }
+
+[product.features]
+smtp = { value = true, from = "pricing", quote = "All plans include: RESTful API, SMTP relay", section = "Marketing plans" }
+email_webhooks = { value = true, from = "pricing", quote = "All plans include: RESTful API, SMTP relay, official SDKs, inbound emails, batch sending, open & link tracking, React Email, multi-region, DKIM/SPF/DMARC, webhooks", section = "Marketing plans", also = [{ from = "bounced", quote = "Received when an email bounces. Event triggered whenever the recipient's mail server permanently rejected the email.", section = "email.bounced" }] }
+inbound_email = { value = true, from = "pricing", quote = "All plans include: RESTful API, SMTP relay, official SDKs, inbound emails", section = "Marketing plans", also = [{ from = "pricing", quote = "Each received email counts towards your transactional emails quota.", section = "How are inbound emails counted?" }], note = "Received emails count as emails in the plan" }
+marketing_email = { value = true, from = "pricing", quote = "Can I send my newsletter through the /emails API instead of Broadcasts? Yes. A newsletter can be sent through the /emails API, or through the /broadcasts API", section = "Can I send my newsletter through the /emails API instead of Broadcasts?", note = "Broadcasts, the newsletter tool, is free up to 1,000 contacts. Past that it costs from $40 a month more, which is not in the price" }
+
+[[product.plans]]
+id = "free"
+name = "Free"
+is_free = true
+prices = [
+  { id = "base", label = "Free", value = 0, from = "pricing", quote = "Free $0/mo 3,000", section = "Transactional Email" },
+]
+limits = [
+  { metric = "emails", value = 3000, from = "quotas", quote = "Transactional emails: daily email quota of 100 emails/day and 3,000 emails/month. This quota includes both sent and received emails.", section = "Free Account Quotas and Limits", under = "", note = "Received emails count too, and so does each person in To, CC and BCC", past = { value = "cutoff", from = "quotas", quote = "When a quota stops a send, the API returns a `429` error with `daily_quota_exceeded` or `monthly_quota_exceeded`. Resend doesn't queue or retry that email.", section = "What are Resend account quotas and limits?", under = "" } },
+  { metric = "emails_per_day", value = 100, from = "quotas", quote = "Transactional emails: daily email quota of 100 emails/day and 3,000 emails/month. This quota includes both sent and received emails.", section = "Free Account Quotas and Limits", under = "", note = "The day starts at midnight UTC. Received emails count too", past = { value = "cutoff", from = "quotas", quote = "When a quota stops a send, the API returns a `429` error with `daily_quota_exceeded` or `monthly_quota_exceeded`. Resend doesn't queue or retry that email.", section = "What are Resend account quotas and limits?", under = "" } },
+]
+first_paid_price = { value = 20, from = "pricing", quote = "Pro $20/mo 50,000 $0.90", section = "Transactional Email" }
+
+[[product.plans]]
+id = "pro-50k"
+name = "Pro 50,000"
+under = "Pro"
+prices = [
+  { id = "base", label = "Pro", value = 20, from = "pricing", quote = "Pro $20/mo 50,000 $0.90", section = "Transactional Email" },
+  { id = "emails", label = "Extra emails", kind = "usage", metric = "emails", units = 0.001, value = 0.9, from = "pricing_help", quote = "Pro $20/mo 50,000 $0.90", section = "Transactional Email", under = "", also = [{ from = "pricing_help", quote = "overage rates apply only to emails sent beyond the included monthly volume", section = "Transactional Email" }], sold_in = { value = 1000, from = "pricing", quote = "Overages are billed in buckets of 1,000 emails at your plan's overage rate.", section = "What happens if I send more emails than my plan allows?", under = "" } },
+  { id = "daily", label = "Emails in one day", kind = "usage", metric = "emails_per_day", value = 0, from = "pricing_help", quote = "Paid plans have no daily sending limit", section = "Transactional Email", under = "" },
+]
+limits = [
+  { metric = "emails", value = 50000, from = "pricing", quote = "Pro $20/mo 50,000 $0.90", section = "Transactional Email", under = "", also = [{ from = "pricing_help", quote = "Transactional Email plans are based on the number of emails sent and received each month.", section = "Transactional Email" }], note = "Received emails count too, and so does each person in To, CC and BCC", past = { value = "pay_as_you_go", from = "pricing", quote = "With pay-as-you-go pricing, you can continue sending beyond your monthly quota and only pay for what you use.", section = "What happens if I send more emails than my plan allows?", under = "", also = [{ from = "quotas", quote = "Overages are off until a team admin turns on Transactional pay-as-you-go on the Usage page. While they are off, sending stops at your monthly quota until the next billing cycle.", section = "Overage Limits" }], note = "Off until you turn on Transactional pay-as-you-go on the Usage page. Until then sending stops at the quota. It also stops at 5 times the quota, unless you raise that limit" } },
+]
+
+[[product.plans]]
+id = "pro-100k"
+name = "Pro 100,000"
+under = "Pro"
+prices = [
+  { id = "base", label = "Pro", value = 35, from = "pricing", quote = "Pro $35/mo 100,000 $0.90", section = "Transactional Email" },
+  { id = "emails", label = "Extra emails", kind = "usage", metric = "emails", units = 0.001, value = 0.9, from = "pricing_help", quote = "Pro $35/mo 100,000 $0.90", section = "Transactional Email", under = "", also = [{ from = "pricing_help", quote = "overage rates apply only to emails sent beyond the included monthly volume", section = "Transactional Email" }], sold_in = { value = 1000, from = "pricing", quote = "Overages are billed in buckets of 1,000 emails at your plan's overage rate.", section = "What happens if I send more emails than my plan allows?", under = "" } },
+  { id = "daily", label = "Emails in one day", kind = "usage", metric = "emails_per_day", value = 0, from = "pricing_help", quote = "Paid plans have no daily sending limit", section = "Transactional Email", under = "" },
+]
+limits = [
+  { metric = "emails", value = 100000, from = "pricing", quote = "Pro $35/mo 100,000 $0.90", section = "Transactional Email", under = "", also = [{ from = "pricing_help", quote = "Transactional Email plans are based on the number of emails sent and received each month.", section = "Transactional Email" }], note = "Received emails count too, and so does each person in To, CC and BCC", past = { value = "pay_as_you_go", from = "pricing", quote = "With pay-as-you-go pricing, you can continue sending beyond your monthly quota and only pay for what you use.", section = "What happens if I send more emails than my plan allows?", under = "", also = [{ from = "quotas", quote = "Overages are off until a team admin turns on Transactional pay-as-you-go on the Usage page. While they are off, sending stops at your monthly quota until the next billing cycle.", section = "Overage Limits" }], note = "Off until you turn on Transactional pay-as-you-go on the Usage page. Until then sending stops at the quota. It also stops at 5 times the quota, unless you raise that limit" } },
+]
+
+[[product.plans]]
+id = "scale-100k"
+name = "Scale 100,000"
+under = "Scale"
+prices = [
+  { id = "base", label = "Scale", value = 90, from = "pricing", quote = "Scale $90/mo 100,000 $0.90", section = "Transactional Email" },
+  { id = "emails", label = "Extra emails", kind = "usage", metric = "emails", units = 0.001, value = 0.9, from = "pricing_help", quote = "Scale $90/mo 100,000 $0.90", section = "Transactional Email", under = "", also = [{ from = "pricing_help", quote = "overage rates apply only to emails sent beyond the included monthly volume", section = "Transactional Email" }], sold_in = { value = 1000, from = "pricing", quote = "Overages are billed in buckets of 1,000 emails at your plan's overage rate.", section = "What happens if I send more emails than my plan allows?", under = "" } },
+  { id = "daily", label = "Emails in one day", kind = "usage", metric = "emails_per_day", value = 0, from = "pricing_help", quote = "Paid plans have no daily sending limit", section = "Transactional Email", under = "" },
+]
+limits = [
+  { metric = "emails", value = 100000, from = "pricing", quote = "Scale $90/mo 100,000 $0.90", section = "Transactional Email", under = "", also = [{ from = "pricing_help", quote = "Transactional Email plans are based on the number of emails sent and received each month.", section = "Transactional Email" }], note = "Received emails count too, and so does each person in To, CC and BCC", past = { value = "pay_as_you_go", from = "pricing", quote = "With pay-as-you-go pricing, you can continue sending beyond your monthly quota and only pay for what you use.", section = "What happens if I send more emails than my plan allows?", under = "", also = [{ from = "quotas", quote = "Overages are off until a team admin turns on Transactional pay-as-you-go on the Usage page. While they are off, sending stops at your monthly quota until the next billing cycle.", section = "Overage Limits" }], note = "Off until you turn on Transactional pay-as-you-go on the Usage page. Until then sending stops at the quota. It also stops at 5 times the quota, unless you raise that limit" } },
+]
+
+[[product]]
+id = "postmark"
+name = "Postmark"
+vendor = "Postmark"
+category = "email"
+url = "https://postmarkapp.com"
+logo = { file = "postmark.png", from = "https://postmarkapp.com/images/apple-touch-icon.png" }
+checked = 2026-12-25T02:10:00Z
+
+[product.sources]
+pricing = { url = "https://postmarkapp.com/pricing", covers = "prices" }
+monthly = { url = "https://postmarkapp.com/support/article/1107-how-does-monthly-pricing-work", covers = "prices" }
+tiers = { url = "https://postmarkapp.com/blog/new-we-made-pro-and-platform-tier-features-accessible-to-lower-volume-email-plans", covers = "docs" }
+update = { url = "https://postmarkapp.com/updates/pro-and-platform-tier-features-now-accessible-to-lower-volume-plans", covers = "docs" }
+free_inbound = { url = "https://postmarkapp.com/blog/announcing-the-postmark-challenge-inbox-innovators", covers = "docs" }
+smtp = { url = "https://postmarkapp.com/developer/user-guide/send-email-with-smtp", covers = "docs" }
+bounces = { url = "https://postmarkapp.com/developer/webhooks/bounce-webhook", covers = "docs" }
+
+[product.features]
+smtp = { value = true, from = "smtp", quote = "With SMTP access at your disposal, you can simply change a configuration setting in your application and instantly switch delivery to Postmark.", section = "Why use SMTP instead of the API?" }
+email_webhooks = { value = true, from = "bounces", quote = "A bounce webhook will push a JSON event to your application right after Postmark processes the bounce report.", section = "What is a bounce webhook?" }
+marketing_email = { value = true, from = "pricing", quote = "Can I send bulk marketing email through Postmark? Yes you can!", section = "Can I send bulk marketing email through Postmark?", note = "Send it through a Broadcast stream, apart from the app's own emails. Postmark does not mix the two" }
+
+[[product.plans]]
+id = "free"
+name = "Free"
+is_free = true
+prices = [
+  { id = "base", label = "Free", value = 0, from = "pricing", quote = "$0.00/mo Test your integration with 100 emails/month", section = "Free" },
+]
+limits = [
+  { metric = "emails", value = 100, from = "pricing", quote = "100 emails/month. No overages allowed in this plan.", section = "Free", note = "Received emails count too", past = { value = "cutoff", from = "monthly", quote = "We offer a Free Developer plan that is limited to 100 emails a month with no monthly overages allowed.", section = "Custom activity retention: Starts at $5/month", under = "" } },
+]
+first_paid_price = { value = 15, from = "tiers", quote = "The Basic tier remains unchanged at $15/month for 10,000 emails.", section = "What's changed?" }
+
+[product.plans.features]
+inbound_email = { value = true, from = "free_inbound", quote = "Our free trial includes up to 100 inbound emails per month", section = "Getting started & how to participate", under = "", also = [{ from = "pricing", quote = "Do you offer a free trial? All new accounts start off on our free developer plan with 100 emails per month.", section = "Do you offer a free trial?" }], note = "Received emails count as emails in the plan" }
+
+[[product.plans]]
+id = "basic"
+name = "Basic"
+prices = [
+  { id = "base", label = "Basic", value = 15, from = "pricing", quote = "$15.00/mo For solo developers and smaller teams Starting at 10,000 emails/month.", section = "Basic" },
+  { id = "emails", label = "Extra emails", kind = "usage", metric = "emails", units = 0.001, value = 1.8, from = "pricing", quote = "Starting at 10,000 emails/month. Extra emails @ $1.80 / 1,000", section = "Basic", note = "Postmark does not say if part of 1,000 is charged as a whole. It is charged by the email here. A plan for more emails can cost less than the extra emails: its price is behind a slider on Postmark's page" },
+]
+limits = [
+  { metric = "emails", value = 10000, from = "pricing", quote = "$15.00/mo For solo developers and smaller teams Starting at 10,000 emails/month.", section = "Basic", note = "Received emails count too, and so does each person in CC and BCC", past = { value = "pay_as_you_go", from = "monthly", quote = "Your service will continue working if you send/receive more than your limit, and you'll be charged overages for the additional emails you use in your next month's bill.", section = "What happens if I need more emails than my plan allows?", under = "", note = "This cannot be turned off" } },
+]
+
+[product.plans.features]
+inbound_email = { value = false, from = "tiers", quote = "Need inbound processing? Jump to 50k plan at $60.50/month", section = "What's changed?", under = "", also = [{ from = "tiers", quote = "Pro features at 10K volume: was $60.50/month, now $16.50/month", section = "What's changed?" }, { from = "tiers", quote = "The Basic tier remains unchanged at $15/month for 10,000 emails.", section = "What's changed?" }], note = "Pro and Platform list it, and Basic does not. The table on the pricing page has a dash for Basic" }
+
+[[product.plans]]
+id = "pro"
+name = "Pro"
+prices = [
+  { id = "base", label = "Pro", value = 16.5, from = "pricing", quote = "$16.50/mo For start-ups and small businesses Starting at 10,000 emails/month.", section = "Pro" },
+  { id = "emails", label = "Extra emails", kind = "usage", metric = "emails", units = 0.001, value = 1.3, from = "pricing", quote = "Starting at 10,000 emails/month. Extra emails @ $1.30 / 1,000", section = "Pro", note = "Postmark does not say if part of 1,000 is charged as a whole. It is charged by the email here. A plan for more emails can cost less than the extra emails: its price is behind a slider on Postmark's page" },
+]
+limits = [
+  { metric = "emails", value = 10000, from = "pricing", quote = "$16.50/mo For start-ups and small businesses Starting at 10,000 emails/month.", section = "Pro", note = "Received emails count too, and so does each person in CC and BCC", past = { value = "pay_as_you_go", from = "monthly", quote = "Your service will continue working if you send/receive more than your limit, and you'll be charged overages for the additional emails you use in your next month's bill.", section = "What happens if I need more emails than my plan allows?", under = "", note = "This cannot be turned off" } },
+]
+
+[product.plans.features]
+inbound_email = { value = true, from = "update", quote = "10K Pro ($16.50/month) - For startups and small businesses 10,000 emails included Up to 6 users Up to 10 servers and 30 streams Inbound email processing", section = "Choose the plan that fits your needs", under = "", note = "Received emails count as emails in the plan" }
+
+[[product]]
+id = "amazon-ses"
+name = "Amazon SES"
+vendor = "Amazon"
+category = "email"
+url = "https://aws.amazon.com/ses/"
+logo = { file = "amazon-ses.png", from = "https://console.aws.amazon.com/favicon.ico" }
+checked = 2026-12-25T02:10:00Z
+
+[product.sources]
+pricing = { url = "https://aws.amazon.com/ses/pricing/", covers = "prices" }
+home = { url = "https://aws.amazon.com/ses/", covers = "docs" }
+smtp = { url = "https://docs.aws.amazon.com/ses/latest/dg/smtp-credentials.html", covers = "docs" }
+events = { url = "https://docs.aws.amazon.com/ses/latest/dg/monitor-sending-activity-using-notifications.html", covers = "docs" }
+receive = { url = "https://docs.aws.amazon.com/ses/latest/dg/receiving-email.html", covers = "docs" }
+
+[product.features]
+smtp = { value = true, from = "pricing", quote = "Send transactional and marketing email at scale using the SES API, SMTP interface, or an AWS SDK.", section = "Compare plans", also = [{ from = "smtp", quote = "You need Amazon SES SMTP credentials to access the SES SMTP interface.", section = "Obtaining Amazon SES SMTP credentials using IAM" }], note = "Use the SES SMTP interface. The other choice, Mail Manager SMTP, also charges for processing each email" }
+email_webhooks = { value = true, from = "events", quote = "Amazon SES can notify you of bounce or complaint events in three ways: by sending a notification email, by notifying an Amazon SNS topic, or by publishing sending events.", section = "Setting up event notifications for Amazon SES", note = "It goes through Amazon SNS, which you set up to call your app" }
+inbound_email = { value = true, from = "receive", quote = "you can also configure SES to receive email on behalf of one or more of your domains", section = "Email receiving with Amazon SES", note = "Only in some AWS regions. Received emails are charged apart, and are not in the price" }
+marketing_email = { value = true, from = "home", quote = "Whether you use an email software to send transactional emails, marketing emails, or newsletter emails, you pay only for what you use.", section = "Why Amazon SES?", note = "It sends them. Writing them and keeping the list is up to you or another tool" }
+
+[[product.plans]]
+id = "a-la-carte"
+name = "À la carte"
+prices = [
+  { id = "emails", label = "Emails", kind = "usage", metric = "emails", units = 0.001, value = 0.1, from = "pricing", quote = "Outbound email $0.10 / 1,000 emails", section = "À la carte pricing", under = "", also = [{ from = "pricing", quote = "With Amazon SES à la carte pricing, you pay only for what you use with no minimum fees or mandatory service usage.", section = "À la carte pricing" }], note = "New accounts start on Essentials. Switch to à la carte in the SES console to get this price. A new account can send only 200 emails a day, and only to addresses you verified, until Amazon approves your request. Attachments cost $0.12 a GB more" },
+]
+limits = []
+
+[[product.plans]]
+id = "essentials"
+name = "Essentials"
+prices = [
+  { id = "emails-10m", label = "Emails, up to 10 million", kind = "usage", metric = "emails", units = 0.001, value = 0.16, from = "pricing", quote = "0 – 10M emails1 / month $0.16 per 1,000 emails2", section = "Amazon SES Pricing Plans", note = "A new account can send only 200 emails a day, and only to addresses you verified, until Amazon approves your request. Attachments cost $0.12 a GB more", up_to = { value = 10000000, from = "pricing", quote = "0 – 10M emails1 / month", section = "Amazon SES Pricing Plans", under = "" } },
+  { id = "emails-100m", label = "Emails, 10 to 100 million", kind = "usage", metric = "emails", units = 0.001, value = 0.14, from = "pricing", quote = "10 – 100M emails / month $0.14 per 1,000 emails", section = "Amazon SES Pricing Plans", above = { value = 10000000, from = "pricing", quote = "10 – 100M emails / month", section = "Amazon SES Pricing Plans", under = "" }, up_to = { value = 100000000, from = "pricing", quote = "10 – 100M emails / month", section = "Amazon SES Pricing Plans", under = "" } },
+  { id = "emails-more", label = "Emails, past 100 million", kind = "usage", metric = "emails", units = 0.001, value = 0.11, from = "pricing", quote = "> 100M emails / month $0.11 per 1,000 emails", section = "Amazon SES Pricing Plans", above = { value = 100000000, from = "pricing", quote = "> 100M emails / month", section = "Amazon SES Pricing Plans", under = "" } },
+]
+limits = []
+
+[[product]]
+id = "mailgun"
+name = "Mailgun"
+vendor = "Mailgun"
+category = "email"
+url = "https://www.mailgun.com"
+logo = { file = "mailgun.png", from = "https://www.mailgun.com/wp-content/themes/simpletexting-theme-blank/assets/favicon/apple-touch-icon-180x180.png" }
+checked = 2026-12-25T02:10:00Z
+
+[product.sources]
+pricing = { url = "https://www.mailgun.com/pricing/", covers = "prices" }
+extra = { url = "https://help.mailgun.com/hc/en-us/articles/6745531451547-What-happens-if-I-send-more-emails-than-my-monthly-plan-provides", covers = "prices" }
+free = { url = "https://help.mailgun.com/hc/en-us/articles/203068914-What-does-the-Free-plan-offer", covers = "docs" }
+free_stop = { url = "https://help.mailgun.com/hc/en-us/articles/43583501539355-Mailgun-Integration-Guide-Replit-AI-Powered-Email-Setup", covers = "docs" }
+webhooks = { url = "https://documentation.mailgun.com/docs/mailgun/user-manual/webhooks/webhooks", covers = "docs" }
+newsletters = { url = "https://www.mailgun.com/solutions/email-newsletter-service/", covers = "docs" }
+
+[product.features]
+marketing_email = { value = true, from = "newsletters", quote = "Mailgun has a variety of features for companies in need of sending email newsletters.", section = "Explore beyond email newsletters", note = "It sends them and keeps lists. For an editor made for newsletters, Mailgun points to its sister service Mailjet" }
+
+[[product.plans]]
+id = "free"
+name = "Free"
+is_free = true
+prices = [
+  { id = "base", label = "Free", value = 0, from = "pricing", quote = "Free Test us out for $0/mo 3,000 emails/mo included", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "" },
+]
+limits = [
+  { metric = "emails", value = 3000, from = "pricing", quote = "Free Test us out for $0/mo 3,000 emails/mo included", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "", past = { value = "cutoff", from = "free_stop", quote = "What if I exceed the free tier limit? Mailgun stops sending until the next day or you upgrade to a paid plan.", section = "FAQ", under = "" } },
+  { metric = "emails_per_day", value = 100, from = "free", quote = "Mailgun's Free plan requires no credit card and offers the following: 100 messages per day", section = "Overview", under = "", also = [{ from = "pricing", quote = "Free Test us out for $0/mo 3,000 emails/mo included Try for free Features include: 100 emails per day", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs." }], past = { value = "cutoff", from = "free_stop", quote = "What if I exceed the free tier limit? Mailgun stops sending until the next day or you upgrade to a paid plan.", section = "FAQ", under = "" } },
+]
+first_paid_price = { value = 15, from = "pricing", quote = "Basic Starting at $15/mo 10,000 emails/mo included", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs." }
+
+[product.plans.features]
+smtp = { value = true, from = "pricing", quote = "Free Test us out for $0/mo 3,000 emails/mo included Try for free Features include: 100 emails per day Ticket support RESTful email APIs and SMTP relay", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "" }
+email_webhooks = { value = true, from = "pricing", quote = "Free Test us out for $0/mo 3,000 emails/mo included Try for free Features include: 100 emails per day Ticket support RESTful email APIs and SMTP relay 1 custom sending domain Tracking, analytics, and webhooks", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "", also = [{ from = "webhooks", quote = "permanent_fail Mailgun could not deliver the email to the recipient email server due to a permanent failure", section = "Webhooks" }] }
+inbound_email = { value = true, from = "pricing", quote = "Free Test us out for $0/mo 3,000 emails/mo included Try for free Features include: 100 emails per day Ticket support RESTful email APIs and SMTP relay 1 custom sending domain Tracking, analytics, and webhooks 1 API key Email analytics and reporting 1 day log retention 1 inbound route", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "", note = "One route, the rule that says where received email goes" }
+
+[[product.plans]]
+id = "basic"
+name = "Basic"
+prices = [
+  { id = "base", label = "Basic", value = 15, from = "pricing", quote = "Basic Starting at $15/mo 10,000 emails/mo included", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "" },
+  { id = "emails", label = "Extra emails", kind = "usage", metric = "emails", units = 0.001, value = 1.8, from = "extra", quote = "Per 1,000 messages Plan: Basic Plan: Foundation Plan: Scale", section = "Overview", under = "", also = [{ from = "extra", quote = "10,000 $1.80 N/A N/A", section = "Overview" }], note = "Mailgun does not say if part of 1,000 is charged as a whole. It is charged by the email here" },
+  { id = "daily", label = "Emails in one day", kind = "usage", metric = "emails_per_day", value = 0, from = "pricing", quote = "Basic Starting at $15/mo 10,000 emails/mo included Get started Features include: No daily email limit", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "" },
+]
+limits = [
+  { metric = "emails", value = 10000, from = "pricing", quote = "Basic Starting at $15/mo 10,000 emails/mo included", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "", past = { value = "pay_as_you_go", from = "extra", quote = "Additional email charges will be automatically billed when your plan renews.", section = "Overview", under = "", also = [{ from = "extra", quote = "Extra usage cannot be deactivated.", section = "Overview" }] } },
+]
+
+[product.plans.features]
+smtp = { value = true, from = "pricing", quote = "Basic Starting at $15/mo 10,000 emails/mo included Get started Features include: No daily email limit Monthly email overage options RESTful email APIs and SMTP relay", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "" }
+email_webhooks = { value = true, from = "pricing", quote = "Basic Starting at $15/mo 10,000 emails/mo included Get started Features include: No daily email limit Monthly email overage options RESTful email APIs and SMTP relay 1 custom sending domain Tracking, analytics, and webhooks", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "", also = [{ from = "webhooks", quote = "permanent_fail Mailgun could not deliver the email to the recipient email server due to a permanent failure", section = "Webhooks" }] }
+inbound_email = { value = true, from = "pricing", quote = "Basic Starting at $15/mo 10,000 emails/mo included Get started Features include: No daily email limit Monthly email overage options RESTful email APIs and SMTP relay 1 custom sending domain Tracking, analytics, and webhooks 1 API key Email analytics and reporting Customizable dashboardNew 1 day log retention 5 inbound routes", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "", note = "5 routes, the rules that say where received email goes" }
+
+[[product.plans]]
+id = "foundation"
+name = "Foundation"
+prices = [
+  { id = "base", label = "Foundation", value = 35, from = "pricing", quote = "Foundation Free for 1 month, then $35/mo 50,000 emails/mo included", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "", note = "The first month is a free trial" },
+  { id = "emails-100k", label = "Extra emails, up to 100,000", kind = "usage", metric = "emails", units = 0.001, value = 1.3, from = "extra", quote = "Per 1,000 messages Plan: Basic Plan: Foundation Plan: Scale", section = "Overview", under = "", also = [{ from = "extra", quote = "50,000 $1.80 $1.30 N/A", section = "Overview" }], note = "Mailgun does not say if part of 1,000 is charged as a whole. It is charged by the email here", up_to = { value = 100000, from = "extra", quote = "100,000 $1.80 $1.10 $1.10", section = "Overview", under = "", also = [{ from = "extra", quote = "based on your sending volume tier, i.e. how many messages your account has sent so far during the month", section = "Overview" }] } },
+  { id = "emails-more", label = "Extra emails, past 100,000", kind = "usage", metric = "emails", units = 0.001, value = 1.1, from = "extra", quote = "Per 1,000 messages Plan: Basic Plan: Foundation Plan: Scale", section = "Overview", under = "", also = [{ from = "extra", quote = "100,000 $1.80 $1.10 $1.10", section = "Overview" }], note = "Mailgun does not say if part of 1,000 is charged as a whole. It is charged by the email here. A plan for more emails can cost less: its price is behind a slider on Mailgun's page", above = { value = 100000, from = "extra", quote = "100,000 $1.80 $1.10 $1.10", section = "Overview", under = "", also = [{ from = "extra", quote = "based on your sending volume tier, i.e. how many messages your account has sent so far during the month", section = "Overview" }] } },
+  { id = "daily", label = "Emails in one day", kind = "usage", metric = "emails_per_day", value = 0, from = "pricing", quote = "Foundation Free for 1 month, then $35/mo 50,000 emails/mo included Start free trial Everything on Basic plus...", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "", also = [{ from = "pricing", quote = "Basic Starting at $15/mo 10,000 emails/mo included Get started Features include: No daily email limit", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs." }] },
+]
+limits = [
+  { metric = "emails", value = 50000, from = "pricing", quote = "Foundation Free for 1 month, then $35/mo 50,000 emails/mo included", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "", past = { value = "pay_as_you_go", from = "extra", quote = "Additional email charges will be automatically billed when your plan renews.", section = "Overview", under = "", also = [{ from = "extra", quote = "Extra usage cannot be deactivated.", section = "Overview" }] } },
+]
+
+[product.plans.features]
+smtp = { value = true, from = "pricing", quote = "Foundation Free for 1 month, then $35/mo 50,000 emails/mo included Start free trial Everything on Basic plus... Full access to our RESTful email APIs and SMTP relays", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "" }
+email_webhooks = { value = true, from = "pricing", quote = "Foundation Free for 1 month, then $35/mo 50,000 emails/mo included Start free trial Everything on Basic plus... Full access to our RESTful email APIs and SMTP relays 1,000 custom sending domains Email template builder and API Tracking, analytics, and webhooks", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "", also = [{ from = "webhooks", quote = "permanent_fail Mailgun could not deliver the email to the recipient email server due to a permanent failure", section = "Webhooks" }] }
+inbound_email = { value = true, from = "pricing", quote = "Foundation Free for 1 month, then $35/mo 50,000 emails/mo included Start free trial Everything on Basic plus... Full access to our RESTful email APIs and SMTP relays 1,000 custom sending domains Email template builder and API Tracking, analytics, and webhooks 5 days log retention 1 day message retention Full access to inbound routing", section = "Need more? Get in touch with our team to tailor an Enterprise experience to fit your needs.", under = "" }
+
+[[product]]
+id = "cloudflare-email"
+name = "Cloudflare Email Service"
+vendor = "Cloudflare"
+category = "email"
+url = "https://developers.cloudflare.com/email-service/"
+logo = { file = "cloudflare.png", from = "https://www.cloudflare.com/apple-touch-icon.png" }
+checked = 2026-12-25T02:10:00Z
+
+[product.sources]
+pricing = { url = "https://developers.cloudflare.com/email-service/platform/pricing/", covers = "prices" }
+workers = { url = "https://developers.cloudflare.com/workers/platform/pricing/", covers = "prices" }
+faq = { url = "https://developers.cloudflare.com/email-service/reference/faq/", covers = "docs" }
+overview = { url = "https://developers.cloudflare.com/email-service/", covers = "docs" }
+smtp = { url = "https://developers.cloudflare.com/email-service/api/send-emails/smtp/", covers = "docs" }
+events = { url = "https://developers.cloudflare.com/email-service/reference/event-subscriptions/", covers = "docs" }
+bounces = { url = "https://developers.cloudflare.com/email-service/examples/email-sending/sync-recipient-records/", covers = "docs" }
+
+[product.features]
+smtp = { value = true, from = "smtp", quote = "Cloudflare Email Service exposes an authenticated SMTP submission endpoint so you can send emails from any application", section = "SMTP", note = "Only on port 465 with TLS" }
+email_webhooks = { value = true, from = "bounces", quote = "Email Sending publishes bounce and complaint events.", section = "Review the event flow", also = [{ from = "events", quote = "can publish structured events to a queue, which you can then consume with Workers or HTTP pull consumers", section = "Event subscriptions" }], note = "It does not call your app. It puts each bounce in a Cloudflare queue, which a Worker or your app reads" }
+inbound_email = { value = true, from = "overview", quote = "Email Routing processes incoming emails with Workers or forwards them to destination addresses.", section = "Cloudflare Email Service" }
+marketing_email = { value = false, from = "faq", quote = "Can I use Email Service for marketing emails? No. Email Service supports transactional email only.", section = "Can I use Email Service for marketing emails?" }
+
+[[product.plans]]
+id = "workers-paid"
+name = "Workers Paid"
+prices = [
+  { id = "base", label = "Workers Paid plan", value = 5, from = "workers", quote = "The Workers Paid plan includes Workers, Pages Functions, Workers KV, Hyperdrive, and Durable Objects usage for a minimum charge of $5 USD per month for an account.", section = "Pricing", under = "", also = [{ from = "pricing", quote = "Sending to any other recipient requires the Workers Paid plan.", section = "Plan pricing" }], note = "You need this plan to email anyone but addresses you verified. If you already pay for it, email adds only the extra emails" },
+  { id = "emails", label = "Extra emails", kind = "usage", metric = "emails", units = 0.001, value = 0.35, from = "pricing", quote = "Workers Paid 3,000 included per month, then $0.35 per 1,000 emails", section = "Plan pricing", note = "Cloudflare does not say if part of 1,000 is charged as a whole. It is charged by the email here" },
+]
+limits = [
+  { metric = "emails", value = 3000, from = "pricing", quote = "Workers Paid 3,000 included per month, then $0.35 per 1,000 emails", section = "Plan pricing", note = "New accounts also have a daily limit that grows with time. Cloudflare does not say how many emails it is, so check it before a launch", past = { value = "pay_as_you_go", from = "pricing", quote = "Workers Paid 3,000 included per month, then $0.35 per 1,000 emails", section = "Plan pricing" } },
+]
