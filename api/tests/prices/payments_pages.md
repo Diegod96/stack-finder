@@ -95,6 +95,10 @@ If you’re selling product with under 10$ value you can contact us for bespoke 
 - $2 per month of active payout(s)
 - 0.25% + $0.25 per payout
 
+#### Cross border fees (currency conversion)
+
+- 0.25% (EU) - 1% in other countries
+
 <!-- page: https://polar.sh/docs/features/subscriptions/introduction.md -->
 # Subscriptions
 
@@ -248,6 +252,12 @@ Our basic plan offers tax calculations and collections only. Built for businesse
 
 per transaction, where you’re registered to collect taxes Taxes calculated and collected on Billing, Checkout, Invoicing, and Payment Links integrations.
 
+## API integration
+
+## 50¢
+
+per transaction, where you’re registered to collect taxes Taxes on transactions created through Stripe’s payment APIs or any payment processor. Each transaction includes 10 calculation API calls. 5¢ per calculation API call above 10.
+
 <!-- page: https://www.paddle.com/legal/terms -->
 ## 1 Definitions and Interpretation
 
@@ -262,6 +272,10 @@ per transaction, where you’re registered to collect taxes Taxes calculated and
 3.2. The Paddle Discount shall be calculated as follows:
 
 (i) Paddle Checkout: 5% of SRP plus $0.50;
+
+## 7. Fees and Charges
+
+7.1. Paddle will report to you in the Payment Currency, however you will be able to access data on individual resales of Products in the currency used by the Buyer. If a sale requires currency conversion into the Payment Currency, Paddle will convert the amount at the mid-market rate provided by Open Exchange Rates at the time the payment is received from the Buyer plus a foreign exchange margin of 2% for major currencies (USD / EUR / GBP), 2.5% for CZK, DKK, NOK and THB, and 3% for all other currencies.
 
 <!-- page: https://www.paddle.com/help/manage/get-paid/is-there-a-fee-taken-for-payouts -->
 # Is there a fee taken for payouts?
@@ -321,3 +335,12 @@ Credit and debit cards
 ### Why do the card processing prices differ between PayPal Checkout and Expanded Checkout?
 
 With Expanded Checkout, you can accept more payment options. Have more control over customization. Tailor your approach to risk management. And access advanced fraud management tools. Since you're managing checkout, you pay a lower fee. And you'll handle refunds, chargebacks for unauthorized transactions, and compliance reporting.
+
+<!-- page: https://developer.paypal.com/v5/checkout/recurring-payments -->
+## Eligibility
+
+- Available for buyers and merchants in the United States.
+
+### Recurring payment with or without purchase
+
+| **Recurring** Represents a recurring payment that charges the payer a variable amount on a regular basis with no specified end date. Examples include a monthly utility bill auto payment. | Variable | Regular schedule | No fixed duration | `RECURRING_PREPAID`: Pay a fixed or variable amount upfront on a fixed date before the goods or services are delivered. `RECURRING_POSTPAID`: Pay on a fixed date based on usage or consumption after the goods or services are delivered. |

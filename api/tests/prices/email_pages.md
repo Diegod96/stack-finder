@@ -432,3 +432,13 @@ $75.00/month
 ## Daily sending limits
 
 New accounts start with a conservative daily quota and scale up over time based on your sending behavior, deliverability rates, and account standing. Limits are applied per account and may be adjusted automatically as your reputation improves.
+
+<!-- page: https://docs.aws.amazon.com/ses/latest/dg/sending-email-list-management.html -->
+## List management overview
+
++ Only one contact list is allowed per AWS account.
++ A list can have a maximum of 20 topics.
+
+### Creating a contact list
+
+SES adds unsubscribe links to email that you send with a topic whose `SubscriptionManagement` is `ENABLED`. For more information, see [Using subscription management](sending-email-subscription-management.md).

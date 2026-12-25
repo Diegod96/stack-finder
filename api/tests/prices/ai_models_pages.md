@@ -74,6 +74,14 @@ Standard rates for `gpt-6.2-sol` (short context).
 | Claude Haiku 5.5 (for prompts over 100,000 tokens) | $0.50 / MTok | $0.625 / MTok | $1 / MTok | $0.05 / MTok | $2.50 / MTok |
 * **MTok:** Million tokens. $5 / MTok is $5 for every million tokens.
 
+### Fast mode pricing
+
+| Model | Input | Output |
+| ----- | ----- | ----- |
+| Claude Opus 5.6 | $8 USD / MTok | $40 USD / MTok |
+
+[Availability of fast mode](https://platform.claude.com/docs/en/build-with-claude/fast-mode#feature-availability) lists the platforms for each model. For Claude Opus 5.6, these prices apply on Claude Models on Google Cloud (Anthropic managed). Fast mode is in research preview for Claude Opus 5.
+
 <!-- page: https://platform.claude.com/docs/en/about-claude/models/overview -->
 ## Latest models
 If you’re unsure which model to use, start with [Claude Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview) for most workloads. Use [Claude Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview) for demanding reasoning and long-horizon agentic work, or when your evals on Claude Opus 5.6 at higher effort still fall short. All current models support text and image input, text output, multilingual capabilities, and tool use. If your organization uses zero data retention, check the [data retention requirements](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements) before you choose Claude Opus 5.6 or Claude Fable 5.2.
@@ -286,3 +294,12 @@ Z.AI's GLM 5.3 Flash is a multimodal 320B-parameter (18B active) Mixture-of-Expe
 ### What changes on January 12, 2027 {#caching-changes-jan-2027}
 
 * Paid cache writes: Tokens written to the cache are billed at 1.25x your service tier's base input rate. You can turn off cache writes on any request.
+
+<!-- page: https://platform.claude.com/docs/en/build-with-claude/fast-mode -->
+Fast mode is available for Claude Fable 5.2, Claude Mythos 5.2, and Claude Opus 5.5. For Claude Opus 5.6, it’s available on Claude Models on Google Cloud (Anthropic managed) and Claude Models on Google Cloud (Google managed). It’s in research preview for Claude Opus 5. [Availability](https://platform.claude.com/docs/en/build-with-claude/fast-mode#feature-availability) lists the platforms for each model.
+
+#### Claude API
+
+| API | Status | Models |
+| ----- | ----- | ----- |
+| [Messages API](https://platform.claude.com/docs/en/build-with-claude/working-with-messages) | Available | [Claude Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview), [Claude Mythos 5.2](https://platform.claude.com/docs/en/models/mythos-5-2/overview), [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) |

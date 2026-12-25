@@ -47,7 +47,7 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("clerk", "pro", "limit sso_connections", 1, "1 SSO connection included"),
     ("clerk", "pro", "price sso-2", ("75", 1), "2 - 15"),
     ("auth0", "free", "limit monthly_users", 25000, "25,000"),
-    ("auth0", "free", "past monthly_users", None, ""),
+    ("auth0", "free", "past monthly_users", "next_size", "three consecutive months"),
     ("auth0", "free", "feature mfa", False, "Pro MFA Factors"),
     ("auth0", "free", "feature organizations", False, "Role Management"),
     ("auth0", "free", "feature social_login", True, "maximum of two social connections"),
@@ -59,9 +59,10 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("auth0", B2B, "ceiling sso_connections", 30, "max 30 total"),
     ("auth0", B2B, "feature enterprise_sso", True, "3 + ADD-ON"),
     ("auth0", TIERS, "feature enterprise_sso", False, "Not available"),
+    ("auth0", TIERS, "feature enterprise_sso", False, "Okta Connections"),
     ("auth0", f"{TIERS} {B2B} {PRO}", "past monthly_users", "next_size", "the next tier up"),
-    ("auth0", "essentials-50000", "past monthly_users", "cutoff", "Custom User & SSO Tiers"),
-    ("auth0", "b2b-essentials-20000", "past monthly_users", "cutoff", "30,000+ | Contact us"),
+    ("auth0", "essentials-50000", "past monthly_users", "next_size", "Custom User & SSO Tiers"),
+    ("auth0", "b2b-essentials-20000", "past monthly_users", "next_size", "30,000+ | Contact"),
     ("auth0", "essentials-7500", "price base", ("525", 1), "7,500"),
     ("auth0", "essentials-20000", "price base", ("1400", 1), "20,000 | $1,400"),
     ("auth0", "essentials-30000", "price base", ("2100", 1), "30,000 | $2,100"),
@@ -78,7 +79,9 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("auth0", PRO, "feature enterprise_sso", True, "5 + ADD-ON"),
     ("auth0", "free", "limit teams", 5, "Organizations | 5"),
     ("auth0", TIERS, "limit teams", 10, "Organizations | 10"),
-    ("auth0", TIERS, "past teams", "cutoff", "Organizations | 10"),
+    ("auth0", "free", "past teams", "next_size", "we will not break your app"),
+    ("auth0", "free", "past sso_connections", "next_size", "Adding SAML, OIDC"),
+    ("auth0", TIERS, "past teams", "next_size", "we will not break your app"),
     ("auth0", f"{B2B} {PRO}", "limit teams", 100000, "Organizations per Tenant"),
     ("supabase-auth", "free", "limit monthly_users", 50000, "50,000"),
     ("supabase-auth", "pro", "limit monthly_users", 100000, "100,000"),
@@ -125,6 +128,32 @@ def test_clerk_says_what_its_month_of_grace_is() -> None:
             check_note(PAGES, "clerk", "hobby", where, words, "one-month grace period")
 
 
+def test_auth0_says_how_long_a_plan_carries_more() -> None:
+    for where in ("past monthly_users", "past teams", "past sso_connections"):
+        check_note(PAGES, "auth0", "free", where, "three months in a row", "consecutive months")
+    check_note(PAGES, "auth0", TIERS, "past teams", "three months in a row", "consecutive months")
+
+
+@pytest.mark.parametrize(
+    ("plan", "metric", "most"),
+    [
+        ("free", "monthly_users", 25_000),
+        ("free", "sso_connections", 1),
+        ("essentials-500", "teams", 10),
+    ],
+)
+def test_auth0_does_not_fit_past_its_limits(plan: str, metric: str, most: int) -> None:
+    """It works for three months more, but a bill is for every month."""
+    for use, fits in ((most, True), (most + 1, False)):
+        size = sizes_for("logins")[0].model_dump()
+        size["usage"][metric] = {"low": use, "value": use, "high": use}
+        needs = [TEAMS] if metric == "teams" else []
+        inputs = DecisionInputs(category="logins", needs=needs, size=Size.model_validate(size))
+        products = [listings()["auth0"].product]
+        found = decide(products, inputs, [], listings()["auth0"].checked)
+        assert (found.pick == f"auth0/{plan}") is fits
+
+
 def test_every_quote_is_on_its_page() -> None:
     for listing in listings().values():
         if listing.product.category != "logins":
@@ -154,7 +183,7 @@ def test_every_quote_is_on_its_page() -> None:
         ("clerk/pro", 1_000, 251, None),  # "Contact us"
         ("auth0/free", 50, 0, "0"),
         ("auth0/free", 25_000, 0, "0"),
-        ("auth0/free", 25_001, 0, None),
+        ("auth0/free", 25_001, 0, "0"),
         ("auth0/essentials-500", 50, 0, "35"),
         ("auth0/essentials-500", 500, 0, "35"),
         ("auth0/essentials-1000", 1_000, 0, "70"),

@@ -34,7 +34,7 @@ payouts = { url = "https://docs.stripe.com/payouts", covers = "docs" }
 tax = { url = "https://stripe.com/tax/pricing", covers = "prices" }
 
 [product.features]
-merchant_of_record = { value = false, from = "managed", quote = "| Merchant of record | Stripe | Your business |", section = "Compare Managed Payments with other Stripe products", also = [{ from = "tax", quote = "0.5% per transaction, where you’re registered to collect taxes", section = "0.5%" }, { from = "tax", quote = "Our basic plan offers tax calculations and collections only.", section = "Starting at $90 per month" }, { from = "tax", quote = "Starting at $90 per month with registrations, calculations, and filings included", section = "Starting at $90 per month" }], note = "You are the seller, and you file and pay sales tax. Stripe Tax works it out and collects it for 0.5% of each payment where you are registered. It also registers you and files it, from $90 a month. Stripe sells the whole job apart, as Managed Payments, for 3.5% more. It is for digital products only and does not work with Connect" }
+merchant_of_record = { value = false, from = "managed", quote = "| Merchant of record | Stripe | Your business |", section = "Compare Managed Payments with other Stripe products", also = [{ from = "tax", quote = "0.5% per transaction, where you’re registered to collect taxes", section = "0.5%" }, { from = "tax", quote = "Taxes calculated and collected on Billing, Checkout, Invoicing, and Payment Links integrations.", section = "0.5%" }, { from = "tax", quote = "per transaction, where you’re registered to collect taxes Taxes on transactions created through Stripe’s payment APIs or any payment processor.", section = "50¢" }, { from = "tax", quote = "Our basic plan offers tax calculations and collections only.", section = "Starting at $90 per month" }, { from = "tax", quote = "Starting at $90 per month with registrations, calculations, and filings included", section = "Starting at $90 per month" }], note = "You are the seller, and you file and pay sales tax. Stripe Tax works it out and collects it where you are registered. That costs 0.5% of each payment made with Billing, Checkout, Invoicing or Payment Links, or 50 cents a payment made with its payment APIs. It also registers you and files it, from $90 a month. Stripe sells the whole job apart, as Managed Payments, for 3.5% more. It is for digital products only and does not work with Connect" }
 marketplace_payouts = { value = true, from = "connect", quote = "This charge type helps marketplaces split payments between multiple parties.", section = "Create charges on your platform account and transfer funds to multiple connected accounts.", also = [{ from = "connect_price", quote = "Platforms that choose to let Stripe bill their connected accounts for payment fees directly do not incur additional account, payout volume, tax reporting, or per-payout fees.", section = "Included" }, { from = "connect_price", quote = "| Payouts | No fee | 0.25% + 25¢ per payout", section = "Grow your payments business" }, { from = "connect_price", quote = "| No fee | $2 per active user per month", section = "Grow your payments business" }], note = "With Stripe Connect. It costs you nothing extra if Stripe sets the sellers' payment fees and takes them from the sellers. Only if you set those fees yourself, it costs $2 a month for each seller you pay, and 0.25% + $0.25 for each payout. That is not in the price" }
 
 [[product.good_to_know]]
@@ -107,7 +107,8 @@ marketplace_payouts = { value = false, from = "not-allowed", quote = "Any produc
 from = "pricing"
 quote = "Your payments, billing, tax compliance, and more at an all-inclusive price. No added costs, no hidden fees."
 section = "Our pricing"
-note = "Paddle names no extra fee for cards from another country"
+also = [{ from = "terms", quote = "plus a foreign exchange margin of 2% for major currencies (USD / EUR / GBP), 2.5% for CZK, DKK, NOK and THB, and 3% for all other currencies", section = "7. Fees and Charges" }]
+note = "Paddle names no extra fee for cards from another country. When a buyer pays in another currency than yours, changing it costs 2% to 3%"
 
 [[product.good_to_know]]
 from = "terms"
@@ -172,8 +173,8 @@ note = "The fee is also taken on the sales tax"
 from = "pricing"
 quote = "$2 per month of active payout(s)"
 section = "Stripe"
-also = [{ from = "pricing", quote = "0.25% + $0.25 per payout", section = "Stripe" }]
-note = "Paying the money out to you costs $2 a month and 0.25% + $0.25 each time"
+also = [{ from = "pricing", quote = "0.25% + $0.25 per payout", section = "Stripe" }, { from = "pricing", quote = "0.25% (EU) - 1% in other countries", section = "Cross border fees (currency conversion)" }]
+note = "Paying the money out to you costs $2 a month and 0.25% + $0.25 each time. To another country it costs 0.25% to 1% more"
 
 [[product.plans]]
 id = "starter"
@@ -280,9 +281,9 @@ subscriptions = { url = "https://developer.paypal.com/subscriptions/about.md", c
 platforms = { url = "https://developer.paypal.com/platforms/overview.md", covers = "docs" }
 recurring = { url = "https://www.paypal.com/us/business/accept-payments/recurring-payments", covers = "prices" }
 checkouts = { url = "https://www.paypal.com/us/business/pricing", covers = "prices" }
+postpaid = { url = "https://developer.paypal.com/v5/checkout/recurring-payments", covers = "docs" }
 
 [product.features]
-usage_billing = { note = "PayPal describes an API for it, but only on its test address, and does not say who can use it" }
 merchant_of_record = { value = false, from = "agreement", quote = "it is solely your responsibility to assess, collect, report, and remit the correct taxes to the appropriate authority.", section = "Your additional responsibilities and acknowledgments", note = "You are the seller, and you file and pay sales tax" }
 marketplace_payouts = { value = true, from = "platforms", quote = "Use PayPal Complete Payments to process multiparty payments for your marketplace or platform", section = "PayPal Complete Payments platform overview (/platforms/overview)", also = [{ from = "platforms", quote = "PayPal's packaged solutions for multiparty payments are PayPal Checkout and Expanded Checkout.", section = "Packaged solutions [#packaged-solutions]" }], note = "PayPal must approve your marketplace first" }
 
@@ -308,21 +309,23 @@ prices = [
 limits = []
 [product.plans.features]
 subscriptions = { value = true, from = "subscriptions", quote = "Subscriptions let you bill customers at regular intervals rather than collect one-time payments.", under = "", section = "Subscriptions (/subscriptions/about)" }
+usage_billing = { value = true, from = "postpaid", quote = "`RECURRING_POSTPAID`: Pay on a fixed date based on usage or consumption after the goods or services are delivered.", section = "Recurring payment with or without purchase", under = "", also = [{ from = "postpaid", quote = "Available for buyers and merchants in the United States.", section = "Eligibility" }], note = "Only when you and the buyer are in the US. Your own code counts the use and charges for it" }
 
 [[product.plans]]
 id = "cards"
-name = "PayPal card payments"
+name = "PayPal card payments, one-time"
 under = "Standard Credit and Debit Card Payments"
 prices = [
   { id = "payment", label = "Card payments", kind = "usage", metric = "payments", value = 0.49, from = "pricing", quote = "| US dollar | 0.49 USD |", under = "", section = "Fixed fee for commercial transactions (based on currency received)", note = "A buyer who pays from a PayPal account costs 3.49%, not 2.99%", percent = { value = 2.99, from = "pricing", quote = "| Standard Credit and Debit Card Payments | 2.99% + fixed fee |", section = "Standard rate for receiving domestic transactions" } },
 ]
 limits = []
 [product.plans.features]
-subscriptions = { value = false, under = "", from = "recurring", quote = "Transaction fee 3.49% + $0.49 per USD transaction", section = "Transaction fee", also = [{ from = "recurring", quote = "Subscription payments are already built into PayPal Checkout and Expanded Checkout.", section = "Simple integration" }], note = "PayPal sells them, but each payment then costs 3.49% + $0.49, which is the price of PayPal Checkout" }
+subscriptions = { value = false, under = "", from = "recurring", quote = "Transaction fee 3.49% + $0.49 per USD transaction", section = "Transaction fee", also = [{ from = "recurring", quote = "Subscription payments are already built into PayPal Checkout and Expanded Checkout.", section = "Simple integration" }], note = "This is the price of a one-time card payment. PayPal takes subscriptions too, but each one then costs 3.49% + $0.49, which is the price of PayPal Checkout" }
+usage_billing = { value = false, under = "", from = "recurring", quote = "Transaction fee 3.49% + $0.49 per USD transaction", section = "Transaction fee", also = [{ from = "postpaid", quote = "`RECURRING_POSTPAID`: Pay on a fixed date based on usage or consumption after the goods or services are delivered.", section = "Recurring payment with or without purchase" }], note = "This is the price of a one-time card payment. PayPal takes payments for what a customer used too, but each one then costs 3.49% + $0.49, which is the price of PayPal Checkout" }
 
 [[product.plans]]
 id = "expanded"
-name = "PayPal Expanded Checkout"
+name = "PayPal Expanded Checkout, one-time"
 under = "Advanced Credit and Debit Card Payments"
 prices = [
   { id = "payment", label = "Card payments", kind = "usage", metric = "payments", value = 0.29, from = "pricing", quote = "| US dollar | 0.29 USD |", under = "", section = "Fixed fee for PayPal Card Payment Services transactions for Advanced Credit and Debit Card Payments and Virtual Terminal (based on currency received)", also = [{ from = "checkouts", quote = "Credit and debit cards 2.89% + $0.29 per transaction", section = "Expanded Checkout" }], note = "A buyer who pays from a PayPal account costs 3.49% + $0.49", percent = { value = 2.89, from = "pricing", quote = "| Advanced Credit and Debit Card Payments | 2.89% + fixed fee |", section = "Receiving domestic transactions using PayPal Online Payment Services" } },
@@ -332,4 +335,5 @@ good_to_know = [
   { under = "", from = "pricing", quote = "Use of applicable Services is subject to eligibility, application, and approval by PayPal", section = "PayPal Online Payment Services", also = [{ from = "checkouts", quote = "And you'll handle refunds, chargebacks for unauthorized transactions, and compliance reporting.", section = "Why do the card processing prices differ between PayPal Checkout and Expanded Checkout?" }], note = "PayPal must approve you for this first. You then handle refunds, chargebacks and card security reports yourself" },
 ]
 [product.plans.features]
-subscriptions = { value = false, under = "", from = "recurring", quote = "Transaction fee 3.49% + $0.49 per USD transaction", section = "Transaction fee", also = [{ from = "recurring", quote = "Subscription payments are already built into PayPal Checkout and Expanded Checkout.", section = "Simple integration" }], note = "PayPal sells them, but each payment then costs 3.49% + $0.49, which is the price of PayPal Checkout" }
+subscriptions = { value = false, under = "", from = "recurring", quote = "Transaction fee 3.49% + $0.49 per USD transaction", section = "Transaction fee", also = [{ from = "recurring", quote = "Subscription payments are already built into PayPal Checkout and Expanded Checkout.", section = "Simple integration" }], note = "This is the price of a one-time card payment. PayPal takes subscriptions too, but each one then costs 3.49% + $0.49, which is the price of PayPal Checkout" }
+usage_billing = { value = false, under = "", from = "recurring", quote = "Transaction fee 3.49% + $0.49 per USD transaction", section = "Transaction fee", also = [{ from = "postpaid", quote = "`RECURRING_POSTPAID`: Pay on a fixed date based on usage or consumption after the goods or services are delivered.", section = "Recurring payment with or without purchase" }], note = "This is the price of a one-time card payment. PayPal takes payments for what a customer used too, but each one then costs 3.49% + $0.49, which is the price of PayPal Checkout" }

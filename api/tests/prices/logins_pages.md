@@ -118,6 +118,7 @@ Clerk's B2B/B2C SaaS features are available on all plans, with optional advanced
 ### Plan Highlights
 
 **Essentials — from $35/month**
+- Add-ons: Enterprise MFA, Enterprise SSO Connections, M2M Tokens
 
 **Enterprise — Contact us**
 - Everything in Professional, plus:
@@ -174,6 +175,7 @@ Clerk's B2B/B2C SaaS features are available on all plans, with optional advanced
 | Social Connections | Unlimited** | Unlimited** | Unlimited** | Unlimited** |
 | Passkeys | Included | Included | Included | Included |
 | Enterprise Connections | 1 | Not available | Not available | Custom Tiers |
+| Okta Connections | Unlimited** | Unlimited** | Unlimited** | Unlimited** |
 | Organizations | 5 | 10 | 10 | Custom Tiers |
 
 #### Security & Compliance
@@ -396,3 +398,21 @@ An organization contains users as members. Organization membership allows you to
 ### Custom roles
 
 In addition to the [environment-level roles](https://workos.com/docs/authkit/roles-and-permissions/configure-roles-and-permissions), organizations can define their own custom roles, which are assignable only within the context of the organization. Refer to the [custom roles documentation](https://workos.com/docs/rbac/custom-roles) for more details.
+
+<!-- page: https://auth0.com/blog/why-did-my-auth0-bill-change/ -->
+## 1. The "Three-Month Rule" (Auto-Upgrades)
+
+The most common reason for a tier change is an automatic upgrade. While some platforms trigger immediate upgrades or add feature blocks the moment a limit is hit, Auth0 looks for sustained usage. If you exceed your plan’s limits for **three consecutive months**, your tenant is automatically upgraded to the next tier to ensure your users don't lose access.
+
+### Common sustained usage triggers
+
+| Growth Category | What to Audit in Your Dashboard |
+| --- | --- |
+| **User Volume** | **MAU Count:** Check if you've exceeded the Monthly Active User cap for three months. |
+| **B2B Growth** | **Organizations:** Check if you've added more Orgs than your current tier allows. |
+| **Workplace Access** | **Enterprise Connections:** Adding SAML, OIDC, or Active Directory connections. |
+
+<!-- page: https://auth0.com/blog/how-to-monitor-auth0-usage-metrics/ -->
+## When to Upgrade Your Plan
+
+Here is a crucial detail that often surprises teams: Auth0 generally does not prevent your application from exceeding its feature limits. If your app suddenly needs more Organizations or M2M tokens than your plan allows, we will not break your app or block your customers. Instead, you will start receiving email alerts and notifications when you exceed your limits. If your usage continues to stay above those limits, your account will eventually be automatically upgraded to the next tier to keep everything running seamlessly — which can result in exactly the kind of unexpected bill we want to help you avoid.

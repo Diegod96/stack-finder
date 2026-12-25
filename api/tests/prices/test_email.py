@@ -148,6 +148,15 @@ def test_a_new_account_is_told_what_it_cannot_do_yet(
     check_note(PAGES, product, "", f"good_to_know {which}", note, words)
 
 
+def test_ses_says_what_it_keeps_for_a_newsletter() -> None:
+    for note, words in (
+        ("one contact list with up to 20 topics", "Only one contact list"),
+        ("one contact list with up to 20 topics", "maximum of 20 topics"),
+        ("can add unsubscribe links", "SES adds unsubscribe links"),
+    ):
+        check_note(PAGES, "amazon-ses", "", "feature marketing_email", note, words)
+
+
 @pytest.mark.parametrize(
     ("plan", "emails", "usd"),
     [

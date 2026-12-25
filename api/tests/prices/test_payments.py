@@ -63,6 +63,10 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("paypal", "checkout", "feature subscriptions", True, "at regular intervals"),
     ("paypal", "cards expanded", "feature subscriptions", False, "already built into"),
     ("paypal", "cards expanded", "feature subscriptions", False, "3.49% + $0.49 per USD"),
+    ("paypal", "checkout", "feature usage_billing", True, "based on usage or consumption"),
+    ("paypal", "checkout", "feature usage_billing", True, "buyers and merchants in the United"),
+    ("paypal", "cards expanded", "feature usage_billing", False, "based on usage or consumption"),
+    ("paypal", "cards expanded", "feature usage_billing", False, "3.49% + $0.49 per USD"),
     ("paypal", "", "feature merchant_of_record", False, "solely your responsibility"),
     ("paypal", "", "feature marketplace_payouts", True, "for your marketplace"),
     ("paypal", "", "feature marketplace_payouts", True, "PayPal Checkout and Expanded Checkout"),
@@ -82,11 +86,7 @@ def test_what_no_page_says_is_unknown() -> None:
         for name, fact in plan.features.items()
         if fact.value is None and fact.note
     }
-    assert unknown == {
-        ("paypal/checkout", "usage_billing"),
-        ("paypal/cards", "usage_billing"),
-        ("paypal/expanded", "usage_billing"),
-    }
+    assert not unknown
 
 
 # product, plans, part of the plan, what its note must say, words its proof must hold. For every
@@ -139,7 +139,20 @@ NOTES = [
     ("paypal", "", "good_to_know 1", "your bank is free", "No Fee"),
     ("paypal", "expanded", "good_to_know 2", "PayPal must approve", "approval by PayPal"),
     ("paypal", "expanded", "good_to_know 2", "chargebacks", "you'll handle refunds, chargebacks"),
+    (
+        "paypal",
+        "checkout",
+        "feature usage_billing",
+        "Only when you and the buyer are in the US",
+        "",
+    ),
+    ("paypal", "cards expanded", "feature subscriptions", "a one-time card payment", ""),
+    ("paypal", "cards expanded", "feature usage_billing", "each one then costs 3.49%", ""),
     ("stripe", "", "feature merchant_of_record", "0.5% of each payment", "0.5% per transaction"),
+    ("stripe", "", "feature merchant_of_record", "made with Billing, Checkout", "Payment Links"),
+    ("stripe", "", "feature merchant_of_record", "50 cents a payment", "payment APIs"),
+    ("paddle", "", "good_to_know 0", "changing it costs 2% to 3%", "a foreign exchange margin"),
+    ("polar", "", "good_to_know 2", "0.25% to 1% more", "1% in other countries"),
     ("stripe", "", "feature merchant_of_record", "from $90 a month", "Starting at $90 per month"),
     ("paddle", "", "price checkout", "under $10", "contact us for bespoke pricing"),
     # The AI once told these two without their condition.
