@@ -16,7 +16,7 @@ APP := docker compose -f compose.yaml -f compose.app.yaml
 
 .PHONY: check setup migrate db api web cli types ports up down clean setup-api setup-web check-lint check-types check-tests check-web bench
 
-# CircleCI runs the same parts in two jobs. A new part must also go in .circleci/config.yml.
+# GitHub Actions runs the same parts in two jobs. A new part must also go in .github/workflows/check.yml.
 check: setup ## Set up and run every check. Start here
 	@$(MAKE) -j4 check-lint check-types check-tests check-web
 
