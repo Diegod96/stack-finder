@@ -9,21 +9,19 @@ vendor = "Hetzner"
 category = "server"
 url = "https://www.hetzner.com/cloud"
 logo = { file = "hetzner.ico", from = "https://www.hetzner.com/favicon.ico" }
-checked = 2026-12-24T21:44:00Z
+checked = 2026-12-25T15:50:00Z
 
 [product.sources]
 pricing = { url = "https://www.hetzner.com/cloud/regular-performance", covers = "prices" }
 faq = { url = "https://docs.hetzner.com/cloud/servers/faq/", covers = "docs" }
 backups = { url = "https://docs.hetzner.com/cloud/servers/backups-snapshots/overview/", covers = "docs" }
-locations = { url = "https://docs.hetzner.com/cloud/general/locations/", covers = "docs" }
 traffic = { url = "https://docs.hetzner.com/robot/general/traffic/", covers = "prices" }
 docker = { url = "https://docs.hetzner.com/cloud/apps/list/docker-ce", covers = "docs" }
 
 [product.features]
 root_access = { value = true, from = "faq", quote = "At the bottom of the page you will find a button called \"Reset Root Password\".", section = "How can I reset my root password ?" }
 public_ipv4 = { value = true, from = "pricing", quote = "Price incl. IPv4", section = "CPX51", note = "The prices include one IPv4 address" }
-backups = { value = true, from = "backups", quote = "Backups are copies of a server's disk that are created automatically on a daily basis.", section = "Backups/Snapshots", note = "An extra you switch on. Not in the price" }
-eu_region = { value = true, from = "locations", quote = "FI Helsinki `hel1`", section = "What locations are there?" }
+backups = { value = true, from = "backups", quote = "Backups are copies of a server's disk that are created automatically on a daily basis.", section = "Backups/Snapshots", also = [{ from = "pricing", quote = "Enhance your cloud with add-ons: Backups", section = "Hetzner Cloud is the winner in terms of price-performance ratio" }], note = "An extra you switch on. Not in the price" }
 docker = { value = true, from = "docker", quote = "This app contains a ready to use Docker installation.", section = "Docker CE" }
 
 [[product.plans]]
@@ -41,6 +39,7 @@ limits = [
   { metric = "transfer_gb", value = 20000, from = "pricing", quote = "Cloud servers located in the EU include at least 20 TB of included traffic.", section = "CPX02", past = { value = "pay_as_you_go", from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", section = "CPX02" } },
 ]
 [product.plans.features]
+eu_region = { value = true, from = "pricing", quote = "eu-central HEL1", section = "CPX02" }
 us_region = { value = false, from = "pricing", quote = "eu-central FSN1 NBG1", section = "CPX02", also = [{ from = "pricing", quote = "eu-central HEL1", section = "CPX02" }, { from = "pricing", quote = "ap-southeast SIN", section = "CPX02" }], note = "These are all the locations its page lists" }
 
 [[product.plans]]
@@ -58,6 +57,7 @@ limits = [
   { metric = "transfer_gb", value = 20000, from = "pricing", quote = "Cloud servers located in the EU include at least 20 TB of included traffic.", section = "CPX12", past = { value = "pay_as_you_go", from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", section = "CPX12" } },
 ]
 [product.plans.features]
+eu_region = { value = true, from = "pricing", quote = "eu-central HEL1", section = "CPX12" }
 us_region = { value = false, from = "pricing", quote = "eu-central FSN1 NBG1", section = "CPX12", also = [{ from = "pricing", quote = "eu-central HEL1", section = "CPX12" }, { from = "pricing", quote = "ap-southeast SIN", section = "CPX12" }], note = "These are all the locations its page lists" }
 
 [[product.plans]]
@@ -75,6 +75,7 @@ limits = [
   { metric = "transfer_gb", value = 20000, from = "pricing", quote = "Cloud servers located in the EU include at least 20 TB of included traffic.", section = "CPX22", past = { value = "pay_as_you_go", from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", section = "CPX22" } },
 ]
 [product.plans.features]
+eu_region = { value = true, from = "pricing", quote = "eu-central HEL1", section = "CPX22" }
 us_region = { value = false, from = "pricing", quote = "eu-central NBG1", section = "CPX22", also = [{ from = "pricing", quote = "eu-central HEL1", section = "CPX22" }, { from = "pricing", quote = "ap-southeast SIN", section = "CPX22" }], note = "These are all the locations its page lists" }
 
 # -----------------------------------------------------------------------------
@@ -86,7 +87,7 @@ vendor = "DigitalOcean"
 category = "server"
 url = "https://www.digitalocean.com/products/droplets"
 logo = { file = "digitalocean.png", from = "https://cloud.digitalocean.com/apple-touch-icon.png" }
-checked = 2026-12-24T20:08:00Z
+checked = 2026-12-25T15:50:00Z
 
 [product.sources]
 pricing = { url = "https://www.digitalocean.com/pricing/droplets", covers = "prices" }
@@ -102,8 +103,8 @@ full_disk = { url = "https://docs.digitalocean.com/support/how-do-i-fix-disk-spa
 root_access = { value = true, from = "ssh", quote = "The default username on initial creation is `root` on most operating systems", section = "How to Connect to Droplets with SSH" }
 public_ipv4 = { value = true, from = "pricing", quote = "For Bundled Plans, a public IPv4 is included at no extra cost.", section = "Droplets specific questions" }
 backups = { value = true, from = "backups", quote = "| Weekly | 20.0% of the Droplet's cost per month |", section = "Basic Plans", note = "An extra you switch on. Not in the price" }
-us_region = { value = true, from = "regions", quote = "| Droplet Plans | NYC1 | NYC2 | NYC3 | AMS3 |", section = "Droplets", also = [{ from = "regions", quote = "| Basic | ✓ | ✓ | ✓ | ✓ |", section = "Droplets" }] }
-eu_region = { value = true, from = "regions", quote = "| Droplet Plans | NYC1 | NYC2 | NYC3 | AMS3 |", section = "Droplets", also = [{ from = "regions", quote = "| Basic | ✓ | ✓ | ✓ | ✓ |", section = "Droplets" }] }
+us_region = { value = true, from = "regions", quote = "| Droplet Plans | NYC1 | NYC2 | NYC3 | AMS3 |", section = "Droplets", also = [{ from = "regions", quote = "| Basic | ✓ | ✓ | ✓ | ✓ |", section = "Droplets" }, { from = "regions", quote = "✓ Full availability. The product is offered in this datacenter.", section = "Paperspace Datacenters" }] }
+eu_region = { value = true, from = "regions", quote = "| Droplet Plans | NYC1 | NYC2 | NYC3 | AMS3 |", section = "Droplets", also = [{ from = "regions", quote = "| Basic | ✓ | ✓ | ✓ | ✓ |", section = "Droplets" }, { from = "regions", quote = "✓ Full availability. The product is offered in this datacenter.", section = "Paperspace Datacenters" }] }
 always_on = { value = true, from = "overview", quote = "Choose Droplets for always-on workloads.", section = "Frequently asked questions" }
 docker = { value = true, from = "docker", quote = "This 1-click enables you to create a DigitalOcean droplet pre-installed with recommended Docker tools (docker-engine, docker-compose).", section = "Docker" }
 
@@ -172,12 +173,14 @@ vendor = "Akamai"
 category = "server"
 url = "https://www.linode.com"
 logo = { file = "linode.png", from = "https://assets.linode.com/icons/apple-touch-icon.png" }
-checked = 2026-12-24T20:46:00Z
+checked = 2026-12-25T15:50:00Z
 
 [product.sources]
 types = { url = "https://api.linode.com/v4/linode/types", kind = "data", covers = "prices" }
 network = { url = "https://api.linode.com/v4/network-transfer/prices", kind = "data", covers = "prices" }
 regions = { url = "https://api.linode.com/v4/regions", kind = "data", covers = "docs" }
+sold_us = { url = "https://api.linode.com/v4/regions/us-east/availability", kind = "data", covers = "docs" }
+sold_eu = { url = "https://api.linode.com/v4/regions/eu-central/availability", kind = "data", covers = "docs" }
 transfer = { url = "https://techdocs.akamai.com/cloud-computing/docs/network-transfer-usage-and-costs", covers = "docs" }
 usage = { url = "https://techdocs.akamai.com/linode-api/reference/get-linode-transfer.md", covers = "docs" }
 billing = { url = "https://techdocs.akamai.com/cloud-computing/docs/understanding-how-billing-works", covers = "docs" }
@@ -189,9 +192,7 @@ docker = { url = "https://techdocs.akamai.com/quick-deploy-apps/docs/docker", co
 [product.features]
 root_access = { value = true, from = "create", quote = "The root user is the main account and has access to the entire system, including files and commands.", section = "Create a password" }
 public_ipv4 = { value = true, from = "create", quote = "which is a public IPv4 address automatically assigned to your Linode. This address is included at no additional cost", section = "Assign to a Public Internet interface" }
-backups = { value = true, from = "backups", quote = "Backups is a managed service that automatically backs up your disks at regular intervals.", section = "Fully managed", note = "An extra you switch on. Not in the price" }
-us_region = { value = true, from = "regions", quote = '"id": "us-east", "label": "Newark, NJ"' }
-eu_region = { value = true, from = "regions", quote = '"id": "eu-central", "label": "Frankfurt, DE"' }
+backups = { value = true, from = "backups", quote = "Backups is a managed service that automatically backs up your disks at regular intervals.", section = "Fully managed", also = [{ from = "backups", quote = "The Backups service is available as a paid add-on for Linodes.", section = "Plans and pricing" }], note = "An extra you switch on. Not in the price" }
 docker = { value = true, from = "docker", quote = "Deploy Docker, a tool that enables you to create, deploy, and manage containers.", section = "Docker", also = [{ from = "docker", quote = "All plan types and sizes can be used.", section = "Base distribution and plan" }] }
 
 [[product.plans]]
@@ -199,7 +200,7 @@ id = "nanode-1gb"
 name = "Nanode 1GB"
 prices = [
   { id = "base", label = "Nanode 1GB", value = 5, from = "types", quote = '"label": "Nanode 1GB", "price": {"hourly": 0.0075, "monthly": 5.0}' },
-  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Jakarta and São Paulo have their own price. That it is per GiB is quoted under what happens past the included transfer" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Some regions have their own price. That, and that it is per GiB, is quoted under what happens past the included transfer" },
 ]
 limits = [
   { metric = "memory_gb", value = 1, from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1' },
@@ -207,13 +208,16 @@ limits = [
   { metric = "storage_gb", value = 25, from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1', past = { value = "cutoff", from = "disks", quote = "The local storage capacity of a Linode can only be increased by upgrading to a larger plan.", under = "", section = "Add additional storage" } },
   { metric = "transfer_gb", value = 1000, unit = "GiB", from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1', note = "In GiB, as quoted under what happens past it", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs", also = [{ from = "usage", quote = "The amount of network transfer this Linode adds to your transfer pool, in GB, for the current month's billing cycle.", section = "OpenAPI definition" }, { from = "usage", quote = "The amount of network transfer this Linode has used, in GB, past your monthly quota.", section = "OpenAPI definition" }, { from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }] } },
 ]
+[product.plans.features]
+us_region = { value = true, from = "sold_us", quote = '"region": "us-east", "plan": "g6-nanode-1", "available": true', under = "", also = [{ from = "types", quote = '"id": "g6-nanode-1", "label": "Nanode 1GB"' }, { from = "regions", quote = '"id": "us-east", "label": "Newark, NJ"' }] }
+eu_region = { value = true, from = "sold_eu", quote = '"region": "eu-central", "plan": "g6-nanode-1", "available": true', under = "", also = [{ from = "types", quote = '"id": "g6-nanode-1", "label": "Nanode 1GB"' }, { from = "regions", quote = '"id": "eu-central", "label": "Frankfurt, DE"' }] }
 
 [[product.plans]]
 id = "linode-2gb"
 name = "Linode 2GB"
 prices = [
   { id = "base", label = "Linode 2GB", value = 12, from = "types", quote = '"label": "Linode 2GB", "price": {"hourly": 0.018, "monthly": 12.0}' },
-  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Jakarta and São Paulo have their own price. That it is per GiB is quoted under what happens past the included transfer" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Some regions have their own price. That, and that it is per GiB, is quoted under what happens past the included transfer" },
 ]
 limits = [
   { metric = "memory_gb", value = 2, from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1' },
@@ -221,13 +225,16 @@ limits = [
   { metric = "storage_gb", value = 50, from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1', past = { value = "cutoff", from = "disks", quote = "The local storage capacity of a Linode can only be increased by upgrading to a larger plan.", under = "", section = "Add additional storage" } },
   { metric = "transfer_gb", value = 2000, unit = "GiB", from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1', note = "In GiB, as quoted under what happens past it", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs", also = [{ from = "usage", quote = "The amount of network transfer this Linode adds to your transfer pool, in GB, for the current month's billing cycle.", section = "OpenAPI definition" }, { from = "usage", quote = "The amount of network transfer this Linode has used, in GB, past your monthly quota.", section = "OpenAPI definition" }, { from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }] } },
 ]
+[product.plans.features]
+us_region = { value = true, from = "sold_us", quote = '"region": "us-east", "plan": "g6-standard-1", "available": true', under = "", also = [{ from = "types", quote = '"id": "g6-standard-1", "label": "Linode 2GB"' }, { from = "regions", quote = '"id": "us-east", "label": "Newark, NJ"' }] }
+eu_region = { value = true, from = "sold_eu", quote = '"region": "eu-central", "plan": "g6-standard-1", "available": true', under = "", also = [{ from = "types", quote = '"id": "g6-standard-1", "label": "Linode 2GB"' }, { from = "regions", quote = '"id": "eu-central", "label": "Frankfurt, DE"' }] }
 
 [[product.plans]]
 id = "linode-4gb"
 name = "Linode 4GB"
 prices = [
   { id = "base", label = "Linode 4GB", value = 24, from = "types", quote = '"label": "Linode 4GB", "price": {"hourly": 0.036, "monthly": 24.0}' },
-  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Jakarta and São Paulo have their own price. That it is per GiB is quoted under what happens past the included transfer" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Some regions have their own price. That, and that it is per GiB, is quoted under what happens past the included transfer" },
 ]
 limits = [
   { metric = "memory_gb", value = 4, from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2' },
@@ -235,6 +242,9 @@ limits = [
   { metric = "storage_gb", value = 80, from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2', past = { value = "cutoff", from = "disks", quote = "The local storage capacity of a Linode can only be increased by upgrading to a larger plan.", under = "", section = "Add additional storage" } },
   { metric = "transfer_gb", value = 4000, unit = "GiB", from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2', note = "In GiB, as quoted under what happens past it", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs", also = [{ from = "usage", quote = "The amount of network transfer this Linode adds to your transfer pool, in GB, for the current month's billing cycle.", section = "OpenAPI definition" }, { from = "usage", quote = "The amount of network transfer this Linode has used, in GB, past your monthly quota.", section = "OpenAPI definition" }, { from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }] } },
 ]
+[product.plans.features]
+us_region = { value = true, from = "sold_us", quote = '"region": "us-east", "plan": "g6-standard-2", "available": true', under = "", also = [{ from = "types", quote = '"id": "g6-standard-2", "label": "Linode 4GB"' }, { from = "regions", quote = '"id": "us-east", "label": "Newark, NJ"' }] }
+eu_region = { value = true, from = "sold_eu", quote = '"region": "eu-central", "plan": "g6-standard-2", "available": true', under = "", also = [{ from = "types", quote = '"id": "g6-standard-2", "label": "Linode 4GB"' }, { from = "regions", quote = '"id": "eu-central", "label": "Frankfurt, DE"' }] }
 
 # -----------------------------------------------------------------------------
 
@@ -248,7 +258,7 @@ vendor = "Vultr"
 category = "server"
 url = "https://www.vultr.com/products/cloud-compute/"
 logo = { file = "vultr.png", from = "https://www.vultr.com/apple-touch-icon.png" }
-checked = 2026-12-25T02:18:00Z
+checked = 2026-12-25T15:50:00Z
 
 [product.sources]
 plans = { url = "https://api.vultr.com/v2/plans", kind = "data", covers = "prices" }
@@ -268,8 +278,6 @@ full_disk = { url = "https://docs.vultr.com/support/products/compute/instances/h
 [product.features]
 root_access = { value = true, from = "root", quote = "When you deploy a new instance, Vultr automatically generates a random root password. You can view this password securely from the Vultr Console" }
 backups = { value = true, from = "backups", quote = "Enabling Automatic Backups on a Vultr instance incurs an additional 20% charge based on the instance's base hourly or monthly price.", section = "How Much Does It Cost to Enable Automatic Backups?", note = "An extra you switch on. Not in the price" }
-us_region = { value = true, from = "regions", quote = '"id":"ewr","city":"New Jersey","country":"US"' }
-eu_region = { value = true, from = "regions", quote = '"id":"fra","city":"Frankfurt","country":"DE"' }
 docker = { value = true, from = "docker", quote = "The Vultr Docker Marketplace Application deploys Docker Community Edition (CE) with a pre-configured environment" }
 
 [[product.plans]]
@@ -284,14 +292,15 @@ limits = [
   { metric = "memory_gb", value = 0.5, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1' },
   { metric = "storage_gb", value = 10, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 2560, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "512 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 2560, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }, { from = "caps", quote = "each hour the instance runs, you accrue one hour's worth of that instance's monthly cap" }], note = "512 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
 good_to_know = [
   { from = "faq", quote = "The $3.50 plan is similar to the $2.50 plan but it also includes an IPv4 address by default. The limit on the $3.50 plan is 5 instances per account. Their primary purpose is for early development and testing of ideas before upgrading or snapshot re-deployment to a larger permanent instance. These plans are not available for API automation.", under = "", note = "Vultr means this server for early development and testing, allows 5 for each account, and does not sell it through its API" },
   { from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"]', also = [{ from = "regions", quote = '"id":"ewr","city":"New Jersey","country":"US"' }], under = "", note = "It is sold in New Jersey only" },
 ]
 [product.plans.features]
-eu_region = { value = false, from = "plans", quote = '"locations":["ewr"]', note = "Sold in New Jersey only" }
+us_region = { value = true, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"]', under = "", also = [{ from = "regions", quote = '"id":"ewr","city":"New Jersey","country":"US"' }] }
+eu_region = { value = false, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"]', under = "", also = [{ from = "regions", quote = '"id":"ewr","city":"New Jersey","country":"US"' }], note = "Sold in New Jersey only" }
 
 [[product.plans]]
 id = "vc2-1c-1gb"
@@ -304,8 +313,11 @@ limits = [
   { metric = "memory_gb", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1' },
   { metric = "storage_gb", value = 25, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 3072, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "1024 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 3072, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }, { from = "caps", quote = "each hour the instance runs, you accrue one hour's worth of that instance's monthly cap" }], note = "1024 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
+[product.plans.features]
+us_region = { value = true, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5,"hourly_cost":0.007,"monthly_cost_preemptible":5,"hourly_cost_preemptible":0.007,"invoice_type":"monthly","type":"vc2","locations":["ewr"', under = "", also = [{ from = "regions", quote = '"id":"ewr","city":"New Jersey","country":"US"' }] }
+eu_region = { value = true, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5,"hourly_cost":0.007,"monthly_cost_preemptible":5,"hourly_cost_preemptible":0.007,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord","dfw","sea","lax","atl","ams","lhr","fra"', under = "", also = [{ from = "regions", quote = '"id":"fra","city":"Frankfurt","country":"DE"' }] }
 
 [[product.plans]]
 id = "vc2-1c-2gb"
@@ -318,8 +330,11 @@ limits = [
   { metric = "memory_gb", value = 2, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048' },
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1' },
   { metric = "storage_gb", value = 55, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 4096, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "2048 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 4096, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }, { from = "caps", quote = "each hour the instance runs, you accrue one hour's worth of that instance's monthly cap" }], note = "2048 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
+[product.plans.features]
+us_region = { value = true, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048,"monthly_cost":10,"hourly_cost":0.014,"monthly_cost_preemptible":10,"hourly_cost_preemptible":0.014,"invoice_type":"monthly","type":"vc2","locations":["ewr"', under = "", also = [{ from = "regions", quote = '"id":"ewr","city":"New Jersey","country":"US"' }] }
+eu_region = { value = true, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048,"monthly_cost":10,"hourly_cost":0.014,"monthly_cost_preemptible":10,"hourly_cost_preemptible":0.014,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord","dfw","sea","lax","atl","ams","lhr","fra"', under = "", also = [{ from = "regions", quote = '"id":"fra","city":"Frankfurt","country":"DE"' }] }
 
 [[product.plans]]
 id = "vc2-2c-4gb"
@@ -332,8 +347,11 @@ limits = [
   { metric = "memory_gb", value = 4, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096' },
   { metric = "vcpu", value = 2, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2' },
   { metric = "storage_gb", value = 80, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
-  { metric = "transfer_gb", value = 5120, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "3072 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+  { metric = "transfer_gb", value = 5120, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }, { from = "caps", quote = "each hour the instance runs, you accrue one hour's worth of that instance's monthly cap" }], note = "3072 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
 ]
+[product.plans.features]
+us_region = { value = true, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027,"monthly_cost_preemptible":20,"hourly_cost_preemptible":0.027,"invoice_type":"monthly","type":"vc2","locations":["ewr"', under = "", also = [{ from = "regions", quote = '"id":"ewr","city":"New Jersey","country":"US"' }] }
+eu_region = { value = true, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027,"monthly_cost_preemptible":20,"hourly_cost_preemptible":0.027,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord","dfw","sea","lax","atl","ams","lhr","fra"', under = "", also = [{ from = "regions", quote = '"id":"fra","city":"Frankfurt","country":"DE"' }] }
 
 # -----------------------------------------------------------------------------
 
@@ -346,7 +364,7 @@ vendor = "Amazon"
 category = "server"
 url = "https://aws.amazon.com/lightsail/"
 logo = { file = "aws.png", from = "https://a0.awsstatic.com/libra-css/images/site/touch-icon-ipad-144-smile.png" }
-checked = 2026-12-24T20:08:00Z
+checked = 2026-12-25T15:50:00Z
 
 [product.sources]
 bundles = { url = "https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-bundles.html", covers = "prices" }
@@ -358,9 +376,9 @@ full_disk = { url = "https://repost.aws/knowledge-center/lightsail-instance-fail
 
 [product.features]
 public_ipv4 = { value = true, from = "bundles", quote = "Linux with public IPv4", section = "Linux/Unix bundles (with public IPv4 addressing)" }
-backups = { value = true, from = "snapshots", quote = "use automatic snapshots to have Lightsail create daily backups of your instance or block storage disk on your behalf", section = "Automatic snapshots", note = "Snapshots are charged for. Not in the price" }
-us_region = { value = true, from = "regions", quote = "US East (N. Virginia) (us-east-1)", section = "Regions and Availability Zones for Lightsail" }
-eu_region = { value = true, from = "regions", quote = "EU (Frankfurt) (eu-central-1)", section = "Regions for Lightsail" }
+backups = { value = true, from = "snapshots", quote = "use automatic snapshots to have Lightsail create daily backups of your instance or block storage disk on your behalf", section = "Automatic snapshots", also = [{ from = "snapshots", quote = "You will be billed a snapshot storage fee for snapshots on your Lightsail account; whether they are manual snapshots, automatic snapshots", section = "Snapshots in Amazon Lightsail" }], note = "Snapshots are charged for. Not in the price" }
+us_region = { value = true, from = "regions", quote = "US East (N. Virginia) (us-east-1)", section = "Regions and Availability Zones for Lightsail", also = [{ from = "regions", quote = "Lightsail is available in the following Regions.", section = "Regions for Lightsail" }, { from = "transfer", quote = "Plans in the Mumbai, Sydney, Jakarta, Malaysia, Hong Kong and São Paulo Regions include half the data transfer allowances of other Regions.", section = "How does my data transfer allowance for instances vary by AWS Region?" }] }
+eu_region = { value = true, from = "regions", quote = "EU (Frankfurt) (eu-central-1)", section = "Regions for Lightsail", also = [{ from = "regions", quote = "Lightsail is available in the following Regions.", section = "Regions for Lightsail" }, { from = "transfer", quote = "Plans in the Mumbai, Sydney, Jakarta, Malaysia, Hong Kong and São Paulo Regions include half the data transfer allowances of other Regions.", section = "How does my data transfer allowance for instances vary by AWS Region?" }] }
 docker = { value = true, from = "docker", quote = "After you connect to the instance, install Docker to help manage deployment and configuration", section = "Setting up your Lightsail instance", note = "You install it yourself. The proof is an older post on the AWS blog" }
 
 [[product.plans]]

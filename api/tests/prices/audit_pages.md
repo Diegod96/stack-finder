@@ -45,6 +45,10 @@ To the internet, per GiB by monthly volume:
 |---|---|---|---|---|
 |US, Canada, and Europe regions|$0.09216|$0.08704|$0.07168|$0.0512|
 
+## Storage
+
+**Standard storage.**Billed per GiB-month on the logicaldata you store. Three replicas are included in the rate.
+
 <!-- page: https://www.cockroachlabs.com/pricing/ -->
 # Priced with transparency
 
@@ -141,6 +145,10 @@ After a Free database expires, you have a grace period of 14 days to upgrade it 
 
    - You can specify 1 GB or any multiple of 5 GB.
 
+### Running out of storage
+
+**If your database exceeds its storage limit, it becomes unhealthy.** Render automatically suspends the database to prevent data loss or other unexpected behavior.
+
 <!-- page: https://render.com/pricing.md -->
 ### Postgres
 
@@ -155,6 +163,14 @@ After a Free database expires, you have a grace period of 14 days to upgrade it 
 ### How is the Fair Use Policy applied?
 
 If your organization is restricted for exceeding its Storage size, egress, or cached egress quota, you can still list and delete objects and buckets through the Storage API and S3 protocol. Downloads, uploads, and requests to other services return a 402 status code. Storage size is averaged over the billing cycle, so deleting objects lowers it gradually. For more information, see Delete objects and Manage Storage size usage.
+
+### What is a grace period and does it reset after usage drops?
+
+When your organization exceeds plan limits, you receive a grace period before fair use policy applies. After this grace period ends, the dashboard will continue to show a notice indicating that your grace period is over, even if you have dropped back under plan limits. This is a warning that serves as an indicator that your organization previously exceeded usage limits.
+
+### What will happen when I exceed the Free Plan quota?
+
+You will be notified when you exceed the Free Plan quota. It is important to take action at this point. If you continue to exceed the limits, service restrictions will apply. To avoid service restrictions, you can [manage your usage](https://supabase.com/docs/guides/platform/manage-your-usage) or upgrade to a paid plan. Learn more about restrictions in the [Fair Use Policy](https://supabase.com/docs/guides/platform/billing-faq#fair-use-policy) section.
 
 <!-- page: https://docs.digitalocean.com/products/app-platform/details/pricing/ -->
 ## Current Plans
@@ -199,9 +215,17 @@ Scaled VM Type to 'shared-cpu-2x'
 
 - **With a credit card:** you get **$5 of usage every month**.
 
+The Free plan is for your personal organization, the one we create when you sign up. It doesn’t expire.
+
 ## When the $5 runs out
 
 We email you when you have $1 or less of the month’s $5 left. When you use up the $5, your organization moves to Developer automatically, so nothing stops. The month’s $5 is removed, and the whole month’s usage is billed at standard rates from the first cent, not just the usage above $5. The Free plan limits are lifted. If you stay on the Free plan, you get a new $5 on the 1st.
+
+## Free plan limits
+
+- **Machines:** up to 3, with no performance Machines.
+
+`fly deploy` creates 2 Machines per app by default. Use `fly deploy --ha=false` to run 1 Machine per app, so you can run up to 3 apps.
 
 <!-- page: https://devcenter.heroku.com/articles/websockets -->
 ## Table of Contents [expand]
@@ -212,6 +236,12 @@ For more details on the WebSocket protocol refer to RFC 6455, which is the versi
 ## Dyno Sleeping
 
 If an app has an Eco web dyno, and that dyno receives no web traffic in a 30-minute period, it **sleeps**. In addition to the web dyno sleeping, if you have a worker Eco dyno, it also sleeps.
+
+Apps that only use an Eco worker dyno don’t sleep, because they don’t respond to web requests. Be mindful of this as they may run 24/7 and consume from your pool of hours.
+
+## Plan Info
+
+The Eco dynos plan provides 1000 dyno hours for $5 per month. This dyno hours pool is shared by all Eco dynos in your account.
 
 <!-- page: https://www.heroku.com/pricing/ -->
 ## Containers Heroku Dynos
@@ -304,6 +334,10 @@ Cloud servers primary disks are bound to their respective plan. In order to incr
 
 If you're hosting critical information on your Lightsail instance or block storage disk, you should back them up often by creating manual snapshots. However, it's not always easy to find the time to perform frequent administrative tasks. If that's the case for you, then use automatic snapshots to have Lightsail create daily backups of your instance or block storage disk on your behalf, without manual interaction. The latest seven daily automatic snapshots are stored before the oldest one is replaced with the newest one.
 
+# Snapshots in Amazon Lightsail
+
+You can create point-in-time snapshots of instances, databases, and block storage disks in Amazon Lightsail, and use them as baselines to create new resources or for data backup. A snapshot contains all of the data that is needed to restore your resource (from the moment when the snapshot was taken). When you restore a resource by creating it from a snapshot, the new resource begins as an exact replica of the original resource that was used to create the snapshot. You will be billed a [snapshot storage fee](https://aws.amazon.com/lightsail/pricing/) for snapshots on your Lightsail account; whether they are manual snapshots, automatic snapshots, copied snapshots, or system disk snapshots. If you experience data corruption or a disk failure, you can create a disk from a snapshot that you have taken and replace the old disk. You can also use snapshots to provision new disks and attach them during a new instance launch.
+
 <!-- page: https://aws.amazon.com/blogs/compute/building-a-pocket-platform-as-a-service-with-amazon-lightsail/ -->
 #### *Setting up your Lightsail instance*
 
@@ -386,6 +420,8 @@ PostgreSQL’s `LISTEN/NOTIFY` mechanism is used by DBOS to wake up waiting work
 | PostgreSQL Machine Type | NYC1 | NYC2 | NYC3 | AMS3 | SFO2 | SFO3 | SGP1 | LON1 | FRA1 | TOR1 | BLR1 | SYD1 | ATL1 | RIC1 | MKC1 | MEM1 |
 | Shared CPU | ✓ | ✓ | ✓ | ✓ | ◐ Premium AMD CPUs are not available. | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ Only Premium CPUs are available. | ◐ Only Premium Intel CPUs are available. | ◐ Only Premium Intel CPUs are available. | ◐ Only AMDv5 CPUs are available. |
 
+The table shows which machine types are available in each region. Not every plan size is available in every region, and availability can also depend on current capacity. To confirm that a specific edition and plan size is available, check the plan selector on the [**Create Database Cluster** page](https://cloud.digitalocean.com/databases/new?utm_source=docs-agent&utm_medium=md).
+
 <!-- page: https://neon.com/docs/introduction/scale-to-zero.md -->
 # Scale to Zero
 
@@ -411,6 +447,10 @@ Neon compute scales to zero after an _inactive_ period of 5 minutes. For Neon Fr
 | PS-20   | arm64        | 1/4  | 2 GiB   | $19                 |
 | PS-40   | arm64        | 1/2  | 4 GiB   | $31                 |
 
+# PlanetScale pricing
+
+Prices on this page based on AWS eu-west-1 (Dublin)
+
 <!-- page: https://api.planetscale.com/www/storage-rates?region=eu-west -->
 {"rate":"0.138"}
 
@@ -426,6 +466,8 @@ Projects under a paid plan cannot be paused and are not subject to automatic pau
 ## Step 8: Validate the App's Deployment
 
 Now that you have deployed a websocket based app, you'll want to validate not only that the app is running but also that it accepts and handles websocket connections.
+
+This repository was archived by the owner on Apr 28, 2025. It is now read-only.
 
 <!-- page: https://fly.io/docs/about/pricing/ -->
 ## Everything we bill for
@@ -466,6 +508,10 @@ Scale to zero is autostop/autostart with no Machines kept running. With these se
 | --- | --- | --- | --- | --- |
 | Frankfurt, Germany | fra | 1.154 | $2.53 | $38.08 |
 
+# Fly.io pricing
+
+Prices in USD, excluding tax. Compute prices are for Ashburn (iad); other
+
 <!-- page: https://devcenter.heroku.com/articles/container-registry-and-runtime -->
 ### Unsupported Dockerfile Commands
 
@@ -483,12 +529,14 @@ Run work outside a request to your web application. Choose a service for a conti
 {"service_types":{"pg":{"service_plans":[{"service_type":"pg","service_plan":"hobbyist","regions":{"do-fra":{"disk_space_mb":8192,"price_usd":"0.016","node_cpu_count":1,"node_memory_mb":1024},"do-nyc":{"disk_space_mb":8192,"price_usd":"0.016","node_cpu_count":1,"node_memory_mb":1024}}},{"service_type":"pg","service_plan":"startup-4","regions":{"do-fra":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"},"do-nyc":{"disk_space_mb":81920,"price_usd":"0.103","node_cpu_count":2,"node_memory_mb":4096,"disk_space_step_mb":10240,"disk_space_cap_mb":409600,"disk_space_gb_price_usd":"0.00054"}}}]}}}
 
 <!-- page: https://api.vultr.com/v2/plans -->
-{"plans":[{"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{},"gpu_brand":"none"},{"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5},{"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048,"monthly_cost":10},{"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027,"monthly_cost_preemptible":20,"hourly_cost_preemptible":0.027,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{"sao":{"monthly_cost":30,"hourly_cost":0.041,"monthly_cost_preemptible":30,"hourly_cost_preemptible":0.041}},"gpu_brand":"none"}]}
+{"plans":[{"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{},"gpu_brand":"none"},{"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5},{"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048,"monthly_cost":10},{"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027,"monthly_cost_preemptible":20,"hourly_cost_preemptible":0.027,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{"sao":{"monthly_cost":30,"hourly_cost":0.041,"monthly_cost_preemptible":30,"hourly_cost_preemptible":0.041}},"gpu_brand":"none"},{"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5,"hourly_cost":0.007,"monthly_cost_preemptible":5,"hourly_cost_preemptible":0.007,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord","dfw","sea","lax","atl","ams","lhr","fra","sjc","syd","yto","cdg","nrt","waw","mad","icn","mia","sgp","sto","mex","sao","mel","bom","jnb","tlv","blr","del","scl","itm","man"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{"sao":{"monthly_cost":7.5,"hourly_cost":0.01,"monthly_cost_preemptible":7.5,"hourly_cost_preemptible":0.01}},"gpu_brand":"none"},{"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027,"monthly_cost_preemptible":20,"hourly_cost_preemptible":0.027,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord","dfw","sea","lax","atl","ams","lhr","fra","sjc","syd","yto","cdg","nrt","waw","mad","icn","mia","sgp","sto","mex","sao","mel","bom","jnb","tlv","blr","del","scl","itm","man"],"cpu_vendor":"Intel","storage_type":"local_storage","vcpu_type":"thread","deploy_ondemand":true,"deploy_preemptible":false,"location_cost":{"sao":{"monthly_cost":30,"hourly_cost":0.041,"monthly_cost_preemptible":30,"hourly_cost_preemptible":0.041}},"gpu_brand":"none"}]}
 
 <!-- page: https://docs.vultr.com/support/platform/billing/how-are-bandwidth-caps-calculated -->
 Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth. For billing purposes, each month has **672 hours**, with the exception of GPU servers and Vultr VX1™ Cloud Compute, which are billed in **730-hour** months. Bandwidth allocations are made hourly throughout the month.
 
 * **Free Bandwidth**: Each month you receive a **2 TB** allotment of free bandwidth. There is **no carryover** of unused free bandwidth between months.
+
+* **Instance Bandwidth**: Instance bandwidth is allocated each hour the instance is running. Each instance plan has a different monthly cap, so each hour the instance runs, you accrue one hour's worth of that instance's monthly cap.
 
 <!-- page: https://docs.cockroachlabs.com/docs/continuum/faq.md -->
 ### How does Continuum Cloud relate to CockroachDB and CockroachDB Cloud?
@@ -534,6 +582,10 @@ If customers go over the traffic limit, then we charge them for the additional t
 | ------- | ------------ | ---- | ------- | ------------------- |
 | PS-10   | x86-64       | 1/8  | 1 GiB   | $12                 |
 
+# PlanetScale pricing
+
+Prices on this page based on Azure westeurope (Netherlands)
+
 <!-- page: https://api.planetscale.com/www/storage-rates?region=azure-westeurope -->
 {"rate":"0.148"}
 
@@ -563,4 +615,180 @@ Every Aiven for PostgreSQL service reserves three connections for superuser acce
 The $2.50 IPv6 only sandbox plan is intended for general platform testing and it is limited to 2 instances per account. The $3.50 plan is similar to the $2.50 plan but it also includes an IPv4 address by default. The limit on the $3.50 plan is 5 instances per account. Their primary purpose is for early development and testing of ideas before upgrading or snapshot re-deployment to a larger permanent instance. These plans are not available for API automation.
 
 <!-- page: https://api.vultr.com/v2/regions -->
-{"regions":[{"id":"ewr","city":"New Jersey","country":"US","continent":"North America"}]}
+{"regions":[{"id":"ewr","city":"New Jersey","country":"US","continent":"North America"},{"id":"fra","city":"Frankfurt","country":"DE"}]}
+
+<!-- page: https://aiven.io/docs/platform/concepts/service-pricing -->
+#### Aiven for PostgreSQL and Aiven for MySQL[​](https://aiven.io/docs/platform/concepts/service-pricing#aiven-for-postgresql-and-aiven-for-mysql)
+
+- For PostgreSQL: `max_connections` limit set to `20`
+
+<!-- page: https://docs.digitalocean.com/platform/regional-availability/ -->
+### Paperspace Datacenters
+
+- ✓ **Full availability**. The product is offered in this datacenter. For GPU and Spot GPU plans, this does not guarantee current capacity. Contract plans require a contract.
+
+<!-- page: https://planetscale.com/docs/postgres/pricing -->
+### Example monthly bill for a small SaaS app
+
+- **$5 for [disk](https://planetscale.com/docs/postgres/pricing#storage-pricing)** covers 40 GB beyond the included 10 GB (40 GB × $0.125/GB).
+
+## Overview
+
+- Usage beyond the included defaults is charged based on the costs for that resource, this includes:
+
+  - Network egress beyond the included amount
+
+<!-- page: https://planetscale.com/pricing.md -->
+### Postgres EBS non-HA (single node)
+
+| PS-10   | arm64        | 1/8  | 1 GiB   | $10                 |
+| PS-20   | arm64        | 1/4  | 2 GiB   | $17                 |
+| PS-40   | arm64        | 1/2  | 4 GiB   | $28                 |
+| PS-5    | arm64        | 1/16 | 512 MiB | $5                  |
+
+# PlanetScale pricing
+
+Prices on this page based on AWS us-east-1 (N. Virginia)
+
+<!-- page: https://www.postgresql.org/docs/current/explicit-locking.html -->
+### 13.3.5. Advisory Locks
+
+There are two ways to acquire an advisory lock in PostgreSQL: at session level or at transaction level. Once acquired at session level, an advisory lock is held until explicitly released or the session ends. Unlike standard lock requests, session-level advisory lock requests do not honor transaction semantics: a lock acquired during a transaction that is later rolled back will still be held following the rollback, and likewise an unlock is effective even if the calling transaction fails later. A lock can be acquired multiple times by its owning process; for each completed lock request there must be a corresponding unlock request before the lock is actually released. Transaction-level lock requests, on the other hand, behave more like regular lock requests: they are automatically released at the end of the transaction, and there is no explicit unlock operation. This behavior is often more convenient than the session-level behavior for short-term usage of an advisory lock. Session-level and transaction-level lock requests for the same advisory lock identifier will block each other in the expected way. If a session already holds a given advisory lock, additional requests by it will always succeed, even if other sessions are awaiting the lock; this statement is true regardless of whether the existing lock hold and new request are at session level or transaction level.
+
+<!-- page: https://aiven.io/blog/claimable-postgresql-for-ai-agents -->
+## Can I use a claimable database in production?
+
+- Open source based, with no lock-in. Aiven runs unmodified open source PostgreSQL. Standard tools, extensions such as pgvector, and pg_dump all work the way you expect, in and out.
+
+<!-- page: https://aiven.io/docs/products/postgresql/concepts/pg-connection-pooling -->
+## Connection pooling benefits[​](https://aiven.io/docs/products/postgresql/concepts/pg-connection-pooling#connection-pooling-benefits)
+
+Without a connection pooler, the database connections are handled directly by PostgreSQL backend processes, with one process per connection:
+
+# Aiven for PostgreSQL® connection pooling with PgBouncer
+
+Connection pooling requires a startup plan or higher.
+
+<!-- page: https://www.postgresql.org/docs/current/sql-listen.html -->
+## Description
+
+`LISTEN` registers the current session as a listener on the notification channel named *`channel`*. If the current session is already registered as a listener for this notification channel, nothing is done.
+
+<!-- page: https://neon.com/docs/introduction/regions.md -->
+## AWS regions
+
+- AWS Europe (Frankfurt): `aws-eu-central-1`
+
+## Product availability
+
+You can create a project in any region listed above, but not every backend product is available in every region yet. Postgres and Managed Better Auth run in all regions. Object Storage, Functions, the AI Gateway, and [Realtime](https://neon.com/docs/realtime/overview) are rolling out region by region.
+
+<!-- page: https://render.com/docs/regions -->
+## Deploy your apps and datastores close to your users.
+
+- Frankfurt, Germany
+
+You can deploy Render services to any of the following regions to minimize latency for your users:
+
+<!-- page: https://supabase.com/pricing -->
+### Pro
+
+- 8 GB disk size per project
+
+  then $0.125 per GB
+
+## Frequently asked questions
+
+Yes. Spend caps are on by default on the Pro Plan. You can turn spend caps off for usage beyond the Plan limits to pay as you grow.
+
+<!-- page: https://supabase.com/docs/guides/platform/regions -->
+## General regions
+
+- Europe `Central EU (Frankfurt)`
+
+# Available regions
+
+Each Supabase project is deployed to one primary region. Choose the location closest to your users for the best performance.
+
+<!-- page: https://devcenter.heroku.com/articles/dyno-scaling-and-process-limits -->
+### Cedar Scaling Limits
+
+- Apps running on [Eco](https://devcenter.heroku.com/articles/dyno-tiers#eco-tier) or [Basic](https://devcenter.heroku.com/articles/dyno-tiers#basic-tier) dynos can have only one dyno running per process type.
+
+<!-- page: https://devcenter.heroku.com/articles/procfile -->
+## Procfile format
+
+- `<process type>` is an alphanumeric name for your command, such as `web`, `worker`, `urgentworker`, `clock`, and so on.
+
+<!-- page: https://devcenter.heroku.com/articles/dyno-types -->
+## Dynos in Cedar
+
+We limit access to Performance dynos to customers with an established payment history. Private and Shield dynos are only available with [Cedar](https://devcenter.heroku.com/articles/generations#cedar)-generation [Private Spaces](https://devcenter.heroku.com/articles/private-spaces) and [Shield Spaces](https://devcenter.heroku.com/articles/shield-private-space).
+
+<!-- page: https://devcenter.heroku.com/articles/regions -->
+## Viewing available regions
+
+eu         Europe                   Common Runtime
+
+<!-- page: https://devcenter.heroku.com/articles/dyno-runtime -->
+## Common Runtime
+
+The Common Runtime runs and manages dynos in a single multi-tenant network per region. Two [regions](https://devcenter.heroku.com/articles/regions) are available, US and EU. Each dyno is secured with strong firewall rules so even though all dynos run in a single, flat network, they are strongly isolated from each other. See the certifications for this runtime in the table [here](https://www.heroku.com/compliance).
+
+## Choosing a Dyno Runtime For Your App
+
+The runtime for an app is set at creation time. The Common Runtime is the default.
+
+<!-- page: https://northflank.com/docs/v1/application/run/deploy-to-a-region -->
+# Deploy to a region
+
+| Europe West | `europe-west` | EMEA |
+
+You can deploy your code to a specific region by [creating a project](https://northflank.com/docs/v1/application/getting-started/create-a-project) in that region. This allows jobs or services to be run closer to customers, your development team, or external service for better connectivity.
+
+<!-- page: https://docs.railway.com/deployments/regions -->
+## [Region options](https://docs.railway.com/deployments/regions#region-options)
+
+| EU West Metal | Amsterdam, Netherlands | `europe-west4-drams3a` |
+
+<!-- page: https://railway.com/pricing -->
+## Say goodbye to overprovisioning and optimizing box sizes. Railway [only charges you for what your app uses](https://blog.railway.com/p/why-usage-based-pricing-is-honest).
+
+- 7-Day Log History
+- Global regions
+
+[Deploy with Hobby](https://railway.com/new)
+
+- 30-Day Log History
+- Concurrent global regions
+
+[Deploy with Pro](https://railway.com/new)
+
+<!-- page: https://render.com/docs/background-workers -->
+## Offload asynchronous tasks to a separate service listening on a queue.
+
+**Background workers** are services that run continuously (like a [web service](https://render.com/docs/web-services) or a [private service](https://render.com/docs/private-services)), but they don't receive any incoming network traffic. Instead, these services usually poll a task queue (such as one backed by a [Render Key Value](https://render.com/docs/key-value) instance) and process new tasks as they come in:
+
+<!-- page: https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-regions-and-availability-zones-in-amazon-lightsail.html -->
+## Regions for Lightsail
+
++ EU (Frankfurt) (eu-central-1)
+
+Lightsail is available in the following Regions.
+
+<!-- page: https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-faq-data-transfer-allowance.html -->
+## How does my data transfer allowance for instances vary by AWS Region?
+
+The regional data transfer allowance for Lightsail instances is found on [Amazon Lightsail pricing](https://aws.amazon.com/lightsail/pricing/). The allowance is the same for all AWS Regions, with the exception of the Asia Pacific (Mumbai & Sydney & Jakarta & Malaysia & Hong Kong) and South America (São Paulo) Regions. Plans in the Mumbai, Sydney, Jakarta, Malaysia, Hong Kong and São Paulo Regions include half the data transfer allowances of other Regions.
+
+<!-- page: https://api.linode.com/v4/regions/eu-central/availability -->
+[{"region": "eu-central", "plan": "g6-nanode-1", "available": true}]
+
+<!-- page: https://api.linode.com/v4/linode/types -->
+[{"id": "g6-nanode-1", "label": "Nanode 1GB"}, {"id": "g6-standard-2", "label": "Linode 4GB"}]
+
+<!-- page: https://api.linode.com/v4/regions -->
+[{"id": "eu-central", "label": "Frankfurt, DE"}, {"id": "us-east", "label": "Newark, NJ"}]
+
+<!-- page: https://api.linode.com/v4/regions/us-east/availability -->
+[{"region": "us-east", "plan": "g6-standard-2", "available": true}]
