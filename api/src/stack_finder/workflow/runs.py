@@ -14,10 +14,10 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from .. import ai, stories
-from ..db import Conn, database_url
+from ..db import Conn, connect
 from ..shapes import Report, Run, RunEvent, RunRequest
 from ..sizes import sizes_for
-from .steps import STOPPED, CannotRun, State, Steps, connect, products_of
+from .steps import STOPPED, CannotRun, State, Steps, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
 TOOLS_AT_ONCE = 4
@@ -27,27 +27,19 @@ log = logging.getLogger(__name__)
 _tasks: dict[str, asyncio.Task[None]] = {}
 
 
-async def start_run(
-    conn: Conn,
-    request: RunRequest,
-    *,
-    limit_usd: Decimal | None = None,
-    db_url: str | None = None,
-) -> Run:
+async def start_run(conn: Conn, request: RunRequest, *, db_url: str) -> Run:
     """Create a run row, schedule background execution, and return the initial Run.
 
-    `limit_usd` defaults to `STACK_FINDER_RUN_LIMIT_USD` or `DEFAULT_RUN_LIMIT_USD`.
+    Its spending limit is `STACK_FINDER_RUN_LIMIT_USD` or `DEFAULT_RUN_LIMIT_USD`.
     """
-    if limit_usd is None:
-        limit_usd = Decimal(os.environ.get("STACK_FINDER_RUN_LIMIT_USD") or DEFAULT_RUN_LIMIT_USD)
-    url = db_url or database_url()
+    limit_usd = Decimal(os.environ.get("STACK_FINDER_RUN_LIMIT_USD") or DEFAULT_RUN_LIMIT_USD)
     run_id = uuid4().hex
     await conn.execute(
         "insert into runs (id, request, status) values (%s, %s, 'running')",
         [run_id, Jsonb(request.model_dump(mode="json"))],
     )
     await ai.set_limit(conn, run_id, limit_usd)  # commits both
-    _start(run_id, url)
+    _start(run_id, db_url)
     return Run(
         id=run_id,
         status="running",

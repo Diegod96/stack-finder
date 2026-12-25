@@ -17,7 +17,6 @@ from stack_finder.prices import store, vendors
 from stack_finder.sample import demo_report, sample_decisions, sample_report
 from stack_finder.shapes import (
     METRICS,
-    DecisionInputs,
     Estimate,
     Evidence,
     Fact,
@@ -303,8 +302,6 @@ def test_a_size_needs_the_amounts_of_one_category() -> None:
     assert [c for c in METRICS if size.covers(c)] == ["database", "app_hosting", "server"]
     with pytest.raises(ValidationError):
         Size(name="demo", label="Demo", usage={"memory_gb": size.usage["memory_gb"]})
-    with pytest.raises(ValidationError):
-        DecisionInputs(category="email", needs=[], size=size)
 
 
 def test_tests_are_offline() -> None:

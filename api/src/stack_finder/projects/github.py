@@ -172,11 +172,10 @@ async def _read_files(
         by_depth = kind in ("manifest", "config")
         paths.sort(key=lambda p: (p != linked, p.count("/"), p) if by_depth else reading_order(p))
         chosen += paths[: MAX_FILES[kind]]
-        if skipped := len(paths) - MAX_FILES[kind]:
-            if skipped > 0:
-                what = "code" if kind == "source" else kind
-                notes.append(f"{skipped} of {len(paths)} {what} files were not read, to stay quick")
-                partial.add(kind)
+        if (skipped := len(paths) - MAX_FILES[kind]) > 0:
+            what = "code" if kind == "source" else kind
+            notes.append(f"{skipped} of {len(paths)} {what} files were not read, to stay quick")
+            partial.add(kind)
     if too_big:
         notes.append(f"Too big to read: {_some(too_big)}")
 

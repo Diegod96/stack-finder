@@ -10,7 +10,8 @@ import pytest
 
 from stack_finder.db import Conn
 from stack_finder.shapes import Product
-from stack_finder.stories.youtube import YOUTUBE_TTL, cleanup_expired, fetch_youtube
+from stack_finder.stories import cleanup_expired_stories
+from stack_finder.stories.youtube import YOUTUBE_TTL, fetch_youtube
 
 NOW = datetime(2026, 12, 2, tzinfo=UTC)
 KEY = "secret-key"
@@ -213,7 +214,7 @@ async def test_cleanup_deletes_only_expired_rows(db: Conn, db_url: str) -> None:
     await save(db, "a", "youtube", NOW - timedelta(days=1))
     await save(db, "b", "hacker_news", NOW)
     await save(db, "c", "youtube", NOW + timedelta(seconds=1))
-    assert await cleanup_expired(db, now=NOW) == 2
+    assert await cleanup_expired_stories(db, now=NOW) == 2
     async with await Conn.connect(db_url) as other:
         assert await saved(other) == {("c", "youtube")}
-    assert await cleanup_expired(db, now=NOW) == 0
+    assert await cleanup_expired_stories(db, now=NOW) == 0

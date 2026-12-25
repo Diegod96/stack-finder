@@ -6,7 +6,7 @@ web/src/categories/. The amounts, the features' names and the price shapes are i
 
 from ..shapes import Category, Feature
 from . import ai_models, email, logins, payments
-from .base import About, Clue, Generic, Level, Packages, Sign, Wanted
+from .base import About, Clue, Level, Packages, Wanted
 from .infrastructure import (
     DEFAULTS,
     FEATURES,
@@ -34,13 +34,9 @@ __all__ = [
     "USED_FILES",
     "USED_PACKAGES",
     "WANTED",
-    "About",
     "Clue",
-    "Generic",
     "Level",
     "Packages",
-    "Sign",
-    "Wanted",
     "noun",
 ]
 

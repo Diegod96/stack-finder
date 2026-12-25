@@ -1,17 +1,15 @@
-"""The HTTP API. Routes that answer 501 are joined up in phase 2; their shapes are final."""
+"""The HTTP API."""
 
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-import psycopg
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse
 from psycopg.types.json import Jsonb
 
 from . import prices, projects, rules, workflow
-from .db import Conn, database_url
+from .db import connect, database_url
 from .sample import demo_report, sample_report
 from .shapes import (
     Category,
@@ -32,31 +30,14 @@ from .sizes import SIZES
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     url = os.environ.get("DATABASE_URL")
     if url:
-        try:
-            await workflow.resume_unfinished_runs(url)
-        except NotImplementedError:
-            pass
+        await workflow.resume_unfinished_runs(url)
     try:
         yield
     finally:
-        try:
-            await workflow.stop_background_runs()
-        except NotImplementedError:
-            pass
+        await workflow.stop_background_runs()
 
 
 app = FastAPI(title="Stack Finder", separate_input_output_schemas=False, lifespan=_lifespan)
-
-
-@asynccontextmanager
-async def _conn() -> AsyncIterator[Conn]:
-    async with await psycopg.AsyncConnection.connect(database_url()) as conn:
-        yield conn
-
-
-@app.exception_handler(NotImplementedError)
-async def not_built_yet(*_: object) -> JSONResponse:
-    return JSONResponse({"detail": "Not built yet"}, status_code=501)
 
 
 @app.get("/api/sizes")
@@ -74,7 +55,7 @@ async def get_categories() -> list[Category]:
 @app.get("/api/products")
 async def get_products(category: Category | None = None) -> list[Product]:
     """The hand-kept list, for choosing what to compare."""
-    async with _conn() as conn:
+    async with connect(database_url()) as conn:
         return await prices.list_products(conn, category=category)
 
 
@@ -85,7 +66,7 @@ async def create_project(source: ProjectSource) -> Project:
         project = await projects.read_project(source)
     except projects.ProjectNotReadable as error:
         raise HTTPException(422, str(error)) from error
-    async with _conn() as conn:
+    async with connect(database_url()) as conn:
         await conn.execute(
             "insert into projects (id, project) values (%s, %s) "
             "on conflict (id) do update set project = excluded.project",
@@ -99,7 +80,7 @@ async def create_project(source: ProjectSource) -> Project:
 async def create_run(request: RunRequest) -> Run:
     """Start a recommendation. Poll GET /api/runs/{id} for progress."""
     url = database_url()
-    async with _conn() as conn:
+    async with connect(url) as conn:
         return await workflow.start_run(conn, request, db_url=url)
 
 
@@ -108,13 +89,13 @@ async def get_unfinished_runs() -> list[str]:
     """For cloud/, which keeps this process awake until there are none. Goes on with any that
     nothing is working on, such as one whose end could not be saved."""
     await workflow.resume_unfinished_runs(database_url())
-    async with _conn() as conn:
+    async with connect(database_url()) as conn:
         return await workflow.unfinished_runs(conn)
 
 
 @app.get("/api/runs/{run_id}")
 async def get_run(run_id: str) -> Run:
-    async with _conn() as conn:
+    async with connect(database_url()) as conn:
         run = await workflow.get_run(conn, run_id)
     if run is None:
         raise HTTPException(404, "No such run")
@@ -128,7 +109,7 @@ async def get_report(report_id: str) -> Report:
         return demo_report()
     if report_id == "sample":
         return sample_report()
-    async with _conn() as conn:
+    async with connect(database_url()) as conn:
         row = await (
             await conn.execute("select report from reports where id = %s", [report_id])
         ).fetchone()

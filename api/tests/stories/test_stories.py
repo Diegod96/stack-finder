@@ -1,7 +1,6 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
-from psycopg.types.json import Jsonb
 
 from stack_finder import stories
 from stack_finder.db import Conn
@@ -51,21 +50,3 @@ async def test_fetch_stories_combines_sources_and_isolates_failures(
     partial = await stories.fetch_stories(db, products)
     assert [s.source for s in partial.stories] == ["youtube"]
     assert partial.failed == [pid, other]
-
-
-async def test_cleanup_expired_stories_deletes_only_expired(db: Conn) -> None:
-    now = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
-    s = _story("neon", "youtube")
-    for pid, expires in (
-        ("old-tool", now - timedelta(minutes=1)),
-        ("fresh-tool", now + timedelta(days=10)),
-    ):
-        await db.execute(
-            "insert into stories_cache (product_id, source, stories, fetched_at, expires_at) "
-            "values (%s, 'youtube', %s, %s, %s)",
-            [pid, Jsonb([s.model_dump(mode="json")]), now - timedelta(days=30), expires],
-        )
-    await db.commit()
-    assert await stories.cleanup_expired_stories(db, now=now) == 1
-    rows = await (await db.execute("select product_id from stories_cache")).fetchall()
-    assert rows == [("fresh-tool",)]

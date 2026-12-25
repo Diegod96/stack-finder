@@ -60,13 +60,11 @@ _METRIC_WORDS: dict[Metric, str] = {
 _OFFERS = OFFERS | {feature: wanted.offers for feature, wanted in WANTED.items()}
 
 
-async def refresh(conn: Conn, product_ids: list[str] | None = None) -> None:
-    """Read prices again now. None means every tool. Used by the daily job and before a pick."""
-    await run(conn, product_ids)
-
-
 async def run(conn: Conn, product_ids: list[str] | None = None) -> list[str]:
-    """Does the work of `refresh`, and says what happened, a line for each thing."""
+    """Read prices again now, and say what happened, a line for each thing.
+
+    None means every tool. Used by the daily job and before a pick.
+    """
     known = listings()
     if unknown := set(product_ids or []) - set(known):
         raise ValueError(f"not on the price list: {', '.join(sorted(unknown))}")
