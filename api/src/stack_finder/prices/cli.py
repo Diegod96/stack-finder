@@ -19,7 +19,7 @@ from ..reader import check_quote, read_pages
 from ..shapes import AnyFact, Evidence, MoneyFact, PageRequest
 from ..stories import cleanup_expired_stories
 from . import store
-from .job import name_of, refresh_rates, run
+from .job import NOT_CHECKED, name_of, refresh_rates, run
 from .logos import save_logos
 from .read import says, where_it_was
 from .vendors import PRICE_PARTS, Listing, Slot, facts, listings, money, shown, with_facts
@@ -89,13 +89,24 @@ def _main(work: Awaitable[None]) -> int:
 async def _run(args: argparse.Namespace) -> None:
     if unknown := set(args.product) - set(listings()):
         raise CommandError(f"Not on the price list: {', '.join(sorted(unknown))}")
-    async with connect(database_url()) as conn:
+    problems: list[str] = []
+    try:
         # First, so it happens on days when the page reader does not start.
-        await cleanup_expired_stories(conn)
+        async with connect(database_url()) as conn:
+            await cleanup_expired_stories(conn)
+    except Exception as error:  # the prices do not need it
+        problems.append("Expired stories could not be deleted")
+        # Only its type, as the text can have the database's address.
+        print(f"{problems[0]}: {type(error).__name__}")
     async with connect(database_url()) as conn, page_reader(conn):
-        for line in await run(conn, args.product or None):
+        said = await run(conn, args.product or None)
+        for line in said:
             print(line)
+        if any(f": {NOT_CHECKED}: " in line for line in said):
+            problems.append("Some tools could not be checked")
         print(f"Done. {len(await store.held(conn))} plans wait for a decision.")
+    if problems:
+        raise CommandError(". ".join(problems))
 
 
 async def _held(args: argparse.Namespace) -> None:

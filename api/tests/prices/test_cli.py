@@ -12,7 +12,7 @@ import pytest
 from stack_finder.db import Conn
 from stack_finder.prices import add_commands, cli, list_products, refresh, store
 
-from .conftest import PRICES, Web
+from .conftest import DOCS, PRICES, Web
 
 SERVER = f"""#!{sys.executable}
 import os, socket, sys, time
@@ -120,6 +120,43 @@ async def test_the_daily_job_deletes_old_stories_also_without_a_page_reader(
     assert await asyncio.to_thread(args.run, args) == 1
     rows = await db.execute("select product_id from stories_cache")
     assert await rows.fetchall() == [("new",)]
+
+
+async def test_a_failure_is_in_the_exit_code_and_the_rest_goes_on(
+    db: Conn,
+    db_url: str,
+    web: Web,
+    reader: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setattr(asyncio.SelectorEventLoop, "add_signal_handler", lambda *_: None)
+    parser = argparse.ArgumentParser()
+    add_commands(parser)
+    args = parser.parse_args(["run"])
+
+    async def job() -> tuple[int, str]:
+        return await asyncio.to_thread(args.run, args), capsys.readouterr().out
+
+    assert (await job())[0] == 0
+    web.failing[DOCS] = "blocked"  # some page is blocked every day
+    code, said = await job()
+    assert (code, "blocked, kept the last facts" in said) == (0, True)
+
+    await db.execute("alter table stories_cache rename to away")
+    await db.commit()
+    web.edit("$20", "$21")
+    code, said = await job()
+    assert code == 1 and "Expired stories could not be deleted" in said
+    assert "acme-db/small: published, base 20 USD -> 21 USD" in said
+
+    await db.execute("alter table away rename to stories_cache")
+    await db.execute("alter table source_checks add constraint refused check (false) not valid")
+    await db.commit()
+    web.edit("$21", "$22")
+    code, said = await job()
+    assert code == 1 and "acme-db: could not be checked" in said and "published" not in said
 
 
 async def test_the_commands(
