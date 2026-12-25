@@ -465,6 +465,25 @@ def test_free_up_to_an_amount_and_all_of_it_past_that() -> None:
     assert only(tool("ash", price("6"), credit, free=five)).status == "missing_proof"
 
 
+def test_a_used_up_free_plan_gives_way_to_the_plan_it_becomes() -> None:
+    """Fly.io's free amount and the same machine, paid, tied at the same bill once it ran out."""
+    ash = tool("ash", price("4"), use("transfer_gb", "0.1"), free=price("5").price)
+    paid = ash.plans[0].model_copy(update={"id": "ash/paid", "name": "Paid", "free_up_to": None})
+    ash.plans.append(paid)
+    ash.plans[0].becomes = "ash/paid"
+    assert run(ash).pick == "ash/plan"
+    used_up = run(ash, at=size(transfer_gb=11))
+    assert (used_up.pick, used_up.tied) == ("ash/paid", [])
+    free = next(r for r in used_up.results if r.plan_id == "ash/plan")
+    assert (free.status, free.bill.usd) == ("fails", Decimal("5.1"))
+    assert free.reasons == [
+        "The $5.00 a month that is free is used up. You are then billed for Ash Paid."
+    ]
+    # What is not known to be used up is not said to be.
+    ash.plans[0].free_up_to = MoneyFact(status="unknown")
+    assert {r.plan_id: r.status for r in run(ash).results}["ash/plan"] == "missing_proof"
+
+
 def test_a_project_that_must_never_sleep_is_billed_all_month() -> None:
     # As in the database audit: $7.86 for 270 hours, on a plan that would run for all 730.
     hourly = use("active_hours", "0.106", units=Decimal("0.25"))

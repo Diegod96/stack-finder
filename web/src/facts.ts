@@ -26,6 +26,7 @@ export const METRICS: Record<Metric, { name: string; many: string; one?: string;
   active_hours: { name: "Busy hours", many: "hours", box: "hours / mo", per: "busy hour" },
   vcpu: { name: "Processors", many: "processors", one: "processor", box: "", per: "processor" },
   monthly_users: { name: "Monthly users", many: "users", one: "user", box: "users / mo", per: "user" },
+  teams: { name: "Teams", many: "teams", one: "team", box: "teams", per: "team" },
   sso_connections: { name: "Company sign-in", many: "companies", one: "company", box: "companies", per: "company" },
   sso_users: { name: "People in company sign-in", many: "people", one: "person", box: "people / mo", per: "person" },
   payments: { name: "Payments", many: "payments", one: "payment", box: "a month", per: "payment" },
@@ -39,7 +40,7 @@ export const METRICS: Record<Metric, { name: string; many: string; one?: string;
 /** How big one thing is. Nothing happens "past" these: a bigger one does not fit. */
 export const SIZE_METRICS: Metric[] = ["memory_gb", "vcpu", "prompt_ktok"];
 /** Things nobody has half of. */
-export const COUNTED: Metric[] = ["monthly_users", "sso_connections", "sso_users", "payments", "emails", "emails_per_day"];
+export const COUNTED: Metric[] = ["monthly_users", "teams", "sso_connections", "sso_users", "payments", "emails", "emails_per_day"];
 /** Totals for a month already, so a price's `per` means nothing for them. */
 const MONTHLY_TOTALS: Metric[] = ["transfer_gb", "active_hours", "payments", "emails", "input_mtok", "output_mtok"];
 
@@ -118,13 +119,18 @@ export function amount(metric: Metric, value: number): string {
 }
 
 /** The busy hours are not used when the project must never sleep: the bill is for all month. */
-export function neverSleeps({ needs, category }: DecisionInputs): boolean {
+export const neverSleeps = (inputs: DecisionInputs) => isMust(inputs, "always_on");
+
+/** The number of teams is not used unless the project must have teams. */
+export const noTeams = (inputs: DecisionInputs) => !isMust(inputs, "organizations");
+
+function isMust({ needs, category }: DecisionInputs, feature: string): boolean {
   return needs.some(
     (n) =>
       n.level === "must" &&
       n.categories.includes(category) &&
       n.test.type === "feature" &&
-      n.test.feature === "always_on",
+      n.test.feature === feature,
   );
 }
 
@@ -349,6 +355,7 @@ export function needCell(row: PlanResult, plan: Plan, need: Need): Cell {
 const PAST = {
   cutoff: ", then it stops",
   pause: ", then it pauses",
+  next_size: ", then you pay for the next size",
   pay_as_you_go: ", then you pay",
   unknown: ", then unknown",
 };

@@ -200,6 +200,7 @@ websockets = { value = true, from = "websockets", quote = "WebSockets work on Fl
 
 [[product.plans]]
 id = "free-256mb"
+becomes = "shared-1x-256mb"
 under = 'Started Machine, `shared-cpu-1x` with 256MB RAM'
 name = "Free"
 region = "Ashburn, Virginia (iad)"
@@ -223,6 +224,7 @@ note = "For a personal account with a card on file, and at most 3 machines. A de
 
 [[product.plans]]
 id = "free-256mb-eu"
+becomes = "shared-1x-256mb-eu"
 eu_copy_of = "free-256mb"
 under = 'Started Machine, `shared-cpu-1x` with 256MB RAM'
 name = "Free in Frankfurt"
@@ -248,6 +250,7 @@ note = "For a personal account with a card on file, and at most 3 machines. A de
 
 [[product.plans]]
 id = "free-512mb"
+becomes = "shared-1x-512mb"
 under = 'Started Machine, `shared-cpu-1x` with 512MB RAM'
 name = "Free"
 region = "Ashburn, Virginia (iad)"
@@ -271,6 +274,7 @@ note = "For a personal account with a card on file, and at most 3 machines. A de
 
 [[product.plans]]
 id = "free-512mb-eu"
+becomes = "shared-1x-512mb-eu"
 eu_copy_of = "free-512mb"
 under = 'Started Machine, `shared-cpu-1x` with 512MB RAM'
 name = "Free in Frankfurt"

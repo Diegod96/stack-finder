@@ -7,6 +7,7 @@ from math import inf
 from typing import Literal
 
 from ..shapes import (
+    CEILINGS,
     HOURS_PER_MONTH,
     METRICS,
     SIZE_METRICS,
@@ -23,7 +24,7 @@ from ..shapes import (
     Size,
 )
 from .bill import Cost, Usage, amount, cost, limits_on, past
-from .words import METRIC_NAMES, dollars, full, not_proven, short, to_decimal
+from .words import METRIC_NAMES, dollars, full, not_proven, plan_name, short, to_decimal
 
 WARN_AFTER = timedelta(days=7)
 TOO_OLD_AFTER = timedelta(days=30)
@@ -59,20 +60,25 @@ class Rules:
         """Amounts that a must sets, whatever the size says."""
         if "always_on" in musts:
             self.least["active_hours"] = Fraction(HOURS_PER_MONTH)
+        self.has_teams = "organizations" in musts
         if "enterprise_sso" in musts:
             self.least["sso_connections"] = Fraction(1)
             self.least["sso_users"] = Fraction(1)
 
     def usage_of(self, size: Size) -> Usage:
         """A project that must never sleep is busy all month. One that must let a company sign in
-        its own way has at least one such company."""
+        its own way has at least one such company. Teams count only when they are a must."""
         return {
             m: max(Fraction(size.usage[m].value), self.least.get(m, Fraction(0)))
+            if m != "teams" or self.has_teams
+            else Fraction(0)
             for m in METRICS[self.category]
         }
 
     def range_of(self, size: Size, metric: Metric) -> tuple[Fraction, Fraction]:
         """The likely range, without what a must rules out."""
+        if metric == "teams" and not self.has_teams:
+            return Fraction(0), Fraction(0)
         least = self.least.get(metric, Fraction(0))
         likely = size.usage[metric]
         return max(Fraction(likely.low), least), max(Fraction(likely.high), least)
@@ -108,6 +114,7 @@ class Judged:
     blockers: list[str]  # The same reasons in words that many plans can share
     already_used: bool
     room: Fraction | float
+    left_out: bool = False
 
     @property
     def level_with(self) -> tuple[Fraction | float, bool, Fraction | float]:
@@ -156,6 +163,11 @@ def breaks_first(plan: Plan, usage: Usage) -> Break | None:
 
 
 def _does_not_fit(metric: Metric, value: Fraction, use: Fraction, what: str) -> str:
+    if what == "next_size":
+        return (
+            f"Needs {full(metric, use)}. This plan is for up to {short(metric, value)}, "
+            "and past that you pay for the next size."
+        )
     if metric == "prompt_ktok":
         stops = "takes up to"
     elif metric in SIZE_METRICS:
@@ -188,9 +200,14 @@ def judge(rules: Rules, product: Product, plan: Plan, usage: Usage) -> Judged:
                 name = METRIC_NAMES[limit.metric]
                 why = not_proven(f"{name} size", limit.value)
                 missing.append((f"no proof of the {name.lower()} size", f"{why}."))
-        elif use > value and past(limit) in ("cutoff", "pause"):
+        elif use > value and past(limit) in CEILINGS:
             why = _does_not_fit(limit.metric, value, use, past(limit))
             fails.append((f"less than {full(limit.metric, use)}", why))
+    names = {p.id: plan_name(product, p) for p in product.plans}
+    if plan.becomes in names and bill.total:
+        used_up = f"The {dollars(bill.free_up_to)} a month that is free is used up."
+        why = f"{used_up} You are then billed for {names[plan.becomes]}."
+        fails.append(("more use than is free", why))
     if rules.budget is not None and bill.total is not None and bill.total > rules.budget:
         over = f"over the {dollars(rules.budget)} budget"
         fails.append((over, _over_budget(bill.total, rules.budget)))
@@ -217,6 +234,13 @@ def judge(rules: Rules, product: Product, plan: Plan, usage: Usage) -> Judged:
         blockers=[what for what, _ in blocked],
         already_used=product.id in rules.uses,
         room=room_to_grow(plan, usage),
+        left_out=any(
+            usage[x.metric] <= value
+            for p in product.plans
+            if p.id == plan.long_prompts_of
+            for x in limits_on(p, "prompt_ktok")
+            if (value := amount(x)) is not None
+        ),
     )
 
 
@@ -253,9 +277,10 @@ def check(need: Need, plan: Plan, bill: Cost, busy: Fraction | None = None) -> C
 
 
 def in_order(rules: Rules, judged: list[Judged]) -> list[Judged]:
-    """Best first. The plan id only keeps the list steady; it never settles a tie."""
+    """Best first, without those left out. The plan id only keeps the list steady; it never settles
+    a tie."""
     return sorted(
-        judged,
+        (j for j in judged if not j.left_out),
         key=lambda j: (
             STATUS_ORDER.index(j.status),
             j.level_with,

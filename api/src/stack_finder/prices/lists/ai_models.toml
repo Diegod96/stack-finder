@@ -50,6 +50,7 @@ structured_output = { value = true, under = "", from = "luna", quote = "Supporte
 
 [[product.plans]]
 id = "gpt-6-luna-long"
+long_prompts_of = "gpt-6-luna"
 name = "GPT-6 Luna, long prompts"
 prices = [
   { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 0.20, under = "", from = "pricing", quote = "gpt-6-luna | $0.10 | $0.50 | $0.01 | $0.125 | $0.25 | $0.20 | $0.75", section = "Standard pricing data", also = [{ from = "pricing", quote = "Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output", section = "Standard pricing data" }, { from = "pricing", quote = "Prices per 1M tokens.", section = "Pricing" }], note = "The price for a prompt over 272,000 tokens. Shorter prompts cost less, so a real mix of both costs less than this bill. Batch is half price and Fast mode is double. Keeping the data in one region adds 10%." },
@@ -80,6 +81,7 @@ structured_output = { value = true, under = "", from = "terra", quote = "Support
 
 [[product.plans]]
 id = "gpt-6-1-terra-long"
+long_prompts_of = "gpt-6-1-terra"
 name = "GPT-6.1 Terra, long prompts"
 prices = [
   { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 2.00, under = "", from = "pricing", quote = "gpt-6.1-terra | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 | $2.00 | $7.50", section = "Standard pricing data", also = [{ from = "pricing", quote = "Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output", section = "Standard pricing data" }, { from = "pricing", quote = "Prices per 1M tokens.", section = "Pricing" }], note = "The price for a prompt over 272,000 tokens. Shorter prompts cost less, so a real mix of both costs less than this bill. Batch is half price and Fast mode is double. Keeping the data in one region adds 10%." },
@@ -110,6 +112,7 @@ structured_output = { value = true, under = "", from = "sol", quote = "Supported
 
 [[product.plans]]
 id = "gpt-6-2-sol-long"
+long_prompts_of = "gpt-6-2-sol"
 name = "GPT-6.2 Sol, long prompts"
 prices = [
   { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 4.00, under = "", from = "pricing", quote = "gpt-6.2-sol | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00", section = "Standard pricing data", also = [{ from = "pricing", quote = "Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output", section = "Standard pricing data" }, { from = "pricing", quote = "Prices per 1M tokens.", section = "Pricing" }], note = "The price for a prompt over 272,000 tokens. Shorter prompts cost less, so a real mix of both costs less than this bill. Batch is half price and Fast mode is double. Keeping the data in one region adds 10%." },
@@ -159,6 +162,7 @@ limits = [
 
 [[product.plans]]
 id = "haiku-5-5-long"
+long_prompts_of = "haiku-5-5"
 name = "Claude Haiku 5.5, long prompts"
 prices = [
   { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 0.50, under = "", from = "pricing", quote = "Claude Haiku 5.5 (for prompts over 100,000 tokens) | $0.50 / MTok | $0.625 / MTok | $1 / MTok | $0.05 / MTok | $2.50 / MTok", section = "Model pricing", also = [{ from = "pricing", quote = "Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens", section = "Model pricing" }, { from = "pricing", quote = "MTok: Million tokens.", section = "Model pricing" }], note = "The price for a prompt over 100,000 tokens. Shorter prompts cost less, so a real mix of both costs less than this bill. Batch is half price. Running only in the US adds 10%. Tax is not included." },

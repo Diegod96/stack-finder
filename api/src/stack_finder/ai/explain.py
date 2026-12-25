@@ -269,10 +269,7 @@ def _proof(decision: Decision, plan: Plan, result: PlanResult, needs: list[Need]
     asked: dict[Feature, str] = {
         n.test.feature: n.label for n in needs if isinstance(n.test, FeatureTest)
     }
-    never_sleeps = any(
-        n.level == "must" and isinstance(n.test, FeatureTest) and n.test.feature == "always_on"
-        for n in needs
-    )
+    musts = {n.test.feature for n in needs if n.level == "must" and isinstance(n.test, FeatureTest)}
     facts: list[dict[str, Any]] = []
 
     def add(about: str, fact: AnyFact | None, **amounts: str) -> None:
@@ -289,13 +286,15 @@ def _proof(decision: Decision, plan: Plan, result: PlanResult, needs: list[Need]
         add(f"{price.label}, sold in steps", price.sold_in)
     add("free up to", plan.free_up_to)
     for limit in plan.limits:
+        if limit.metric == "teams" and "organizations" not in musts:
+            continue  # The size's number of teams is not used
         use = decision.inputs.size.usage[limit.metric]
         gives, uses = limit.value.value, use.value
         if gives == uses == 0:
             continue  # Company sign-in, when no company has asked for it.
         # Once a person sets an amount, it has no range.
         guess = use.low != use.high
-        if limit.metric == "active_hours" and never_sleeps:
+        if limit.metric == "active_hours" and "always_on" in musts:
             uses, guess = HOURS_PER_MONTH, False
         amounts = {"plan_gives": full(limit.metric, Fraction(gives))} if gives is not None else {}
         if uses:

@@ -125,7 +125,7 @@ ABOUT = About(
             ),
         ),
         "enterprise_sso": Wanted(
-            label="Companies sign in with their own system (SAML or OIDC)",
+            label="Companies sign in with their own system (SAML)",
             offers="SAML SSO",
             default=Clue(
                 "unknown",

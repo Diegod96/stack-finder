@@ -9,6 +9,7 @@ import { sameAmounts, type WhatIf } from "@/what-if";
 const NEXT = {
   cutoff: "It stops there.",
   pause: "It pauses there.",
+  next_size: "Past it, you pay for the next size.",
   pay_as_you_go: "You pay for the extra.",
   unknown: "What happens then is not stated.",
 };

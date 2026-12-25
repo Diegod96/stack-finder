@@ -15,6 +15,7 @@ from ..categories import OFFERS, WANTED
 from ..db import Conn
 from ..reader import check_quote, read_pages
 from ..shapes import (
+    CEILINGS,
     AnyFact,
     FactAsk,
     Metric,
@@ -45,6 +46,7 @@ _METRIC_WORDS: dict[Metric, str] = {
     "transfer_gb": "outbound transfer in GB per month",
     "active_hours": "running hours per month",
     "monthly_users": "monthly active users",
+    "teams": "organizations",
     "sso_connections": "SSO connections",
     "sso_users": "SSO monthly active users",
     "payments": "payments per month",
@@ -397,7 +399,7 @@ def _question(plan: Plan, slot: Slot) -> str:
         return f"What happens past the limit of {words}?"
     # A plan can have an included amount and then a ceiling for the same thing.
     second = limit.metric in {x.metric for x in plan.limits[: int(slot.key)]}
-    if second or (limit.past_limit and limit.past_limit.value in ("cutoff", "pause")):
+    if second or (limit.past_limit and limit.past_limit.value in CEILINGS):
         return f"What is the maximum {words}?"
     return f"How much {words} is included?"
 

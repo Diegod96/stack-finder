@@ -34,6 +34,8 @@ _AMOUNTS: dict[Metric, tuple[Estimate, Estimate, Estimate]] = {
         _about("200", "1000", "10000"),
         _about("5000", "20000", "100000"),
     ),
+    # About ten people in a team. Counted only when teams are a must.
+    "teams": (_about("1", "5", "50"), _about("20", "100", "1000"), _about("500", "2000", "10000")),
     # Nobody has company customers until they say so.
     "sso_connections": (_about("0", "0", "0"), _about("0", "0", "0"), _about("0", "0", "0")),
     "sso_users": (_about("0", "0", "0"), _about("0", "0", "0"), _about("0", "0", "0")),

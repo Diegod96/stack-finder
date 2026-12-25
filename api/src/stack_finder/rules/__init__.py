@@ -110,9 +110,10 @@ def decide(
 
 def _growth(plan: Judged, size: Size, usage: Usage, at_size: list[Judged]) -> GrowthStep:
     same_product = [j for j in at_size if j.product.id == plan.product.id]
-    itself = next(j for j in same_product if j.plan.id == plan.plan.id)
+    # None at a size where it is left out
+    itself = next((j for j in same_product if j.plan.id == plan.plan.id), None)
     # Best first, so this is the cheapest.
-    fits = itself if itself.status == "fits" else same_product[0]
+    fits = itself if itself and itself.status == "fits" else same_product[0]
     return GrowthStep(
         size=size.name,
         breaks_first=breaks_first(plan.plan, usage),
