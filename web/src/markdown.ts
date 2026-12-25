@@ -83,7 +83,9 @@ export function decisionMarkdown(report: Report, decision: Decision): string {
   }
   for (const { sentence } of decision.open_needs ?? []) add(`- What would change it: ${plain(sentence)}`);
   if (decision.flip) add(`- What would change it: ${plain(decision.flip.sentence)}`);
-  else if (decision.pick) add("- What would change it: no number in its likely range does.");
+  else if (decision.pick && Object.values(inputs.size.usage).some(({ low, high }) => low !== high)) {
+    add("- What would change it: no number in its likely range does.");
+  }
 
   add("## Inputs", `Size: ${plain(inputs.size.label)}`);
   add(
