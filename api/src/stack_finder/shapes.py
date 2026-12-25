@@ -736,6 +736,10 @@ class Report(Shape):
     decision: Decision
     explanation: Explanation | None
     stories: list[Story] = []
+    stories_failed: list[str] | None = Field(
+        default=None,
+        description="Products whose story search failed. None when it was not written down",
+    )
     research_cost_usd: Amount
 
 

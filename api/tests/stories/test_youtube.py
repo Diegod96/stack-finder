@@ -82,7 +82,7 @@ async def test_a_video_becomes_a_story(db: Conn, youtube: YouTube) -> None:
         video("b", description="This video is sponsored by Acme."),
         video("c", description="Try it: https://acme.example.com/?plan=1&amp;ref=tom"),
     )
-    stories = await fetch_youtube(db, [product("acme")], now=NOW, client=youtube.client)
+    stories, _ = await fetch_youtube(db, [product("acme")], now=NOW, client=youtube.client)
 
     assert [s.url for s in stories] == [f"https://www.youtube.com/watch?v={id}" for id in "abc"]
     assert stories[0].title == "Tom & Jerry's database"
@@ -105,10 +105,11 @@ async def test_no_key_means_no_search(
     else:
         monkeypatch.setenv("YOUTUBE_API_KEY", key)
 
-    assert await fetch_youtube(db, [product("other")], now=NOW, client=youtube.client) == []
+    other = [product("other")]
+    assert await fetch_youtube(db, other, now=NOW, client=youtube.client) == ([], set())
     products = [product("saved"), product("old")]
-    stories = await fetch_youtube(db, products, now=NOW, client=youtube.client)
-    assert [s.product_id for s in stories] == ["saved"]
+    stories, failed = await fetch_youtube(db, products, now=NOW, client=youtube.client)
+    assert [s.product_id for s in stories] == ["saved"] and not failed
     assert youtube.asked == []
     assert await saved(db) == {("saved", "youtube")}
 
@@ -124,7 +125,7 @@ async def test_saved_videos_are_used_until_they_expire(db: Conn, youtube: YouTub
     assert len(youtube.asked) == 1
 
     expired = NOW + YOUTUBE_TTL
-    second = await fetch_youtube(db, products, now=expired, client=youtube.client)
+    second, _ = await fetch_youtube(db, products, now=expired, client=youtube.client)
     assert [s.url for s in second] == ["https://www.youtube.com/watch?v=newer"]
     row = await (await db.execute("select fetched_at, expires_at from stories_cache")).fetchone()
     assert row == (expired, expired + YOUTUBE_TTL)
@@ -133,7 +134,8 @@ async def test_saved_videos_are_used_until_they_expire(db: Conn, youtube: YouTub
 async def test_no_videos_found_is_saved_too(db: Conn, youtube: YouTube) -> None:
     youtube.reply = lambda _: videos()
     for _ in range(2):
-        assert await fetch_youtube(db, [product("acme")], now=NOW, client=youtube.client) == []
+        found = await fetch_youtube(db, [product("acme")], now=NOW, client=youtube.client)
+        assert found == ([], set())
     assert len(youtube.asked) == 1
 
 
@@ -184,7 +186,8 @@ async def test_a_failed_search_gives_nothing_and_is_not_saved(
 
     youtube.reply = reply
     later = NOW + timedelta(days=31)
-    stories = await fetch_youtube(db, products, now=later, client=youtube.client)
+    stories, failed = await fetch_youtube(db, products, now=later, client=youtube.client)
+    assert failed == {"acme"}
     assert [s.product_id for s in stories] == ["fine"]
     assert "no YouTube videos for acme" in caplog.text
     assert "key=hidden" in caplog.text  # httpx logs the link of every answer
@@ -197,7 +200,8 @@ async def test_the_key_goes_only_to_google(db: Conn, youtube: YouTube) -> None:
     youtube.reply = lambda _: httpx.Response(
         302, headers={"location": f"https://elsewhere.example.com/?key={KEY}"}
     )
-    assert await fetch_youtube(db, [product("acme")], now=NOW, client=youtube.client) == []
+    found = await fetch_youtube(db, [product("acme")], now=NOW, client=youtube.client)
+    assert found == ([], {"acme"})
     [request] = youtube.asked
     assert str(request.url).startswith("https://www.googleapis.com/youtube/v3/search?")
     params = dict(request.url.params)
