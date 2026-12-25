@@ -116,7 +116,7 @@ def _is_icon_image(data: bytes) -> bool:
 
 
 async def _download(url: str) -> bytes:
-    """Only from the host named in vendors.toml, also after a redirect, on a public address."""
+    """Only from the host named in the list, also after a redirect, on a public address."""
     host = httpx.URL(url).host
     # trust_env=False: a proxy would look the name up again.
     async with (
