@@ -1,4 +1,4 @@
-"""What an explanation may say about a need that is open, and about one that is settled."""
+"""What an explanation may say, and what is said without proof."""
 
 from decimal import Decimal
 from typing import Any
@@ -10,8 +10,9 @@ from stack_finder.ai import explain, set_limit
 from stack_finder.ai.claude import CHEAP, STRONG
 from stack_finder.categories import LABELS
 from stack_finder.db import Conn
+from stack_finder.rules import PROVEN
 from stack_finder.sample import sample_report
-from stack_finder.shapes import Category, Feature, FeatureTest, Need
+from stack_finder.shapes import Category, Feature, FeatureTest, Need, YesNoFact
 
 OPEN = "Nobody has said yet whether the project needs passkeys, a second sign-in step, or company "
 OPEN += "sign-in"
@@ -43,8 +44,17 @@ async def conn(db: Conn) -> Conn:
 
 
 async def _models(
-    conn: Conn, ai: Claude, category: Category, levels: dict[Feature, Any], words: str, field: str
+    conn: Conn,
+    ai: Claude,
+    category: Category,
+    levels: dict[Feature, Any],
+    words: str,
+    field: str,
+    other: Feature | None = None,
+    summary: str = "",
 ) -> list[str]:
+    """`other` is a must for another kind of tool."""
+    asked: dict[Feature, Any] = {**levels, **({other: "must"} if other else {})}
     report = sample_report()
     decision = report.decision
     name = next(p.name for p in report.products for x in p.plans if x.id == decision.pick)
@@ -52,16 +62,17 @@ async def _models(
         Need(
             id=feature,
             label=LABELS[feature],
-            categories=[category],
+            categories=["server" if feature == other else category],
             test=FeatureTest(feature=feature),
-            level=level,
-            source="guess",
+            level="nice" if level == "guess" else level,
+            source="guess" if level == "guess" else "person",
             why="Why.",
         )
-        for feature, level in levels.items()
+        for feature, level in asked.items()
     ]
     decision.inputs = decision.inputs.model_copy(update={"category": category, "needs": needs})
-    good = {"why": f"{name} costs least.", "setup_tip": "Start.", "setup_tip_url": None}
+    decision.summary = summary
+    good = {"why": f"{name} was picked.", "setup_tip": "Start.", "setup_tip_url": None}
     ai.asked.clear()
     ai.replies = [message(good | {field: f"{good[field]} {words}"}), message(good)]
     await explain(conn, "run", report.project, report.products, decision)
@@ -104,6 +115,11 @@ async def _models(
             "email",
             EMAIL,
             ("Newsletters are not needed yet.", "It does not need to hear when emails bounce."),
+        ),
+        (
+            "database",
+            {"backups": "guess"},
+            ("It does not need automatic backups.", "The app can do without backups."),
         ),
     ],
 )
@@ -160,6 +176,15 @@ async def test_an_open_need_is_never_called_not_needed(
             ),
         ),
         (
+            "database",
+            {"backups": "guess"},
+            (
+                "It makes automatic backups, which the project does not strictly need.",
+                "Automatic backups are not a must.",
+                "There is no confirmed need for automatic backups.",
+            ),
+        ),
+        (
             "ai_models",
             {"tool_use": "unknown", "no_training": "unknown"},
             (
@@ -175,3 +200,74 @@ async def test_true_words_about_needs_pass(
     for words in right:
         for field in ("why", "setup_tip"):
             assert await _models(conn, ai, category, levels, words, field) == [CHEAP], words
+
+
+async def test_a_must_is_the_only_one_only_when_the_project_has_no_other(
+    conn: Conn, ai: Claude
+) -> None:
+    levels: dict[Feature, Any] = {"subscriptions": "must"}
+    for words, fine in {
+        # The first three are from saved runs.
+        "Subscriptions is the only must-have need in this project.": False,
+        "It offers subscriptions, the one need this project must have.": False,
+        "No need for this project is marked as a must, so the price decided.": False,
+        "The one must is subscriptions.": False,
+        "Subscriptions is the only must for the payment service.": True,
+        "It offers subscriptions, which are a must.": True,
+        "There is no need to add a tool, but you must switch it on.": True,
+        "You only need to switch it on.": True,
+    }.items():
+        models = await _models(conn, ai, "payments", levels, words, "why", other="postgres")
+        assert models == ([CHEAP] if fine else [CHEAP, STRONG]), words
+        assert await _models(conn, ai, "payments", levels, words, "why") == [CHEAP], words
+
+
+async def test_nothing_is_said_about_the_plan_the_project_has_now(conn: Conn, ai: Claude) -> None:
+    for words, fine in {
+        # The first two are from saved runs.
+        "The project already uses OpenAI, and its current plan there is not known.": False,
+        "The project already uses it, so this is a change of plan rather than a new tool.": False,
+        "The project is already on the Starter plan.": False,
+        "The project already uses it, and this plan costs nothing.": True,
+        "New accounts start on another plan, so switch to this plan first.": True,
+    }.items():
+        models = await _models(conn, ai, "database", {}, words, "why")
+        assert models == ([CHEAP] if fine else [CHEAP, STRONG]), words
+
+
+async def test_the_cheapest_only_of_the_plans_proven_to_fit(conn: Conn, ai: Claude) -> None:
+    # As for openship: a plan at $5 was left out only because one need had no proof.
+    for summary in ("", f"It costs the least of the plans {PROVEN}."):
+        for words, fine in {
+            "It is the cheapest option that meets the must-have needs.": False,
+            "It costs the least of the plans that fit.": False,
+            "It costs the least of the plans proven to fit.": True,
+            "It gives at least 1 GB.": True,
+        }.items():
+            models = await _models(conn, ai, "database", {}, words, "why", summary=summary)
+            assert models == ([CHEAP] if fine or not summary else [CHEAP, STRONG]), words
+
+
+async def test_the_link_shows_the_names_in_the_tip(conn: Conn, ai: Claude) -> None:
+    # As for databasement: the plan's page has only the code of the one place that sells it.
+    report = sample_report()
+    pick = report.decision.pick
+    product, plan = next((p, x) for p in report.products for x in p.plans if x.id == pick)
+    assert plan.prices[0].price
+    first = plan.prices[0].price.evidence[0]
+    plans, places = (
+        first.model_copy(update={"quote": quote, "url": f"https://a.example.com/{page}"})
+        for quote, page in (('"locations":["ewr"]', "plans"), ("ewr is New Jersey", "places"))
+    )
+    plan.good_to_know = [
+        YesNoFact(status="verified", value=True, evidence=[plans, places], note="New Jersey only")
+    ]
+    for tip, url, kept in (
+        ("Choose New Jersey, the only place that sells it.", plans.url, False),
+        ("Choose the location ewr, the only one that sells it.", plans.url, True),
+        ("Choose New Jersey.", places.url, True),
+    ):
+        why = f"{product.name} was picked."
+        ai.replies = [message({"why": why, "setup_tip": tip, "setup_tip_url": url})]
+        said = await explain(conn, "run", report.project, report.products, report.decision)
+        assert (said.setup_tip, said.setup_tip_url) == (tip, url if kept else None)

@@ -59,6 +59,8 @@ NOT_COMPARED: dict[Category, str] = {
     "ai_models": "This compares price, limits and stated features, not how good the answers are."
 }
 
+# Said when a plan that may win was left out for something we do not know.
+PROVEN = "proven to fit"
 
 _GIB = Fraction("1.073741824")
 

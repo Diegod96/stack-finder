@@ -36,8 +36,8 @@ from .bill import (
     starts_at,
     step_of,
 )
-from .fit import Judged, Rules, in_order, judge, room_to_grow, winners
-from .words import COUNTED, dollars, full, plan_name, short, to_decimal
+from .fit import Judged, Rules, could_win, in_order, judge, room_to_grow, unproven, winners
+from .words import COUNTED, PROVEN, dollars, full, plan_name, short, to_decimal
 
 # A straight stretch of a bill: from, to, dollars at zero, dollars for each unit.
 Stretch = tuple[Fraction, Fraction, Fraction, Fraction]
@@ -63,9 +63,10 @@ def nearest_flip(
                 points.append((move, place, value, metric))
     for _, _, value, metric in sorted(set(points)):
         there = _at(usage, metric, value)
-        after = winners(rules, in_order(rules, [judge(rules, *p, there) for p in plans]))
+        ordered = in_order(rules, [judge(rules, *p, there) for p in plans])
+        after = winners(rules, ordered)
         if _changed(now, after):
-            return _flip(metric, usage[metric], value, after)
+            return _flip(metric, usage[metric], value, after, ordered)
     return None
 
 
@@ -94,7 +95,8 @@ def open_needs(
             if product.category == inputs.category
             for plan in rules.plans_of(product)
         ]
-        after = winners(rules, in_order(rules, judged))
+        ordered = in_order(rules, judged)
+        after = winners(rules, ordered)
         if [j.plan.id for j in after] == [j.plan.id for j in best]:
             continue
         price = f" at {dollars(after[0].cost.total or Fraction(0))} a month" if after else ""
@@ -102,7 +104,7 @@ def open_needs(
             OpenNeed(
                 need_id=need.id,
                 new_pick=after[0].plan.id if len(after) == 1 else None,
-                sentence=f"If you need “{need.label}”, {_result(after)}{price}.",
+                sentence=f"If you need “{need.label}”, {_result(after, ordered, price)}.",
             )
         )
     return found
@@ -141,23 +143,27 @@ def _changed(now: list[Judged], after: list[Judged]) -> bool:
     return before != later
 
 
-def _result(after: list[Judged]) -> str:
+def _result(after: list[Judged], ordered: list[Judged], price: str = "") -> str:
     names = [plan_name(j.product, j.plan) for j in after]
     if not names:
-        return "nothing fits any more"
+        return f"no plan is {PROVEN} any more" if unproven(ordered) else "nothing fits any more"
+    among = f", of the plans {PROVEN}" if could_win(ordered, after) else ""
     if len(names) == 1:
-        return f"the pick becomes {names[0]}"
-    return f"{' and '.join(names)} tie for first place"
+        return f"the pick becomes {names[0]}{price}{among}"
+    return f"{' and '.join(names)} tie for first place{price}{among}"
 
 
-def _flip(metric: Metric, start: Fraction, value: Fraction, after: list[Judged]) -> Flip:
+def _flip(
+    metric: Metric, start: Fraction, value: Fraction, after: list[Judged], ordered: list[Judged]
+) -> Flip:
+    moved = f"At {full(metric, value)} instead of {short(metric, start)}"
     return Flip(
         metric=metric,
         from_value=to_decimal(start),
         to_value=to_decimal(value),
         new_pick=after[0].plan.id if len(after) == 1 else None,
         tied=[j.plan.id for j in after] if len(after) > 1 else [],
-        sentence=f"At {full(metric, value)} instead of {short(metric, start)}, {_result(after)}.",
+        sentence=f"{moved}, {_result(after, ordered)}.",
     )
 
 
