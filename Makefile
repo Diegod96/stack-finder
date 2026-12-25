@@ -9,6 +9,8 @@ export COMPOSE_PROJECT_NAME := stack-finder-$(ID)
 export DATABASE_URL := postgresql://stack:stack@127.0.0.1:$(DB_PORT)/stack
 export API_URL := http://127.0.0.1:$(API_PORT)
 export NEXT_TELEMETRY_DISABLED := 1
+# How many tests run at once. Each worker has its own databases.
+TEST_WORKERS ?= 4
 
 APP := docker compose -f compose.yaml -f compose.app.yaml
 
@@ -33,7 +35,7 @@ check-lint:
 check-types:
 	cd api && uv run pyright
 check-tests:
-	cd api && uv run pytest -q
+	cd api && uv run pytest -q -n $(TEST_WORKERS)
 check-web:
 	cd web && pnpm types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 

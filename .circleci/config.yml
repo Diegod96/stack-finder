@@ -6,6 +6,7 @@ jobs:
       image: ubuntu-2404:2026.11.1
     resource_class: medium
     environment:
+      TEST_WORKERS: "2" # this machine has 2 CPUs
       UV_VERSION: 0.14.0
       UV_SHA256: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
       UV_MANAGED_PYTHON: "1"
@@ -14,8 +15,16 @@ jobs:
     steps:
       - checkout
       - run:
+          name: Fetch the Postgres image
+          command: DB_PORT=0 docker compose pull --quiet
+          background: true
+      - restore_cache:
+          key: &tools v1-tools-{{ checksum ".circleci/config.yml" }}-{{ checksum "api/uv.lock" }}-{{ checksum "web/pnpm-lock.yaml" }}
+      - run:
           name: Install uv, Node and pnpm
           command: |
+            echo 'export PATH="$HOME/tools/uv:$HOME/tools/node/bin:$PATH"' >> "$BASH_ENV"
+            if [ -d "$HOME/tools" ]; then exit; fi # from the cache
             fetch() { # url, sha256, folder
               curl -fsSL --retry 3 -o /tmp/tool.tar.gz "$1"
               echo "$2  /tmp/tool.tar.gz" | sha256sum -c -
@@ -24,7 +33,6 @@ jobs:
             }
             fetch "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz" "$UV_SHA256" "$HOME/tools/uv"
             fetch "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.gz" "$NODE_SHA256" "$HOME/tools/node"
-            echo 'export PATH="$HOME/tools/uv:$HOME/tools/node/bin:$PATH"' >> "$BASH_ENV"
             source "$BASH_ENV"
             corepack enable pnpm
             cd web
@@ -33,6 +41,14 @@ jobs:
             node --version
             pnpm --version
       - run: make check
+      - save_cache: # nothing happens when this key is already saved
+          key: *tools
+          paths:
+            - ~/tools
+            - ~/.cache/node/corepack
+            - ~/.cache/uv
+            - ~/.local/share/uv
+            - ~/.local/share/pnpm/store
 
 workflows:
   check:
