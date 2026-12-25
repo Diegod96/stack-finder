@@ -142,6 +142,14 @@ The Basic tier remains unchanged at $15/month for 10,000 emails.
 
 - Inbound email processing
 
+**10K Platform ($18/month)** - For agencies and larger teams
+
+- 10,000 emails included
+
+- Unlimited users, servers, and streams
+
+- Inbound email processing
+
 <!-- page: https://aws.amazon.com/ses/pricing/ -->
 ### Amazon SES Pricing Plans
 
@@ -275,6 +283,10 @@ $35/mo
 
 - Full access to inbound routing
 
+Extra emails & validations
+
+from $1.30 / 1,000 emails
+
 <!-- page: https://help.mailgun.com/hc/en-us/articles/43583501539355-Mailgun-Integration-Guide-Replit-AI-Powered-Email-Setup -->
 # **FAQ**
 
@@ -348,9 +360,75 @@ Cloudflare Email Service exposes an authenticated SMTP submission endpoint so yo
 <!-- page: https://developers.cloudflare.com/email-service/ -->
 # Cloudflare Email Service
 
+- **Email Sending** Beta sends outbound transactional emails.
+
 - **Email Routing** processes incoming emails with Workers or forwards them to destination addresses.
 
 <!-- page: https://developers.cloudflare.com/email-service/reference/faq/ -->
 ## Can I use Email Service for marketing emails?
 
 No. Email Service supports transactional email only.
+
+<!-- page: https://postmarkapp.com/pricing.txt -->
+## Plans
+
+Postmark offers four plans. Pricing scales with your monthly email volume (emails sent and received). Use the volume slider on the pricing page to see the exact price at your tier.
+
+## Pricing by Volume
+
+| Monthly volume | Basic     | Pro (Most Popular) | Platform  |
+| -------------- | --------- | ------------------ | --------- |
+| 10,000         | $15.00    | $16.50             | $18.00    |
+| 50,000         | $55.00    | $60.50             | $66.00    |
+| 125,000        | $115.00   | $126.50            | $138.00   |
+
+## Overage Rates by Volume
+
+Extra emails beyond your plan's included volume are billed per 1,000:
+
+| Monthly volume | Basic   | Pro     | Platform |
+| -------------- | ------- | ------- | -------- |
+| 10K–125,000    | $1.80   | $1.30   | $1.20    |
+
+<!-- page: https://postmarkapp.com/support/article/1285-pricing-billing-faq -->
+## What happens if I consume all the emails in my plan?
+
+Your sending will not be paused. We will charge you for [Additional emails outside of your plan](https://postmarkapp.com/support/article/1107-how-does-monthly-pricing-work). Currently, it is not possible to disable the sending of Additional emails or set up any limits to your sending. To track your consumption, we recommend setting up [Delivery](https://postmarkapp.com/developer/webhooks/delivery-webhook) and [Bounce webhooks](https://postmarkapp.com/developer/webhooks/bounce-webhook#) and tracking those numbers as indicators of consumed emails.
+
+<!-- page: https://postmarkapp.com/support/article/1084-how-does-the-account-approval-process-work -->
+# How does the account approval process work?
+
+When you first sign up for Postmark you can send to email addresses on any domains you own. Until your account is approved, you won’t be able to send to any email address outside the domains you’ve added to your account and verified. We manually review each new account to ensure it won’t be used to send emails that can potentially hurt our sending reputation and affect our customers’ deliverability and time to inbox. This approval process is one way we help maintain the best time to inbox and deliverability in the industry.
+
+## How long does the review process take?
+
+The review process will be completed in less than 24 hours on weekdays and a little longer on the weekends. We will reach out and notify you whether you are approved or not. Check out our help article for more information on [the types of messages that are a good fit for Postmark](https://postmarkapp.com/support/article/1082-what-types-of-messages-are-a-good-fit-for-postmark).
+
+<!-- page: https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html -->
+## Request production access (Moving out of the Amazon SES sandbox)
+
+We place all new accounts in the Amazon SES *sandbox*. The sandbox status for your account is unique per each AWS Region. While your account is in the sandbox, you can use all of the features of Amazon SES. However, when your account is in the sandbox, we apply the following restrictions to your account:
+
++ You can only send mail **to** verified email addresses and domains, or to [the Amazon SES mailbox simulator](send-an-email-from-console.md#send-email-simulator).
++ You can send a maximum of 200 messages per 24-hour period.
+
+1. In the navigation panel, choose **Account dashboard**.
+1. In the warning box at the top of the console that says, "Your Amazon SES account is in the sandbox", on the right-hand side, choose **View Get set up page** followed by **Request production access**.
+
+Once you submit a review of your account details, you can’t edit your details until the review is complete. The AWS Support team provides an initial response to your request within 96 hours.
+
+<!-- page: https://signup.mailgun.com/new/signup?plan_name=foundation_100k&currency=USD -->
+#### Monthly Recurring Cost:
+
+Foundation 100k
+
+$75.00
+
+Plan Total:
+
+$75.00/month
+
+<!-- page: https://developers.cloudflare.com/email-service/platform/limits/ -->
+## Daily sending limits
+
+New accounts start with a conservative daily quota and scale up over time based on your sending behavior, deliverability rates, and account standing. Limits are applied per account and may be adjusted automatically as your reputation improves.

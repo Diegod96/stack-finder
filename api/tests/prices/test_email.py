@@ -10,7 +10,7 @@ from stack_finder.prices.vendors import listings
 from stack_finder.rules import decide
 from stack_finder.shapes import DecisionInputs, PlanResult, Size
 
-from .proof import check_fact, saved_pages
+from .proof import check_fact, check_note, saved_pages
 
 PAGES = saved_pages("email_pages.md")
 PER_1000 = Decimal("0.001")
@@ -27,6 +27,8 @@ def at(plan: str, emails: int, in_one_day: int = 0) -> PlanResult:
     decision = decide([product], asked, [size], datetime(2026, 12, 25, 3, tzinfo=UTC))
     return next(r for r in decision.results if r.plan_id == plan)
 
+
+BASIC, PRO = "basic basic-50k basic-125k", "pro pro-50k pro-125k"
 
 # product, its plans (all of them when empty), part of the plan, value, words the quote must hold
 CASES: list[tuple[str, str, str, object, str]] = [
@@ -52,17 +54,30 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("postmark", "", "feature email_webhooks", True, "push a JSON event"),
     ("postmark", "", "feature marketing_email", True, "Yes you can!"),
     ("postmark", "free", "feature inbound_email", True, "100 inbound emails"),
-    ("postmark", "basic", "feature inbound_email", False, "Need inbound processing?"),
-    ("postmark", "pro", "feature inbound_email", True, "Inbound email processing"),
+    ("postmark", BASIC, "feature inbound_email", False, "Need inbound processing?"),
+    ("postmark", PRO, "feature inbound_email", True, "Inbound email processing"),
+    ("postmark", "platform", "feature inbound_email", True, "Inbound email processing"),
     ("postmark", "free", "price base", ("0", 1), "$0.00/mo"),
     ("postmark", "free", "limit emails", 100, "100 emails/month"),
     ("postmark", "free", "past emails", STOPS, "no monthly overages allowed"),
     ("postmark", "basic", "price base", ("15", 1), "$15.00/mo"),
     ("postmark", "pro", "price base", ("16.5", 1), "$16.50/mo"),
+    ("postmark", "basic-50k", "price base", ("55", 1), "50,000 $55.00"),
+    ("postmark", "basic-125k", "price base", ("115", 1), "125,000 $115.00"),
+    ("postmark", "pro-50k", "price base", ("60.5", 1), "50,000 $60.50"),
+    ("postmark", "pro-125k", "price base", ("126.5", 1), "125,000 $126.50"),
+    ("postmark", "platform", "price base", ("18", 1), "10,000 $18.00"),
     ("postmark", "basic pro", "limit emails", 10000, "10,000 emails/month"),
-    ("postmark", "basic pro", "past emails", CHARGES, "charged overages"),
+    ("postmark", "platform", "limit emails", 10000, "10,000 $18.00"),
+    ("postmark", "basic-50k pro-50k", "limit emails", 50000, "50,000 $"),
+    ("postmark", "basic-125k pro-125k", "limit emails", 125000, "125,000 $"),
+    ("postmark", f"{BASIC} {PRO} platform", "past emails", CHARGES, "charged overages"),
+    ("postmark", f"{BASIC} {PRO} platform", "past emails", CHARGES, "not possible to disable"),
     ("postmark", "basic", "price emails", ("1.8", PER_1000), "$1.80 / 1,000"),
+    ("postmark", "basic-50k basic-125k", "price emails", ("1.8", PER_1000), "125,000 $1.80"),
     ("postmark", "pro", "price emails", ("1.3", PER_1000), "$1.30 / 1,000"),
+    ("postmark", "pro-50k pro-125k", "price emails", ("1.3", PER_1000), "125,000 $1.30"),
+    ("postmark", "platform", "price emails", ("1.2", PER_1000), "125,000 $1.20"),
     ("amazon-ses", "", "feature smtp", True, "SMTP interface"),
     ("amazon-ses", "", "feature email_webhooks", True, "bounce or complaint events"),
     ("amazon-ses", "", "feature inbound_email", True, "configure SES to receive email"),
@@ -82,20 +97,19 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("mailgun", "free", "price base", ("0", 1), "$0/mo"),
     ("mailgun", "free", "limit emails", 3000, "3,000 emails/mo"),
     ("mailgun", "free", "limit emails_per_day", 100, "100 messages per day"),
-    ("mailgun", "free", "past emails", STOPS, "stops sending"),
     ("mailgun", "free", "past emails_per_day", STOPS, "stops sending"),
     ("mailgun", "basic", "price base", ("15", 1), "$15/mo"),
     ("mailgun", "basic", "limit emails", 10000, "10,000 emails/mo"),
     ("mailgun", "basic", "price emails", ("1.8", PER_1000), "10,000 $1.80"),
     ("mailgun", "foundation", "price base", ("35", 1), "$35/mo"),
     ("mailgun", "foundation", "limit emails", 50000, "50,000 emails/mo"),
-    ("mailgun", "foundation", "price emails-100k", ("1.3", PER_1000), "50,000 $1.80 $1.30"),
-    ("mailgun", "foundation", "up_to emails-100k", 100000, "100,000 $1.80 $1.10"),
-    ("mailgun", "foundation", "price emails-more", ("1.1", PER_1000), "100,000 $1.80 $1.10"),
-    ("mailgun", "foundation", "above emails-more", 100000, "100,000 $1.80 $1.10"),
-    ("mailgun", "basic foundation", "past emails", CHARGES, "automatically billed"),
+    ("mailgun", "foundation", "price emails", ("1.3", PER_1000), "50,000 $1.80 $1.30"),
+    ("mailgun", "foundation-100k", "price base", ("75", 1), "Foundation 100k $75.00"),
+    ("mailgun", "foundation-100k", "limit emails", 100000, "Foundation 100k"),
+    ("mailgun", "foundation-100k", "price emails", ("1.1", PER_1000), "100,000 $1.80 $1.10"),
+    ("mailgun", "basic foundation foundation-100k", "past emails", CHARGES, "automatically billed"),
     ("mailgun", "basic", "price daily", ("0", 1), "No daily email limit"),
-    ("mailgun", "foundation", "price daily", ("0", 1), "Everything on Basic plus"),
+    ("mailgun", "foundation foundation-100k", "price daily", ("0", 1), "Everything on Basic plus"),
     ("cloudflare-email", "", "feature smtp", True, "SMTP submission endpoint"),
     ("cloudflare-email", "", "feature email_webhooks", True, "publishes bounce"),
     ("cloudflare-email", "", "feature inbound_email", True, "incoming emails"),
@@ -114,6 +128,26 @@ def test_facts_are_right_and_proven(
     check_fact(PAGES, product, plans, where, value, words)
 
 
+# product, which note, what it must say before anyone picks it, words the proof must hold
+BEFORE_YOU_START = [
+    ("postmark", 0, "Until Postmark approves your account", "Until your account is approved"),
+    ("postmark", 0, "less than 24 hours on weekdays", "less than 24 hours on weekdays"),
+    ("amazon-ses", 0, "only to addresses you verified", "to verified email addresses"),
+    ("amazon-ses", 0, "200 emails a day", "200 messages per 24-hour period"),
+    ("amazon-ses", 0, "Request production access", "Request production access"),
+    ("amazon-ses", 0, "up to 96 hours", "initial response to your request within 96 hours"),
+    ("cloudflare-email", 0, "in beta", "Beta sends outbound"),
+    ("cloudflare-email", 1, "daily limit", "conservative daily quota"),
+]
+
+
+@pytest.mark.parametrize(("product", "which", "note", "words"), BEFORE_YOU_START)
+def test_a_new_account_is_told_what_it_cannot_do_yet(
+    product: str, which: int, note: str, words: str
+) -> None:
+    check_note(PAGES, product, "", f"good_to_know {which}", note, words)
+
+
 @pytest.mark.parametrize(
     ("plan", "emails", "usd"),
     [
@@ -130,6 +164,12 @@ def test_facts_are_right_and_proven(
         ("postmark/basic", 10_000, "15"),
         ("postmark/basic", 11_000, "16.80"),  # 15 + 1.80
         ("postmark/pro", 40_000, "55.50"),  # 16.50 + 30 x 1.30
+        ("postmark/platform", 40_000, "54"),  # 18 + 30 x 1.20
+        ("postmark/basic-50k", 40_000, "55"),
+        ("postmark/basic-50k", 60_000, "73"),  # 55 + 10 x 1.80
+        ("postmark/pro-50k", 60_000, "73.50"),  # 60.50 + 10 x 1.30
+        ("postmark/basic-125k", 200_000, "250"),  # 115 + 75 x 1.80
+        ("postmark/pro-125k", 200_000, "224"),  # 126.50 + 75 x 1.30
         ("amazon-ses/a-la-carte", 200, "0.02"),  # 0.2 x 0.10
         ("amazon-ses/a-la-carte", 3_000, "0.30"),  # 3 x 0.10
         ("amazon-ses/a-la-carte", 40_000, "4"),  # 40 x 0.10
@@ -144,7 +184,9 @@ def test_facts_are_right_and_proven(
         ("mailgun/foundation", 50_000, "35"),
         ("mailgun/foundation", 51_000, "36.30"),  # 35 + 1.30
         ("mailgun/foundation", 100_000, "100"),  # 35 + 50 x 1.30
-        ("mailgun/foundation", 110_000, "111"),  # 100 + 10 x 1.10
+        ("mailgun/foundation", 200_000, "230"),  # 35 + 150 x 1.30
+        ("mailgun/foundation-100k", 40_000, "75"),
+        ("mailgun/foundation-100k", 200_000, "185"),  # 75 + 100 x 1.10
         ("cloudflare-email/workers-paid", 200, "5"),
         ("cloudflare-email/workers-paid", 3_000, "5"),
         ("cloudflare-email/workers-paid", 4_000, "5.35"),  # 5 + 0.35
@@ -156,10 +198,17 @@ def test_bills_worked_out_by_hand(plan: str, emails: int, usd: str) -> None:
     assert (result.status, result.bill.usd) == ("fits", Decimal(usd))
 
 
-@pytest.mark.parametrize("plan", ["resend/free", "mailgun/free"])
 @pytest.mark.parametrize(
-    ("emails", "in_one_day", "status"),
-    [(3_000, 100, "fits"), (3_000, 101, "fails"), (3_001, 100, "fails")],
+    ("plan", "emails", "in_one_day", "status"),
+    [
+        ("resend/free", 3_000, 100, "fits"),
+        ("resend/free", 3_000, 101, "fails"),
+        ("resend/free", 3_001, 100, "fails"),
+        ("mailgun/free", 3_000, 100, "fits"),
+        ("mailgun/free", 3_000, 101, "fails"),
+        # Mailgun says what happens past the day's limit, and not past the month's.
+        ("mailgun/free", 3_001, 100, "missing_proof"),
+    ],
 )
 def test_a_free_plan_stops_by_the_day_and_by_the_month(
     plan: str, emails: int, in_one_day: int, status: str

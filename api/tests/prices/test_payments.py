@@ -10,7 +10,7 @@ from stack_finder.projects.needs import build_needs
 from stack_finder.rules import decide
 from stack_finder.shapes import Decision, DecisionInputs, Feature, FeatureTest, Need, Size
 
-from .proof import check_fact, saved_pages
+from .proof import check_fact, check_note, saved_pages
 
 PAGES = saved_pages("payments_pages.md")
 TOOLS = [x.product for x in listings().values() if x.product.category == "payments"]
@@ -55,12 +55,17 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("creem", "", "feature usage_billing", True, "Usage-based billing"),
     ("creem", "", "feature merchant_of_record", True, "sales tax collection"),
     ("creem", "", "feature marketplace_payouts", False, "operate marketplaces"),
-    ("paypal", "", "price payment", ("0.49", 1), "0.49 USD"),
+    ("paypal", "checkout cards", "price payment", ("0.49", 1), "0.49 USD"),
+    ("paypal", "expanded", "price payment", ("0.29", 1), "0.29 USD"),
     ("paypal", "checkout", "percent payment", Decimal("3.49"), "PayPal Checkout | 3.49%"),
     ("paypal", "cards", "percent payment", Decimal("2.99"), "Card Payments | 2.99%"),
+    ("paypal", "expanded", "percent payment", Decimal("2.89"), "Card Payments | 2.89%"),
     ("paypal", "checkout", "feature subscriptions", True, "at regular intervals"),
+    ("paypal", "cards expanded", "feature subscriptions", False, "already built into"),
+    ("paypal", "cards expanded", "feature subscriptions", False, "3.49% + $0.49 per USD"),
     ("paypal", "", "feature merchant_of_record", False, "solely your responsibility"),
     ("paypal", "", "feature marketplace_payouts", True, "for your marketplace"),
+    ("paypal", "", "feature marketplace_payouts", True, "PayPal Checkout and Expanded Checkout"),
 ]
 
 
@@ -80,8 +85,71 @@ def test_what_no_page_says_is_unknown() -> None:
     assert unknown == {
         ("paypal/checkout", "usage_billing"),
         ("paypal/cards", "usage_billing"),
-        ("paypal/cards", "subscriptions"),
+        ("paypal/expanded", "usage_billing"),
     }
+
+
+# product, plans, part of the plan, what its note must say, words its proof must hold. For every
+# tool: what a foreign card costs, if the fee is also taken on sales tax, and paying out the money.
+NOTES = [
+    (
+        "stripe",
+        "",
+        "good_to_know 0",
+        "from another country cost 1.5% more",
+        "1.5% for international",
+    ),
+    ("stripe", "", "good_to_know 1", "fee is also taken on the sales tax", "110.00 + 0.30 USD"),
+    ("stripe", "", "good_to_know 2", "your bank is free", "initiate normal payouts"),
+    (
+        "paddle",
+        "",
+        "good_to_know 0",
+        "no extra fee for cards from another country",
+        "No added costs",
+    ),
+    (
+        "paddle",
+        "",
+        "good_to_know 1",
+        "fee is also taken on the sales tax",
+        "price paid by the Buyer",
+    ),
+    ("paddle", "", "good_to_know 2", "costs $15", "wire fee of $/€/£15"),
+    ("polar", "", "good_to_know 0", "from outside the US cost 1.5% more", "issued outside the US"),
+    ("polar", "", "good_to_know 1", "fee is also taken on the sales tax", "tax included"),
+    (
+        "polar",
+        "",
+        "good_to_know 2",
+        "costs $2 a month and 0.25% + $0.25",
+        "0.25% + $0.25 per payout",
+    ),
+    (
+        "creem",
+        "",
+        "good_to_know 0",
+        "from another country cost nothing more",
+        "No international card",
+    ),
+    ("creem", "", "good_to_know 1", "fee is also taken on the sales tax", "total order value"),
+    ("creem", "", "good_to_know 2", "costs $7 or 1%", "7 USD/EUR or 1%"),
+    ("paypal", "", "good_to_know 0", "from another country cost 1.5% more", "1.50%"),
+    ("paypal", "", "good_to_know 0", "does not say if its fee is also taken on the sales tax", ""),
+    ("paypal", "", "good_to_know 1", "your bank is free", "No Fee"),
+    ("paypal", "expanded", "good_to_know 2", "PayPal must approve", "approval by PayPal"),
+    ("paypal", "expanded", "good_to_know 2", "chargebacks", "you'll handle refunds, chargebacks"),
+    ("stripe", "", "feature merchant_of_record", "0.5% of each payment", "0.5% per transaction"),
+    ("stripe", "", "feature merchant_of_record", "from $90 a month", "Starting at $90 per month"),
+    ("paddle", "", "price checkout", "under $10", "contact us for bespoke pricing"),
+]
+
+
+@pytest.mark.parametrize(("product", "plans", "where", "note", "words"), NOTES)
+def test_the_costs_a_bill_leaves_out_are_named(
+    product: str, plans: str, where: str, note: str, words: str
+) -> None:
+    check_note(PAGES, product, plans, where, note, words)
 
 
 def run(payments: int, each: int, *needs: Need) -> Decision:
@@ -114,6 +182,9 @@ BILLS = [
     ("paypal/cards", 5, 20, "5.44"),  # 5 x (0.49 + 0.598)
     ("paypal/cards", 50, 20, "54.40"),
     ("paypal/cards", 1000, 30, "1387.00"),  # 1,000 x (0.49 + 0.897)
+    ("paypal/expanded", 5, 20, "4.34"),  # 5 x (0.29 + 0.578)
+    ("paypal/expanded", 50, 20, "43.40"),
+    ("paypal/expanded", 1000, 30, "1157.00"),  # 1,000 x (0.29 + 0.867)
     ("polar/starter", 5, 20, "7.50"),  # 5 x (0.50 + 1.00)
     ("polar/pro", 50, 20, "78.00"),  # 20 + 50 x (0.40 + 0.76)
     ("polar/growth", 1000, 30, "1530.00"),  # 100 + 1,000 x (0.35 + 1.08)
@@ -153,6 +224,7 @@ def needs(*must: Feature) -> tuple[Need, ...]:
 @pytest.mark.parametrize(
     ("must", "payments", "each", "pick"),
     [
+        ((), 50, 20, "paypal/expanded"),  # 43.40, and Stripe is 44
         (("subscriptions",), 50, 20, "stripe/payments-billing"),
         (("subscriptions", "merchant_of_record"), 50, 20, "creem/pay-as-you-go"),
         (("subscriptions", "merchant_of_record"), 1000, 30, "polar/growth"),
@@ -167,6 +239,7 @@ def test_pick(must: tuple[Feature, ...], payments: int, each: int, pick: str | N
     # A cheap pick that leaves sales tax to the person says what changes if they need it.
     creem = "the pick becomes Creem Pay as you go at $59.00 a month."
     taxes = {
+        ("paypal/expanded", 50): creem,
         ("stripe/payments-billing", 50): creem,  # As for keeper.sh
         ("stripe/payments-billing", 1000): "nothing fits any more.",  # As for cobudget
     }.get((pick or "", payments))

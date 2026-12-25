@@ -123,6 +123,21 @@ API, Google doesn't use your prompts (including associated system instructions,
 cached content, and files such as images, videos, or documents) or responses to
 improve our products, and will process your prompts and responses in accordance
 
+## Use Restrictions {#use-restrictions}
+
+You may only access the Services (or make API Clients available to users) within
+an [available region](/docs/available-regions). **You may use
+only Paid Services when making API Clients available to users in the European
+Economic Area, Switzerland, or the United Kingdom.**
+
+### How Google Uses Your Data {#data-use-unpaid}
+
+If you're in the European Economic Area, Switzerland, or the United Kingdom, the
+terms under "[How Google uses Your Data](/docs/terms#data-use-paid)" in
+"[Paid Services](/docs/terms#paid-services)" apply to all Services, including Google AI
+Studio and unpaid quota in the Gemini API, even though they are offered free of
+charge.
+
 <!-- page: https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen -->
 ## Pricing {#pricing}
 Standard
@@ -175,6 +190,8 @@ Prices /M Tokens
 | Model | Input | Cached input | Output |
 | [Mistral 5 Nano](https://docs.mistral.ai/models/mistral-5-nano) | $0.105 | $0.0125 | $0.3 |
 | [Mistral 5 Flash](https://docs.mistral.ai/models/mistral-5-flash) | $0.21 | $0.025 | $0.6 |
+| [GLM 5.3 Flash](https://docs.mistral.ai/models/zai-glm-5-3-flash) | $0.15 | $0.03 | $0.5 |
+| [Ministral 3 (3B)](https://docs.mistral.ai/models/ministral-3-3b-25-12) | $0.1 | - | $0.1 |
 
 <!-- page: https://docs.mistral.ai/inference/model-features -->
 ## Specifications
@@ -212,6 +229,10 @@ Output (/M Tokens)
 $2.1
 
 <!-- page: https://help.mistral.ai/en/articles/455207-can-i-opt-out-of-my-input-or-output-data-being-used-for-training -->
+# Can I opt out of my input or output data being used for training?
+
+In certain cases, your input and output data (such as conversations, documents, and other user-provided content) **may be included in Mistral’s model training programs**.
+
 # Opt out of Mistral Studio and API data training (via the Admin panel)
 You may opt out of data training for **Mistral Studio** and related **API services** by following the steps below:
 2. Under the `Anonymous improvement data` section, **disable** the toggle to prevent API calls and related data from being used to improve Mistral’s services.
@@ -230,3 +251,38 @@ You may opt out of data training for **Mistral Studio** and related **API servic
 <!-- page: https://api-docs.deepseek.com/guides/vision/ -->
 # Vision
 The `deepseek-flash` model accepts images alongside text, so you can ask the model to describe pictures, read text from screenshots, analyze charts, and more. The legacy model name `deepseek-v4-flash-vision-exp` is still accepted, but the model has been retired and its requests are served by the latest Flash model as well.
+
+<!-- page: https://docs.mistral.ai/models/zai-glm-5-3-flash -->
+# GLM 5.3 Flash
+
+Z.AI's GLM 5.3 Flash is a multimodal 320B-parameter (18B active) Mixture-of-Experts model. Built for developer agent workflows, visual coding, and complex tool-use tasks. The model is served without Mistral modifications.
+
+<!-- page: https://docs.mistral.ai/inference/model-lifecycle -->
+### Public Preview
+
+- Have no guaranteed path to General Availability, and may be retired before reaching it.
+
+## Deprecation policy
+
+| Stage | Notice period |
+| Public Preview | 1 month |
+| Third-party models | 1 month |
+
+<!-- page: https://api-docs.deepseek.com/api/create-response.md -->
+### schema-create-response-request
+
+    ID of the model to use. Use `deepseek-flash` or `deepseek-v4-pro`.
+
+        The output format. `{"type": "text"}` (default) for plain text; `{"type": "json_object"}` for JSON mode; `{"type": "json_schema", "name": ..., "schema": ...}` for structured output conforming to the given JSON Schema.
+
+<!-- page: https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra.md -->
+### Update API and model parameters
+
+- **Tool calling:** Use the [**Responses API**](https://developers.openai.com/api/docs/guides/migrate-to-responses#migrating-from-chat-completions). GPT-6.2 Astra and GPT-6.2 Sol support Chat Completions, but tool calling requires Responses.
+
+<!-- page: https://ai.google.dev/gemini-api/docs/caching -->
+## Upcoming Gemini 4 caching and pricing changes {#gemini-4-caching-pricing-changes}
+
+### What changes on January 12, 2027 {#caching-changes-jan-2027}
+
+* Paid cache writes: Tokens written to the cache are billed at 1.25x your service tier's base input rate. You can turn off cache writes on any request.

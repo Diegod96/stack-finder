@@ -46,6 +46,14 @@ per Checkout transaction
 
 We collect the correct rate of tax, track the filing deadlines, prepare our records, submit sales tax returns with all the other necessary documentation & payments to stay compliant, so you don’t have to.
 
+# Our pricing
+
+Your payments, billing, tax compliance, and more at an all-inclusive price. No added costs, no hidden fees.
+
+## FAQs
+
+If you’re selling product with under 10$ value you can contact us for bespoke pricing.
+
 <!-- page: https://developer.paddle.com/get-started/how-paddle-works/ai-companies.md -->
 ### Third-party metering and billing
 
@@ -65,6 +73,13 @@ We collect the correct rate of tax, track the filing deadlines, prepare our reco
 | **Pro** | $20 /mo | 3.8% + 40¢ | Prioritized Support |
 | **Growth** | $100 /mo | 3.6% + 35¢ | Prioritized Support |
 | **Scale** | $400 /mo | 3.4% + 30¢ | Slack + Prioritized Support |
+
+### Payout fees
+
+#### Stripe
+
+- $2 per month of active payout(s)
+- 0.25% + $0.25 per payout
 
 <!-- page: https://polar.sh/docs/features/subscriptions/introduction.md -->
 # Subscriptions
@@ -105,6 +120,8 @@ The fixed fee is $0.40 USD.
 
 - Subscription management
 
+- No international card fees
+
 <!-- page: https://docs.creem.io/merchant-of-record/what-is.md -->
 ## What is a Merchant of Record?
 
@@ -129,6 +146,41 @@ A Merchant of Record (MoR) is the legal entity responsible for selling goods or 
 | --- | --- |
 | US dollar | 0.49 USD |
 
+### Additional percentage-based fee for international commercial transactions
+
+| Payment Type | Rate |
+| --- | --- |
+| All Commercial Transactions | 1.50% |
+
+## PayPal Online Payment Services
+
+Use of applicable Services is subject to eligibility, application, and approval by PayPal and your acceptance of the [PayPal Online Payment Services Agreement](https://www.paypal.com/legalhub/pocpsa-full). These rates will apply to the following payment types received using PayPal Online Payment Services.
+
+### Receiving domestic transactions using PayPal Online Payment Services
+
+| Payment Type | Rate |
+| --- | --- |
+| Advanced Credit and Debit Card Payments | 2.89% + [fixed fee](https://www.paypal.com/us/business/paypal-business-fees#ACDC_VT_Fixed-fees) |
+
+### Fixed fee for PayPal Card Payment Services transactions for Advanced Credit and Debit Card Payments and Virtual Terminal (based on currency received)
+
+| Currency | Fee |
+| --- | --- |
+| US dollar | 0.29 USD |
+
+### Additional percentage-based fee for international PayPal Card Payment Services transactions
+
+| Payment Type | Rate |
+| --- | --- |
+| Advanced Credit and Debit Card Payments (Interchange Plus Plus) | No additional percentage-based fee for international transactions for this Payment Type |
+| All Other PayPal Card Payment Services Transactions | 1.50% |
+
+### Withdrawing a balance from a PayPal business account
+
+| Withdrawal/Transfer to | Withdrawal/Transfer Type | Rate |
+| --- | --- | --- |
+| Bank account | Standard - With eligible linked bank account | No Fee (when no [currency conversion](https://www.paypal.com/us/business/paypal-business-fees#statement-13) is involved) |
+
 <!-- page: https://www.paypal.com/us/legalhub/paypal/useragreement-full -->
 ### **Your additional responsibilities and acknowledgments**
 
@@ -139,7 +191,119 @@ It is your responsibility to determine what, if any, taxes apply to the payments
 
 Use PayPal Complete Payments to process multiparty payments for your marketplace or platform and to onboard global sellers in line with local regulations and compliance rules.
 
+## Packaged solutions [#packaged-solutions]
+
+PayPal's packaged solutions for multiparty payments are PayPal Checkout and Expanded Checkout. Each includes instructions for integrating with PayPal Complete Payments.
+
 <!-- page: https://developer.paypal.com/subscriptions/about.md -->
 # Subscriptions (/subscriptions/about)
 
 Subscriptions let you bill customers at regular intervals rather than collect one-time payments. Use subscriptions if your business charges customers on a recurring basis, whether that's a fixed amount, a variable amount based on the number of users, or an amount based on volume or tier. Subscriptions are built for merchants who need recurring billing with built-in trial periods, plan changes, and payment recovery, rather than a single upfront transaction.
+
+<!-- page: https://stripe.com/pricing/local-payment-methods -->
+## Cards
+
+2.9% + $0.30per successful transaction for domestic cards
+
+\+ 0.5% for [manually entered cards](https://support.stripe.com/questions/manually-entered-card-payments)+ 1.5% for international cards+ 1% if [currency conversion](https://docs.stripe.com/currencies) is required
+
+<!-- page: https://support.stripe.com/questions/managed-payments-pricing -->
+### Example 1: Card payment from a US customer (US merchant)
+
+*Subtotal*: 100.00 USD + 10% (exclusive) tax **→** The customer pays 110.00 USD.
+
+| Fee type | Calculation | Amount |
+| --- | --- | --- |
+| Card processing | 2.90% × 110.00 + 0.30 USD | 3.49 USD |
+
+<!-- page: https://docs.stripe.com/payouts -->
+## Payout fees
+
+Stripe doesn’t charge you a fee to initiate normal payouts. When you use [multi-currency settlement](https://docs.stripe.com/payouts/multi-currency-settlement) in a non-primary currency, Stripe charges the applicable fee when the funds settle, rather than when you pay them out.
+
+<!-- page: https://stripe.com/tax/pricing -->
+## Starting at $90 per month
+
+with registrations, calculations, and filings included
+
+Our basic plan offers tax calculations and collections only. Built for businesses that operate in limited regions.
+
+## No-code integration
+
+## 0.5%
+
+per transaction, where you’re registered to collect taxes Taxes calculated and collected on Billing, Checkout, Invoicing, and Payment Links integrations.
+
+<!-- page: https://www.paddle.com/legal/terms -->
+## 1 Definitions and Interpretation
+
+**"SRP"** means the price paid by the Buyer for the Product, as recommended by the Supplier in the Supplier Dashboard;
+
+## 3. Paddle Discount
+
+3.1. For each Transaction, Paddle shall pay the Supplier the SRP less:
+
+(i) any Sales Tax;
+
+3.2. The Paddle Discount shall be calculated as follows:
+
+(i) Paddle Checkout: 5% of SRP plus $0.50;
+
+<!-- page: https://www.paddle.com/help/manage/get-paid/is-there-a-fee-taken-for-payouts -->
+# Is there a fee taken for payouts?
+
+Paddle will make every effort to avoid fees on your payouts. When your payout currency matches the local currency of your bank's country, the transfer is typically free of charge because we can use local payment networks.
+
+If the payout currency is different from your bank's country (for example, a **CAD** payout to a bank in the UK, or an **AUD** payout to a bank in the US), the transfer must be sent internationally via SWIFT. These transfers will incur a wire fee of $/€/£15. This amount is deducted before your invoice is created, so the invoice amount is the amount sent. Any subsequent fees will be from your bank and are incurred by you directly.
+
+If you opt to receive a payout in a currency different from your selected Balance Currency, then we reserve the right to add a conversion margin of up to 1.5%, which will be taken into account at the point of payout.
+
+<!-- page: https://polar.sh/docs/merchant-of-record/fees.md -->
+## Additional fees
+
+* **+1.5%** for cards issued outside the US, including cards saved in Link. Other payment methods don't incur it.
+
+Fees are calculated on the total the customer pays, **tax included**.
+
+<!-- page: https://docs.creem.io/merchant-of-record/finance/payouts.md -->
+## Platform Fee
+
+The platform fee is calculated on the total order value and collected when the order is placed.
+
+Here's an example breakdown where someone in France (20% VAT) buys a digital product with a card.
+
+| Description | Amount |
+| - | - |
+| Product price | \$20.00 |
+| Tax (20% VAT) | \$4.00 |
+| Total | \$24.00 |
+| Platform fee (3.9% + 0.40c) | \$1.33 |
+| Net profit (total - tax - platform fee) | \$18.67 |
+
+## Payout Fees
+
+CREEM charges 7 USD/EUR or 1% of the payout amount, whichever is higher, to cover bank transfer costs.
+
+<!-- page: https://www.paypal.com/us/business/accept-payments/recurring-payments -->
+### Simple integration
+
+Subscription payments are already built into [PayPal Checkout](https://www.paypal.com/us/business/accept-payments/checkout#paypal-checkout) and [Expanded Checkout](https://www.paypal.com/us/business/accept-payments/checkout#expanded-checkout).
+
+### Transaction fee
+
+**3.49%**
+
+**+ $0.49** per USD transaction2
+
+<!-- page: https://www.paypal.com/us/business/pricing -->
+#### Expanded Checkout
+
+Credit and debit cards
+
+**2.89%**
+
+\+ $0.29 per transaction
+
+### Why do the card processing prices differ between PayPal Checkout and Expanded Checkout?
+
+With Expanded Checkout, you can accept more payment options. Have more control over customization. Tailor your approach to risk management. And access advanced fraud management tools. Since you're managing checkout, you pay a lower fee. And you'll handle refunds, chargebacks for unauthorized transactions, and compliance reporting.
