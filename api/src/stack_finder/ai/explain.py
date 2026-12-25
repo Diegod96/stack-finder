@@ -3,12 +3,15 @@
 import json
 import re
 from decimal import ROUND_HALF_UP, Decimal
+from fractions import Fraction
 from typing import Any
 
 from pydantic import ValidationError
 
-from ..categories import ABOUT
+from ..categories import ABOUT, noun
 from ..db import Conn
+from ..projects import FOUND_IN_CODE
+from ..rules import full
 from ..shapes import (
     HOURS_PER_MONTH,
     AnyFact,
@@ -37,17 +40,22 @@ The reader sees `summary` just above your words. It is true. Never contradict it
 repeat it.
 
 Write in plain, short sentences for someone who is not an expert:
-- `why`: two or three sentences on why this plan was picked for this project. Name the tool. If \
-`summary` says the plan can sleep, do not say when it stays on. Only a need whose `level` is \
-`must` is a must. The others would only help: never call one a must or required, and never list \
-one with the musts.
-- `setup_tip`: the one thing this project is most likely to get wrong when setting up the picked \
-tool. Say what to do and why it matters here. Best is a fact with a `note` that says what to \
-switch on, switch off, add or connect to first. Next best is how to set up something in `needs` \
-that the project's code really uses. Last is an amount where `project_uses` is close to \
-`plan_gives`. Do not only restate a price, a limit or a feature. Do not bring up anything the \
-project does not need.
-- `setup_tip_url`: the url of the fact the tip is based on, or null.
+- `why`: two or three sentences on why this plan was picked for this project. Name the tool, and \
+write the plan's name as `plan` does. If `summary` says the plan can sleep, do not say when it \
+stays on. Only a need whose `level` is `must` is a must. The others would only help: never call \
+one a must or required, and never list one with the musts. `unknown` means nobody has answered \
+yet. It is not a no: never say the project has no need for something.
+- `setup_tip`: the one thing most likely to stop this project when it sets up the picked tool. \
+Say what to do and why it matters here. Take the first of these that is in `facts`: something to \
+ask for, switch on, switch off, add or connect before it works; a cap or warning in a `note`, on \
+something that is a must or under `good to know`; how to set up a must; an amount where the use \
+is close to `plan_gives`. Do not only restate a price, a limit or a feature. Do not bring up \
+anything the project does not need.
+- `setup_tip_url`: the `url` beside the quote that proves the tip, or null.
+
+`already_uses` lists the tools of this kind that the project has now. If the picked tool is one, \
+do not write as if the project is new to it. `assumed_use` is our guess at an amount. Never say \
+the project uses that much: call it assumed.
 
 Use only what is in the JSON. Copy numbers exactly and add no others.
 """
@@ -80,6 +88,21 @@ _A_MUST = re.compile(
     r"|\bessential\b|\bmandatory\b",
     re.IGNORECASE,
 )
+# Takes an open question for a no.
+_NO_NEED = re.compile(
+    r"\bhas no (?:\w+ )?need for\b|\bno (?:confirmed|known|clear|proven|stated) need\b",
+    re.IGNORECASE,
+)
+_NOT_NEEDED = re.compile(
+    r"\b(?:do(?:es)? not|do(?:es)?n.t|no) need\b|\bnot needed\b", re.IGNORECASE
+)
+# Says how much the project uses. Wrong when that amount is only our guess.
+_USES = re.compile(
+    r"\b(?:project|app)(?: \w+)? (?:uses?|ha(?:s|ve)|sends?|makes?|needs?|takes?|gets?|stores?)"
+    r"(?: (?:only|about|around|just|up|to))* \$?(\d[\d,]*(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_A_GUESS = re.compile(r"\b(?:assum\w+|estimat\w+|guess\w*|expect\w*|if)\b", re.IGNORECASE)
 _ONLY_NICE = re.compile(r"\bnice\b|\boptional\b|\bnot (?:a must|required)\b", re.IGNORECASE)
 
 
@@ -95,7 +118,9 @@ async def explain(
     facts = _decision_facts(project, products, decision)
     text = json.dumps(facts, ensure_ascii=False)
     picked = next((p.name for p in products for plan in p.plans if plan.id == decision.pick), None)
-    urls = {fact["url"] for fact in facts["pick"]["facts"]} if facts["pick"] else set[str]()
+    sent = facts["pick"]["facts"] if facts["pick"] else []
+    urls = {quote["url"] for fact in sent for quote in fact["proof"]}
+    assumed = _numbers(" ".join(fact.get("assumed_use", "") for fact in sent))
     about = ABOUT.get(decision.inputs.category)
     for model in (CHEAP, STRONG):
         reply = await ask(
@@ -120,7 +145,8 @@ async def explain(
             and names_pick
             and not contradicts
             and not forbidden
-            and not _calls_a_must(words, decision)
+            and not _misreads_a_need(words, decision)
+            and not _tells_a_guess(words, assumed)
             and _numbers(words) <= _numbers(text)
         ):
             if result.setup_tip_url not in urls:
@@ -129,19 +155,37 @@ async def explain(
     raise AIError("Claude did not give a usable explanation")
 
 
-def _calls_a_must(words: str, decision: Decision) -> bool:
-    """Is a need that is only nice, or still open, named in a sentence about musts?"""
-    names = [
-        name.casefold()
+def _misreads_a_need(words: str, decision: Decision) -> bool:
+    """Is a need that is only nice, or still open, called a must? Or an open one not needed?"""
+    names = {
+        name.casefold(): n.level
         for n in decision.inputs.needs
         if n.level in ("nice", "unknown") and decision.inputs.category in n.categories
         for name in (n.label, n.test.feature.replace("_", " ") if n.test.type == "feature" else "")
         if name
-    ]
+    }
+    for said in _sentences(words.casefold()):
+        named = {level for name, level in names.items() if name in said}
+        if (
+            _NO_NEED.search(said)
+            or ("unknown" in named and _NOT_NEEDED.search(said))
+            or (named and _A_MUST.search(said) and not _ONLY_NICE.search(said))
+        ):
+            return True
+    return False
+
+
+def _tells_a_guess(words: str, assumed: set[Decimal]) -> bool:
+    """Is an amount we only assume told as what the project really uses?"""
     return any(
-        _A_MUST.search(said) and not _ONLY_NICE.search(said) and any(n in said for n in names)
-        for said in re.split(r"(?<=[.!?])\s+", words.casefold())
+        not _A_GUESS.search(said)
+        and any(_numbers(match[1]) <= assumed for match in _USES.finditer(said))
+        for said in _sentences(words)
     )
+
+
+def _sentences(words: str) -> list[str]:
+    return re.split(r"(?<=[.!?])\s+", words)
 
 
 def _no_fit(products: list[Product], decision: Decision) -> Explanation:
@@ -187,23 +231,27 @@ def _decision_facts(
             "usd_per_month": None if usd is None else _dollars(usd),
         }
 
+    uses = [p.name for p in products if p.id in decision.inputs.uses]
     pick = decision.pick and about(decision.pick) | _proof(
         decision, plans[decision.pick][1], results[decision.pick], needs
     )
     return {
+        "kind_of_tool": noun(category),
         "project": {
             "name": project.name,
-            "summary": project.summary,
+            # What the code shows is in `needs`. The rest is about other kinds of tool.
+            "summary": project.summary.partition(FOUND_IN_CODE)[0].strip(),
             "needs": [
                 {
                     "need": n.label,
                     "level": n.level,
                     "why": n.why,
-                    "found_in": [e.path for e in n.evidence],
                 }
+                | ({"found_in": [e.path for e in n.evidence]} if n.evidence else {})
                 for n in needs
             ],
-        },
+        }
+        | ({"already_uses": uses} if uses else {}),
         "outcome": decision.outcome,
         "summary": decision.summary,
         "decided_by": decision.decided_by,
@@ -227,10 +275,9 @@ def _proof(decision: Decision, plan: Plan, result: PlanResult, needs: list[Need]
 
     def add(about: str, fact: AnyFact | None, **amounts: str) -> None:
         if fact and fact.status == "verified":
-            facts.extend(
-                {"about": about, "note": fact.note, "quote": e.quote, "url": e.url} | amounts
-                for e in fact.evidence
-            )
+            note = {"note": fact.note} if fact.note else {}
+            proof = [{"quote": e.quote, "url": e.url} for e in fact.evidence]
+            facts.append({"about": about} | note | amounts | {"proof": proof})
 
     for price in plan.prices:
         add(price.label, price.price)
@@ -240,11 +287,18 @@ def _proof(decision: Decision, plan: Plan, result: PlanResult, needs: list[Need]
         add(f"{price.label}, sold in steps", price.sold_in)
     add("free up to", plan.free_up_to)
     for limit in plan.limits:
-        uses = str(decision.inputs.size.usage[limit.metric].value)
+        use = decision.inputs.size.usage[limit.metric]
+        gives, uses = limit.value.value, use.value
+        if gives == uses == 0:
+            continue  # Company sign-in, when no company has asked for it.
+        # Once a person sets an amount, it has no range.
+        guess = use.low != use.high
         if limit.metric == "active_hours" and never_sleeps:
-            uses = str(HOURS_PER_MONTH)
-        gives = str(limit.value.value)
-        add(f"{limit.metric} limit", limit.value, plan_gives=gives, project_uses=uses)
+            uses, guess = HOURS_PER_MONTH, False
+        amounts = {"plan_gives": full(limit.metric, Fraction(gives))} if gives is not None else {}
+        if uses:
+            amounts["assumed_use" if guess else "project_uses"] = full(limit.metric, Fraction(uses))
+        add(f"{limit.metric} limit", limit.value, **amounts)
         add(f"past the {limit.metric} limit", limit.past_limit)
     for feature, fact in plan.features.items():
         # What the plan lacks and nobody asked for makes for a tip about nothing.
