@@ -13,7 +13,6 @@ from ..shapes import (
     DecisionInputs,
     FeatureTest,
     GrowthStep,
-    Plan,
     PlanResult,
     Product,
     Size,
@@ -34,7 +33,7 @@ from .fit import (
     winners,
 )
 from .flip import nearest_flip, open_needs
-from .words import NOT_COMPARED, PROVEN, dollars, full, plan_name, to_decimal
+from .words import NOT_COMPARED, PROVEN, counted_too, dollars, full, plan_name, to_decimal
 
 __all__ = ["PROVEN", "decide", "full"]
 
@@ -105,7 +104,7 @@ def decide(
             [
                 _summary(ordered, best, decided_by),
                 *(_good_to_know(rules, pick, usage, pick.plan.id in sleepers) if pick else []),
-                *(_counted_anyway(pick.plan, inputs.size, usage) if pick else []),
+                *_counted_anyway(rules, ordered, best, inputs.size, usage),
                 *([NOT_COMPARED[inputs.category]] if inputs.category in NOT_COMPARED else []),
             ]
         ),
@@ -192,12 +191,16 @@ def _summary(ordered: list[Judged], best: list[Judged], decided_by: str | None) 
     return f"{names[0]} {reasons[decided_by or 'cost']}.{_left_out(rivals)}"
 
 
+def _best_left_out(rivals: list[Judged]) -> Judged | None:
+    priced = [j for j in rivals if j.cost.total is not None]
+    return min(priced, key=lambda j: j.level_with, default=None)
+
+
 def _left_out(rivals: list[Judged]) -> str:
     """The best plan that may beat the pick, its price and what is not known about it."""
-    priced = [j for j in rivals if j.cost.total is not None]
-    if not priced:
+    first = _best_left_out(rivals)
+    if not first:
         return ""
-    first = min(priced, key=lambda j: j.level_with)
     price, why = dollars(first.cost.total or Fraction(0)), " and ".join(first.blockers)
     return f" {plan_name(first.product, first.plan)} costs {price}, but was left out: {why}."
 
@@ -206,16 +209,18 @@ def _plans(count: int) -> str:
     return f"{count} plan{'' if count == 1 else 's'}"
 
 
-def _counted_anyway(plan: Plan, size: Size, usage: Usage) -> list[str]:
-    """Amounts that this plan limits or charges for, that the size leaves at 0 and a must does
-    not."""
-    listed = {x.metric for x in (*plan.limits, *plan.prices)}
-    counted = [
-        full(metric, use)
-        for metric, use in usage.items()
-        if metric in ONLY_WHEN_USED and metric in listed and use > size.usage[metric].value == 0
-    ]
-    return [f"This price counts {' and '.join(counted)}, as that is a must."] if counted else []
+def _counted_anyway(
+    rules: Rules, ordered: list[Judged], best: list[Judged], size: Size, usage: Usage
+) -> list[str]:
+    """What a must adds to the prices in the summary. The other amounts are shown as they are."""
+    left_out = _best_left_out(could_win(ordered, best))
+    plans = [j.plan for j in (*best, *([left_out] if left_out else []))]
+    seen: Usage = {
+        m: Fraction(size.usage[m].value) if m in ONLY_WHEN_USED else use for m, use in usage.items()
+    }
+    added = counted_too(plans, usage, seen, rules.processes)
+    prices = "These prices count" if len(plans) > 1 else "This price counts"
+    return [f"{prices} {added}, as that is a must."] if added else []
 
 
 def _good_to_know(rules: Rules, pick: Judged, usage: Usage, sleeps: bool) -> list[str]:

@@ -1,5 +1,6 @@
 """What an explanation may say, and what is said without proof."""
 
+import json
 from decimal import Decimal
 from typing import Any
 
@@ -271,3 +272,49 @@ async def test_the_link_shows_the_names_in_the_tip(conn: Conn, ai: Claude) -> No
         ai.replies = [message({"why": why, "setup_tip": tip, "setup_tip_url": url})]
         said = await explain(conn, "run", report.project, report.products, report.decision)
         assert (said.setup_tip, said.setup_tip_url) == (tip, url if kept else None)
+
+
+@pytest.mark.parametrize(
+    ("levels", "words", "fine"),
+    [
+        # The first two are from saved runs.
+        ({"backups": "guess"}, "It makes automatic backups, which the project marked as nice.", 0),
+        ({}, "It can run the app from its own Dockerfile.", 0),
+        ({"backups": "guess"}, "The project wants Postgres, locks and automatic backups.", 0),
+        ({"backups": "guess"}, "Automatic backups fit the project's nice-to-have need.", 0),
+        ({"backups": "guess"}, "It makes backups, as requested by the project.", 0),
+        ({"websockets": "unknown"}, "The app uses WebSockets.", 0),
+        ({}, "Point it at your Dockerfile.", 0),
+        ({}, "It stays within the project's budget.", 0),
+        ({"backups": "guess"}, "It makes automatic backups, which would only help.", 1),
+        ({"backups": "guess"}, "We assume the project wants automatic backups.", 1),
+        ({"postgres": "must"}, "The project needs Postgres, and it also makes backups.", 1),
+        (
+            {"backups": "guess", "postgres": "must"},
+            "It offers automatic backups and Postgres, which the project needs.",
+            1,
+        ),
+        ({}, "It can run a Dockerfile.", 1),
+        ({"websockets": "unknown"}, "Nobody has said whether the app uses WebSockets.", 1),
+        ({"websockets": "unknown"}, "Its WebSockets work without extra setup.", 1),
+        # Once a person or the code has said so, the same words are true.
+        ({"backups": "nice"}, "It makes automatic backups, which the project marked as nice.", 1),
+        ({"docker": "must"}, "It can run the app from its own Dockerfile.", 1),
+        ({"websockets": "nice"}, "The app uses WebSockets.", 1),
+    ],
+)
+async def test_nothing_is_told_about_the_project_that_nothing_shows(
+    conn: Conn, ai: Claude, levels: dict[Feature, Any], words: str, fine: int
+) -> None:
+    for field in ("why", "setup_tip"):
+        models = await _models(conn, ai, "app_hosting", levels, words, field)
+        assert models == ([CHEAP] if fine else [CHEAP, STRONG])
+
+
+async def test_the_ai_is_told_where_a_need_comes_from(conn: Conn, ai: Claude) -> None:
+    await _models(conn, ai, "database", {"backups": "guess", "postgres": "must"}, "", "why")
+    sent = json.loads(ai.asked[0]["messages"][0]["content"][0]["text"])
+    needs = sent["project"]["needs_from_this_tool"]
+    assert [n["from"] for n in needs] == ["our guess", "a person"]
+    marked = {f["about"]: "in_project" in f for f in sent["pick"]["facts"]}
+    assert marked[LABELS["postgres"]] is False and marked["session_locks"] is True

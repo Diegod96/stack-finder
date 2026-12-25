@@ -37,7 +37,7 @@ from .bill import (
     step_of,
 )
 from .fit import Judged, Rules, could_win, in_order, judge, room_to_grow, unproven, winners
-from .words import COUNTED, PROVEN, dollars, full, plan_name, short, to_decimal
+from .words import COUNTED, PROVEN, counted_too, dollars, full, plan_name, short, to_decimal
 
 # A straight stretch of a bill: from, to, dollars at zero, dollars for each unit.
 Stretch = tuple[Fraction, Fraction, Fraction, Fraction]
@@ -76,6 +76,8 @@ def open_needs(
     """Ranks the plans again with each open question as a must, one at a time. `best` is who wins
     while they are open. A budget is not a yes or no, so it is left out."""
     found: list[OpenNeed] = []
+    before = Rules(inputs, now)
+    seen = before.usage_of(inputs.size)
     for need in inputs.needs:
         still_open = need.level == "unknown" or (need.level == "nice" and need.question)
         if (
@@ -100,11 +102,13 @@ def open_needs(
         if [j.plan.id for j in after] == [j.plan.id for j in best]:
             continue
         price = f" at {dollars(after[0].cost.total or Fraction(0))} a month" if after else ""
+        added = counted_too([j.plan for j in after], usage, seen, rules.processes, before.processes)
+        counts = f" That price counts {added}." if added else ""
         found.append(
             OpenNeed(
                 need_id=need.id,
                 new_pick=after[0].plan.id if len(after) == 1 else None,
-                sentence=f"If you need “{need.label}”, {_result(after, ordered, price)}.",
+                sentence=f"If you need “{need.label}”, {_result(after, ordered, price)}.{counts}",
             )
         )
     return found

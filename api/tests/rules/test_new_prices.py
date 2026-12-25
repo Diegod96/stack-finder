@@ -11,9 +11,12 @@ from pydantic import ValidationError
 
 from stack_finder.rules import decide
 from stack_finder.shapes import (
+    KEY_METRICS,
+    ONLY_WHEN_USED,
     Category,
     Decision,
     DecisionInputs,
+    Feature,
     Metric,
     Need,
     PlanResult,
@@ -278,6 +281,55 @@ def test_company_sign_in_as_a_must_counts_one_company() -> None:
     for people, usd in ((0, "0"), (50, "0"), (60, "0.15")):
         found = run("logins", cedar, needs=(need,), sso_users=people).results[0]
         assert found.bill.usd == Decimal(usd)
+
+
+def test_an_open_question_says_the_amounts_that_its_price_counts() -> None:
+    # As for petdex: "becomes Google Identity Platform at $0.00 a month", for one company with one
+    # person.
+    def sentences(category: Category, feature: Feature, prices: list[Price], **amounts: Any):
+        need = must(feature, "unknown").model_copy(update={"categories": [category]})
+        key = [use(m, "0") for m in KEY_METRICS[category] if m not in ONLY_WHEN_USED]
+        ash = of(category, "ash", *key, *prices, **{feature: False})
+        birch = of(category, "birch", price("1"), *key, *prices, **{feature: True})
+        found = run(category, ash, birch, needs=(need,), **amounts).open_needs
+        return [n.sentence.partition("a month.")[2] for n in found]
+
+    company = [use("sso_connections", "0"), use("sso_users", "0")]
+    one = " That price counts 1 company with their own sign-in and 1 person signing in through a "
+    assert sentences("logins", "enterprise_sso", company) == [one + "company."]
+    assert sentences("logins", "enterprise_sso", company[:1]) == [one.partition(" and")[0] + "."]
+    # The person set these amounts, or no must adds one.
+    assert sentences("logins", "enterprise_sso", company, sso_connections=1, sso_users=2) == [""]
+    assert sentences("logins", "passkeys", company) == [""]
+    teams = [use("teams", "0")]
+    assert sentences("logins", "organizations", teams, teams=100) == [
+        " That price counts 100 teams."
+    ]
+    hours = [use("active_hours", "0.01")]
+    assert sentences("database", "always_on", hours, active_hours=270) == [
+        " That price counts 730 hours of busy time."
+    ]
+    each = [price("3", id="each", per_process=True)]
+    assert sentences("app_hosting", "background_workers", each) == [
+        " That price counts 2 processes of the same size."
+    ]
+
+
+def test_a_tie_says_the_amounts_that_its_price_counts() -> None:
+    need = must("enterprise_sso").model_copy(update={"categories": ["logins"]})
+    tools = [
+        of(
+            "logins",
+            id,
+            use("monthly_users", "0"),
+            use("sso_connections", "5"),
+            enterprise_sso=True,
+        )
+        for id in ("ash", "birch")
+    ]
+    decision = run("logins", *tools, needs=(need,))
+    assert decision.outcome == "tie"
+    assert "These prices count 1 company with their own sign-in, as" in decision.summary
 
 
 def test_a_size_saved_before_an_amount_was_added_still_opens() -> None:
