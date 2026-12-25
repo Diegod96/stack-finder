@@ -47,6 +47,24 @@ async def test_found_in_code(
     assert bool(found.evidence) == (found.source == "code")
 
 
+async def test_a_saved_card_does_not_prove_a_charge_for_use(web: Web) -> None:
+    """velobase-harness: a comment says "usage-based billing", but every charge to a saved card is
+    the fixed price of what the person just bought."""
+    files = {
+        "src/save-card.ts": "// Used for metered/usage-based billing where we charge later.\n"
+        'stripe.setupIntents.create({\n  usage: "off_session",\n});',
+        "src/buy-again.ts": "stripe.paymentIntents.create({\n  amount: product.price,\n"
+        "  off_session: true,\n});",
+    }
+    found = need(await read(web, files), USAGE)
+    assert found and (found.level, found.source) == ("unknown", "code")
+    assert "That can be for use, but also" in found.why and found.question
+    assert [(e.path, e.line) for e in found.evidence] == [
+        ("src/buy-again.ts", 3),
+        ("src/save-card.ts", 2),
+    ]
+
+
 async def test_a_seller_in_use_is_a_question(web: Web) -> None:
     """Its line is shown, but moving to a service that leaves the tax to them stays possible."""
     found = need(await read(web, {"package.json": package("@polar-sh/sdk")}), SELLER)

@@ -613,7 +613,7 @@ _JOB_LIBRARY = re.compile(
     rf"{_IMPORT}(?:croner|node-cron|cron|node-schedule|@nestjs/schedule)[\"']"
     r"|\bimport apscheduler\b|\bfrom apscheduler\b|robfig/cron"
 )
-_NOT_THE_APP = re.compile(r"(^|/)(scripts?|tools?|dev|extra)/", re.I)  # Run by hand.
+_NOT_THE_APP = re.compile(r"(^|/)(scripts?|tools?|dev|extra|evals?)/", re.I)  # Run by hand.
 # One file for each service that a person may connect with a key of their own.
 _THEIR_OWN = re.compile(r"(^|/)(notification-?(providers?|services?|channels?)|notifiers?)/", re.I)
 # Each needs its library, and no setting that could make it ask less often. Then the proof.
@@ -1013,6 +1013,7 @@ def analyse(repo: Repo) -> Findings:
         code = without_comments(path, text)
         lines[path] = (_only_scripts(code) if is_page(path) else code).split("\n")
     seen: dict[str, tuple[list[tuple[Feature, Sign]], list[str]]] = {}  # Many lines are the same.
+    several: dict[tuple[Feature, Sign], list[tuple[str, int]]] = {}
     # Proof from the app itself comes before proof from a script.
     for path in sorted(lines, key=lambda path: bool(_NOT_THE_APP.search(path))):
         for index, line in enumerate(lines[path]):
@@ -1022,10 +1023,16 @@ def analyse(repo: Repo) -> Findings:
                 seen[line] = _signs_in(line)
             signs, used = seen[line]
             for feature, sign in signs:
-                if not sign.files or sign.files.search(path):
+                if sign.places > 1:
+                    if not _NOT_THE_APP.search(path):
+                        several.setdefault((feature, sign), []).append((path, index))
+                elif not sign.files or sign.files.search(path):
                     add(feature, path, index, sign.why, sign.level, sign.question)
             for product_id in used if not _THEIR_OWN.search(path) else ():
                 use(product_id, path, index)
+    for (feature, sign), places in several.items():
+        for path, index in places if len(places) >= sign.places else ():
+            add(feature, path, index, sign.why, sign.level, sign.question)
     return result
 
 
