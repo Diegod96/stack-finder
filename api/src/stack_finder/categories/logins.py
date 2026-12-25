@@ -39,6 +39,15 @@ ABOUT = About(
                     ),
                     "The code signs people in with another account.",
                 ),
+                Sign(
+                    # The names that Clerk gives to a person's other accounts.
+                    re.compile(
+                        r"""\bprovider["'\])]*\s*[!=]={1,2}\s*["']oauth_"""
+                        r"""(?:google|github|x|twitter|facebook|apple|microsoft|discord|gitlab"""
+                        r"""|linkedin(?:_oidc)?|slack|twitch|tiktok|notion)["']"""
+                    ),
+                    "The code reads the other account that a person signed in with.",
+                ),
             ),
         ),
         "passkeys": Wanted(

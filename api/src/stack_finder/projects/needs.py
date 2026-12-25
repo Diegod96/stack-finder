@@ -1,6 +1,7 @@
 """Turns clues about a project into needs a person can edit: 5 to 8 for databases, app hosting
 and servers together, and all the needs of each other category."""
 
+from dataclasses import replace
 from decimal import Decimal
 
 from ..categories import ABOUT, DEFAULTS, FEATURES, Clue
@@ -14,10 +15,13 @@ def _either(names: list[str]) -> str:
 
 
 def build_needs(
-    clues: dict[Feature, Clue], budget: Decimal | None = None, sqlite: list[CodeRef] | None = None
+    clues: dict[Feature, Clue],
+    budget: Decimal | None = None,
+    sqlite: list[CodeRef] | None = None,
+    all_read: bool = True,
 ) -> tuple[list[Need], list[str]]:
     """The needs, and a note for each thing that was found but did not fit on the list."""
-    separate = [need for category in ABOUT for need in _needs_of(category, clues)]
+    separate = [need for category in ABOUT for need in _needs_of(category, clues, all_read)]
     clues = {name: clue for name, clue in clues.items() if name in FEATURES}
     names: dict[Feature, str] = {"postgres": "Postgres", "mysql": "MySQL/MariaDB"}
     servers: list[Feature] = [
@@ -52,7 +56,7 @@ def build_needs(
     for name, clue in {**DEFAULTS, **clues}.items():
         needless = name == "postgres" and name not in clues and bool(servers)
         if len(shown) < room and name not in shown and not needless:
-            shown[name] = clue
+            shown[name] = clue if name in clues else _default(clue, all_read)
 
     needs = [
         _need(name, label, categories, shown[name])
@@ -89,11 +93,18 @@ def _need(name: Feature, label: str, categories: list[Category], clue: Clue) -> 
     )
 
 
-def _needs_of(category: Category, clues: dict[Feature, Clue]) -> list[Need]:
+def _default(clue: Clue, all_read: bool) -> Clue:
+    """Not seen says less when some files were not read."""
+    if all_read:
+        return clue
+    return replace(clue, why=clue.why.replace(" seen", " seen in the files that were read", 1))
+
+
+def _needs_of(category: Category, clues: dict[Feature, Clue], all_read: bool) -> list[Need]:
     """Every need of a category that has its own list. These take no room from the others."""
     about = ABOUT[category]
     needs = [
-        _need(name, wanted.label, [category], clues.get(name, wanted.default))
+        _need(name, wanted.label, [category], clues.get(name) or _default(wanted.default, all_read))
         for name, wanted in about.wanted.items()
     ]
     # A budget in the description is for hosting, or for everything together. Do not guess a share.

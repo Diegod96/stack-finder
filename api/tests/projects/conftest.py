@@ -1,4 +1,6 @@
+import io
 import json
+import tarfile
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,10 +55,22 @@ def web(monkeypatch: pytest.MonkeyPatch) -> Web:
     return fake
 
 
+def packed(files: dict[str, str]) -> bytes:
+    """The files as GitHub packs them, in one folder."""
+    whole = io.BytesIO()
+    with tarfile.open(fileobj=whole, mode="w:gz") as archive:
+        for path, text in files.items():
+            entry = tarfile.TarInfo(f"invoice-bell-4f1c2d9/{path}")
+            entry.size = len(text.encode())
+            archive.addfile(entry, io.BytesIO(text.encode()))
+    return whole.getvalue()
+
+
 def github(
     files: dict[str, str],
     links: dict[str, str] | None = None,
     name: str = "example/invoice-bell",
+    archive: bytes | None = None,
     **about: object,
 ) -> Callable[[httpx.Request], httpx.Response]:
     """A fake GitHub that holds one repo. `links` are files that only point to another file."""
@@ -77,6 +91,9 @@ def github(
         if host == "raw.githubusercontent.com":
             file = path.removeprefix(f"/{name}/{COMMIT}/")
             return httpx.Response(200, text=files[file]) if file in files else httpx.Response(404)
+        if host == "codeload.github.com":
+            assert path == f"/{name}/tar.gz/{COMMIT}"
+            return httpx.Response(200 if archive else 404, content=archive or b"")
         assert host == "api.github.com"
         if path == repo:
             return httpx.Response(200, text=json.dumps(info))

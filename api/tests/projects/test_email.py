@@ -70,6 +70,8 @@ async def test_only_a_hint_is_asked_about(
         ({"package.json": package("mailgun.js")}, "mailgun"),
         ({"src/mail.ts": 'import { EmailMessage } from "cloudflare:email";'}, "cloudflare-email"),
         ({"package.json": package("@aws-sdk/client-s3")}, None),
+        # uptime-kuma: people connect their own account, one of many.
+        ({"server/notification-providers/a.js": 'post("https://api.resend.com/emails")'}, None),
         ({"app/mail.py": 'sessions = boto3.client("sessions")'}, None),
         ({"src/mail.ts": 'import { env } from "cloudflare:workers";'}, None),
     ],

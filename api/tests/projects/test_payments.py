@@ -30,6 +30,8 @@ SELLER, PAYOUTS = "merchant_of_record", "marketplace_payouts"
         ({"src/billing.ts": 'recurring: { usage_type: "metered" }'}, USAGE, "must"),
         ({"src/billing.ts": 'recurring: { usage_type: "licensed" }'}, USAGE, "unknown"),
         ({"src/billing.ts": "analytics.events.ingest(rows)"}, USAGE, "unknown"),
+        ({"src/pay.ts": "stripe.setupIntents.create({ customer })"}, USAGE, "unknown"),
+        ({"src/pay.py": "PaymentIntent.create(off_session=True)"}, USAGE, "unknown"),
         ({"src/pay.ts": "payment_intent_data: { transfer_data: {} }"}, PAYOUTS, "must"),
         ({"src/pay.ts": "stripe.transfers.create({ destination })"}, PAYOUTS, "must"),
         ({"src/pay.ts": "bank.transfers.create({ to })"}, PAYOUTS, "unknown"),
@@ -49,7 +51,7 @@ async def test_a_seller_in_use_is_a_question(web: Web) -> None:
     """Its line is shown, but moving to a service that leaves the tax to them stays possible."""
     found = need(await read(web, {"package.json": package("@polar-sh/sdk")}), SELLER)
     assert found and found.level == "unknown" and found.evidence
-    assert found.question and "stay the seller" in found.question
+    assert found.question and "be the seller" in found.question
 
 
 @pytest.mark.parametrize(
@@ -57,7 +59,9 @@ async def test_a_seller_in_use_is_a_question(web: Web) -> None:
     [
         # cobudget: its code adds each seller's own tax, so "The code cannot show it" was not true.
         ({"package.json": package("stripe")}, "No service that pays sales tax for you was seen."),
-        ({"src/pay.ts": 'fetch("https://api.polar.sh/v1/checkouts")'}, "is the seller now"),
+        ({"src/pay.ts": 'fetch("https://api.polar.sh/v1/checkouts")'}, "is the seller and pays"),
+        ({"package.json": package("@waffo/pancake-ts")}, "is the seller and pays"),
+        ({".env.example": "LEMONSQUEEZY_API_KEY="}, "is the seller and pays"),
     ],
 )
 async def test_who_pays_the_sales_tax_is_what_we_saw(

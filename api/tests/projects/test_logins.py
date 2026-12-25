@@ -29,6 +29,10 @@ TEAM_CODE = """import { OrganizationList } from '@clerk/nextjs';"""
         ({"auth.ts": 'import A from "next-auth/providers/credentials"'}, "social_login", None),
         ({"a.ts": "await supabase.auth.signInWithOAuth({ provider })"}, "social_login", "must"),
         ({"a.ts": "const p = new GoogleAuthProvider()"}, "social_login", "must"),
+        ({"a.ts": 'if (account.provider !== "oauth_github") continue;'}, "social_login", "must"),
+        ({"a.ts": 'table.string("oauth_x").nullable()'}, "social_login", None),
+        ({"a.vue": "<script>\nsupabase.auth.signInWithOAuth({})\n"}, "social_login", "must"),
+        ({"a.vue": "<script>\n// supabase.auth.signInWithOAuth({})\n"}, "social_login", None),
         (
             {"a.tsx": "<Button onClick={() => void 0}>Continue with Github</Button>"},
             "social_login",

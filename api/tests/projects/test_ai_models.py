@@ -21,6 +21,11 @@ from .test_github import need, read
         ('ask({ tools, toolChoice: "auto" })', "tool_use"),
         ("types.FunctionDeclaration(name=name)", "tool_use"),
         ("model = llm.bind_tools(tools)", "tool_use"),
+        ("abstract tools(): OpenAI.ChatCompletionTool[];", "tool_use"),
+        ("for (const call of message.tool_calls) {", "tool_use"),
+        ("input_schema: { type: 'object', properties: {} },", "tool_use"),
+        ('import { generateText, tool } from "ai";', "tool_use"),
+        ("stopWhen: stepCountIs(10),", "tool_use"),
     ],
 )
 async def test_a_need_is_found_in_code(web: Web, line: str, feature: Feature) -> None:
@@ -37,6 +42,10 @@ async def test_a_need_is_found_in_code(web: Web, line: str, feature: Feature) ->
         ('ask(tool_choice="none")', "tool_use"),
         ("ask(tool_choice=None)", "tool_use"),
         ("const tools = [hammer, saw]", "tool_use"),
+        ("CREATE TABLE mcp_tool_calls (", "tool_use"),
+        ('"tool_use" => Status::Running,', "tool_use"),  # reads what another program did
+        ('import { generateText } from "ai";', "tool_use"),
+        ("inputSchema: { type: 'object' },", "tool_use"),  # offers its own tools to others
         ('images.generate(response_format="b64_json")', "structured_output"),
         ('speech.create({ response_format: "mp3" })', "structured_output"),
         ("def ask(response_format=None):", "structured_output"),
