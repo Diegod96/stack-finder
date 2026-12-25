@@ -2,6 +2,7 @@
 services:
   db:
     image: postgres:17-alpine
+    command: postgres -c fsync=${DB_FSYNC:-on} # CircleCI turns it off: its database need not survive a crash
     environment:
       POSTGRES_USER: stack
       POSTGRES_PASSWORD: stack

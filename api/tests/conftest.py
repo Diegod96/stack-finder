@@ -1,12 +1,14 @@
+import asyncio
 import os
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from uuid import uuid4
 
 import psycopg
 import pytest
 from psycopg import sql
-from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.conninfo import make_conninfo
 
 from stack_finder.db import Conn, database_url, migrate
 
@@ -27,21 +29,38 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", local_only)
 
 
-@pytest.fixture
-async def db_url() -> AsyncIterator[str]:
-    """An empty, migrated database for this test only."""
+@contextmanager
+def _database(*, copy_of: str | None = None) -> Iterator[str]:
     base = database_url()
     name = f"test_{uuid4().hex}"
-    url = make_conninfo(**{**conninfo_to_dict(base), "dbname": name})
-    async with await psycopg.AsyncConnection.connect(base, autocommit=True) as admin:
-        await admin.execute(sql.SQL("create database {}").format(sql.Identifier(name)))
+    create = sql.SQL("create database {}").format(sql.Identifier(name))
+    if copy_of:
+        create += sql.SQL(" template {}").format(sql.Identifier(copy_of))
+    with psycopg.connect(base, autocommit=True) as admin:
+        admin.execute(create)
         try:
-            await migrate(url)
-            yield url
+            yield name
         finally:
-            await admin.execute(
-                sql.SQL("drop database {} with (force)").format(sql.Identifier(name))
-            )
+            admin.execute(sql.SQL("drop database {} with (force)").format(sql.Identifier(name)))
+
+
+def _url(name: str) -> str:
+    return make_conninfo(database_url(), dbname=name)
+
+
+@pytest.fixture(scope="session")
+def migrated() -> Iterator[str]:
+    """Runs every migration on an empty database, once for each test process. Tests copy it."""
+    with _database() as name:
+        asyncio.run(migrate(_url(name)))
+        yield name
+
+
+@pytest.fixture
+def db_url(migrated: str) -> Iterator[str]:
+    """A database with empty tables, for this test only."""
+    with _database(copy_of=migrated) as name:
+        yield _url(name)
 
 
 @pytest.fixture

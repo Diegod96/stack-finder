@@ -9,16 +9,21 @@ export COMPOSE_PROJECT_NAME := stack-finder-$(ID)
 export DATABASE_URL := postgresql://stack:stack@127.0.0.1:$(DB_PORT)/stack
 export API_URL := http://127.0.0.1:$(API_PORT)
 export NEXT_TELEMETRY_DISABLED := 1
+# How many tests run at once. Each worker has its own databases.
+TEST_WORKERS ?= 4
 
 APP := docker compose -f compose.yaml -f compose.app.yaml
 
-.PHONY: check setup db api web cli types ports up down clean setup-api setup-web check-lint check-types check-tests check-web bench
+.PHONY: check setup migrate db api web cli types ports up down clean setup-api setup-web check-lint check-types check-tests check-web bench
 
+# CircleCI runs the same parts in two jobs. A new part must also go in .circleci/config.yml.
 check: setup ## Set up and run every check. Start here
 	@$(MAKE) -j4 check-lint check-types check-tests check-web
 
 setup: ## Everything except the checks
-	@$(MAKE) -j3 db setup-api setup-web
+	@$(MAKE) -j3 migrate setup-web
+
+migrate: db setup-api
 	@cd api && uv run stack-finder migrate
 
 db:
@@ -32,8 +37,8 @@ check-lint:
 	cd api && uv run ruff format --check . && uv run ruff check .
 check-types:
 	cd api && uv run pyright
-check-tests:
-	cd api && uv run pytest -q
+check-tests: ## Only some: make check-tests TESTS=tests/rules
+	cd api && uv run pytest -q -n $(TEST_WORKERS) $(TESTS)
 check-web:
 	cd web && pnpm types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 
