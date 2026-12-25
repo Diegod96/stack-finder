@@ -37,10 +37,10 @@ check-lint:
 	cd api && uv run ruff format --check . && uv run ruff check .
 check-types:
 	cd api && uv run pyright
-check-rules: ## The slow tests that need no database
-	cd api && uv run pytest -q -n $(TEST_WORKERS) tests/rules tests/projects
+check-rules: ## Slow tests that need no database
+	cd api && uv run pytest -q -n $(TEST_WORKERS) tests/rules
 check-tests: ## Every other test
-	cd api && uv run pytest -q -n $(TEST_WORKERS) --ignore=tests/rules --ignore=tests/projects
+	cd api && uv run pytest -q -n $(TEST_WORKERS) --ignore=tests/rules
 check-web:
 	cd web && pnpm types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 
