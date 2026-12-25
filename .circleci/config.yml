@@ -62,4 +62,4 @@ workflows:
       - check:
           name: check
           setup: setup-api setup-web
-          parts: check-lint check-types check-web
+          parts: check-lint check-types check-rules check-web
