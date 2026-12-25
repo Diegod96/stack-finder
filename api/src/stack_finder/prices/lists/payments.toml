@@ -1,2 +1,213 @@
 # ===== Payment services ======================================================
-# None yet. rates.toml says how to write one.
+
+# Every bill is for a card from the US, paid online in dollars. The notes on the prices say what
+# foreign cards and paying out the money cost on top.
+#
+# Lemon Squeezy is left out: it takes no new stores and shuts down on March 31, 2027.
+# https://docs.lemonsqueezy.com/migration
+
+[[product]]
+id = "stripe"
+name = "Stripe"
+vendor = "Stripe"
+category = "payments"
+url = "https://stripe.com"
+logo = { file = "stripe.ico", from = "https://stripe.com/favicon.ico" }
+checked = 2026-12-25T02:05:00Z
+
+[product.sources]
+pricing = { url = "https://stripe.com/pricing", covers = "prices" }
+managed = { url = "https://docs.stripe.com/payments/managed-payments", covers = "docs" }
+connect = { url = "https://docs.stripe.com/connect/separate-charges-and-transfers", covers = "docs" }
+usage = { url = "https://docs.stripe.com/billing/subscriptions/usage-based", covers = "docs" }
+
+[product.features]
+merchant_of_record = { value = false, from = "managed", quote = "| Merchant of record | Stripe | Your business |", section = "Compare Managed Payments with other Stripe products", note = "You are the seller, and you file and pay sales tax. Stripe sells this apart, as Managed Payments, for 3.5% more. It is for digital products only and does not work with Connect" }
+marketplace_payouts = { value = true, from = "connect", quote = "This charge type helps marketplaces split payments between multiple parties.", section = "Create charges on your platform account and transfer funds to multiple connected accounts.", note = "With Stripe Connect. When you set the sellers' fees it costs $2 a month for each seller you pay, and 0.25% + $0.25 for each payout. That is not in the price" }
+
+[[product.plans]]
+id = "payments"
+name = "Payments"
+prices = [
+  { id = "card", label = "Card payments", kind = "usage", metric = "payments", value = 0.30, from = "pricing", quote = "2.9% + $0.30per successful transaction for domestic cards", section = "Payments", note = "International cards cost 1.5% more, and changing the currency 1% more", percent = { value = 2.9, from = "pricing", quote = "2.9% + $0.30per successful transaction for domestic cards", section = "Payments" } },
+]
+limits = []
+[product.plans.features]
+subscriptions = { value = false, from = "managed", quote = "| Support for subscriptions | Available with Billing | Available with Billing |", under = "", section = "Compare Managed Payments with other Stripe products", note = "They need Stripe Billing, which is the other plan" }
+usage_billing = { value = false, from = "usage", quote = "With Stripe Billing, you can set up and integrate different types of usage-based pricing models with your SaaS product.", under = "", section = "Charge customers based on how much they use your product or service.", note = "It needs Stripe Billing, which is the other plan" }
+
+[[product.plans]]
+id = "payments-billing"
+name = "Payments with Billing"
+prices = [
+  { id = "card", label = "Card payments", kind = "usage", metric = "payments", value = 0.30, from = "pricing", quote = "2.9% + $0.30per successful transaction for domestic cards", under = "Payments", section = "Payments", note = "International cards cost 1.5% more, and changing the currency 1% more", percent = { value = 2.9, from = "pricing", quote = "2.9% + $0.30per successful transaction for domestic cards", under = "Payments", section = "Payments" } },
+  { id = "billing", label = "Billing, for subscriptions", kind = "usage", metric = "payments", percent = { value = 0.7, from = "pricing", quote = "Subscriptions 0.7%of subscription volume", under = "Billing", section = "Billing", note = "Counted on every payment, as if all of them were for subscriptions" } },
+]
+limits = []
+[product.plans.features]
+subscriptions = { value = true, from = "pricing", quote = "Power subscriptions, launch usage-based pricing1, and send invoices.", under = "Billing", section = "Billing" }
+usage_billing = { value = true, from = "usage", quote = "With Stripe Billing, you can set up and integrate different types of usage-based pricing models with your SaaS product.", under = "", section = "Charge customers based on how much they use your product or service.", note = "The basic kind. Stripe tells new projects to use its other service, Metronome, which has its own price" }
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "paddle"
+name = "Paddle"
+vendor = "Paddle"
+category = "payments"
+url = "https://www.paddle.com"
+logo = { file = "paddle.png", from = "https://www.paddle.com/icon3.png" }
+checked = 2026-12-25T02:05:00Z
+
+[product.sources]
+pricing = { url = "https://www.paddle.com/pricing", covers = "prices" }
+usage = { url = "https://developer.paddle.com/get-started/how-paddle-works/ai-companies.md", covers = "docs" }
+not-allowed = { url = "https://www.paddle.com/help/start/intro-to-paddle/what-am-i-not-allowed-to-sell-on-paddle", covers = "docs" }
+
+[product.features]
+subscriptions = { value = true, from = "pricing", quote = "Manage subscriptions and grow revenue from recurring billing, with everything you need in one place.", section = "Subscriptions" }
+usage_billing = { value = true, from = "usage", quote = "Paddle bills the customer at the next renewal, with the plan and the metered usage as separate line items.", section = "Third-party metering and billing", note = "Your own code or another tool must count the use. Paddle's own counting is in early access" }
+merchant_of_record = { value = true, from = "pricing", quote = "Start selling globally with Paddle as your Merchant of Record.", section = "Pay-as-you-go", note = "For software only. Paddle does not take physical products, donations or crowdfunding", also = [{ from = "pricing", quote = "We collect the correct rate of tax, track the filing deadlines, prepare our records, submit sales tax returns", section = "FAQs" }] }
+marketplace_payouts = { value = false, from = "not-allowed", quote = "Any product or service that enables non-Paddle Sellers to sell products and services to customers, such as digital marketplaces", section = "Prohibited Categories" }
+
+[[product.plans]]
+id = "pay-as-you-go"
+name = "Pay-as-you-go"
+prices = [
+  { id = "checkout", label = "Checkout payments", kind = "usage", metric = "payments", value = 0.50, from = "pricing", quote = "5% + 50¢ per Checkout transaction", under = "", section = "5% + 50¢", note = "For products under $10 Paddle asks you to contact it for another price", percent = { value = 5, from = "pricing", quote = "5% + 50¢ per Checkout transaction", under = "", section = "5% + 50¢" } },
+]
+limits = []
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "polar"
+name = "Polar"
+vendor = "Polar"
+category = "payments"
+url = "https://polar.sh"
+logo = { file = "polar.png", from = "https://polar.sh/favicon.png" }
+checked = 2026-12-25T02:05:00Z
+
+[product.sources]
+pricing = { url = "https://polar.sh/resources/pricing", covers = "prices" }
+seller = { url = "https://polar.sh/docs/merchant-of-record/introduction.md", covers = "docs" }
+subscriptions = { url = "https://polar.sh/docs/features/subscriptions/introduction.md", covers = "docs" }
+usage = { url = "https://polar.sh/docs/features/usage-based-billing/billing.md", covers = "docs" }
+not-allowed = { url = "https://polar.sh/docs/merchant-of-record/acceptable-use/introduction.md", covers = "docs" }
+
+[product.features]
+subscriptions = { value = true, from = "subscriptions", quote = "Each renewal creates a new order and charges the customer's saved payment method, until you or the customer end it.", section = "Subscriptions" }
+usage_billing = { value = true, from = "usage", quote = "charges a customer for the usage a meter records, billed after the period ends.", section = "Usage-based pricing" }
+merchant_of_record = { value = true, from = "seller", quote = "As your MoR, Polar resells your software, so it's Polar's job, not yours, to collect sales tax and VAT and pay it to tax authorities around the world.", section = "Merchant of Record", note = "For digital products only" }
+marketplace_payouts = { value = false, from = "not-allowed", quote = "It also lists what isn't supported, such as physical goods, human services, marketplaces and high-risk or regulated categories", section = "What the policy covers" }
+
+[[product.plans]]
+id = "starter"
+name = "Starter"
+prices = [
+  { id = "base", label = "Starter plan", value = 0, from = "pricing", quote = "| Starter | Free | 5% + 50¢ | Standard Support |", section = "Plans" },
+  { id = "payment", label = "Payments", kind = "usage", metric = "payments", value = 0.50, from = "pricing", quote = "| Starter | Free | 5% + 50¢ | Standard Support |", section = "Plans", note = "Cards from outside the US cost 1.5% more. The fee is also taken on the sales tax. Paying the money out to you costs $2 a month and 0.25% + $0.25 each time", percent = { value = 5, from = "pricing", quote = "| Starter | Free | 5% + 50¢ | Standard Support |", section = "Plans" } },
+]
+limits = []
+
+[[product.plans]]
+id = "pro"
+name = "Pro"
+prices = [
+  { id = "base", label = "Pro plan", value = 20, from = "pricing", quote = "| Pro | $20 /mo | 3.8% + 40¢ | Prioritized Support |", section = "Plans" },
+  { id = "payment", label = "Payments", kind = "usage", metric = "payments", value = 0.40, from = "pricing", quote = "| Pro | $20 /mo | 3.8% + 40¢ | Prioritized Support |", section = "Plans", note = "Cards from outside the US cost 1.5% more. The fee is also taken on the sales tax. Paying the money out to you costs $2 a month and 0.25% + $0.25 each time", percent = { value = 3.8, from = "pricing", quote = "| Pro | $20 /mo | 3.8% + 40¢ | Prioritized Support |", section = "Plans" } },
+]
+limits = []
+
+[[product.plans]]
+id = "growth"
+name = "Growth"
+prices = [
+  { id = "base", label = "Growth plan", value = 100, from = "pricing", quote = "| Growth | $100 /mo | 3.6% + 35¢ | Prioritized Support |", section = "Plans" },
+  { id = "payment", label = "Payments", kind = "usage", metric = "payments", value = 0.35, from = "pricing", quote = "| Growth | $100 /mo | 3.6% + 35¢ | Prioritized Support |", section = "Plans", note = "Cards from outside the US cost 1.5% more. The fee is also taken on the sales tax. Paying the money out to you costs $2 a month and 0.25% + $0.25 each time", percent = { value = 3.6, from = "pricing", quote = "| Growth | $100 /mo | 3.6% + 35¢ | Prioritized Support |", section = "Plans" } },
+]
+limits = []
+
+[[product.plans]]
+id = "scale"
+name = "Scale"
+prices = [
+  { id = "base", label = "Scale plan", value = 400, from = "pricing", quote = "| Scale | $400 /mo | 3.4% + 30¢ | Slack + Prioritized Support |", section = "Plans" },
+  { id = "payment", label = "Payments", kind = "usage", metric = "payments", value = 0.30, from = "pricing", quote = "| Scale | $400 /mo | 3.4% + 30¢ | Slack + Prioritized Support |", section = "Plans", note = "Cards from outside the US cost 1.5% more. The fee is also taken on the sales tax. Paying the money out to you costs $2 a month and 0.25% + $0.25 each time", percent = { value = 3.4, from = "pricing", quote = "| Scale | $400 /mo | 3.4% + 30¢ | Slack + Prioritized Support |", section = "Plans" } },
+]
+limits = []
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "creem"
+name = "Creem"
+vendor = "Creem"
+category = "payments"
+url = "https://www.creem.io"
+logo = { file = "creem.png", from = "https://www.creem.io/apple-icon.png" }
+checked = 2026-12-25T02:05:00Z
+
+[product.sources]
+pricing = { url = "https://www.creem.io/pricing", covers = "prices" }
+seller = { url = "https://docs.creem.io/merchant-of-record/what-is.md", covers = "docs" }
+not-allowed = { url = "https://docs.creem.io/merchant-of-record/account-reviews/account-reviews.md", covers = "docs" }
+
+[product.features]
+subscriptions = { value = true, from = "pricing", quote = "Subscription management", section = "Payments & protection" }
+usage_billing = { value = true, from = "pricing", quote = "Usage-based billing", section = "Payments & protection" }
+merchant_of_record = { value = true, from = "seller", quote = "When customers make a purchase through CREEM, they are technically buying from us as the Merchant of Record. This means we handle all aspects of the transaction, including payment processing, sales tax collection", section = "What is a Merchant of Record?", note = "For digital products only" }
+marketplace_payouts = { value = false, from = "not-allowed", quote = "Products that operate marketplaces or facilitate third-party merchant-funded customer payouts", section = "Prohibited products", note = "It can share a payment with up to 10 partners, such as co-founders, for 2% more" }
+
+[[product.plans]]
+id = "pay-as-you-go"
+name = "Pay as you go"
+prices = [
+  { id = "base", label = "Monthly fee", value = 0, from = "pricing", quote = "Monthly fees $0", section = "Pay as you go" },
+  { id = "payment", label = "Payments", kind = "usage", metric = "payments", value = 0.40, from = "pricing", quote = "The fixed fee is $0.40 USD.", section = "Pay as you go", note = "The fee is also taken on the sales tax. Paying the money out to your bank costs $7 or 1% each time, whichever is higher", percent = { value = 3.9, from = "pricing", quote = "3.9%+40¢ per successful transaction", section = "Pay as you go" } },
+]
+limits = []
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "paypal"
+name = "PayPal"
+vendor = "PayPal"
+category = "payments"
+url = "https://www.paypal.com"
+logo = { file = "paypal.ico", from = "https://www.paypal.com/favicon.ico" }
+checked = 2026-12-25T02:05:00Z
+
+[product.sources]
+pricing = { url = "https://www.paypal.com/us/business/paypal-business-fees", covers = "prices" }
+agreement = { url = "https://www.paypal.com/us/legalhub/paypal/useragreement-full", covers = "docs" }
+subscriptions = { url = "https://developer.paypal.com/subscriptions/about.md", covers = "docs" }
+platforms = { url = "https://developer.paypal.com/platforms/overview.md", covers = "docs" }
+
+[product.features]
+usage_billing = { note = "PayPal describes an API for it, but only on its test address, and does not say who can use it" }
+merchant_of_record = { value = false, from = "agreement", quote = "it is solely your responsibility to assess, collect, report, and remit the correct taxes to the appropriate authority.", section = "Your additional responsibilities and acknowledgments", note = "You are the seller, and you file and pay sales tax" }
+marketplace_payouts = { value = true, from = "platforms", quote = "Use PayPal Complete Payments to process multiparty payments for your marketplace or platform", section = "PayPal Complete Payments platform overview (/platforms/overview)", note = "PayPal must approve your marketplace first" }
+
+[[product.plans]]
+id = "checkout"
+name = "PayPal Checkout"
+prices = [
+  { id = "payment", label = "PayPal payments", kind = "usage", metric = "payments", value = 0.49, from = "pricing", quote = "| US dollar | 0.49 USD |", under = "", section = "Fixed fee for commercial transactions (based on currency received)", note = "Buyers from another country cost 1.5% more", percent = { value = 3.49, from = "pricing", quote = "| PayPal Checkout | 3.49% + fixed fee |", section = "Standard rate for receiving domestic transactions" } },
+]
+limits = []
+[product.plans.features]
+subscriptions = { value = true, from = "subscriptions", quote = "Subscriptions let you bill customers at regular intervals rather than collect one-time payments.", under = "", section = "Subscriptions (/subscriptions/about)" }
+
+[[product.plans]]
+id = "cards"
+name = "PayPal card payments"
+under = "Standard Credit and Debit Card Payments"
+prices = [
+  { id = "payment", label = "Card payments", kind = "usage", metric = "payments", value = 0.49, from = "pricing", quote = "| US dollar | 0.49 USD |", under = "", section = "Fixed fee for commercial transactions (based on currency received)", note = "Buyers from another country cost 1.5% more. A buyer who pays from a PayPal account costs 3.49%, not 2.99%", percent = { value = 2.99, from = "pricing", quote = "| Standard Credit and Debit Card Payments | 2.99% + fixed fee |", section = "Standard rate for receiving domestic transactions" } },
+]
+limits = []
+[product.plans.features]
+subscriptions = { note = "PayPal sells subscriptions, but does not say that one paid by card gets this rate" }
