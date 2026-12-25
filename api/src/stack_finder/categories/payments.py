@@ -80,11 +80,13 @@ ABOUT = About(
                     "The code reports what each customer used, to charge for it.",
                 ),
                 Sign(
-                    # Also done for a trial or a renewal, so it only raises the question.
+                    # Also done for a trial, a renewal or buying with one click, so it only raises
+                    # the question. A comment that says more is a plan, not what the code does.
                     re.compile(
                         r"""\bsetup_?intents?\.create\(|\boff_session["']?\s*[:=]\s*true\b""", re.I
                     ),
-                    "The code saves a card, or charges a saved one while the person is away.",
+                    "The code saves a card or charges a saved one. That can be for use, but also "
+                    "for a trial, a renewal or a quick purchase.",
                     level="unknown",
                     question="Does what a person pays depend on how much they use?",
                 ),

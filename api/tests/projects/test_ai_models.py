@@ -65,6 +65,7 @@ async def test_a_look_alike_is_not_a_need(web: Web, line: str, feature: Feature)
     [
         "ask(response_format=Answer)",
         'response_format: { type: "json_schema", json_schema }',
+        "response_format: zodResponseFormat(schema, 'answer'),",
         # screenshot-to-code: only to cut logos out of a picture, a tool the app can run without.
         "Config(response_schema=Answer)",
         "await generateObject({ model, schema })",
@@ -75,6 +76,47 @@ async def test_a_look_alike_is_not_a_need(web: Web, line: str, feature: Feature)
 )
 async def test_an_answer_in_json_is_only_a_question(web: Web, line: str) -> None:
     found = need(await read(web, {"src/ask.py": line}), "structured_output")
+    assert found and (found.level, found.source) == ("unknown", "code")
+    assert found.evidence and found.question
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # nextcrm-app: OpenAI's own helper, in several calls.
+        "response_format: zodResponseFormat(schema, 'answer'),",
+        "ask(response_format=Answer)",
+        'format: { type: "json_schema", name, schema },',
+        "const { object } = await generateObject({",
+        "llm.with_structured_output(Answer)",
+    ],
+)
+async def test_a_shape_sent_in_two_places_is_a_must(web: Web, line: str) -> None:
+    files = {"src/a.ts" if "{" in line or ":" in line else "src/a.py": f"{line}\n\n{line}"}
+    found = need(await read(web, files), "structured_output")
+    assert found and (found.level, found.source, found.question) == ("must", "code", None)
+    assert [e.line for e in found.evidence] == [1, 3]
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        # The app says "JSON", and nothing sets the shape.
+        {"src/a.ts": 'response_format: { type: "json_object" },\n' * 4},
+        {"src/a.ts": 'response_format: { type: "json_object" },\nzodResponseFormat(schema, "a")'},
+        # Also how a web server describes its own answers.
+        {"src/a.ts": "response_schema: UserSchema,\nresponse_schema: TeamSchema,"},
+        # A home-made helper and its one use, and a type.
+        {"src/a.ts": "async function generateObject(x) {\nawait generateObject({ schema })"},
+        {"src/a.ts": 'type: "json_schema";\ntype: "json_schema" | "text";'},
+        {"src/a.py": "speak(response_format=Sound.MP3)\nspeak(response_format=Sound.WAV)"},
+        # Not the app: run by hand, or a check of the model.
+        {"scripts/a.ts": "generateObject({ schema })", "src/a.ts": "generateObject({ schema })"},
+        {"evals/a.ts": "generateObject({ schema })\ngenerateObject({ schema })"},
+    ],
+)
+async def test_less_than_two_shapes_is_a_question(web: Web, files: dict[str, str]) -> None:
+    found = need(await read(web, files), "structured_output")
     assert found and (found.level, found.source) == ("unknown", "code")
     assert found.evidence and found.question
 

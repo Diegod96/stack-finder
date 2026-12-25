@@ -82,8 +82,21 @@ ABOUT = About(
             ),
             said=r"structured outputs?|json (?:schema|mode)",
             signs=(
-                # Never a must: one call may be an extra that the app can do without, and no line
-                # says which. An image or sound also has a `response_format`, such as "b64_json".
+                # One call may be an extra that the app can do without. Two that send a shape are
+                # taken as how it works. `json_object` sends no shape, so it is never a must, and
+                # `response_schema` is also how web servers describe their own answers.
+                Sign(
+                    re.compile(
+                        r"""\b(?:response_format|text_format)=(?!None\b)[A-Z]\w*[a-z]\w*\s*(?:[,)]|$)"""
+                        r"""|\btype["']?\s*:\s*["']json_schema["'](?!\s*[;|])"""
+                        r"""|(?<!function )(?<!def )\b(?:generateObject|streamObject"""
+                        r"""|zodResponseFormat|zodTextFormat|with_structured_output"""
+                        r"""|withStructuredOutput|Output\.object)\("""
+                    ),
+                    "The code sets the shape of the model's answer in more than one place.",
+                    places=2,
+                ),
+                # An image or sound also has a `response_format`, such as "b64_json".
                 Sign(
                     re.compile(
                         r"""\b(?:response_format|text_format)=(?!None\b)[A-Z]\w+"""
