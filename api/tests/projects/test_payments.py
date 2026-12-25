@@ -53,6 +53,21 @@ async def test_a_seller_in_use_is_a_question(web: Web) -> None:
 
 
 @pytest.mark.parametrize(
+    ("files", "why"),
+    [
+        # cobudget: its code adds each seller's own tax, so "The code cannot show it" was not true.
+        ({"package.json": package("stripe")}, "No service that pays sales tax for you was seen."),
+        ({"src/pay.ts": 'fetch("https://api.polar.sh/v1/checkouts")'}, "is the seller now"),
+    ],
+)
+async def test_who_pays_the_sales_tax_is_what_we_saw(
+    web: Web, files: dict[str, str], why: str
+) -> None:
+    found = need(await read(web, files), SELLER)
+    assert found and found.level == "unknown" and why in found.why
+
+
+@pytest.mark.parametrize(
     ("files", "uses"),
     [
         ({"package.json": package("@stripe/stripe-js", "@paypal/paypal-js")}, "paypal stripe"),

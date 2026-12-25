@@ -2,10 +2,10 @@
 
 from ..shapes import Project, ProjectSource
 from .describe import read_description, read_site
-from .github import read_github
+from .github import FOUND_IN_CODE, read_github
 from .net import ProjectNotReadable, check
 
-__all__ = ["ProjectNotReadable", "check_public_url", "read_project"]
+__all__ = ["FOUND_IN_CODE", "ProjectNotReadable", "check_public_url", "read_project"]
 
 
 async def read_project(source: ProjectSource) -> Project:

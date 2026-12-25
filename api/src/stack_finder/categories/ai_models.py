@@ -72,26 +72,21 @@ ABOUT = About(
             ),
             said=r"structured outputs?|json (?:schema|mode)",
             signs=(
-                # An image or sound also has a `response_format`, such as "b64_json" or "mp3".
+                # Never a must: one call may be an extra that the app can do without, and no line
+                # says which. An image or sound also has a `response_format`, such as "b64_json".
                 Sign(
                     re.compile(
                         r"""\b(?:response_format|text_format)=(?!None\b)[A-Z]\w+"""
-                        r"""|\btype["']?\s*:\s*["']json_schema["']"""
+                        r"""|\btype["']?\s*:\s*["']json_(?:schema|object)["']"""
                         r"""|\b(?:response_schema|response_?[jJ]son_?[sS]chema)["']?\s*[:=]"""
                         r"""(?!\s*(?:None|null|undefined|[Tt]rue|[Ff]alse)\b)"""
+                        r"""|\bresponse_?[mM]ime_?[tT]ype["']?\s*[:=]\s*["']application/json"""
                         r"""|\b(?:generateObject|streamObject|zodResponseFormat|zodTextFormat"""
                         r"""|with_structured_output|withStructuredOutput|Output\.object)\("""
                     ),
-                    "The code asks for answers in a fixed shape.",
-                ),
-                Sign(
-                    re.compile(
-                        r"""\btype["']?\s*:\s*["']json_object["']"""
-                        r"""|\bresponse_?[mM]ime_?[tT]ype["']?\s*[:=]\s*["']application/json"""
-                    ),
-                    "The code asks for JSON, but this line does not set its shape.",
+                    "The code asks for JSON in at least one place.",
                     level="unknown",
-                    question="Must every answer be JSON in a shape the app sets?",
+                    question="Must the model be able to answer in a JSON shape the app sets?",
                 ),
             ),
         ),

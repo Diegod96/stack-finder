@@ -7,6 +7,11 @@ from .base import About, Clue, Generic, Packages, Sign, Wanted
 # Words that make "Polar" or "Paddle" in a title the payment service.
 _MONEY = re.compile(r"\b(?:payments?|billing|checkout|merchant of record|subscriptions?)\b", re.I)
 
+_PADDLE = re.compile(r"\bcdn\.paddle\.com\b|\bapi\.paddle\.com\b|\bPADDLE_API_KEY\b")
+_POLAR = re.compile(r"\bapi\.polar\.sh\b|\bPOLAR_ACCESS_TOKEN\b")
+_CREEM = re.compile(r"\bapi\.creem\.io\b|\bCREEM_API_KEY\b")
+_SELLERS = re.compile("|".join(x.pattern for x in (_PADDLE, _POLAR, _CREEM)))
+
 ABOUT = About(
     noun="payment service",
     read_first=re.compile(
@@ -81,7 +86,7 @@ ABOUT = About(
             default=Clue(
                 "unknown",
                 "guess",
-                "The code cannot show who takes care of sales tax.",
+                "No service that pays sales tax for you was seen.",
                 question="Should the service be the seller, and pay sales tax for you?",
             ),
             said=r"merchant of record",
@@ -93,6 +98,14 @@ ABOUT = About(
                     "paddle-python-sdk paddlehq/paddle-php-sdk laravel/cashier-paddle "
                     "@lemonsqueezy/lemonsqueezy.js creem @creem_io/nextjs @creem_io/better-auth",
                     "The project uses {}. That service is the seller now, and pays the sales tax.",
+                    level="unknown",
+                    question="Should the service stay the seller, and pay sales tax for you?",
+                ),
+            ),
+            signs=(
+                Sign(
+                    _SELLERS,
+                    "The project uses a service that is the seller now, and pays the sales tax.",
                     level="unknown",
                     question="Should the service stay the seller, and pay sales tax for you?",
                 ),
@@ -142,9 +155,9 @@ ABOUT = About(
     },
     used_code={
         "stripe": re.compile(r"\b(?:js|api)\.stripe\.com\b|\bSTRIPE_(?:SECRET|API)_KEY\b"),
-        "paddle": re.compile(r"\bcdn\.paddle\.com\b|\bapi\.paddle\.com\b|\bPADDLE_API_KEY\b"),
-        "polar": re.compile(r"\bapi\.polar\.sh\b|\bPOLAR_ACCESS_TOKEN\b"),
-        "creem": re.compile(r"\bapi\.creem\.io\b|\bCREEM_API_KEY\b"),
+        "paddle": _PADDLE,
+        "polar": _POLAR,
+        "creem": _CREEM,
         "paypal": re.compile(
             r"\bpaypal\.com/sdk/js\b|\bapi-m\.paypal\.com\b|\bPAYPAL_CLIENT_(?:ID|SECRET)\b"
         ),
