@@ -1,2 +1,335 @@
 # ===== Login services ========================================================
-# None yet. rates.toml says how to write one.
+# How to write one: rates.toml. Notes on this list:
+# - A plan is for one price list. Paying by the year is cheaper at Clerk and Auth0, and is in a note.
+# - Some vendors charge for each person who signs in through their company, not for each company.
+#   How many people that is cannot be known, so that price has no value.
+
+[[product]]
+id = "clerk"
+name = "Clerk"
+vendor = "Clerk"
+category = "logins"
+url = "https://clerk.com"
+logo = { file = "clerk.png", from = "https://dashboard.clerk.com/assets/apple-icon-152x152.png" }
+checked = 2026-12-25T02:01:00Z
+
+[product.sources]
+pricing = { url = "https://clerk.com/pricing", covers = "prices" }
+
+[product.features]
+organizations = { value = true, from = "pricing", quote = "100 MRO included per app", section = "B2B Authentication", also = [{ from = "pricing", quote = "Included (Free in all plans):", section = "B2B Authentication" }, { from = "pricing", quote = "Includes Admin & Member roles", section = "B2B Authentication" }], note = "Free for up to 100 active teams a month with up to 20 members each. More than that, or roles of your own, needs an add-on of $100 a month" }
+
+[[product.plans]]
+id = "hobby"
+name = "Hobby"
+is_free = true
+prices = [
+  { id = "base", label = "Hobby plan", value = 0, from = "pricing", quote = "Base price $0", section = "Platform pricing" },
+]
+limits = [
+  { metric = "monthly_users", value = 50000, from = "pricing", quote = "50,000 MRU limit per app", section = "Hobby — Free (No credit card required)", note = "Clerk counts only people who come back a day or more after they signed up", past = { value = "cutoff", from = "pricing", quote = "Once you exceed 50,000 monthly retained users you will be required to upgrade to the Pro plan.", under = "", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?", note = "After a month to upgrade in" } },
+  { metric = "sso_connections", value = 0, from = "pricing", quote = "Enterprise single sign-on with SAML, OIDC, or EASIE. Connections can be linked to Organizations. | No", section = "Authentication & user features", past = { value = "cutoff", from = "pricing", quote = "Production use requires the Pro or Business plan, which includes one SSO connection per app.", under = "", section = "Can my customers set up SSO themselves, and what do I need to build?" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Let users sign in with social providers like Google, GitHub, or Facebook. | Up to 3", section = "Authentication & user features", note = "Up to 3 kinds of account" }
+passkeys = { value = false, from = "pricing", quote = "Authenticate with any form of passkeys. | No", section = "Authentication & user features" }
+mfa = { value = false, from = "pricing", quote = "Allow users to enable multifactor authentication with authenticator applications, SMS codes, and backup codes. | No", section = "Authentication & user features" }
+enterprise_sso = { value = false, from = "pricing", quote = "Enterprise single sign-on with SAML, OIDC, or EASIE. Connections can be linked to Organizations. | No", section = "Authentication & user features" }
+[product.plans.first_paid_price]
+value = 25
+from = "pricing"
+quote = "Pro — $25/mo ($20/mo billed annually)"
+section = "Pro — $25/mo ($20/mo billed annually)"
+
+[[product.plans]]
+id = "pro"
+name = "Pro"
+prices = [
+  { id = "base", label = "Pro plan", value = 25, from = "pricing", quote = "Base price | $25/mo, $20/mo billed annually", section = "Platform pricing", note = "$20 a month when paid by the year. Codes sent by text message cost extra" },
+  { id = "users-50k", label = "Users, 50,001 to 100,000", kind = "usage", metric = "monthly_users", value = 0.02, from = "pricing", quote = "50,001 - 100,000 | $0.02/mo each", under = "", section = "Monthly Retained Users (MRUs)", above = { value = 50000, from = "pricing", quote = "50,001 - 100,000", under = "", section = "Monthly Retained Users (MRUs)" }, up_to = { value = 100000, from = "pricing", quote = "50,001 - 100,000", under = "", section = "Monthly Retained Users (MRUs)" } },
+  { id = "users-100k", label = "Users, 100,001 to 1 million", kind = "usage", metric = "monthly_users", value = 0.018, from = "pricing", quote = "100,001 - 1,000,000 | $0.018/mo each", under = "", section = "Monthly Retained Users (MRUs)", above = { value = 100000, from = "pricing", quote = "100,001 - 1,000,000", under = "", section = "Monthly Retained Users (MRUs)" }, up_to = { value = 1000000, from = "pricing", quote = "100,001 - 1,000,000", under = "", section = "Monthly Retained Users (MRUs)" } },
+  { id = "users-1m", label = "Users, 1 million to 10 million", kind = "usage", metric = "monthly_users", value = 0.015, from = "pricing", quote = "1,000,001 - 10,000,000 | $0.015/mo each", under = "", section = "Monthly Retained Users (MRUs)", above = { value = 1000000, from = "pricing", quote = "1,000,001 - 10,000,000", under = "", section = "Monthly Retained Users (MRUs)" }, up_to = { value = 10000000, from = "pricing", quote = "1,000,001 - 10,000,000", under = "", section = "Monthly Retained Users (MRUs)" } },
+  { id = "users-10m", label = "Users past 10 million", kind = "usage", metric = "monthly_users", value = 0.012, from = "pricing", quote = "10,000,001+ | $0.012/mo each", under = "", section = "Monthly Retained Users (MRUs)", above = { value = 10000000, from = "pricing", quote = "10,000,001+", under = "", section = "Monthly Retained Users (MRUs)" } },
+  { id = "sso-2", label = "Companies with their own sign-in, 2 to 15", kind = "usage", metric = "sso_connections", value = 75, from = "pricing", quote = "2 - 15 | $75/mo each", under = "", section = "Enterprise SSO connections (SAML / OIDC / EASIE)", above = { value = 1, from = "pricing", quote = "2 - 15", under = "", section = "Enterprise SSO connections (SAML / OIDC / EASIE)" }, up_to = { value = 15, from = "pricing", quote = "2 - 15", under = "", section = "Enterprise SSO connections (SAML / OIDC / EASIE)" } },
+  { id = "sso-16", label = "Companies with their own sign-in, 16 to 100", kind = "usage", metric = "sso_connections", value = 60, from = "pricing", quote = "16 - 100 | $60/mo each", under = "", section = "Enterprise SSO connections (SAML / OIDC / EASIE)", above = { value = 15, from = "pricing", quote = "16 - 100", under = "", section = "Enterprise SSO connections (SAML / OIDC / EASIE)" }, up_to = { value = 100, from = "pricing", quote = "16 - 100", under = "", section = "Enterprise SSO connections (SAML / OIDC / EASIE)" } },
+  { id = "sso-101", label = "Companies with their own sign-in, 101 to 250", kind = "usage", metric = "sso_connections", value = 48, from = "pricing", quote = "101 - 250 | $48/mo each", under = "", section = "Enterprise SSO connections (SAML / OIDC / EASIE)", above = { value = 100, from = "pricing", quote = "101 - 250", under = "", section = "Enterprise SSO connections (SAML / OIDC / EASIE)" }, up_to = { value = 250, from = "pricing", quote = "101 - 250", under = "", section = "Enterprise SSO connections (SAML / OIDC / EASIE)" } },
+]
+limits = [
+  { metric = "monthly_users", value = 50000, from = "pricing", quote = "50,000 MRU included per app (Additional $0.02/mo each; volume discounts available)", section = "Pro — $25/mo ($20/mo billed annually)", note = "Clerk counts only people who come back a day or more after they signed up, so its real bill can be lower", past = { value = "pay_as_you_go", from = "pricing", quote = "50,000 MRU included per app (Additional $0.02/mo each; volume discounts available)", section = "Pro — $25/mo ($20/mo billed annually)" } },
+  { metric = "sso_connections", value = 1, from = "pricing", quote = "1 SSO connection included (Additional $75/mo each; volume discounts available)", section = "Pro — $25/mo ($20/mo billed annually)", past = { value = "pay_as_you_go", from = "pricing", quote = "1 SSO connection included (Additional $75/mo each; volume discounts available)", section = "Pro — $25/mo ($20/mo billed annually)" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Let users sign in with social providers like Google, GitHub, or Facebook. | Unlimited", section = "Authentication & user features" }
+passkeys = { value = true, from = "pricing", quote = "Authenticate with any form of passkeys. | Yes", section = "Authentication & user features" }
+mfa = { value = true, from = "pricing", quote = "Allow users to enable multifactor authentication with authenticator applications, SMS codes, and backup codes. | Yes", section = "Authentication & user features", note = "Codes sent by text message cost extra" }
+enterprise_sso = { value = true, from = "pricing", quote = "Enterprise single sign-on with SAML, OIDC, or EASIE. Connections can be linked to Organizations. | 1 connection included per app", section = "Authentication & user features" }
+
+# The price is for all use up to the tier's size, so each tier is a plan. These are the prices for
+# apps used by consumers (B2C). The page's B2B prices start at $150.
+[[product]]
+id = "auth0"
+name = "Auth0"
+vendor = "Auth0"
+category = "logins"
+url = "https://auth0.com"
+logo = { file = "auth0.png", from = "https://cdn.auth0.com/website/website/favicons/auth0-favicon-180.png" }
+checked = 2026-12-25T02:01:00Z
+
+[product.sources]
+pricing = { url = "https://auth0.com/pricing", covers = "prices" }
+
+[[product.plans]]
+id = "free"
+name = "Free"
+is_free = true
+prices = [
+  { id = "base", label = "Free plan", value = 0, from = "pricing", quote = "Free — $0/month", under = "", section = "Free Plan" },
+]
+limits = [
+  { metric = "monthly_users", value = 25000, from = "pricing", quote = "Up to 25,000 monthly active users", section = "Free Plan", past = { note = "Auth0's pages do not say. Its staff write on its forum that this is not documented" } },
+  { metric = "sso_connections", value = 1, from = "pricing", quote = "1 Enterprise Connection (NEW)", section = "Free Plan", past = { value = "cutoff", from = "pricing", quote = "Enterprise Connections | 1", section = "Authentication", also = [{ from = "pricing", quote = "ADD-ON = available as paid add-on", section = "Feature Comparison" }], under = "", note = "Only paid plans show an add-on for more" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Unlimited Social Connections", section = "Free Plan" }
+passkeys = { value = true, from = "pricing", quote = "Passkeys | Included", section = "Authentication" }
+mfa = { value = false, from = "pricing", quote = "Pro MFA Factors | Not available", section = "Security & Compliance", also = [{ from = "pricing", quote = "Enterprise MFA Factors | Not available", section = "Security & Compliance" }] }
+organizations = { value = false, from = "pricing", quote = "Role Management | Not available", section = "User Management", also = [{ from = "pricing", quote = "Organizations | 5", section = "Authentication" }], note = "It has 5 teams with members, but no roles" }
+enterprise_sso = { value = true, from = "pricing", quote = "1 Enterprise Connection (NEW)", section = "Free Plan" }
+[product.plans.first_paid_price]
+value = 35
+from = "pricing"
+quote = "Essentials — from $35/month"
+section = "Plan Highlights"
+
+[[product.plans]]
+id = "essentials-500"
+name = "Essentials, 500 users"
+under = "Essentials"
+prices = [
+  { id = "base", label = "Essentials plan for 500 users", value = 35, from = "pricing", quote = "500 | $35", section = "B2C Base Price by MAUs (monthly)", note = "The price for apps used by consumers. For apps sold to businesses it starts at $150 a month. Paying by the year saves one month in twelve" },
+]
+limits = [
+  { metric = "monthly_users", value = 500, from = "pricing", quote = "500 | $35", section = "B2C Base Price by MAUs (monthly)", past = { value = "cutoff", from = "pricing", quote = "Pricing is available only at the listed MAU tiers. If your usage falls between tiers, you are billed at the next tier up.", under = "", section = "Plan Highlights", note = "Logins keep working, but you pay for the next size" } },
+  { metric = "sso_connections", value = 0, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", past = { value = "cutoff", from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Social Connections | Unlimited", section = "Authentication" }
+passkeys = { value = true, from = "pricing", quote = "Passkeys | Included", section = "Authentication" }
+mfa = { value = true, from = "pricing", quote = "Pro MFA Factors | Included", section = "Security & Compliance" }
+organizations = { value = true, from = "pricing", quote = "Organizations | 10", section = "Authentication", also = [{ from = "pricing", quote = "Role Management | Included", section = "User Management" }], note = "Up to 10 teams. The plans for apps sold to businesses have no such limit, and start at $150 a month" }
+enterprise_sso = { value = false, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", note = "Only for companies that use Okta. The plans for apps sold to businesses have it, from $150 a month" }
+
+[[product.plans]]
+id = "essentials-1000"
+name = "Essentials, 1,000 users"
+under = "Essentials"
+prices = [
+  { id = "base", label = "Essentials plan for 1,000 users", value = 70, from = "pricing", quote = "1,000 | $70", section = "B2C Base Price by MAUs (monthly)", note = "The price for apps used by consumers. For apps sold to businesses it starts at $150 a month. Paying by the year saves one month in twelve" },
+]
+limits = [
+  { metric = "monthly_users", value = 1000, from = "pricing", quote = "1,000 | $70", section = "B2C Base Price by MAUs (monthly)", past = { value = "cutoff", from = "pricing", quote = "Pricing is available only at the listed MAU tiers. If your usage falls between tiers, you are billed at the next tier up.", under = "", section = "Plan Highlights", note = "Logins keep working, but you pay for the next size" } },
+  { metric = "sso_connections", value = 0, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", past = { value = "cutoff", from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Social Connections | Unlimited", section = "Authentication" }
+passkeys = { value = true, from = "pricing", quote = "Passkeys | Included", section = "Authentication" }
+mfa = { value = true, from = "pricing", quote = "Pro MFA Factors | Included", section = "Security & Compliance" }
+organizations = { value = true, from = "pricing", quote = "Organizations | 10", section = "Authentication", also = [{ from = "pricing", quote = "Role Management | Included", section = "User Management" }], note = "Up to 10 teams. The plans for apps sold to businesses have no such limit, and start at $150 a month" }
+enterprise_sso = { value = false, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", note = "Only for companies that use Okta. The plans for apps sold to businesses have it, from $150 a month" }
+
+[[product.plans]]
+id = "essentials-2500"
+name = "Essentials, 2,500 users"
+under = "Essentials"
+prices = [
+  { id = "base", label = "Essentials plan for 2,500 users", value = 175, from = "pricing", quote = "2,500 | $175", section = "B2C Base Price by MAUs (monthly)", note = "The price for apps used by consumers. For apps sold to businesses it starts at $150 a month. Paying by the year saves one month in twelve" },
+]
+limits = [
+  { metric = "monthly_users", value = 2500, from = "pricing", quote = "2,500 | $175", section = "B2C Base Price by MAUs (monthly)", past = { value = "cutoff", from = "pricing", quote = "Pricing is available only at the listed MAU tiers. If your usage falls between tiers, you are billed at the next tier up.", under = "", section = "Plan Highlights", note = "Logins keep working, but you pay for the next size" } },
+  { metric = "sso_connections", value = 0, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", past = { value = "cutoff", from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Social Connections | Unlimited", section = "Authentication" }
+passkeys = { value = true, from = "pricing", quote = "Passkeys | Included", section = "Authentication" }
+mfa = { value = true, from = "pricing", quote = "Pro MFA Factors | Included", section = "Security & Compliance" }
+organizations = { value = true, from = "pricing", quote = "Organizations | 10", section = "Authentication", also = [{ from = "pricing", quote = "Role Management | Included", section = "User Management" }], note = "Up to 10 teams. The plans for apps sold to businesses have no such limit, and start at $150 a month" }
+enterprise_sso = { value = false, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", note = "Only for companies that use Okta. The plans for apps sold to businesses have it, from $150 a month" }
+
+[[product.plans]]
+id = "essentials-5000"
+name = "Essentials, 5,000 users"
+under = "Essentials"
+prices = [
+  { id = "base", label = "Essentials plan for 5,000 users", value = 350, from = "pricing", quote = "5,000 | $350", section = "B2C Base Price by MAUs (monthly)", note = "The price for apps used by consumers. For apps sold to businesses it starts at $150 a month. Paying by the year saves one month in twelve" },
+]
+limits = [
+  { metric = "monthly_users", value = 5000, from = "pricing", quote = "5,000 | $350", section = "B2C Base Price by MAUs (monthly)", past = { value = "cutoff", from = "pricing", quote = "Pricing is available only at the listed MAU tiers. If your usage falls between tiers, you are billed at the next tier up.", under = "", section = "Plan Highlights", note = "Logins keep working, but you pay for the next size" } },
+  { metric = "sso_connections", value = 0, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", past = { value = "cutoff", from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Social Connections | Unlimited", section = "Authentication" }
+passkeys = { value = true, from = "pricing", quote = "Passkeys | Included", section = "Authentication" }
+mfa = { value = true, from = "pricing", quote = "Pro MFA Factors | Included", section = "Security & Compliance" }
+organizations = { value = true, from = "pricing", quote = "Organizations | 10", section = "Authentication", also = [{ from = "pricing", quote = "Role Management | Included", section = "User Management" }], note = "Up to 10 teams. The plans for apps sold to businesses have no such limit, and start at $150 a month" }
+enterprise_sso = { value = false, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", note = "Only for companies that use Okta. The plans for apps sold to businesses have it, from $150 a month" }
+
+[[product.plans]]
+id = "essentials-7500"
+name = "Essentials, 7,500 users"
+under = "Essentials"
+prices = [
+  { id = "base", label = "Essentials plan for 7,500 users", value = 525, from = "pricing", quote = "7,500 | $525", section = "B2C Base Price by MAUs (monthly)", note = "The price for apps used by consumers. For apps sold to businesses it starts at $150 a month. Paying by the year saves one month in twelve" },
+]
+limits = [
+  { metric = "monthly_users", value = 7500, from = "pricing", quote = "7,500 | $525", section = "B2C Base Price by MAUs (monthly)", past = { value = "cutoff", from = "pricing", quote = "Pricing is available only at the listed MAU tiers. If your usage falls between tiers, you are billed at the next tier up.", under = "", section = "Plan Highlights", note = "Logins keep working, but you pay for the next size" } },
+  { metric = "sso_connections", value = 0, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", past = { value = "cutoff", from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Social Connections | Unlimited", section = "Authentication" }
+passkeys = { value = true, from = "pricing", quote = "Passkeys | Included", section = "Authentication" }
+mfa = { value = true, from = "pricing", quote = "Pro MFA Factors | Included", section = "Security & Compliance" }
+organizations = { value = true, from = "pricing", quote = "Organizations | 10", section = "Authentication", also = [{ from = "pricing", quote = "Role Management | Included", section = "User Management" }], note = "Up to 10 teams. The plans for apps sold to businesses have no such limit, and start at $150 a month" }
+enterprise_sso = { value = false, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", note = "Only for companies that use Okta. The plans for apps sold to businesses have it, from $150 a month" }
+
+[[product.plans]]
+id = "essentials-10000"
+name = "Essentials, 10,000 users"
+under = "Essentials"
+prices = [
+  { id = "base", label = "Essentials plan for 10,000 users", value = 700, from = "pricing", quote = "10,000 | $700", section = "B2C Base Price by MAUs (monthly)", note = "The price for apps used by consumers. For apps sold to businesses it starts at $150 a month. Paying by the year saves one month in twelve" },
+]
+limits = [
+  { metric = "monthly_users", value = 10000, from = "pricing", quote = "10,000 | $700", section = "B2C Base Price by MAUs (monthly)", past = { value = "cutoff", from = "pricing", quote = "Pricing is available only at the listed MAU tiers. If your usage falls between tiers, you are billed at the next tier up.", under = "", section = "Plan Highlights", note = "Logins keep working, but you pay for the next size" } },
+  { metric = "sso_connections", value = 0, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", past = { value = "cutoff", from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Social Connections | Unlimited", section = "Authentication" }
+passkeys = { value = true, from = "pricing", quote = "Passkeys | Included", section = "Authentication" }
+mfa = { value = true, from = "pricing", quote = "Pro MFA Factors | Included", section = "Security & Compliance" }
+organizations = { value = true, from = "pricing", quote = "Organizations | 10", section = "Authentication", also = [{ from = "pricing", quote = "Role Management | Included", section = "User Management" }], note = "Up to 10 teams. The plans for apps sold to businesses have no such limit, and start at $150 a month" }
+enterprise_sso = { value = false, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", note = "Only for companies that use Okta. The plans for apps sold to businesses have it, from $150 a month" }
+
+# Its price buys the whole Supabase plan, with a database. Supabase the database is in databases.toml.
+[[product]]
+id = "supabase-auth"
+name = "Supabase Auth"
+vendor = "Supabase"
+category = "logins"
+url = "https://supabase.com/auth"
+logo = { file = "supabase.png", from = "https://supabase.com/favicon/apple-icon-180x180.png" }
+checked = 2026-12-25T02:01:00Z
+
+[product.sources]
+pricing = { url = "https://supabase.com/pricing", covers = "prices" }
+quota = { url = "https://supabase.com/docs/guides/platform/billing-faq", covers = "docs" }
+passkeys = { url = "https://supabase.com/docs/guides/auth/passkeys", covers = "docs" }
+
+[product.features]
+passkeys = { value = true, from = "passkeys", quote = "Allow users to sign in with passkeys (WebAuthn)", section = "Passkey authentication", note = "Supabase calls this experimental: it may change without notice" }
+organizations = { note = "Supabase's pages do not say. Its docs show how to build roles yourself in the database" }
+
+[[product.plans]]
+id = "free"
+name = "Free"
+is_free = true
+prices = [
+  { id = "base", label = "Supabase Free plan", value = 0, from = "pricing", quote = "Perfect for passion projects & simple websites. $0 / month", section = "Free", note = "This is the whole Supabase plan, with a database. It is paused after a week without use" },
+]
+limits = [
+  { metric = "monthly_users", value = 50000, from = "pricing", quote = "50,000 monthly active users", section = "Free", past = { value = "cutoff", from = "quota", quote = "You will be notified when you exceed the Free Plan quota. It is important to take action at this point. If you continue to exceed the limits, service restrictions will apply.", under = "", section = "What will happen when I exceed the Free Plan quota?" } },
+  { metric = "sso_connections", value = 0, from = "pricing", quote = "Single Sign-On (SAML 2.0) | Not included in free", section = "Free", past = { value = "cutoff", from = "pricing", quote = "Single Sign-On (SAML 2.0) | Not included in free", section = "Free" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Social OAuth providers | Included in free", section = "Free" }
+mfa = { value = true, from = "pricing", quote = "Basic Multi-Factor Auth | Included in free", section = "Free", note = "With an app that makes codes, not text messages" }
+enterprise_sso = { value = false, from = "pricing", quote = "Single Sign-On (SAML 2.0) | Not included in free", section = "Free" }
+[product.plans.first_paid_price]
+value = 25
+from = "pricing"
+quote = "For production applications with the power to scale. From $25 / month"
+section = "Pro"
+
+[[product.plans]]
+id = "pro"
+name = "Pro"
+prices = [
+  { id = "base", label = "Supabase Pro plan", value = 25, from = "pricing", quote = "For production applications with the power to scale. From $25 / month", section = "Pro", note = "This buys the whole Supabase plan: one project with a database, file storage and logins. A bigger database costs more" },
+  { id = "users", label = "Users past 100,000", kind = "usage", metric = "monthly_users", value = 0.00325, from = "pricing", quote = "100,000 monthly active users then $0.00325 per MAU", section = "Pro" },
+  { id = "sso", label = "Company sign-in, charged for each person", kind = "usage", metric = "sso_connections", note = "$0.015 a month for each person who signs in through a company, past the first 50. It does not depend on how many companies there are" },
+]
+limits = [
+  { metric = "monthly_users", value = 100000, from = "pricing", quote = "100,000 monthly active users then $0.00325 per MAU", section = "Pro", past = { value = "pay_as_you_go", from = "pricing", quote = "100,000 monthly active users then $0.00325 per MAU", section = "Pro", note = "Once you switch off the spend cap, which is on by default" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Social OAuth providers | Included in", section = "Free" }
+mfa = { value = true, from = "pricing", quote = "Basic Multi-Factor AuthAbout Basic Multi-Factor Auth | Included in", section = "Free", note = "With an app that makes codes. Codes by text message cost $75 a month more" }
+enterprise_sso = { value = true, from = "pricing", quote = "Single Sign-On (SAML 2.0) | 50 includedthen $0.015 per MAU", section = "Free", note = "SAML only" }
+
+[[product]]
+id = "google-identity-platform"
+name = "Google Identity Platform"
+vendor = "Google"
+category = "logins"
+url = "https://cloud.google.com/security/products/identity-platform"
+logo = { file = "google.png", from = "https://www.google.com/images/branding/googleg/1x/googleg_standard_color_128dp.png" }
+checked = 2026-12-25T02:01:00Z
+
+[product.sources]
+pricing = { url = "https://cloud.google.com/identity-platform/pricing", covers = "prices" }
+compare = { url = "https://cloud.google.com/identity-platform/docs/product-comparison", covers = "docs" }
+signin = { url = "https://cloud.google.com/identity-platform/docs/concepts-authentication", covers = "docs" }
+
+[product.features]
+social_login = { value = true, from = "signin", quote = "The SDK provides methods that allow users to sign in with their Google, Facebook, Twitter, and GitHub accounts.", section = "Key capabilities" }
+passkeys = { note = "Google's pages do not say. Its lists of ways to sign in do not name passkeys" }
+mfa = { value = true, from = "compare", quote = "Multi-factor authentication | Yes | No", section = "Authentication", note = "Codes by text message cost extra. Codes from an app do not need them" }
+organizations = { note = "Google's pages do not say if a team can have roles. It can keep the users of each customer apart, which it calls multi-tenancy" }
+enterprise_sso = { value = true, from = "compare", quote = "Sign in with SAML | Yes | No", section = "Authentication" }
+
+[[product.plans]]
+id = "pay-as-you-go"
+name = "Pay as you go"
+prices = [
+  { id = "users-50k", label = "Users, 50,000 to 100,000", kind = "usage", metric = "monthly_users", value = 0.0055, from = "pricing", quote = "50,000 count to 100,000 count $0.0055 / 1 count, per 1 month / account", under = "", section = "Tier 1 providers", above = { value = 50000, from = "pricing", quote = "50,000 count to 100,000 count", under = "", section = "Tier 1 providers" }, up_to = { value = 100000, from = "pricing", quote = "50,000 count to 100,000 count", under = "", section = "Tier 1 providers" } },
+  { id = "users-100k", label = "Users, 100,000 to 1 million", kind = "usage", metric = "monthly_users", value = 0.0046, from = "pricing", quote = "100,000 count to 1,000,000 count $0.0046 / 1 count, per 1 month / account", under = "", section = "Tier 1 providers", above = { value = 100000, from = "pricing", quote = "100,000 count to 1,000,000 count", under = "", section = "Tier 1 providers" }, up_to = { value = 1000000, from = "pricing", quote = "100,000 count to 1,000,000 count", under = "", section = "Tier 1 providers" } },
+  { id = "users-1m", label = "Users, 1 million to 10 million", kind = "usage", metric = "monthly_users", value = 0.0032, from = "pricing", quote = "1,000,000 count to 10,000,000 count $0.0032 / 1 count, per 1 month / account", under = "", section = "Tier 1 providers", above = { value = 1000000, from = "pricing", quote = "1,000,000 count to 10,000,000 count", under = "", section = "Tier 1 providers" }, up_to = { value = 10000000, from = "pricing", quote = "1,000,000 count to 10,000,000 count", under = "", section = "Tier 1 providers" } },
+  { id = "users-10m", label = "Users past 10 million", kind = "usage", metric = "monthly_users", value = 0.0025, from = "pricing", quote = "10,000,000 count and above $0.0025 / 1 count, per 1 month / account", under = "", section = "Tier 1 providers", above = { value = 10000000, from = "pricing", quote = "10,000,000 count and above", under = "", section = "Tier 1 providers" } },
+  { id = "sso", label = "Company sign-in, charged for each person", kind = "usage", metric = "sso_connections", note = "$0.015 a month for each person who signs in through a company, past the first 50. It does not depend on how many companies there are" },
+]
+limits = [
+  { metric = "monthly_users", value = 50000, from = "pricing", quote = "0 count to 50,000 count $0.00 (Free)", under = "", section = "Tier 1 providers", note = "Shared by every project on the same billing account", past = { value = "pay_as_you_go", from = "pricing", quote = "50,000 count to 100,000 count $0.0055 / 1 count, per 1 month / account", under = "", section = "Tier 1 providers" } },
+]
+
+[[product]]
+id = "workos-authkit"
+name = "WorkOS AuthKit"
+vendor = "WorkOS"
+category = "logins"
+url = "https://workos.com"
+logo = { file = "workos.png", from = "https://workos.com/apple-touch-icon.png" }
+checked = 2026-12-25T02:01:00Z
+
+[product.sources]
+pricing = { url = "https://workos.com/pricing", covers = "prices" }
+organizations = { url = "https://workos.com/docs/authkit/users-organizations", covers = "docs" }
+
+[product.features]
+social_login = { value = true, from = "pricing", quote = "AuthKit includes email + password, social login, passkeys, MFA, magic auth, and enterprise SSO", section = "AuthKit (User Management)" }
+passkeys = { value = true, from = "pricing", quote = "AuthKit includes email + password, social login, passkeys, MFA, magic auth, and enterprise SSO", section = "AuthKit (User Management)", note = "WorkOS advises its custom domain for this, which costs $99 a month" }
+mfa = { value = true, from = "pricing", quote = "AuthKit includes email + password, social login, passkeys, MFA, magic auth, and enterprise SSO", section = "AuthKit (User Management)", note = "With an app that makes codes, not text messages" }
+organizations = { value = true, from = "organizations", quote = "An organization contains users as members.", section = "Organization memberships", also = [{ from = "organizations", quote = "organizations can define their own custom roles, which are assignable only within the context of the organization.", section = "Custom roles" }] }
+enterprise_sso = { value = true, from = "pricing", quote = "AuthKit includes email + password, social login, passkeys, MFA, magic auth, and enterprise SSO", section = "AuthKit (User Management)" }
+
+[[product.plans]]
+id = "pay-as-you-go"
+name = "Pay as You Go"
+prices = [
+  { id = "users", label = "Users past 1 million, for each million", kind = "usage", metric = "monthly_users", value = 2500, units = 0.000001, from = "pricing", quote = "Each additional 1M MAUs | $2,500/mo", under = "", section = "AuthKit (User Management)", sold_in = { value = 1000000, from = "pricing", quote = "Each additional 1M MAUs", under = "", section = "AuthKit (User Management)" }, note = "A sign-in page on your own domain costs $99 a month more" },
+  { id = "sso-1", label = "Companies with their own sign-in, 1 to 15", kind = "usage", metric = "sso_connections", value = 125, from = "pricing", quote = "1–15 | $125/ea", under = "", section = "Single Sign-On", up_to = { value = 15, from = "pricing", quote = "1–15", under = "", section = "Single Sign-On" } },
+  { id = "sso-16", label = "Companies with their own sign-in, 16 to 30", kind = "usage", metric = "sso_connections", value = 100, from = "pricing", quote = "16–30 | $100/ea", under = "", section = "Single Sign-On", above = { value = 15, from = "pricing", quote = "16–30", under = "", section = "Single Sign-On" }, up_to = { value = 30, from = "pricing", quote = "16–30", under = "", section = "Single Sign-On" } },
+  { id = "sso-31", label = "Companies with their own sign-in, 31 to 50", kind = "usage", metric = "sso_connections", value = 80, from = "pricing", quote = "31–50 | $80/ea", under = "", section = "Single Sign-On", above = { value = 30, from = "pricing", quote = "31–50", under = "", section = "Single Sign-On" }, up_to = { value = 50, from = "pricing", quote = "31–50", under = "", section = "Single Sign-On" } },
+  { id = "sso-51", label = "Companies with their own sign-in, 51 to 100", kind = "usage", metric = "sso_connections", value = 65, from = "pricing", quote = "51–100 | $65/ea", under = "", section = "Single Sign-On", above = { value = 50, from = "pricing", quote = "51–100", under = "", section = "Single Sign-On" }, up_to = { value = 100, from = "pricing", quote = "51–100", under = "", section = "Single Sign-On" } },
+]
+limits = [
+  { metric = "monthly_users", value = 1000000, from = "pricing", quote = "First 1M MAUs | Free", under = "", section = "AuthKit (User Management)", past = { value = "pay_as_you_go", from = "pricing", quote = "Each additional 1M MAUs | $2,500/mo", under = "", section = "AuthKit (User Management)" } },
+]

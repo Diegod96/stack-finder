@@ -1,0 +1,288 @@
+<!-- page: https://clerk.com/pricing -->
+# Clerk Pricing — Plans for Every Stage
+
+## Hobby — Free (No credit card required)
+
+- 50,000 MRU limit per app
+
+## Pro — $25/mo ($20/mo billed annually)
+
+- 50,000 MRU included per app (Additional $0.02/mo each; volume discounts available)
+
+- 1 SSO connection included (Additional $75/mo each; volume discounts available)
+
+## Feature Comparison
+
+### Platform pricing
+
+| Feature | Hobby | Pro | Business |
+|---|---|---|---|
+| Base price | $0 | $25/mo, $20/mo billed annually | $300/mo, $250/mo billed annually |
+
+### Authentication & user features
+
+| Feature | Hobby | Pro | Business |
+|---|---|---|---|
+| [Social connections](https://clerk.com/docs/guides/configure/auth-strategies/social-connections/overview). Let users sign in with social providers like Google, GitHub, or Facebook. | Up to 3 | Unlimited | Unlimited |
+| [Passkeys](https://clerk.com/docs/guides/configure/auth-strategies/sign-up-sign-in-options#passkeys). Authenticate with any form of passkeys. | No | Yes | Yes |
+| Multifactor authentication (MFA). Allow users to enable multifactor authentication with authenticator applications, SMS codes, and backup codes. | No | Yes | Yes |
+| [SSO connections](https://clerk.com/docs/guides/configure/auth-strategies/enterprise-connections/overview). Enterprise single sign-on with SAML, OIDC, or EASIE. Connections can be linked to Organizations. | No | 1 connection included per app, then volume pricing (see below) | 1 connection included per app, then volume pricing (see below) |
+
+## Add-ons
+
+### B2B Authentication
+
+**Included (Free in all plans):**
+
+- 100 MRO included per app
+
+- Includes Admin & Member roles
+
+## Volume Pricing
+
+### Monthly Retained Users (MRUs)
+
+| Range | Price |
+|---|---|
+| 50,001 - 100,000 | $0.02/mo each |
+| 100,001 - 1,000,000 | $0.018/mo each |
+| 1,000,001 - 10,000,000 | $0.015/mo each |
+| 10,000,001+ | $0.012/mo each |
+
+### Enterprise SSO connections (SAML / OIDC / EASIE)
+
+| Range | Price |
+|---|---|
+| 2 - 15 | $75/mo each |
+| 16 - 100 | $60/mo each |
+| 101 - 250 | $48/mo each |
+
+### Directory Sync connections (SCIM / Google Workspace), billing starts January 1, 2027
+
+| Range | Price |
+|---|---|
+| 2 - 15 | $75/mo each |
+| 16 - 100 | $60/mo each |
+| 101 - 250 | $48/mo each |
+
+## FAQ
+
+### What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?
+
+Once you exceed 50,000 monthly retained users you will be required to upgrade to the Pro plan. Once you exceed 100 monthly retained organizations, you will be required to upgrade to the B2B Authentication add-on. Each user or organization beyond the free tier allowance will be added to your monthly bill.
+
+### Can my customers set up SSO themselves, and what do I need to build?
+
+Self-serve SSO is free in development. Production use requires the Pro or Business plan, which includes one SSO connection per app. Additional SSO connections are $75/mo each, with volume discounts. These Organizations count toward MRO usage only when they meet the monthly retained organization definition. The first 100 MROs per app are included.
+
+<!-- page: https://auth0.com/pricing -->
+# Auth0 Pricing
+
+## Free Plan
+
+**Free — $0/month** (same for B2C and B2B)
+
+- Up to 25,000 monthly active users
+
+- Unlimited Social Connections**
+
+- 1 Enterprise Connection (NEW)
+
+## B2C Pricing
+
+### Plan Highlights
+
+**Essentials — from $35/month**
+
+*Pricing is available only at the listed MAU tiers. If your usage falls between tiers, you are billed at the next tier up.*
+
+### B2C Base Price by MAUs (monthly)
+
+| MAUs | Essentials | Professional |
+|------|-----------|--------------|
+| 500 | $35 | $240 |
+| 1,000 | $70 | $240 |
+| 2,500 | $175 | $545 |
+| 5,000 | $350 | $1,000 |
+| 7,500 | $525 | $1,200 |
+| 10,000 | $700 | $1,600 |
+
+## Feature Comparison
+
+> ADD-ON = available as paid add-on
+
+### B2C Feature Comparison
+
+#### Authentication
+
+| Feature | Free | Essentials | Professional | Enterprise |
+|---|---|---|---|---|
+| Social Connections | Unlimited** | Unlimited** | Unlimited** | Unlimited** |
+| Passkeys | Included | Included | Included | Included |
+| Enterprise Connections | 1 | Not available | Not available | Custom Tiers |
+| Organizations | 5 | 10 | 10 | Custom Tiers |
+
+#### Security & Compliance
+
+| Feature | Free | Essentials | Professional | Enterprise |
+|---|---|---|---|---|
+| Pro MFA Factors | Not available | Included | Included | Included |
+| Enterprise MFA Factors | Not available | Included | Included | Included |
+
+#### User Management
+
+| Feature | Free | Essentials | Professional | Enterprise |
+|---|---|---|---|---|
+| Role Management | Not available | Included | Included | Included |
+
+### B2B Feature Comparison
+
+#### Authentication
+
+| Feature | Free | Essentials | Professional | Enterprise |
+|---|---|---|---|---|
+| Social Connections | Unlimited** | Unlimited** | Unlimited** | Unlimited** |
+| Passkeys | Included | Included | Included | Included |
+| Enterprise Connections | 1 | 3 + ADD-ON | 5 + ADD-ON | Custom Tiers |
+| Organizations | 5 | Unlimited** | Unlimited** | Custom Tiers |
+
+#### Security & Compliance
+
+| Feature | Free | Essentials | Professional | Enterprise |
+|---|---|---|---|---|
+| Pro MFA Factors | Not available | Included | Included | Included |
+| Enterprise MFA Factors | Not available | ADD-ON | Included | Included |
+
+#### User Management
+
+| Feature | Free | Essentials | Professional | Enterprise |
+|---|---|---|---|---|
+| Role Management | Not available | Included | Included | Included |
+
+<!-- page: https://supabase.com/pricing -->
+# Predictable pricing, designed to scale
+
+## AI tools
+
+### Free
+
+Perfect for passion projects & simple websites.
+
+$0
+
+/ month
+
+- 50,000 monthly active users
+
+### Pro
+
+For production applications with the power to scale.
+
+From
+
+$25
+
+/ month
+
+- 100,000 monthly active users
+
+  then $0.00325 per MAU
+
+## Free
+
+| Feature | Included |
+| --- | --- |
+| Social OAuth providers | Included in free |
+| Basic Multi-Factor Auth | Included in free |
+| Single Sign-On (SAML 2.0) | Not included in free |
+
+| Feature by | ### Free $0/ month [Start for Free](https://supabase.com/dashboard/new?plan=free) | ### Pro $25/ month [Get Started](https://supabase.com/dashboard/new?plan=pro) | ### Team $599/ month [Get Started](https://supabase.com/dashboard/new?plan=team) | ### Enterprise Custom [Contact us](https://forms.supabase.com/enterprise) |
+| --- | --- | --- | --- | --- |
+| Social OAuth providers | Included in | Included in | Included in | Included in |
+| Basic Multi-Factor AuthAbout Basic Multi-Factor Auth | Included in | Included in | Included in | Included in |
+| Single Sign-On (SAML 2.0) | Not included in | 50 includedthen $0.015 per MAU | 50 includedthen $0.015 per MAU | Contact Us |
+
+<!-- page: https://supabase.com/docs/guides/platform/billing-faq -->
+# Billing FAQ
+
+## Quotas and spend caps
+
+### What will happen when I exceed the Free Plan quota?
+
+You will be notified when you exceed the Free Plan quota. It is important to take action at this point. If you continue to exceed the limits, service restrictions will apply. To avoid service restrictions, you can [manage your usage](https://supabase.com/docs/guides/platform/manage-your-usage) or upgrade to a paid plan. Learn more about restrictions in the [Fair Use Policy](https://supabase.com/docs/guides/platform/billing-faq#fair-use-policy) section.
+
+<!-- page: https://supabase.com/docs/guides/auth/passkeys -->
+# Passkey authentication
+
+Allow users to sign in with passkeys (WebAuthn)
+
+<!-- page: https://cloud.google.com/identity-platform/pricing -->
+## Pricing table
+
+### Tier 1 providers
+
+|  | Price per MAU ($) |
+| --- | --- |
+| Monthly Active Users (MAU) | 0 count to 50,000 count $0.00 (Free) / 1 count, per 1 month / account 50,000 count to 100,000 count $0.0055 / 1 count, per 1 month / account 100,000 count to 1,000,000 count $0.0046 / 1 count, per 1 month / account 1,000,000 count to 10,000,000 count $0.0032 / 1 count, per 1 month / account 10,000,000 count and above $0.0025 / 1 count, per 1 month / account |
+
+<!-- page: https://cloud.google.com/identity-platform/docs/product-comparison -->
+# Differences between Identity Platform and Firebase Authentication
+
+## Feature comparison
+
+### Authentication
+
+| Feature | Identity Platform | Firebase Authentication |
+| --- | --- | --- |
+| Multi-factor authentication | Yes | No |
+| Sign in with SAML | Yes | No |
+
+<!-- page: https://cloud.google.com/identity-platform/docs/concepts-authentication -->
+# Authentication
+
+## Key capabilities
+
+Authenticate users by integrating with federated identity providers. The SDK provides methods that allow users to sign in with their Google, Facebook, Twitter, and GitHub accounts.
+
+<!-- page: https://workos.com/pricing -->
+# WorkOS Pricing
+
+## AuthKit (User Management)
+
+| Tier                    | Price     |
+| ----------------------- | --------- |
+| First 1M MAUs           | Free      |
+| Each additional 1M MAUs | $2,500/mo |
+
+AuthKit includes email + password, social login, passkeys, MFA, magic auth, and enterprise SSO — all from one integration.
+
+## Single Sign-On
+
+| Connections | Price per connection | Discount                                          |
+| ----------- | -------------------- | ------------------------------------------------- |
+| 1–15        | $125/ea              | —                                                 |
+| 16–30       | $100/ea              | 20% off                                           |
+| 31–50       | $80/ea               | 36% off                                           |
+| 51–100      | $65/ea               | 48% off                                           |
+
+## Directory Sync
+
+| Connections | Price per connection | Discount                                          |
+| ----------- | -------------------- | ------------------------------------------------- |
+| 1–15        | $125/ea              | —                                                 |
+| 16–30       | $100/ea              | 20% off                                           |
+| 31–50       | $80/ea               | 36% off                                           |
+| 51–100      | $65/ea               | 48% off                                           |
+
+<!-- page: https://workos.com/docs/authkit/users-organizations -->
+# Users and Organizations
+
+## Organizations
+
+### Organization memberships
+
+An organization contains users as members. Organization membership allows you to model organizations as "workspaces" and user's access to them with memberships.
+
+### Custom roles
+
+In addition to the [environment-level roles](https://workos.com/docs/authkit/roles-and-permissions/configure-roles-and-permissions), organizations can define their own custom roles, which are assignable only within the context of the organization. Refer to the [custom roles documentation](https://workos.com/docs/rbac/custom-roles) for more details.
