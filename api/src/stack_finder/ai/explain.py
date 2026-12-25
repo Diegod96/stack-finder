@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..categories import ABOUT, noun
+from ..categories import ABOUT, HINTS, KEYWORDS, WANTED, noun
 from ..db import Conn
 from ..projects import FOUND_IN_CODE
 from ..rules import full
@@ -42,9 +42,10 @@ repeat it.
 Write in plain, short sentences for someone who is not an expert:
 - `why`: two or three sentences on why this plan was picked for this project. Name the tool, and \
 write the plan's name as `plan` does. If `summary` says the plan can sleep, do not say when it \
-stays on. Only a need whose `level` is `must` is a must. The others would only help: never call \
-one a must or required, and never list one with the musts. `unknown` means nobody has answered \
-yet. It is not a no: never say the project has no need for something.
+stays on. Only a need whose `level` is `must` is a must: never call another one a must or \
+required, and never list one with the musts. `nice` would only help. `unknown` is a question that \
+nobody has answered: leave it out, or say only that nobody has answered it. You are not told what \
+the project can do without, so never say that something is optional, not needed or not needed yet.
 - `setup_tip`: the one thing most likely to stop this project when it sets up the picked tool. \
 Say what to do and why it matters here. Take the first of these that is in `facts`: something to \
 ask for, switch on, switch off, add or connect before it works; a cap or warning in a `note`, on \
@@ -89,13 +90,47 @@ _A_MUST = re.compile(
     r"|\bessential\b|\bmandatory\b",
     re.IGNORECASE,
 )
-# Takes an open question for a no.
+# Wrong unless it is about a need that is settled.
 _NO_NEED = re.compile(
     r"\bhas no (?:\w+ )?need for\b|\bno (?:confirmed|known|clear|proven|stated) need\b",
     re.IGNORECASE,
 )
+# Says something is not needed. "Not known to need", "not only needs" and "no more than it needs"
+# do not.
+_NEEDED = r"(?:needs?|needed|requires?|required|necessary|call(?:s|ed)? for)\b"
+_OTHERWISE = (
+    r"(?:whether|if|what|how|sa(?:y|ys|id)|kn[eo]w\w*|show\w*|answer\w*|clear|sure|confirm\w*"
+    r"|prove\w*|means?|count\w*|treat\w*|mark\w*|list\w*|only|just|necessarily|more|else|extra)\b"
+)
 _NOT_NEEDED = re.compile(
-    r"\b(?:do(?:es)? not|do(?:es)?n.t|no) need\b|\bnot needed\b", re.IGNORECASE
+    r"(?:\b(?:not|no|nor|never|none|neither|nothing|nobody)|n't)"
+    rf"(?: (?!{_OTHERWISE})[\w'/-]+){{0,4}} (?<!the ){_NEEDED}"
+    rf"|\bno (?:(?!\b{_OTHERWISE}).)*\b(?:is|are) {_NEEDED}"
+    r"|\b(?:needs?|requires?|calls? for) (?:no|none|neither|nothing)\b"
+    r"|\b(?:do|does|go|goes|gets? by|live|manages?) (?:\w+ )?without\b"
+    r"|\bun(?:necessary|needed)\b"
+    r"|\boptional(?: (?:here|now|for (?:now|(?:the|this|your) (?:project|app)))\b|\W*$)"
+)
+_IF = re.compile(r"\b(?:if|whether|unless)\b")
+_CLAUSES = re.compile(
+    r";|\b(?:so|but|because|since|while|although|though)\b"
+    r"|, and (?=(?:it|the|this|that|they|those|these|you)\b)"
+)
+# Leaves out what it is about: that was said just before.
+_POINTS_BACK = re.compile(
+    r"\b(?:they|them|those|these|both|none|neither)\b|\b(?:it|this|that)(?: is|'s)\b"
+    r"|\b(?:needs?|requires?|for|without) (?:it|this|that)\b"
+    r"|^\W*(?:and )?(?:(?:is |are )?not|(?:is|are)n't)\b"
+)
+_OPEN_QUESTIONS = re.compile(
+    r"\b(?:nobody|no one) (?:has|have)\b|\bun(?:known|answered)\b"
+    r"|\bnot (?:yet )?(?:known|answered)\b|\b(?:other|open|remaining) (?:needs|questions)\b"
+    r"|\bthe (?:rest|others)\b"
+)
+# Words in a need's label that say nothing about it.
+_PLAIN = frozenset(
+    "a all an another app can does for in not of or other own s that the their to use what when "
+    "with you your".split()
 )
 # Says how much the project uses. Wrong when that amount is only our guess.
 _USES = re.compile(
@@ -158,22 +193,68 @@ async def explain(
 
 def _misreads_a_need(words: str, decision: Decision) -> bool:
     """Is a need that is only nice, or still open, called a must? Or an open one not needed?"""
+    needs = [n for n in decision.inputs.needs if decision.inputs.category in n.categories]
     names = {
         name.casefold(): n.level
-        for n in decision.inputs.needs
-        if n.level in ("nice", "unknown") and decision.inputs.category in n.categories
+        for n in needs
+        if n.level in ("nice", "unknown")
         for name in (n.label, n.test.feature.replace("_", " ") if n.test.type == "feature" else "")
         if name
     }
-    for said in _sentences(words.casefold()):
+    before = ""
+    for said in _sentences(words.casefold().replace("\u2019", "'")):
         named = {level for name, level in names.items() if name in said}
-        if (
-            _NO_NEED.search(said)
-            or ("unknown" in named and _NOT_NEEDED.search(said))
-            or (named and _A_MUST.search(said) and not _ONLY_NICE.search(said))
-        ):
+        if named and _A_MUST.search(said) and not _ONLY_NICE.search(said):
             return True
+        for clause in _CLAUSES.split(said):
+            denied = _NOT_NEEDED.search(clause)
+            no_need = _NO_NEED.search(clause)
+            if not no_need and (not denied or _IF.search(clause[: denied.start()])):
+                continue
+            about = _levels(clause, needs)
+            if not about and _POINTS_BACK.search(clause):
+                about = _levels(said, needs) or _levels(before, needs)
+            if "unknown" in about or (no_need and not about & {"nice", "not_needed"}):
+                return True
+        before = said
     return False
+
+
+def _levels(said: str, needs: list[Need]) -> set[str]:
+    """The levels of the needs that these words are about, also when they use other names."""
+    # "Calls for" is not about calling functions.
+    stems = _stems(re.sub(r"\bcall(?:s|ed)? for\b", "", said))
+    found: set[str] = set()
+    for need in needs:
+        if isinstance(need.test, FeatureTest):
+            feature = need.test.feature
+            wanted = WANTED.get(feature)
+            usual = (
+                (wanted.said, wanted.hinted, re.escape(wanted.offers.casefold()))
+                if wanted
+                else (KEYWORDS.get(feature), HINTS.get(feature))
+            )
+            label = _stems(need.label.casefold())
+            if (
+                need.label.casefold() in said
+                or len(label & stems) >= 2
+                or any(re.search(rf"\b(?:{words})\b", said) for words in usual if words)
+            ):
+                found.add(need.level)
+            elif need.level == "unknown" and _OPEN_QUESTIONS.search(said):
+                found.add(need.level)
+        elif "budget" in said:
+            found.add(need.level)
+    return found
+
+
+def _stems(words: str) -> set[str]:
+    """The words without their endings, so "company" and "companies" are the same."""
+    return {
+        re.sub(r"(?<=\w{4})(?:ies|y)$|(?<=\w{3})(?:ing|es|ed|s|e)$", "", word)
+        for word in re.findall(r"[a-z]+", words)
+        if word not in _PLAIN
+    }
 
 
 def _tells_a_guess(words: str, assumed: set[Decimal]) -> bool:
