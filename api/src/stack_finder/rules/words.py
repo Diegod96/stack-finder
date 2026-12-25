@@ -102,6 +102,23 @@ def full(metric: Metric, value: Fraction) -> str:
     return short(metric, value) + _UNITS[metric][1]
 
 
+def counted_too(
+    plans: list[Plan],
+    usage: dict[Metric, Fraction],
+    seen: dict[Metric, Fraction],
+    processes: int,
+    processes_seen: int = 1,
+) -> str:
+    """What a must adds to these bills past the amounts that the person has seen: "1 company with
+    their own sign-in". Only what one of the plans limits or charges for."""
+    lines = [line for plan in plans for line in (*plan.limits, *plan.prices)]
+    listed = {line.metric for line in lines}
+    added = [full(m, use) for m, use in usage.items() if m in listed and use > seen[m]]
+    if processes > processes_seen and any(p.per_process for x in plans for p in x.prices):
+        added.append(f"{processes} processes of the same size")
+    return " and ".join(added)
+
+
 def plan_name(product: Product, plan: Plan) -> str:
     """Vendors often put their own name in the plan's name. Do not say it twice."""
     if plan.name.split()[:1] == product.name.split()[:1]:

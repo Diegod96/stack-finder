@@ -2,19 +2,21 @@
 
 import json
 import re
+from collections.abc import Callable
 from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from typing import Any
 
 from pydantic import ValidationError
 
-from ..categories import ABOUT, HINTS, KEYWORDS, WANTED, noun
+from ..categories import ABOUT, FEATURES, HINTS, KEYWORDS, LABELS, WANTED, noun
 from ..db import Conn
 from ..projects import FOUND_IN_CODE
 from ..rules import PROVEN, full
 from ..shapes import (
     HOURS_PER_MONTH,
     AnyFact,
+    BudgetTest,
     Decision,
     Explanation,
     Feature,
@@ -48,7 +50,10 @@ required, and never list one with the musts. `nice` would only help. `unknown` i
 nobody has answered: leave it out, or say only that nobody has answered it. You are not told what \
 the project can do without, so never say that something is optional, not needed or not needed yet. \
 `needs_from_this_tool` leaves out what the project needs from other kinds of tool, so never say \
-that a need is the project's only one, or that it has no other.
+that a need is the project's only one, or that it has no other. `from` is where a need comes \
+from. With `our guess`, nothing in the project asks for it: we only assume that it would help. Say \
+that, and never that the project wants, needs, uses or chose it. The levels are ours: never say \
+that the project marked or listed a need.
 - `setup_tip`: the one thing most likely to stop this project when it sets up the picked tool. \
 Say what to do and why it matters here. Take the first of these that is in `facts`: something to \
 ask for, switch on, switch off, add or connect before it works; a cap or warning in a `note`, on \
@@ -57,6 +62,10 @@ is close to `plan_gives`. Do not only restate a price, a limit or a feature. Do 
 anything the project does not need.
 - `setup_tip_url`: the `url` beside the quote that proves the tip, or null. That quote must show \
 every name in the tip. A code for a place does not show the place's name.
+
+`pick` says what the tool offers, not what the project has. With `in_project`, nothing shows that \
+the project has it, uses it or asks for it: never say or hint that it does. Say "it can run a \
+Dockerfile", never "its own Dockerfile".
 
 `already_uses` lists the tools of this kind that the project has now. If the picked tool is one, \
 do not write as if the project is new to it. Never write about the plan the project has now, not \
@@ -165,6 +174,31 @@ _ONLY_NICE = re.compile(
     re.IGNORECASE,
 )
 
+# Says that the project wants, has or does something, or that something is its own.
+_WANTS = (
+    r"(?:mark(?:s|ed)?|flag(?:s|ged)?|list(?:s|ed)?|ask(?:s|ed)? for|call(?:s|ed)? for|wants?"
+    r"|wanted|needs?|needed|requires?|required|request(?:s|ed)?|prefers?|preferred|chose)"
+)
+_HAS = (
+    r"(?:has|have|had|uses?|used|using|(?:ships?|comes?) with|contains?|includes?|keeps?"
+    r"|(?:relies|rely|depends?) on|runs? (?:on|in|from|with|as)|sends?|receives?|takes?|sells?"
+    r"|signs?|lets?|handles?|stores?|reads?|charges?|pays?)"
+)
+_ADVERBS = r"(?: (?:already|also|now|currently|itself|still|really|clearly|has|have|had|must))*"
+_PROJECT = r"(?:project|app|application|code|codebase|repo|repository)"
+# Not said as a fact: "Nothing shows that the project has it", "Check that the app uses it".
+_NOT_CLAIMED = re.compile(
+    r"\b(?:nothing|not (?:known|clear|shown)|no sign|once|when|until|before|check|ensure"
+    r"|make sure|so that)\b"
+)
+# Something else begins here: "The project needs Postgres, and Aiven also offers backups".
+_ELSEWHERE = re.compile(r"\b(?:which|that|with|plus|while)\b")
+_OTHER_VERB = re.compile(
+    r"\b(?:offers?|includes?|gives?|provides?|comes?|has|have|had|adds?|supports?|is|are|was|were"
+    r"|covers?|meets?|can|gets?|makes?|works?|fits?)\b"
+)
+_LISTED = re.compile(r"(,|\band\b|\bor\b)")
+
 
 async def explain(
     conn: Conn, scope: str, project: Project, products: list[Product], decision: Decision
@@ -205,6 +239,7 @@ async def explain(
             and not contradicts
             and not forbidden
             and not _misreads_a_need(words, decision)
+            and not _claims_unshown(words, project, products, decision)
             and not _tells_a_guess(words, assumed)
             and not _says_too_much(words, decision)
             and _numbers(words) <= _numbers(text)
@@ -280,34 +315,126 @@ def _misreads_a_need(words: str, decision: Decision) -> bool:
     return False
 
 
+def _claims_unshown(
+    words: str, project: Project, products: list[Product], decision: Decision
+) -> bool:
+    """Does it say that the project wants, has or does something that nothing shows?"""
+    needs = decision.inputs.needs
+    category = decision.inputs.category
+    usual: set[Feature] = {name for name, (_, kinds) in FEATURES.items() if category in kinds}
+    if category in ABOUT:
+        usual.update(ABOUT[category].wanted)
+    usual.update(f for p in products for x in p.plans if x.id == decision.pick for f in x.features)
+    shown = _shown(needs)
+    unshown = usual - shown
+    budgets = [n for n in needs if isinstance(n.test, BudgetTest)]
+    no_budget = not any(n.level in ("must", "nice") for n in budgets)
+    known = " ".join(
+        [project.summary, *(x for n in needs if n.evidence for x in (n.why, n.evidence[0].path))]
+    ).casefold()
+
+    def about(said: str, features: set[Feature]) -> bool:
+        return any(_is_about(said, f, LABELS.get(f, f), known) for f in features)
+
+    def wrong(said: str) -> bool:
+        return about(said, unshown) or (no_budget and "budget" in said)
+
+    who = rf"\b(?:{_PROJECT}|{re.escape(project.name.casefold())})"
+    claim = re.compile(
+        rf"(?P<back>\b(?:which|that) (?:the |this |your )?)?{who}{_ADVERBS}"
+        rf" (?:{_WANTS}|{_HAS})\b(?! (?:to|no|none|neither|nothing)\b)"
+        rf"|(?P<by>\b(?:marked|flagged|wanted|requested|listed|needed|required|used)"
+        rf"(?: [\w-]+){{0,5}} by (?:the |this |your )?{who})"
+        rf"|{who}(?:'s|s')(?= (?P<wish>nice|wish|want|request|preference)?)"
+        rf"|{who}\b[^.;]*\bits (?:own|existing)\b"
+        r"|\byour (?:own|existing)\b|\b(?:its|your|their) (?=dockerfile\b)"
+    )
+    for said in _sentences(words.casefold().replace("\u2019", "'")):
+        for clause in _CLAUSES.split(said):
+            for match in claim.finditer(clause):
+                before = clause[: match.start()]
+                if any(x.search(before) for x in (_NOT_CLAIMED, _A_GUESS, _IF, _OPEN_QUESTIONS)):
+                    continue
+                if _IF.search(said[: said.index(clause)]):
+                    continue
+                if (match["back"] or match["by"] or match["wish"]) and _nearest(
+                    before, lambda text: about(text, shown), wrong
+                ):
+                    return True
+                if not match["back"] and not match["by"] and wrong(_object(clause[match.end() :])):
+                    return True
+    return False
+
+
+def _shown(needs: list[Need]) -> set[Feature]:
+    """What the project's files or a person say that the project has or needs."""
+    return {
+        n.test.feature
+        for n in needs
+        if isinstance(n.test, FeatureTest)
+        and (n.evidence or n.level == "must" or (n.level == "nice" and n.source != "guess"))
+    }
+
+
+def _object(after: str) -> str:
+    """What "the project needs" is about: "Postgres and backups", up to the next verb."""
+    parts = _LISTED.split(_ELSEWHERE.split(after)[0])
+    found = _OTHER_VERB.split(parts[0])[0]
+    for part in parts[1:]:
+        if _OTHER_VERB.search(part):
+            break
+        found += part
+    return found
+
+
+def _nearest(before: str, right: Callable[[str], bool], wrong: Callable[[str], bool]) -> bool:
+    """Is the last thing named before "which the project needs" a wrong one?"""
+    said = ""
+    for part in reversed(_LISTED.split(before)):
+        said = part + said
+        if wrong(said):
+            return True
+        if right(said):
+            return False
+    return False
+
+
 def _levels(said: str, needs: list[Need]) -> set[str]:
     """The levels of the needs that these words are about, also when they use other names. One that
     is nice only because we guessed so is a `guess`."""
-    # "Calls for" is not about calling functions.
-    stems = _stems(re.sub(r"\bcall(?:s|ed)? for\b", "", said))
     found: set[str] = set()
     for need in needs:
         level = "guess" if need.level == "nice" and need.source == "guess" else need.level
         if isinstance(need.test, FeatureTest):
-            feature = need.test.feature
-            wanted = WANTED.get(feature)
-            usual = (
-                (wanted.said, wanted.hinted, re.escape(wanted.offers.casefold()))
-                if wanted
-                else (KEYWORDS.get(feature), HINTS.get(feature))
-            )
-            label = _stems(need.label.casefold())
-            if (
-                need.label.casefold() in said
-                or len(label & stems) >= 2
-                or any(re.search(rf"\b(?:{words})\b", said) for words in usual if words)
-            ):
+            if _is_about(said, need.test.feature, need.label):
                 found.add(level)
             elif need.level == "unknown" and _OPEN_QUESTIONS.search(said):
                 found.add(need.level)
         elif "budget" in said:
             found.add(level)
     return found
+
+
+def _is_about(said: str, feature: Feature, label: str, known: str = "") -> bool:
+    """Words that are also in `known` do not count."""
+    wanted = WANTED.get(feature)
+    usual = (
+        (wanted.said, wanted.hinted, re.escape(wanted.offers.casefold()))
+        if wanted
+        else (KEYWORDS.get(feature), HINTS.get(feature))
+    )
+    # "Calls for" is not about calling functions.
+    stems = _stems(re.sub(r"\bcall(?:s|ed)? for\b", "", said))
+    return (
+        label.casefold() in said
+        or len(_stems(label.casefold()) & stems) >= 2
+        or any(
+            not known or not re.search(rf"\b{re.escape(found[0])}\b", known)
+            for words in usual
+            if words
+            for found in re.finditer(rf"\b(?:{words})\b", said)
+        )
+    )
 
 
 def _stems(words: str) -> set[str]:
@@ -356,6 +483,14 @@ def _numbers(text: str) -> set[Decimal]:
     return {Decimal(n.replace(",", "")) for n in found}
 
 
+_FROM = {
+    "code": "the project's files",
+    "site": "the project's site",
+    "guess": "our guess",
+    "person": "a person",
+}
+
+
 def _decision_facts(
     project: Project, products: list[Product], decision: Decision
 ) -> dict[str, Any]:
@@ -389,6 +524,7 @@ def _decision_facts(
                 {
                     "need": n.label,
                     "level": n.level,
+                    "from": _FROM[n.source],
                     "why": n.why,
                 }
                 | ({"found_in": [e.path for e in n.evidence]} if n.evidence else {})
@@ -445,10 +581,12 @@ def _proof(decision: Decision, plan: Plan, result: PlanResult, needs: list[Need]
             amounts["assumed_use" if guess else "project_uses"] = full(limit.metric, Fraction(uses))
         add(f"{limit.metric} limit", limit.value, **amounts)
         add(f"past the {limit.metric} limit", limit.past_limit)
+    shown = _shown(decision.inputs.needs)
     for feature, fact in plan.features.items():
         # What the plan lacks and nobody asked for makes for a tip about nothing.
         if fact.value or feature in asked:
-            add(asked.get(feature, feature), fact)
+            unseen = {} if feature in shown else {"in_project": "nothing shows it"}
+            add(asked.get(feature, feature), fact, **unseen)
     for fact in plan.good_to_know:
         add("good to know", fact)
     return {"checks": [c.reason for c in result.checks if c.need_id in settled], "facts": facts}
