@@ -9,14 +9,21 @@ from stack_finder.prices import read
 from stack_finder.prices.vendors import facts, listings
 from stack_finder.rules import decide
 from stack_finder.rules.bill import cost
-from stack_finder.shapes import DecisionInputs, FeatureTest, Need, Size
+from stack_finder.shapes import Decision, DecisionInputs, FeatureTest, Need, Size, SizeName
 from stack_finder.sizes import sizes_for
 
 from .proof import check_fact, saved_pages
 
 PAGES = saved_pages("logins_pages.md")
-TIERS = "essentials-500 essentials-1000 essentials-2500 essentials-5000 essentials-10000"
-B2B = "b2b-essentials-500 b2b-essentials-1000"
+TIERS = (
+    "essentials-500 essentials-1000 essentials-2500 essentials-5000 essentials-7500 "
+    "essentials-10000 essentials-20000 essentials-30000 essentials-40000"
+)
+B2B = (
+    "b2b-essentials-500 b2b-essentials-1000 b2b-essentials-2500 b2b-essentials-5000 "
+    "b2b-essentials-7500 b2b-essentials-10000"
+)
+PRO = "b2b-professional-5000 b2b-professional-7500"
 
 # As in test_audit.py: product, plans, part of the plan, value, words the quote must hold
 CASES: list[tuple[str, str, str, object, str]] = [
@@ -25,6 +32,15 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("clerk", "hobby", "feature mfa", False, "| No"),
     ("clerk", "hobby", "feature passkeys", False, "| No"),
     ("clerk", "hobby pro", "feature organizations", True, "Admin & Member roles"),
+    ("clerk", "hobby pro", "limit teams", 100, "100 MRO included"),
+    ("clerk", "hobby pro", "past teams", "cutoff", "required to upgrade"),
+    ("clerk", "hobby-b2b pro-b2b", "past teams", "pay_as_you_go", "Additional $1/mo each"),
+    ("clerk", "hobby-b2b pro-b2b", "price teams-addon", ("100", 1), "$100/mo"),
+    ("clerk", "hobby-b2b pro-b2b", "price teams-addon", ("100", 1), "available on all plans"),
+    ("clerk", "hobby-b2b pro-b2b", "price teams-101", ("1", 1), "101 - 1,000"),
+    ("clerk", "hobby-b2b pro-b2b", "price teams-1k", ("0.90", 1), "1,001 - 10,000"),
+    ("clerk", "hobby-b2b pro-b2b", "price teams-10k", ("0.75", 1), "10,001 - 100,000"),
+    ("clerk", "hobby-b2b pro-b2b", "price teams-100k", ("0.60", 1), "100,001+"),
     ("clerk", "pro", "price base", ("25", 1), "$25/mo"),
     ("clerk", "pro", "price users-50k", ("0.02", 1), "50,001 - 100,000"),
     ("clerk", "pro", "price users-100k", ("0.018", 1), "100,001 - 1,000,000"),
@@ -43,8 +59,27 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("auth0", B2B, "ceiling sso_connections", 30, "max 30 total"),
     ("auth0", B2B, "feature enterprise_sso", True, "3 + ADD-ON"),
     ("auth0", TIERS, "feature enterprise_sso", False, "Not available"),
-    ("auth0", TIERS, "past monthly_users", "cutoff", "billed at the next tier up"),
+    ("auth0", f"{TIERS} {B2B} {PRO}", "past monthly_users", "next_size", "the next tier up"),
+    ("auth0", "essentials-50000", "past monthly_users", "cutoff", "Custom User & SSO Tiers"),
+    ("auth0", "b2b-essentials-20000", "past monthly_users", "cutoff", "30,000+ | Contact us"),
     ("auth0", "essentials-7500", "price base", ("525", 1), "7,500"),
+    ("auth0", "essentials-20000", "price base", ("1400", 1), "20,000 | $1,400"),
+    ("auth0", "essentials-30000", "price base", ("2100", 1), "30,000 | $2,100"),
+    ("auth0", "essentials-40000", "price base", ("2800", 1), "40,000 | $2,800"),
+    ("auth0", "essentials-50000", "price base", ("3500", 1), "50,000 | $3,500"),
+    ("auth0", "b2b-essentials-2500", "price base", ("700", 1), "2,500 | $700"),
+    ("auth0", "b2b-essentials-5000", "price base", ("1300", 1), "5,000 | $1,300"),
+    ("auth0", "b2b-essentials-7500", "price base", ("1725", 1), "7,500 | $1,725"),
+    ("auth0", "b2b-essentials-10000", "price base", ("2100", 1), "10,000 | $2,100"),
+    ("auth0", "b2b-essentials-20000", "price base", ("3800", 1), "20,000 | $3,800"),
+    ("auth0", "b2b-professional-5000", "price base", ("1500", 1), "5,000 | $1,500"),
+    ("auth0", "b2b-professional-7500", "price base", ("1800", 1), "7,500 | $1,800"),
+    ("auth0", PRO, "limit sso_connections", 5, "5 included"),
+    ("auth0", PRO, "feature enterprise_sso", True, "5 + ADD-ON"),
+    ("auth0", "free", "limit teams", 5, "Organizations | 5"),
+    ("auth0", TIERS, "limit teams", 10, "Organizations | 10"),
+    ("auth0", TIERS, "past teams", "cutoff", "Organizations | 10"),
+    ("auth0", f"{B2B} {PRO}", "limit teams", 100000, "Organizations per Tenant"),
     ("supabase-auth", "free", "limit monthly_users", 50000, "50,000"),
     ("supabase-auth", "pro", "limit monthly_users", 100000, "100,000"),
     ("supabase-auth", "pro", "price users", ("0.00325", 1), "per MAU"),
@@ -56,6 +91,7 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("supabase-auth", "", "feature organizations", None, ""),
     ("google-identity-platform", "", "price users-50k", ("0.0055", 1), "50,000 count to 100,000"),
     ("google-identity-platform", "", "price users-100k", ("0.0046", 1), "100,000 count to"),
+    ("google-identity-platform", "", "price teams", ("0", 1), "Billing instrument | Unlimited"),
     ("google-identity-platform", "", "price sso", ("0", 1), "charges per Monthly Active User"),
     ("google-identity-platform", "", "limit sso_users", 50, "0 count to 50 count"),
     ("google-identity-platform", "", "price sso-users", ("0.015", 1), "50 count and above"),
@@ -64,6 +100,7 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("workos-authkit", "", "limit monthly_users", 1000000, "First 1M MAUs"),
     ("workos-authkit", "", "price users", ("2500", 1), "Each additional 1M"),
     ("workos-authkit", "", "sold_in users", 1000000, "additional 1M"),
+    ("workos-authkit", "", "price teams", ("0", 1), "no limit to the number of organizations"),
     ("workos-authkit", "", "price sso-1", ("125", 1), "$125/ea"),
     ("workos-authkit", "", "feature organizations", True, "members"),
 ]
@@ -153,31 +190,96 @@ def test_every_quote_is_on_its_page() -> None:
     ],
 )
 def test_bills(plan_id: str, users: int, companies: int, usd: str | None) -> None:
+    assert _bill(plan_id, users, companies) == (None if usd is None else Fraction(usd))
+
+
+@pytest.mark.parametrize(
+    ("plan_id", "companies", "teams", "usd"),
+    [
+        ("clerk/hobby", 0, 100, "0"),
+        ("clerk/hobby-b2b", 0, 100, "100"),
+        ("clerk/hobby-b2b", 0, 101, "101"),
+        ("clerk/hobby-b2b", 0, 500, "500"),  # 100 + 400 x 1, as in docs/accuracy/logins.md
+        ("clerk/hobby-b2b", 0, 2_000, "1900"),  # 100 + 900 x 1 + 1,000 x 0.90
+        ("clerk/pro-b2b", 3, 2_000, "2075"),  # 25 + 2 x 75 more
+        ("clerk/hobby-b2b", 0, 20_000, "16600"),  # 100 + 900 + 9,000 x 0.90 + 10,000 x 0.75
+        ("auth0/essentials-20000", 0, 10, "1400"),
+        ("auth0/b2b-essentials-20000", 5, 2_000, "4000"),  # 3,800 + 2 x 100
+        ("auth0/b2b-professional-7500", 5, 2_000, "1800"),
+        ("supabase-auth/pro", 0, 1, None),  # Not stated
+        ("google-identity-platform/pay-as-you-go", 0, 2_000, "0"),
+        ("workos-authkit/pay-as-you-go", 0, 2_000, "0"),
+    ],
+)
+def test_bills_with_teams(plan_id: str, companies: int, teams: int, usd: str | None) -> None:
+    total = _bill(plan_id, 5_000, companies, teams)
+    assert total == (None if usd is None else Fraction(usd))
+
+
+def _bill(plan_id: str, users: int, companies: int, teams: int = 0) -> Fraction | None:
     plans = listings()[plan_id.split("/")[0]].product.plans
     plan = next(p for p in plans if p.id == plan_id)
     use = {
         "monthly_users": Fraction(users),
+        "teams": Fraction(teams),
         "sso_connections": Fraction(companies),
         "sso_users": Fraction(20 * companies),
     }
-    total = cost(plan, use, "logins", 1).total  # pyright: ignore[reportArgumentType]
-    assert total == (None if usd is None else Fraction(usd))
+    return cost(plan, use, "logins", 1).total  # pyright: ignore[reportArgumentType]
+
+
+TEAMS = Need(
+    id="teams",
+    label="Teams",
+    categories=["logins"],
+    test=FeatureTest(feature="organizations"),
+    level="must",
+    source="person",
+    why="You said so.",
+)
+
+
+def decided(name: SizeName, *needs: Need, uses: list[str] | None = None) -> Decision:
+    sizes = sizes_for("logins")
+    size = next(s for s in sizes if s.name == name)
+    inputs = DecisionInputs(category="logins", needs=list(needs), size=size, uses=uses or [])
+    products = [x.product for x in listings().values()]
+    return decide(products, inputs, sizes, listings()["auth0"].checked)
+
+
+def test_clerk_is_not_free_for_a_launch_with_teams() -> None:
+    """next-shadcn-dashboard-starter: it uses Clerk, and teams are a must."""
+    side = decided("side_project", TEAMS, uses=["clerk"])
+    assert side.pick == "clerk/hobby"
+    assert side.flip and side.flip.sentence == (
+        "At 101 teams instead of 100 teams, the pick becomes WorkOS AuthKit Pay as You Go."
+    )
+    launch = side.results[0].growth[2]
+    assert (launch.moves_to, launch.bill and launch.bill.usd) == ("clerk/hobby-b2b", 1900)
+    assert launch.breaks_first and launch.breaks_first.metric == "teams"
+    assert decided("launch", TEAMS, uses=["clerk"]).pick == "workos-authkit/pay-as-you-go"
+    # Without teams, their number changes nothing.
+    alone = decided("launch", uses=["clerk"])
+    assert (alone.pick, alone.results[0].bill.usd) == ("clerk/hobby", 0)
+
+
+def test_auth0_moves_up_a_size_and_has_one_for_a_launch() -> None:
+    mfa = TEAMS.model_copy(update={"id": "mfa", "test": FeatureTest(feature="mfa")})
+    side = {r.plan_id: r for r in decided("side_project", mfa).results}
+    small = side["auth0/essentials-500"]
+    assert small.reasons == [
+        "Needs 1,000 users a month. This plan is for up to 500 users, "
+        "and past that you pay for the next size."
+    ]
+    steps = [(g.moves_to, g.bill and g.bill.usd) for g in small.growth]
+    assert steps == [(None, 35), ("auth0/essentials-1000", 70), ("auth0/essentials-20000", 1400)]
 
 
 def test_a_small_app_for_three_companies_with_teams_gets_auth0s_business_price() -> None:
     size = sizes_for("logins")[0].model_dump()
     for metric, value in (("monthly_users", 500), ("sso_connections", 3), ("sso_users", 60)):
         size["usage"][metric] = {"low": value, "value": value, "high": value}
-    teams = Need(
-        id="teams",
-        label="Teams",
-        categories=["logins"],
-        test=FeatureTest(feature="organizations"),
-        level="must",
-        source="person",
-        why="You said so.",
-    )
-    inputs = DecisionInputs(category="logins", needs=[teams], size=Size.model_validate(size))
+    inputs = DecisionInputs(category="logins", needs=[TEAMS], size=Size.model_validate(size))
     products = [x.product for x in listings().values()]
     found = decide(products, inputs, [], listings()["auth0"].checked)
     assert found.pick == "auth0/b2b-essentials-500"  # $150, and Clerk Pro is 25 + 100 + 2 x 75

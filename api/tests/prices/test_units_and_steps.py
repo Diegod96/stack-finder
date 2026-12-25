@@ -19,6 +19,7 @@ from stack_finder.shapes import (
     Category,
     DecisionInputs,
     Evidence,
+    Feature,
     FeatureTest,
     Money,
     MoneyFact,
@@ -324,6 +325,34 @@ def test_a_project_in_europe_gets_the_price_there(
         found = decide([listing.product], inputs, [], listing.checked)
         assert found.results[0].bill.usd == Decimal(usd)
         assert found.results[0].plan_id.endswith("-eu") == (level == "must")
+
+
+@pytest.mark.parametrize("feature", ["background_workers", "eu_region"])
+def test_fly_ios_free_amount_does_not_tie_with_its_paid_machine(feature: Feature) -> None:
+    """Past $5 a month the two were one plan at one price, so the pick was a tie."""
+    fly = listings()["fly-io"]
+    plans = {p.id: p for p in fly.product.plans}
+    pairs = [(p, plans[p.becomes]) for p in fly.product.plans if p.becomes]
+    assert len(pairs) == 4
+    for free, paid in pairs:
+        assert free.free_up_to and not paid.free_up_to
+        same = [[(x.kind, x.price and x.price.value) for x in p.prices] for p in (free, paid)]
+        assert same[0] == same[1]
+    need = Need(
+        id="must",
+        label="Must",
+        categories=["app_hosting"],
+        test=FeatureTest(feature=feature),
+        level="must",
+        source="person",
+        why="You said so.",
+    )
+    for size in sizes_for("app_hosting"):
+        inputs = DecisionInputs(category="app_hosting", needs=[need], size=size)
+        found = decide([fly.product], inputs, [], fly.checked)
+        assert found.pick and not found.tied
+        picked = next(r for r in found.results if r.plan_id == found.pick)
+        assert (picked.bill.usd == 0) == bool(plans[picked.plan_id].becomes)
 
 
 def test_hetzner_charges_one_euro_for_each_1000_gb_in_blocks_of_100_mb() -> None:

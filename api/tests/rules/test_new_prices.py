@@ -227,6 +227,43 @@ def test_the_longest_prompt_and_the_busiest_day_must_fit() -> None:
     assert result.reasons == ["Needs 101 emails in one day. This plan stops at 100 emails."]
 
 
+def test_past_a_size_the_next_one_is_another_plan() -> None:
+    sizes = [limit("monthly_users", "500", "next_size")]
+    result = only("logins", price("35"), limits=sizes, monthly_users=501)
+    assert (result.status, result.bill.usd) == ("fails", 35)
+    assert result.reasons == [
+        "Needs 501 users a month. This plan is for up to 500 users, "
+        "and past that you pay for the next size."
+    ]
+    assert result.breaks_first and result.breaks_first.past_limit == "next_size"
+    assert only("logins", price("35"), limits=sizes, monthly_users=500).status == "fits"
+
+
+def test_teams_count_only_when_they_are_a_must() -> None:
+    need = Need(
+        id="teams",
+        label="Teams",
+        categories=["logins"],
+        test=FeatureTest(feature="organizations"),
+        level="must",
+        source="person",
+        why="You said so.",
+    )
+    free = use("monthly_users", "0")
+    ash = of("logins", "ash", free, limits=[limit("teams", "100")], organizations=True)
+    birch = of("logins", "birch", price("9"), free, use("teams", "0"), organizations=True)
+    cedar = of("logins", "cedar", price("12"), free, organizations=True)
+    without = run("logins", ash, birch, cedar, teams=(1, 101, 500))
+    assert (without.pick, without.flip) == ("ash/plan", None)
+    assert "teams" not in without.results[0].reasons
+    counted = run("logins", ash, birch, cedar, needs=(need,), teams=(1, 101, 500))
+    assert counted.pick == "birch/plan"
+    found = {r.product_id: r.reasons for r in counted.results}
+    assert found["ash"] == ["Needs 101 teams. This plan stops at 100 teams."]
+    assert found["cedar"] == ["Teams limit is not stated."]
+    assert flip_of(counted) == ("teams", 100, "ash/plan", [])
+
+
 def test_company_sign_in_as_a_must_counts_one_company() -> None:
     feature: Feature = "enterprise_sso"
     need = Need(
@@ -264,8 +301,11 @@ def test_company_sign_in_as_a_must_counts_one_company() -> None:
 
 def test_a_size_saved_before_an_amount_was_added_still_opens() -> None:
     size = sizes_for("logins")[0].model_dump(mode="json")
-    del size["usage"]["sso_users"]
-    assert Size.model_validate(size) == sizes_for("logins")[0]
+    del size["usage"]["sso_users"], size["usage"]["teams"]
+    opened = Size.model_validate(size)
+    # No teams, so that a saved pick and its bill stay as they were.
+    assert opened.usage["sso_users"].high == opened.usage["teams"].high == 0
+    assert opened.usage["monthly_users"] == sizes_for("logins")[0].usage["monthly_users"]
 
 
 def test_no_starting_size_can_be_nudged_to_nothing() -> None:

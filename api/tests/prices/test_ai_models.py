@@ -6,7 +6,7 @@ import pytest
 
 from stack_finder.prices.vendors import facts, listings
 from stack_finder.rules import decide
-from stack_finder.shapes import Decision, DecisionInputs, Estimate, SizeName
+from stack_finder.shapes import Decision, DecisionInputs, Estimate, PlanResult, SizeName
 from stack_finder.sizes import SIZES, for_category, sizes_for
 
 from .proof import check_fact, saved_pages
@@ -122,8 +122,10 @@ def at(name: SizeName, prompt_ktok: int | None = None) -> Decision:
 )
 def test_bills_match_the_sum_by_hand(plan: str, demo: str, side_project: str, launch: str) -> None:
     by_hand: dict[SizeName, str] = {"demo": demo, "side_project": side_project, "launch": launch}
+    # The dearer price is only for long prompts.
+    longest = 300 if plan.endswith("-long") else None
     for name, usd in by_hand.items():
-        bill = next(r.bill for r in at(name).results if r.plan_id == plan)
+        bill = next(r.bill for r in at(name, longest).results if r.plan_id == plan)
         assert bill.usd == Decimal(usd)
 
 
@@ -132,9 +134,14 @@ def test_bills_match_the_sum_by_hand(plan: str, demo: str, side_project: str, la
     [("claude/haiku-5-5", 100), ("openai/gpt-6-luna", 272), ("openai/gpt-6-1-terra", 272)],
 )
 def test_a_longer_prompt_moves_to_the_dearer_plan(short: str, limit: int) -> None:
-    def fits(prompt_ktok: int) -> set[str]:
-        return {r.plan_id for r in at("launch", prompt_ktok).results if r.status == "fits"}
+    def listed(prompt_ktok: int) -> dict[str, PlanResult]:
+        return {r.plan_id: r for r in at("launch", prompt_ktok).results}
 
-    assert {short, f"{short}-long"} <= fits(limit)
-    assert short not in fits(limit + 1)
-    assert f"{short}-long" in fits(limit + 1)
+    # Until then the vendor charges the short price, so the long one is nobody's bill.
+    before, after = listed(limit), listed(limit + 1)
+    assert before[short].status == "fits" and f"{short}-long" not in before
+    assert after[short].status == "fails" and after[f"{short}-long"].status == "fits"
+    # A demo has short prompts, so it is billed for the vendor's cheapest plan at the short price.
+    cheapest = {"claude": "claude/haiku-5-5", "openai": "openai/gpt-6-luna"}[short.split("/")[0]]
+    grown = after[f"{short}-long"].growth[0]
+    assert (grown.moves_to, grown.bill) == (cheapest, before[cheapest].growth[0].bill)
