@@ -180,16 +180,19 @@ async def _follow_steps(
 
 
 async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> None:
-    async with connect(db_url) as conn:
-        if state.get("stopped"):
+    if state.get("stopped"):
+        async with connect(db_url) as conn:
             await _finish(conn, run_id, "stopped_at_limit")
-            return
-        products = products_of(state)
-        try:
+        return
+    products = products_of(state)
+    try:
+        # Its own connection: the report must be saved also when this one is lost.
+        async with connect(db_url) as conn:
             found = await stories.fetch_stories(conn, products)
-        except Exception as error:
-            log.warning("run %s: skipping stories: %s", run_id, error)
-            found = stories.FoundStories([], [p.id for p in products])
+    except Exception as error:
+        log.warning("run %s: skipping stories: %s", run_id, error)
+        found = stories.FoundStories([], [p.id for p in products])
+    async with connect(db_url) as conn:
         report = Report.model_validate(
             {
                 "id": run_id,

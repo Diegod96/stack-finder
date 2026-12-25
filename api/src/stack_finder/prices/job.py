@@ -36,6 +36,8 @@ DOCS_EVERY = timedelta(days=7)
 BIG_MOVE = Decimal("0.25")
 RATES_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 
+NOT_CHECKED = "could not be checked"  # `prices run` looks for this in the lines
+
 log = logging.getLogger(__name__)
 
 # Short on purpose: the AI's quote must hold at least half of a question's own words.
@@ -69,10 +71,14 @@ async def run(conn: Conn, product_ids: list[str] | None = None) -> list[str]:
     if unknown := set(product_ids or []) - set(known):
         raise ValueError(f"not on the price list: {', '.join(sorted(unknown))}")
     chosen = [x for id, x in known.items() if product_ids is None or id in product_ids]
+    said: list[str] = []
     due: dict[str, list[PageRequest]] = {}
     for x in chosen:
-        await store.adopt_file(conn, x)
-        due[x.product.id] = await _due(conn, x)
+        try:
+            await store.adopt_file(conn, x)
+            due[x.product.id] = await _due(conn, x)
+        except Exception as error:  # one odd product must not stop the others
+            said.append(await _not_checked(conn, x, error))
 
     requests = {(r.url, r.settings.model_dump_json()): r for rs in due.values() for r in rs}
     if any(_foreign(plan) for x in chosen for plan in x.product.plans):
@@ -82,17 +88,23 @@ async def run(conn: Conn, product_ids: list[str] | None = None) -> list[str]:
     )
     await conn.commit()
 
-    said: list[str] = []
     rates = _rates(pages.get((RATES_URL, "")), said)
     for x in chosen:
+        if x.product.id not in due:
+            continue
         mine = [pages[r.url, r.settings.model_dump_json()] for r in due[x.product.id]]
         try:
             said += await _check(conn, x, mine, rates)
-        except Exception as error:  # one odd product must not stop the others
-            await conn.rollback()
-            log.exception("could not check %s", x.product.id)
-            said.append(f"{x.product.id}: could not be checked: {error!r}")
+        except Exception as error:
+            said.append(await _not_checked(conn, x, error))
     return said
+
+
+async def _not_checked(conn: Conn, listing: Listing, error: Exception) -> str:
+    log.error("could not check %s", listing.product.id, exc_info=error)
+    if not conn.closed:  # a lost connection cannot be rolled back
+        await conn.rollback()
+    return f"{listing.product.id}: {NOT_CHECKED}: {error!r}"
 
 
 async def _due(conn: Conn, listing: Listing) -> list[PageRequest]:
@@ -214,16 +226,20 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
             why.insert(0, "a person set this plan")
         if why:
             because = "; ".join(dict.fromkeys(why))
-            if await store.hold(conn, plan, because, instead_of=version):
-                said.append(f"{plan_id}: held, {because}")
+            saved = await store.hold(conn, plan, because, instead_of=version)
+            done = f"held, {because}"
         elif moved:
-            if await store.publish(conn, plan, replacing=version):
-                said.append(f"{plan_id}: published, {', '.join(moved)}")
+            saved = await store.publish(conn, plan, replacing=version)
+            done = f"published, {', '.join(moved)}"
         else:
             as_published = plan_id in holds and plan_id not in decided and cited <= set(good)
-            await store.save_dates(conn, version, plan, drop_hold=as_published)
-            if as_published:
-                said.append(f"{plan_id}: not held any more, the page is as published")
+            saved = await store.save_dates(conn, version, plan, drop_hold=as_published)
+            done = "not held any more, the page is as published" if as_published else None
+        if not saved:
+            unanswered.add(plan_id)  # so that tomorrow's run looks at the page again
+            done = "not saved, it was changed at the same time"
+        if done:
+            said.append(f"{plan_id}: {done}")
 
     after = [v.plan for v in (await store.published(conn, id)).values()]
     for page in pages:
