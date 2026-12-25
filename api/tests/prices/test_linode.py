@@ -36,10 +36,12 @@ PAGES = {
 {"id": "g6-standard-2", "label": "Linode 4GB", "price": {"hourly": 0.036, "monthly": 24.0}, "region_prices": [{"id": "id-cgk", "hourly": 0.043, "monthly": 28.8}], "memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2}]}""",  # noqa: E501
     f"{API}/regions": """{"data": [{"id": "us-east", "label": "Newark, NJ", "country": "us"},
 {"id": "eu-central", "label": "Frankfurt, DE", "country": "de"}]}""",
-    f"{API}/regions/us-east/availability": """[{"region": "us-east", "plan": "g6-nanode-1", "available": true},
+    f"{API}/regions/us-east/availability": """[
+{"region": "us-east", "plan": "g6-nanode-1", "available": true},
 {"region": "us-east", "plan": "g6-standard-1", "available": true},
 {"region": "us-east", "plan": "g6-standard-2", "available": true}]""",
-    f"{API}/regions/eu-central/availability": """[{"region": "eu-central", "plan": "g6-nanode-1", "available": true},
+    f"{API}/regions/eu-central/availability": """[
+{"region": "eu-central", "plan": "g6-nanode-1", "available": true},
 {"region": "eu-central", "plan": "g6-standard-1", "available": true},
 {"region": "eu-central", "plan": "g6-standard-2", "available": true}]""",
     TRANSFER: """{"data": [
