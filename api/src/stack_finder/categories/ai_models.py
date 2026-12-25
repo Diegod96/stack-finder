@@ -2,7 +2,10 @@
 
 import re
 
-from .base import About, Clue, Sign, Wanted
+from .base import About, Clue, Generic, Sign, Wanted
+
+# Company news is not about the models a developer pays for.
+_FOR_DEVELOPERS = re.compile(r"\b(?:api|tokens?|models?|llms?|sdk|pricing|prompts?)\b", re.I)
 
 ABOUT = About(
     noun="AI model",
@@ -20,10 +23,19 @@ ABOUT = About(
                 "No image sent to a model was seen.",
                 question="Must the model be able to read images?",
             ),
-            said=r"(?:image|vision) (?:input|understanding)|reads? (?:images|screenshots|photos)",
+            said=r"(?:image|vision) (?:input|understanding)"
+            r"|(?:reads?|analy[sz]es?|understands?|describes?) (?:\w+ )?"
+            r"(?:images?|screenshots?|photos?|pictures?)",
             signs=(
                 Sign(
                     re.compile(r"""\btype["']?\s*[:=]\s*["'](?:image_url|input_image)["']"""),
+                    "The code sends an image to the model.",
+                ),
+                Sign(
+                    re.compile(
+                        r"""\btype["']?\s*:\s*["']image["']\s*,\s*["']?(?:source|image)["']?\s*:"""
+                        r"""|\bPart\.from_bytes\([^)]*["']image/"""
+                    ),
                     "The code sends an image to the model.",
                 ),
             ),
@@ -40,7 +52,11 @@ ABOUT = About(
             said=r"(?:function|tool)[- ]calling|tool use",
             signs=(
                 Sign(
-                    re.compile(r"\b(?:tool_choice|toolChoice)\b"),
+                    re.compile(
+                        r"""\b(?:tool_choice|toolChoice)\b(?!["']?\s*[:=]\s*(?:["']none\b|None\b|null\b))"""
+                        r"""|\bFunctionDeclaration\(|\bfunction_?[dD]eclarations["']?\s*[:=]"""
+                        r"""|\.bind_?[tT]ools\("""
+                    ),
                     "The code lets the model call its functions.",
                 ),
             ),
@@ -56,9 +72,26 @@ ABOUT = About(
             ),
             said=r"structured outputs?|json (?:schema|mode)",
             signs=(
+                # An image or sound also has a `response_format`, such as "b64_json" or "mp3".
                 Sign(
-                    re.compile(r"\bresponse_format\s*[:=]|\bresponseSchema\b|\bgenerateObject\("),
+                    re.compile(
+                        r"""\b(?:response_format|text_format)=(?!None\b)[A-Z]\w+"""
+                        r"""|\btype["']?\s*:\s*["']json_schema["']"""
+                        r"""|\b(?:response_schema|response_?[jJ]son_?[sS]chema)["']?\s*[:=]"""
+                        r"""(?!\s*(?:None|null|undefined|[Tt]rue|[Ff]alse)\b)"""
+                        r"""|\b(?:generateObject|streamObject|zodResponseFormat|zodTextFormat"""
+                        r"""|with_structured_output|withStructuredOutput|Output\.object)\("""
+                    ),
                     "The code asks for answers in a fixed shape.",
+                ),
+                Sign(
+                    re.compile(
+                        r"""\btype["']?\s*:\s*["']json_object["']"""
+                        r"""|\bresponse_?[mM]ime_?[tT]ype["']?\s*[:=]\s*["']application/json"""
+                    ),
+                    "The code asks for JSON, but this line does not set its shape.",
+                    level="unknown",
+                    question="Must every answer be JSON in a shape the app sets?",
                 ),
             ),
         ),
@@ -71,8 +104,48 @@ ABOUT = About(
                 "The code cannot show what may happen to the data.",
                 question="Must the company promise not to train its models on your data?",
             ),
-            said=r"(?:not?|never) (?:train|training)(?: \w+){0,3} on (?:our|my|the|this) data",
+            said=r"(?:not?|never|don't|doesn't|won't) (?:train|training)(?: \w+){0,3} on "
+            r"(?:our|my|the|this)(?: \w+)? data",
         ),
+    },
+    used_packages={
+        **dict.fromkeys(
+            "openai @ai-sdk/openai @langchain/openai langchain-openai github.com/openai/openai-go "
+            "github.com/sashabaranov/go-openai ruby-openai".split(),
+            "openai",
+        ),
+        **dict.fromkeys(
+            "anthropic @anthropic-ai/sdk @ai-sdk/anthropic @langchain/anthropic "
+            "langchain-anthropic github.com/anthropics/anthropic-sdk-go".split(),
+            "claude",
+        ),
+        **dict.fromkeys(
+            "google-genai google-generativeai @google/genai @google/generative-ai @ai-sdk/google "
+            "@langchain/google-genai langchain-google-genai google.golang.org/genai".split(),
+            "gemini",
+        ),
+        **dict.fromkeys(
+            "mistralai @mistralai/mistralai @ai-sdk/mistral @langchain/mistralai "
+            "langchain-mistralai".split(),
+            "mistral",
+        ),
+        **dict.fromkeys(
+            "@ai-sdk/deepseek @langchain/deepseek langchain-deepseek".split(), "deepseek"
+        ),
+    },
+    used_code={
+        "openai": re.compile(r"\bapi\.openai\.com(?![\w-]|\.\w)"),
+        "claude": re.compile(r"\bapi\.anthropic\.com(?![\w-]|\.\w)"),
+        "gemini": re.compile(r"\bgenerativelanguage\.googleapis\.com(?![\w-]|\.\w)"),
+        "mistral": re.compile(r"\bapi\.(?:eu\.|us\.)?mistral\.ai(?![\w-]|\.\w)"),
+        "deepseek": re.compile(r"\bapi\.deepseek\.com(?![\w-]|\.\w)"),
+    },
+    generic={
+        "openai": Generic("OpenAI API", ("developers.openai.com",), _FOR_DEVELOPERS),
+        "claude": Generic("Claude API", ("platform.claude.com",), _FOR_DEVELOPERS),
+        "gemini": Generic("Gemini API", ("ai.google.dev",), _FOR_DEVELOPERS),
+        "mistral": Generic("Mistral AI", ("mistral.ai",), _FOR_DEVELOPERS),
+        "deepseek": Generic("DeepSeek API", ("deepseek.com",), _FOR_DEVELOPERS),
     },
     explain="""
 Only price, limits and stated features were compared. Never say or hint that one model is \
