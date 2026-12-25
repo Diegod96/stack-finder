@@ -144,7 +144,7 @@ ABOUT = About(
         "openai": Generic("OpenAI API", ("developers.openai.com",), _FOR_DEVELOPERS),
         "claude": Generic("Claude API", ("platform.claude.com",), _FOR_DEVELOPERS),
         "gemini": Generic("Gemini API", ("ai.google.dev",), _FOR_DEVELOPERS),
-        "mistral": Generic("Mistral AI", ("mistral.ai",), _FOR_DEVELOPERS),
+        "mistral": Generic("Mistral API", ("mistral.ai",), _FOR_DEVELOPERS),
         "deepseek": Generic("DeepSeek API", ("deepseek.com",), _FOR_DEVELOPERS),
     },
     explain="""

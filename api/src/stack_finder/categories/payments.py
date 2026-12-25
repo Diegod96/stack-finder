@@ -150,6 +150,9 @@ ABOUT = About(
         ),
     },
     generic={
+        # Both are companies with many other products and much news, also on their own sites.
+        "stripe": Generic("Stripe payments", ("docs.stripe.com",), _MONEY),
+        "paypal": Generic("PayPal payments", ("developer.paypal.com",), _MONEY),
         "paddle": Generic("Paddle payments", ("paddle.com",), _MONEY),
         # polar.sh itself also hosts blogs about anything, written by the people who sell there.
         "polar": Generic(

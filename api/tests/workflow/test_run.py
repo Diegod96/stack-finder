@@ -418,3 +418,15 @@ async def test_stories_are_saved_on_the_report_without_changing_the_pick(
     assert done.status == "done" and done.report is not None
     assert done.report.decision.pick == "beta/small"
     assert done.report.stories == world.stories
+    assert done.report.stories_failed == ["gamma"]
+
+
+async def test_a_run_says_when_no_story_could_be_loaded(
+    db: Conn, db_url: str, world: World
+) -> None:
+    world.stories_error = RuntimeError("boom")
+    started = await workflow.start_run(db, request(), db_url=db_url)
+    done = await finished(db, started.id)
+    assert done.status == "done" and done.report is not None
+    assert done.report.stories == []
+    assert done.report.stories_failed == ["alpha", "beta", "gamma"]

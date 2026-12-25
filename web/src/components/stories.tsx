@@ -6,6 +6,9 @@ export function Stories({ report }: { report: Report }) {
   const stories = report.stories ?? [];
   const told = report.products.filter((p) => stories.some((s) => s.product_id === p.id));
   const quiet = report.products.filter((p) => !told.includes(p));
+  const failed = quiet.filter((p) => report.stories_failed?.includes(p.id));
+  const none = quiet.filter((p) => !failed.includes(p));
+  const names = (products: Report["products"]) => products.map((p) => p.name).join(", ");
   return (
     <section className="card pad" aria-labelledby="stories">
       <h2 id="stories">What people say</h2>
@@ -40,10 +43,19 @@ export function Stories({ report }: { report: Report }) {
           ))}
         </ul>
       )}
-      {!told.length ? (
+      {!told.length && !failed.length ? (
         <p className="empty">No stories were saved with this report.</p>
       ) : (
-        quiet.length > 0 && <p className="foot-note">None found for {quiet.map((p) => p.name).join(", ")}.</p>
+        quiet.length > 0 && (
+          <div className="foot-note">
+            {failed.length > 0 && <p>Could not load stories for {names(failed)}.</p>}
+            {none.length > 0 && (
+              <p>
+                {report.stories_failed ? "None found" : "None saved"} for {names(none)}.
+              </p>
+            )}
+          </div>
+        )
       )}
     </section>
   );

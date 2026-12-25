@@ -194,10 +194,10 @@ async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> 
             return
         products = products_of(state)
         try:
-            found_stories = await stories.fetch_stories(conn, products)
+            found = await stories.fetch_stories(conn, products)
         except Exception as error:
             log.warning("run %s: skipping stories: %s", run_id, error)
-            found_stories = []
+            found = stories.FoundStories([], [p.id for p in products])
         report = Report.model_validate(
             {
                 "id": run_id,
@@ -208,7 +208,8 @@ async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> 
                 "sizes": sizes_for(request.category),
                 "decision": state.get("decision"),
                 "explanation": state.get("explanation"),
-                "stories": found_stories,
+                "stories": found.stories,
+                "stories_failed": found.failed,
                 "research_cost_usd": await ai.spent(conn, run_id),
             }
         )

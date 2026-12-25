@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -8,8 +9,9 @@ import httpx
 import pytest
 
 from stack_finder.db import Conn
-from stack_finder.shapes import Category, Product
-from stack_finder.stories.hn import fetch_hn
+from stack_finder.shapes import Category, Product, Story
+from stack_finder.stories import hn
+from stack_finder.stories.hn import fetch_hn as fetch_both
 from stack_finder.stories.referrals import has_referral_link
 
 NOW = datetime(2026, 12, 23, 12, tzinfo=UTC)
@@ -24,6 +26,8 @@ def product(
 
 
 SUPABASE = product("Supabase")
+CLERK = product("Clerk", "logins")
+OTHER = "https://blog.example/post"
 
 
 def hit(title: str = "Moving to Supabase", **changes: Any) -> dict[str, Any]:
@@ -52,6 +56,11 @@ class HackerNews(httpx.AsyncClient):
 def hits(*found: dict[str, Any]) -> HackerNews:
     body = json.dumps({"hits": found})  # escapes odd characters, as a real server does
     return HackerNews(lambda _: httpx.Response(200, text=body))
+
+
+async def fetch_hn(db: Conn, products: list[Product], **more: Any) -> list[Story]:
+    stories, _ = await fetch_both(db, products, **more)
+    return stories
 
 
 async def cached(db: Conn) -> list[tuple[Any, ...]]:
@@ -95,6 +104,7 @@ async def test_a_story_has_a_link_a_date_and_its_source(db: Conn) -> None:
         "https://a.example:abc",
         "https://a.example:65536",
         "https://a.example/\ud800",
+        "https://a.example/How-I-Reduced-My-Bill-by-92%",
     ],
 )
 async def test_a_broken_link_becomes_the_hacker_news_page(db: Conn, url: str) -> None:
@@ -261,7 +271,10 @@ def _times_out(request: httpx.Request) -> httpx.Response:
 async def test_a_failure_gives_nothing_and_is_not_cached(
     db: Conn, answer: Answer, caplog: pytest.LogCaptureFixture
 ) -> None:
-    assert await fetch_hn(db, [SUPABASE], now=NOW, client=HackerNews(answer)) == []
+    assert await fetch_both(db, [SUPABASE], now=NOW, client=HackerNews(answer)) == (
+        [],
+        {"supabase"},
+    )
     assert await cached(db) == []
     assert "failed for supabase" in caplog.text
 
@@ -272,9 +285,38 @@ async def test_one_failure_or_bad_hit_does_not_lose_the_rest(db: Conn) -> None:
             return httpx.Response(500)
         return httpx.Response(200, json={"hits": [{"title": "Supabase, no date"}, hit()]})
 
-    stories = await fetch_hn(db, [product("Heroku"), SUPABASE], now=NOW, client=HackerNews(answer))
+    products = [product("Heroku"), SUPABASE]
+    stories, failed = await fetch_both(db, products, now=NOW, client=HackerNews(answer))
+    assert failed == {"heroku"}
     assert [s.title for s in stories] == ["Moving to Supabase"]
     assert [row[0] for row in await cached(db)] == ["supabase"]
+
+
+async def test_a_search_without_an_answer_is_asked_again(
+    db: Conn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All 14 failures in the live log of 24 and 25 December 2026 were a wait that ran out."""
+    monkeypatch.setattr(hn, "WAITS_S", (0.05, 5))
+    asked = 0
+
+    async def handle(_: httpx.Request) -> httpx.Response:
+        nonlocal asked
+        asked += 1
+        if asked == 1:
+            await asyncio.sleep(10)
+        return httpx.Response(200, json={"hits": [hit()]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        stories, failed = await fetch_both(db, [SUPABASE], now=NOW, client=client)
+    assert [s.title for s in stories] == ["Moving to Supabase"]
+    assert (asked, failed) == (2, set())
+
+
+async def test_only_a_search_without_an_answer_is_asked_again(db: Conn) -> None:
+    for answer, times in ((_times_out, 2), (lambda _: httpx.Response(429), 1)):
+        client = HackerNews(answer)
+        await fetch_hn(db, [SUPABASE], now=NOW, client=client)
+        assert len(client.asked) == times
 
 
 # --- 5. Relevance and the limit ---
@@ -312,6 +354,26 @@ async def test_one_failure_or_bad_hit_does_not_lose_the_rest(db: Conn) -> None:
         (product("Aiven for PostgreSQL"), "Kafka", "https://aiven.io/kafka", False),
         (SUPABASE, "Our new dashboard", "https://supabase.com/blog/x", True),
         (SUPABASE, "Firebase news", "https://a.example", False),
+        # Companies that do more than take payments
+        (product("Stripe", "payments"), "Integrating Stripe Payments", "https://a.example", True),
+        (product("Stripe", "payments"), "Managed", "https://docs.stripe.com/payments/m", True),
+        (product("Stripe", "payments"), "Stripe Atlas", "https://stripe.com/atlas", False),
+        (product("Stripe", "payments"), "Interviewing at Stripe", "https://a.example", False),
+        (product("PayPal", "payments"), "PayPal payments go through", "https://a.example", True),
+        (product("PayPal", "payments"), "PayPal buys Honey", "https://paypal.com/news", False),
+        # Rivals, in words from real titles
+        (CLERK, "Stack Auth (YC S24) - An Open-Source Auth0/Clerk Alternative", OTHER, False),
+        (CLERK, "Stack, an open-source Clerk/Firebase Auth alternative", OTHER, False),
+        (CLERK, "Oneloop - It's Like Auth0/Clerk, for your API", OTHER, False),
+        (CLERK, "Clerk vs. Auth0 vs. Keycloak vs. FusionAuth", OTHER, True),
+        (product("Auth0"), "Ory Kratos, an open source Auth0 / Clerk alternative", OTHER, False),
+        (product("Auth0"), "Auth0 OSS alternative Ory Kratos now with SMS", OTHER, False),
+        (product("Auth0"), "Goodbye Auth0", OTHER, True),
+        (product("Mailgun"), "Postal, alternative to Mailgun or Sendgrid", OTHER, False),
+        (product("Mailgun"), "Postal, alternative to Sendgrid or Mailgun", OTHER, False),
+        (product("Resend", "email"), "Resend-style email on your own AWS SES", OTHER, False),
+        (SUPABASE, "Supabase (YC S20) - An open source Firebase alternative", OTHER, True),
+        (SUPABASE, "Supabase is an open source Firebase alternative", OTHER, True),
     ],
 )
 async def test_only_stories_about_the_product_are_kept(
@@ -319,6 +381,13 @@ async def test_only_stories_about_the_product_are_kept(
 ) -> None:
     stories = await fetch_hn(db, [tool], now=NOW, client=hits(hit(title, url=url)))
     assert len(stories) == kept
+
+
+async def test_only_the_last_five_years_are_asked_for(db: Conn) -> None:
+    client = hits()
+    await fetch_hn(db, [SUPABASE], now=NOW, client=client)
+    [oldest] = re.findall(r"^created_at_i>(\d+)$", client.asked[0].url.params["numericFilters"])
+    assert datetime.fromtimestamp(int(oldest), UTC).date().isoformat() == "2021-12-24"
 
 
 async def test_the_limit_holds_for_new_and_cached_stories(db: Conn) -> None:

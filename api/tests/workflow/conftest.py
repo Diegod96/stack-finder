@@ -125,6 +125,7 @@ class World:
         self.over_limit: set[str] = set()
         self.slow_pages: dict[str, asyncio.Event] = {}  # by product id, read when it is set
         self.stories: list[Story] = []
+        self.stories_error: Exception | None = None
         self.hanging = asyncio.Event()
 
     async def _spend(self, conn: Conn, scope: str, purpose: str) -> None:
@@ -186,8 +187,10 @@ class World:
 
     async def fetch_stories(
         self, conn: Conn, products: list[Product], *, now: datetime | None = None
-    ) -> list[Story]:
-        return list(self.stories)
+    ) -> stories.FoundStories:
+        if self.stories_error:
+            raise self.stories_error
+        return stories.FoundStories(list(self.stories), ["gamma"])
 
 
 @pytest.fixture

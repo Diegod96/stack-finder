@@ -47,8 +47,9 @@ async def fetch_youtube(
     now: datetime | None = None,
     client: httpx.AsyncClient | None = None,
     limit_per_product: int = 3,
-) -> list[Story]:
-    """Saved videos, and new ones where none are saved. A failed search gives no videos."""
+) -> tuple[list[Story], set[str]]:
+    """Saved videos, and new ones where none are saved. And the products whose search failed:
+    without a key nothing is searched, so nothing fails."""
     now = now or datetime.now(UTC)
     wanted = {p.id: p for p in products}
     await conn.execute(
@@ -64,6 +65,7 @@ async def fetch_youtube(
     await conn.commit()
     found = {id: [Story.model_validate(s) for s in stories] for id, stories in rows}
 
+    failed: set[str] = set()
     missing = [p for id, p in wanted.items() if id not in found]
     key = os.environ.get("YOUTUBE_API_KEY")
     if key and missing:
@@ -74,6 +76,7 @@ async def fetch_youtube(
                 results = await _search_all(own, key, missing, limit_per_product)
         for product, stories in zip(missing, results, strict=True):
             if stories is None:
+                failed.add(product.id)
                 continue
             found[product.id] = stories
             await conn.execute(
@@ -89,7 +92,7 @@ async def fetch_youtube(
                 ],
             )
             await conn.commit()
-    return [story for id in wanted for story in found.get(id, [])[:limit_per_product]]
+    return [s for id in wanted for s in found.get(id, [])[:limit_per_product]], failed
 
 
 async def cleanup_expired(conn: Conn, *, now: datetime | None = None) -> int:
