@@ -236,6 +236,13 @@ def needs(*must: Feature) -> tuple[Need, ...]:
 def test_pick(must: tuple[Feature, ...], payments: int, each: int, pick: str | None) -> None:
     decision = run(payments, each, *needs(*must))
     assert decision.pick == pick
-    # A cheap pick that leaves sales tax to the person says so.
-    leaves_tax = bool(pick and pick.startswith(("stripe", "paypal")))
-    assert ("Pays sales tax for you" in decision.summary) == (leaves_tax or pick is None)
+    # A cheap pick that leaves sales tax to the person says what changes if they need it.
+    creem = "the pick becomes Creem Pay as you go at $59.00 a month."
+    taxes = {
+        ("paypal/expanded", 50): creem,
+        ("stripe/payments-billing", 50): creem,  # As for keeper.sh
+        ("stripe/payments-billing", 1000): "nothing fits any more.",  # As for cobudget
+    }.get((pick or "", payments))
+    said = {need.need_id: need.sentence for need in decision.open_needs}
+    label = "Pays sales tax for you (merchant of record)"
+    assert said.get("merchant-of-record") == (taxes and f"If you need “{label}”, {taxes}")

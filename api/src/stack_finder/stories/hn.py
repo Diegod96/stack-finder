@@ -21,7 +21,8 @@ log = logging.getLogger(__name__)
 
 SEARCH_URL = "https://hn.algolia.com/api/v1/search"
 KEEP_FOR = timedelta(hours=24)
-TIMEOUT_S = 10
+OLDEST = timedelta(days=5 * 365)  # prices and limits have changed since, and links are dead
+WAITS_S = (10, 5)  # for each try. A good answer can take 7 seconds
 AT_ONCE = 5
 
 _GENERIC = GENERIC | {k: v for about in ABOUT.values() for k, v in about.generic.items()}
@@ -34,8 +35,9 @@ async def fetch_hn(
     now: datetime | None = None,
     client: httpx.AsyncClient | None = None,
     limit_per_product: int = 3,
-) -> list[Story]:
-    """Stories for each product, in the order of `products`. A failed search gives none."""
+) -> tuple[list[Story], set[str]]:
+    """Stories for each product, in the order of `products`, and the products whose search
+    failed."""
     now = now or datetime.now(UTC)
     async with conn.transaction():
         rows = await conn.execute(
@@ -47,7 +49,7 @@ async def fetch_hn(
 
     missing = [p for p in products if p.id not in found]
     if missing:
-        fresh = await _search_all(missing, client)
+        fresh = await _search_all(missing, client, now)
         async with conn.transaction():
             for id, stories in sorted(fresh.items()):  # one order, so two runs never deadlock
                 await conn.execute(
@@ -59,31 +61,35 @@ async def fetch_hn(
                     [id, Jsonb([s.model_dump(mode="json") for s in stories]), now, now + KEEP_FOR],
                 )
         found |= fresh
-    return [s for p in products for s in found.get(p.id, [])[:limit_per_product]]
+    stories = [s for p in products for s in found.get(p.id, [])[:limit_per_product]]
+    return stories, {p.id for p in products if p.id not in found}
 
 
 async def _search_all(
-    products: list[Product], client: httpx.AsyncClient | None
+    products: list[Product], client: httpx.AsyncClient | None, now: datetime
 ) -> dict[str, list[Story]]:
     """Every relevant story by product id. A product whose search failed is left out."""
     slots = asyncio.Semaphore(AT_ONCE)
     async with AsyncExitStack() as stack:
-        http = client or await stack.enter_async_context(httpx.AsyncClient())
+        http = client or await stack.enter_async_context(httpx.AsyncClient(timeout=None))
 
         async def one(product: Product) -> list[Story] | None:
             async with slots:
-                try:
-                    async with asyncio.timeout(TIMEOUT_S):
-                        return await _search(http, product)
-                except (httpx.HTTPError, TimeoutError, ValueError) as error:
-                    log.warning("Hacker News search failed for %s: %r", product.id, error)
-                    return None
+                for wait in WAITS_S:
+                    try:
+                        async with asyncio.timeout(wait):
+                            return await _search(http, product, now)
+                    except (httpx.HTTPError, TimeoutError, ValueError) as error:
+                        log.warning("Hacker News search failed for %s: %r", product.id, error)
+                        if not isinstance(error, (httpx.TransportError, TimeoutError)):
+                            break  # it did answer, so asking again is no use
+            return None
 
         results = await asyncio.gather(*map(one, products))
     return {p.id: r for p, r in zip(products, results, strict=True) if r is not None}
 
 
-async def _search(http: httpx.AsyncClient, product: Product) -> list[Story]:
+async def _search(http: httpx.AsyncClient, product: Product, now: datetime) -> list[Story]:
     """Raises ValueError when the answer is not a list of stories."""
     generic = _GENERIC.get(product.name.lower())
     response = await http.get(
@@ -92,6 +98,7 @@ async def _search(http: httpx.AsyncClient, product: Product) -> list[Story]:
             "query": generic.query if generic else product.name,
             "tags": "story",
             "restrictSearchableAttributes": "title,url",
+            "numericFilters": f"created_at_i>{int((now - OLDEST).timestamp())}",
             "hitsPerPage": 30,
         },
     )
@@ -153,7 +160,7 @@ def _is_link(url: str) -> bool:
         return (
             parsed.scheme in ("http", "https")
             and bool(parsed.hostname)
-            and not re.search(r"[\x00-\x20]", url)
+            and not re.search(r"[\x00-\x20]|%(?![0-9A-Fa-f]{2})", url)
         )
     except ValueError:  # such as "https://[broken"
         return False
@@ -161,6 +168,8 @@ def _is_link(url: str) -> bool:
 
 def _is_about(product: Product, story: Story) -> bool:
     """The title or link names the product. An everyday word needs its site or context."""
+    if _is_about_a_rival(product.name, story.title):
+        return False
     first, *rest = product.name.split()
     if generic := _GENERIC.get(first.lower()):
         host = urlparse(story.url).hostname or ""
@@ -177,6 +186,23 @@ def _is_about(product: Product, story: Story) -> bool:
     text = f"{story.title} {story.url}".lower().replace("postgresql", "postgres")
     words = product.name.lower().replace("postgresql", "postgres").split()
     return all(_has_word(word, text) for word in words if word != "for")
+
+
+def _is_about_a_rival(name: str, title: str) -> bool:
+    """ "An open-source Auth0/Clerk alternative", "alternative to Mailgun", "Resend-style email".
+    Not "Supabase, a Firebase alternative", which is about Supabase itself."""
+    name = rf"(?<!\w){re.escape(name)}(?!\w)"
+    other = r"(?:alternative|replacement)s?\b"
+    return bool(
+        re.search(
+            rf"{name}(?:[ /]+(?!an?\b)\w[\w.-]*){{0,3}}[ /]+{other}"
+            rf"|{other} (?:to|for) (?:[\w.-]+(?: ?/ ?|, | or | and ))*{name}"
+            rf"|\blike (?:[\w.-]+ ?/ ?)*{name}"
+            rf"|{name}-(?:style|like|compatible)\b",
+            title,
+            re.I,
+        )
+    )
 
 
 def _has_word(word: str, text: str) -> bool:

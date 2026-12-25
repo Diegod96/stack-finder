@@ -323,6 +323,12 @@ export interface components {
             /** @description None when no number in the likely ranges changes it */
             flip: components["schemas"]["Flip"] | null;
             /**
+             * Open Needs
+             * @description One for each open question whose answer changes the pick
+             * @default []
+             */
+            open_needs: components["schemas"]["OpenNeed"][];
+            /**
              * Summary
              * @description One plain sentence written by code
              */
@@ -581,6 +587,22 @@ export interface components {
             failure?: ("blocked" | "timed_out" | "empty" | "error") | null;
             /** Note */
             note?: string | null;
+        };
+        /**
+         * OpenNeed
+         * @description A need that is still a question, where "yes, a must" changes the pick, all else held still.
+         *     "No" never changes it, since only a must can remove a plan.
+         */
+        OpenNeed: {
+            /** Need Id */
+            need_id: string;
+            /**
+             * New Pick
+             * @description Plan id, or None when the new result is a tie or nothing fits
+             */
+            new_pick: string | null;
+            /** Sentence */
+            sentence: string;
         };
         /** PastLimitFact */
         PastLimitFact: {
@@ -896,6 +918,11 @@ export interface components {
              * @default []
              */
             stories: components["schemas"]["Story"][];
+            /**
+             * Stories Failed
+             * @description Products whose story search failed. None when it was not written down
+             */
+            stories_failed?: string[] | null;
             /** Research Cost Usd */
             research_cost_usd: number;
         };

@@ -671,6 +671,17 @@ class Flip(Shape):
         return self
 
 
+class OpenNeed(Shape):
+    """A need that is still a question, where "yes, a must" changes the pick, all else held still.
+    "No" never changes it, since only a must can remove a plan."""
+
+    need_id: str
+    new_pick: str | None = Field(
+        description="Plan id, or None when the new result is a tie or nothing fits"
+    )
+    sentence: str
+
+
 class Decision(Shape):
     """Among plans that fit: lowest bill, then already used, then most room to grow.
 
@@ -688,6 +699,9 @@ class Decision(Shape):
         description="Every plan. Fits (best first), price_too_old, missing_proof, fails"
     )
     flip: Flip | None = Field(description="None when no number in the likely ranges changes it")
+    open_needs: list[OpenNeed] = Field(
+        default=[], description="One for each open question whose answer changes the pick"
+    )
     summary: str = Field(description="One plain sentence written by code")
 
     @model_validator(mode="after")
@@ -736,6 +750,10 @@ class Report(Shape):
     decision: Decision
     explanation: Explanation | None
     stories: list[Story] = []
+    stories_failed: list[str] | None = Field(
+        default=None,
+        description="Products whose story search failed. None when it was not written down",
+    )
     research_cost_usd: Amount
 
 
