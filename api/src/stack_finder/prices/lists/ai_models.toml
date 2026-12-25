@@ -1,2 +1,358 @@
 # ===== AI models =============================================================
-# None yet. rates.toml says how to write one.
+
+# Each model is a plan, at its standard pay-as-you-go price. Only price, limits and stated features.
+# Left out: Google's free tier. Its limits are only shown after signing in.
+
+[[product]]
+id = "openai"
+name = "OpenAI"
+vendor = "OpenAI"
+category = "ai_models"
+url = "https://developers.openai.com/api/docs/pricing"
+logo = { file = "openai.png", from = "https://openai.com/apple-icon.png" }
+checked = 2026-12-25T02:00:00Z
+
+[product.sources]
+pricing = { url = "https://developers.openai.com/api/docs/pricing", covers = "prices" }
+luna = { url = "https://developers.openai.com/api/docs/models/gpt-6-luna", covers = "prices" }
+terra = { url = "https://developers.openai.com/api/docs/models/gpt-6.1-terra", covers = "prices" }
+sol = { url = "https://developers.openai.com/api/docs/models/gpt-6.2-sol", covers = "prices" }
+data = { url = "https://developers.openai.com/api/docs/guides/your-data", covers = "docs" }
+
+[product.features]
+no_training = { value = true, under = "", from = "data", quote = "As of March 1, 2023, data sent to the OpenAI API is not used to train or improve OpenAI models (unless you explicitly opt in to share data with us).", section = "Data controls in the OpenAI platform" }
+
+[[product.plans]]
+id = "gpt-6-luna"
+name = "GPT-6 Luna"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 0.1, under = "", from = "luna", quote = "Standard rates for `gpt-6-luna` (short context). | Metric | Price | Unit | | Input | $0.1 | 1M tokens", section = "Text tokens", note = "Input read from the cache costs $0.01, and writing to it $0.125. Batch is half price and Fast mode is double. Keeping the data in one region adds 10%." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 0.5, under = "", from = "luna", quote = "Standard rates for `gpt-6-luna` (short context). | Metric | Price | Unit | | Input | $0.1 | 1M tokens | Cached input | $0.01 | 1M tokens | | Cache writes | $0.125 | 1M tokens | | Output | $0.5 | 1M tokens", section = "Text tokens", note = "The tokens it uses to reason count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 272, under = "", from = "pricing", quote = "use Short for requests with up to 272,000 input tokens, including cached input.", section = "Pricing", note = "Past this, a prompt costs more. See the plan for long prompts" },
+]
+[product.plans.features]
+image_input = { value = true, under = "", from = "luna", quote = "Input modalities: text, image", section = "Model details" }
+tool_use = { value = true, under = "", from = "luna", quote = "Supported features streaming structured_outputs function_calling", section = "Supported features", note = "In the Chat Completions API, only with reasoning turned off" }
+structured_output = { value = true, under = "", from = "luna", quote = "Supported features streaming structured_outputs", section = "Supported features" }
+
+[[product.plans]]
+id = "gpt-6-luna-long"
+name = "GPT-6 Luna, long prompts"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 0.20, under = "", from = "pricing", quote = "gpt-6-luna | $0.10 | $0.50 | $0.01 | $0.125 | $0.25 | $0.20 | $0.75", section = "Standard pricing data", also = [{ from = "pricing", quote = "Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output", section = "Standard pricing data" }, { from = "pricing", quote = "Prices per 1M tokens.", section = "Pricing" }], note = "The price for a prompt over 272,000 tokens. Shorter prompts cost less, so a real mix of both costs less than this bill. Batch is half price and Fast mode is double. Keeping the data in one region adds 10%." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 0.75, under = "", from = "pricing", quote = "gpt-6-luna | $0.10 | $0.50 | $0.01 | $0.125 | $0.25 | $0.20 | $0.75", section = "Standard pricing data", also = [{ from = "pricing", quote = "Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output", section = "Standard pricing data" }, { from = "pricing", quote = "Prices per 1M tokens.", section = "Pricing" }], note = "The price for a prompt over 272,000 tokens. The tokens it uses to reason count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 922, under = "", from = "luna", quote = "Maximum input tokens: 922,000", section = "Model details" },
+]
+[product.plans.features]
+image_input = { value = true, under = "", from = "luna", quote = "Input modalities: text, image", section = "Model details" }
+tool_use = { value = true, under = "", from = "luna", quote = "Supported features streaming structured_outputs function_calling", section = "Supported features", note = "In the Chat Completions API, only with reasoning turned off" }
+structured_output = { value = true, under = "", from = "luna", quote = "Supported features streaming structured_outputs", section = "Supported features" }
+
+[[product.plans]]
+id = "gpt-6-1-terra"
+name = "GPT-6.1 Terra"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 1, under = "", from = "terra", quote = "Standard rates for `gpt-6.1-terra` (short context). | Metric | Price | Unit | | Input | $1 | 1M tokens", section = "Text tokens", note = "Input read from the cache costs $0.05, and writing to it $1.25. Batch is half price and Fast mode is double. Keeping the data in one region adds 10%." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 5, under = "", from = "terra", quote = "Standard rates for `gpt-6.1-terra` (short context). | Metric | Price | Unit | | Input | $1 | 1M tokens | Cached input | $0.05 | 1M tokens | | Cache writes | $1.25 | 1M tokens | | Output | $5 | 1M tokens", section = "Text tokens", note = "The tokens it uses to reason count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 272, under = "", from = "pricing", quote = "use Short for requests with up to 272,000 input tokens, including cached input.", section = "Pricing", note = "Past this, a prompt costs more. See the plan for long prompts" },
+]
+[product.plans.features]
+image_input = { value = true, under = "", from = "terra", quote = "Input modalities: text, image", section = "Model details" }
+tool_use = { value = true, under = "", from = "terra", quote = "Supported features streaming structured_outputs function_calling", section = "Supported features", note = "Only in the Responses API" }
+structured_output = { value = true, under = "", from = "terra", quote = "Supported features streaming structured_outputs", section = "Supported features" }
+
+[[product.plans]]
+id = "gpt-6-1-terra-long"
+name = "GPT-6.1 Terra, long prompts"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 2.00, under = "", from = "pricing", quote = "gpt-6.1-terra | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 | $2.00 | $7.50", section = "Standard pricing data", also = [{ from = "pricing", quote = "Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output", section = "Standard pricing data" }, { from = "pricing", quote = "Prices per 1M tokens.", section = "Pricing" }], note = "The price for a prompt over 272,000 tokens. Shorter prompts cost less, so a real mix of both costs less than this bill. Batch is half price and Fast mode is double. Keeping the data in one region adds 10%." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 7.50, under = "", from = "pricing", quote = "gpt-6.1-terra | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 | $2.00 | $7.50", section = "Standard pricing data", also = [{ from = "pricing", quote = "Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output", section = "Standard pricing data" }, { from = "pricing", quote = "Prices per 1M tokens.", section = "Pricing" }], note = "The price for a prompt over 272,000 tokens. The tokens it uses to reason count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 922, under = "", from = "terra", quote = "Maximum input tokens: 922,000", section = "Model details" },
+]
+[product.plans.features]
+image_input = { value = true, under = "", from = "terra", quote = "Input modalities: text, image", section = "Model details" }
+tool_use = { value = true, under = "", from = "terra", quote = "Supported features streaming structured_outputs function_calling", section = "Supported features", note = "Only in the Responses API" }
+structured_output = { value = true, under = "", from = "terra", quote = "Supported features streaming structured_outputs", section = "Supported features" }
+
+[[product.plans]]
+id = "gpt-6-2-sol"
+name = "GPT-6.2 Sol"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 2, under = "", from = "sol", quote = "Standard rates for `gpt-6.2-sol` (short context). | Metric | Price | Unit | | Input | $2 | 1M tokens", section = "Text tokens", note = "Input read from the cache costs $0.1, and writing to it $2.5. Batch is half price and Fast mode is double. Keeping the data in one region adds 10%." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 10, under = "", from = "sol", quote = "Standard rates for `gpt-6.2-sol` (short context). | Metric | Price | Unit | | Input | $2 | 1M tokens | Cached input | $0.1 | 1M tokens | | Cache writes | $2.5 | 1M tokens | | Output | $10 | 1M tokens", section = "Text tokens", note = "The tokens it uses to reason count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 272, under = "", from = "pricing", quote = "use Short for requests with up to 272,000 input tokens, including cached input.", section = "Pricing", note = "Past this, a prompt costs more. See the plan for long prompts" },
+]
+[product.plans.features]
+image_input = { value = true, under = "", from = "sol", quote = "Input modalities: text, image", section = "Model details" }
+tool_use = { value = true, under = "", from = "sol", quote = "Supported features streaming structured_outputs function_calling", section = "Supported features" }
+structured_output = { value = true, under = "", from = "sol", quote = "Supported features streaming structured_outputs", section = "Supported features" }
+
+[[product.plans]]
+id = "gpt-6-2-sol-long"
+name = "GPT-6.2 Sol, long prompts"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 4.00, under = "", from = "pricing", quote = "gpt-6.2-sol | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00", section = "Standard pricing data", also = [{ from = "pricing", quote = "Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output", section = "Standard pricing data" }, { from = "pricing", quote = "Prices per 1M tokens.", section = "Pricing" }], note = "The price for a prompt over 272,000 tokens. Shorter prompts cost less, so a real mix of both costs less than this bill. Batch is half price and Fast mode is double. Keeping the data in one region adds 10%." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 15.00, under = "", from = "pricing", quote = "gpt-6.2-sol | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00", section = "Standard pricing data", also = [{ from = "pricing", quote = "Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output", section = "Standard pricing data" }, { from = "pricing", quote = "Prices per 1M tokens.", section = "Pricing" }], note = "The price for a prompt over 272,000 tokens. The tokens it uses to reason count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 922, under = "", from = "sol", quote = "Maximum input tokens: 922,000", section = "Model details" },
+]
+[product.plans.features]
+image_input = { value = true, under = "", from = "sol", quote = "Input modalities: text, image", section = "Model details" }
+tool_use = { value = true, under = "", from = "sol", quote = "Supported features streaming structured_outputs function_calling", section = "Supported features" }
+structured_output = { value = true, under = "", from = "sol", quote = "Supported features streaming structured_outputs", section = "Supported features" }
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "claude"
+name = "Claude"
+vendor = "Anthropic"
+category = "ai_models"
+url = "https://platform.claude.com/docs/en/about-claude/pricing"
+logo = { file = "claude.png", from = "https://platform.claude.com/apple-touch-icon.png" }
+checked = 2026-12-25T02:00:00Z
+
+[product.sources]
+pricing = { url = "https://platform.claude.com/docs/en/about-claude/pricing", covers = "prices" }
+models = { url = "https://platform.claude.com/docs/en/about-claude/models/overview", covers = "prices" }
+structured = { url = "https://platform.claude.com/docs/en/build-with-claude/structured-outputs", covers = "docs" }
+training = { url = "https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training", covers = "docs" }
+
+[product.features]
+image_input = { value = true, under = "", from = "models", quote = "All current models support text and image input, text output, multilingual capabilities, and tool use.", section = "Latest models" }
+tool_use = { value = true, under = "", from = "models", quote = "All current models support text and image input, text output, multilingual capabilities, and tool use.", section = "Latest models" }
+structured_output = { value = true, under = "", from = "structured", quote = "Structured outputs are available on every model", section = "Availability", also = [{ from = "structured", quote = "Claude returns JSON that follows your schema in the response’s text content block.", section = "How structured outputs work" }] }
+no_training = { value = true, under = "", from = "training", quote = "By default, we will not use your inputs or outputs from our commercial products (e.g. Claude for Work, Anthropic API, Claude Gov, etc.) to train our models.", section = "Is my data used for model training?", note = "Feedback you send them is different: they may train on that" }
+
+[[product.plans]]
+id = "haiku-5-5"
+name = "Claude Haiku 5.5"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 0.10, under = "", from = "pricing", quote = "Claude Haiku 5.5 (for prompts up to 100,000 tokens) | $0.10 / MTok | $0.125 / MTok | $0.20 / MTok | $0.01 / MTok | $0.50 / MTok", section = "Model pricing", also = [{ from = "pricing", quote = "Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens", section = "Model pricing" }, { from = "pricing", quote = "MTok: Million tokens.", section = "Model pricing" }], note = "Input read from the cache costs $0.01, and writing to it $0.125. Batch is half price. Running only in the US adds 10%. Tax is not included." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 0.50, under = "", from = "pricing", quote = "Claude Haiku 5.5 (for prompts up to 100,000 tokens) | $0.10 / MTok | $0.125 / MTok | $0.20 / MTok | $0.01 / MTok | $0.50 / MTok", section = "Model pricing", also = [{ from = "pricing", quote = "Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens", section = "Model pricing" }, { from = "pricing", quote = "MTok: Million tokens.", section = "Model pricing" }], note = "The tokens it uses to think count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 100, under = "", from = "pricing", quote = "Claude Haiku 5.5 (for prompts up to 100,000 tokens)", section = "Model pricing", note = "Past this, a prompt costs more. See the plan for long prompts" },
+]
+
+[[product.plans]]
+id = "haiku-5-5-long"
+name = "Claude Haiku 5.5, long prompts"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 0.50, under = "", from = "pricing", quote = "Claude Haiku 5.5 (for prompts over 100,000 tokens) | $0.50 / MTok | $0.625 / MTok | $1 / MTok | $0.05 / MTok | $2.50 / MTok", section = "Model pricing", also = [{ from = "pricing", quote = "Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens", section = "Model pricing" }, { from = "pricing", quote = "MTok: Million tokens.", section = "Model pricing" }], note = "The price for a prompt over 100,000 tokens. Shorter prompts cost less, so a real mix of both costs less than this bill. Batch is half price. Running only in the US adds 10%. Tax is not included." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 2.50, under = "", from = "pricing", quote = "Claude Haiku 5.5 (for prompts over 100,000 tokens) | $0.50 / MTok | $0.625 / MTok | $1 / MTok | $0.05 / MTok | $2.50 / MTok", section = "Model pricing", also = [{ from = "pricing", quote = "Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens", section = "Model pricing" }, { from = "pricing", quote = "MTok: Million tokens.", section = "Model pricing" }], note = "The price for a prompt over 100,000 tokens. The tokens it uses to think count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 1000, under = "Claude Haiku 5.5", from = "models", quote = "Context window 1M tokens", section = "Latest models", note = "The prompt and the answer share it" },
+]
+
+[[product.plans]]
+id = "sonnet-5-6"
+name = "Claude Sonnet 5.6"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 2, under = "Claude Sonnet 5.6", from = "models", quote = "Pricing $2 / input MTok, $10 / output MTok", section = "Latest models", note = "MTok means a million tokens. Input read from the cache costs $0.10, and writing to it $2.50. Batch is half price. Running only in the US adds 10%. Tax is not included." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 10, under = "Claude Sonnet 5.6", from = "models", quote = "Pricing $2 / input MTok, $10 / output MTok", section = "Latest models", note = "MTok means a million tokens. The tokens it uses to think count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 1000, under = "Claude Sonnet 5.6", from = "models", quote = "Context window 1M tokens", section = "Latest models", note = "The prompt and the answer share it" },
+]
+
+[[product.plans]]
+id = "opus-5-6"
+name = "Claude Opus 5.6"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 4, under = "Claude Opus 5.6", from = "models", quote = "Pricing $4 / input MTok, $20 / output MTok", section = "Latest models", note = "MTok means a million tokens. Input read from the cache costs $0.20, and writing to it $5. Batch is half price. Running only in the US adds 10%. Tax is not included." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 20, under = "Claude Opus 5.6", from = "models", quote = "Pricing $4 / input MTok, $20 / output MTok", section = "Latest models", note = "MTok means a million tokens. The tokens it uses to think count as output. Fast mode is double" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 1000, under = "Claude Opus 5.6", from = "models", quote = "Context window 1M tokens", section = "Latest models", note = "The prompt and the answer share it" },
+]
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "gemini"
+name = "Gemini"
+vendor = "Google"
+category = "ai_models"
+url = "https://ai.google.dev/gemini-api/docs/pricing"
+checked = 2026-12-25T02:00:00Z
+
+[product.sources]
+pricing = { url = "https://ai.google.dev/gemini-api/docs/pricing", covers = "prices" }
+lite = { url = "https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite", covers = "prices" }
+hydrogen = { url = "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen", covers = "prices" }
+helium = { url = "https://ai.google.dev/gemini-api/docs/models/gemini-helium", covers = "prices" }
+terms = { url = "https://ai.google.dev/gemini-api/terms", covers = "docs" }
+
+[product.features]
+no_training = { value = true, under = "", from = "terms", quote = "When you use Paid Services, including, for example, the paid quota of the Gemini API, Google doesn't use your prompts (including associated system instructions, cached content, and files such as images, videos, or documents) or responses to improve our products", section = "How Google Uses Your Data {#data-use-paid}", note = "Only when you pay. On the free tier, Google uses what you send to improve its products" }
+
+[[product.plans]]
+id = "gemini-3-5-flash-lite"
+name = "Gemini 3.5 Flash-Lite"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 0.30, under = "", from = "lite", quote = "Standard Feature Free Tier Paid Tier, per 1M tokens in USD Input price Free of charge $0.30 (text / image / video / audio)", section = "Pricing {#pricing}", note = "Input read from the cache costs $0.03, plus $1 an hour for each million tokens kept there. Batch is half price, and Priority costs 80% more. There is also a free tier. Its limits are only shown after you sign in, and Google uses what you send there to improve its products." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 2.50, under = "", from = "lite", quote = "Standard Feature Free Tier Paid Tier, per 1M tokens in USD Input price Free of charge $0.30 (text / image / video / audio) Output price (including thinking tokens) Free of charge $2.50", section = "Pricing {#pricing}", note = "The tokens it uses to think count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 1048.576, under = "", from = "lite", quote = "Input token limit 1,048,576", section = "gemini-3.5-flash-lite {#gemini-35-flash-lite}" },
+]
+[product.plans.features]
+image_input = { value = true, under = "", from = "lite", quote = "Inputs Text, Image, Video, Audio, and PDF", section = "gemini-3.5-flash-lite {#gemini-35-flash-lite}" }
+tool_use = { value = true, under = "", from = "lite", quote = "Function calling supported", section = "gemini-3.5-flash-lite {#gemini-35-flash-lite}" }
+structured_output = { value = true, under = "", from = "lite", quote = "Structured outputs supported", section = "gemini-3.5-flash-lite {#gemini-35-flash-lite}" }
+
+[[product.plans]]
+id = "gemini-4-hydrogen"
+name = "Gemini Hydrogen"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 1.50, under = "", from = "hydrogen", quote = "Standard Feature Free Tier Paid Tier, per 1M tokens in USD Input price Free of charge $1.50", section = "Pricing {#pricing}", note = "Input read from the cache costs $0.075. Writing to it costs extra from 12 January 2027. Batch is half price, and Priority costs 80% more. There is also a free tier. Its limits are only shown after you sign in, and Google uses what you send there to improve its products." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 7.50, under = "", from = "hydrogen", quote = "Standard Feature Free Tier Paid Tier, per 1M tokens in USD Input price Free of charge $1.50 Output price (including thinking tokens) Free of charge $7.50", section = "Pricing {#pricing}", note = "The tokens it uses to think count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 1048.576, under = "", from = "hydrogen", quote = "Context window (unified input and output token limit) 1,048,576", section = "gemini-4-hydrogen {#gemini-4-hydrogen}", note = "The prompt and the answer share it" },
+]
+[product.plans.features]
+image_input = { value = true, under = "", from = "hydrogen", quote = "Inputs Text, Image, Video, Audio", section = "gemini-4-hydrogen {#gemini-4-hydrogen}" }
+tool_use = { value = true, under = "", from = "hydrogen", quote = "Function calling supported", section = "gemini-4-hydrogen {#gemini-4-hydrogen}" }
+structured_output = { value = true, under = "", from = "hydrogen", quote = "Structured outputs supported", section = "gemini-4-hydrogen {#gemini-4-hydrogen}" }
+
+[[product.plans]]
+id = "gemini-helium"
+name = "Gemini Helium"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 1.50, under = "", from = "helium", quote = "Standard Feature Free Tier Paid Tier, per 1M tokens in USD Input price Free of charge $1.50", section = "Pricing {#pricing}", note = "Input read from the cache costs $0.075. Batch is half price, and Priority costs 80% more. There is also a free tier. Its limits are only shown after you sign in, and Google uses what you send there to improve its products." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 7.50, under = "", from = "helium", quote = "Standard Feature Free Tier Paid Tier, per 1M tokens in USD Input price Free of charge $1.50 Output price (including thinking tokens) Free of charge $7.50", section = "Pricing {#pricing}", note = "The tokens it uses to think count as output" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 1048.576, under = "", from = "helium", quote = "Context window (unified input and output token limit) 1,048,576", section = "gemini-helium {#gemini-helium}", note = "The prompt and the answer share it" },
+]
+[product.plans.features]
+image_input = { value = true, under = "", from = "helium", quote = "Inputs Text, Image, Video, Audio", section = "gemini-helium {#gemini-helium}" }
+tool_use = { value = true, under = "", from = "helium", quote = "Function calling supported", section = "gemini-helium {#gemini-helium}" }
+structured_output = { value = true, under = "", from = "helium", quote = "Structured outputs supported", section = "gemini-helium {#gemini-helium}" }
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "mistral"
+name = "Mistral"
+vendor = "Mistral AI"
+category = "ai_models"
+url = "https://mistral.ai/pricing/api/"
+logo = { file = "mistral.png", from = "https://docs.mistral.ai/apple-touch-icon.png" }
+checked = 2026-12-25T02:00:00Z
+
+[product.sources]
+pricing = { url = "https://mistral.ai/pricing/api/", covers = "prices" }
+nano = { url = "https://docs.mistral.ai/models/mistral-5-nano", covers = "docs" }
+flash = { url = "https://docs.mistral.ai/models/mistral-5-flash", covers = "docs" }
+large = { url = "https://docs.mistral.ai/models/mistral-large-4-0", covers = "prices" }
+features = { url = "https://docs.mistral.ai/inference/model-features", covers = "docs" }
+terms = { url = "https://legal.mistral.ai/terms/commercial-terms-of-service", covers = "docs" }
+opt_out = { url = "https://help.mistral.ai/en/articles/455207-can-i-opt-out-of-my-input-or-output-data-being-used-for-training", covers = "docs" }
+
+[[product.plans]]
+id = "mistral-5-nano"
+name = "Mistral 5 Nano"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 0.105, under = "", from = "pricing", quote = "Mistral 5 Nano | $0.105 | $0.0125 | $0.3", section = "Generalist models", also = [{ from = "pricing", quote = "Model | Input | Cached input | Output", section = "Generalist models" }, { from = "pricing", quote = "Prices /M Tokens", section = "Generalist models" }], note = "A preview model. Input read from the cache costs $0.0125. Batch and Priority have their own prices. Keeping the work in the EU or the US adds 10%. Tax is added." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 0.3, under = "", from = "pricing", quote = "Mistral 5 Nano | $0.105 | $0.0125 | $0.3", section = "Generalist models", also = [{ from = "pricing", quote = "Model | Input | Cached input | Output", section = "Generalist models" }, { from = "pricing", quote = "Prices /M Tokens", section = "Generalist models" }] },
+]
+limits = [
+  { metric = "prompt_ktok", value = 1000, under = "Mistral 5 Nano", from = "features", quote = "Max input 1M", section = "Specifications" },
+]
+[product.plans.features]
+image_input = { value = true, under = "Mistral 5 Nano", from = "features", quote = "Image input (vision) Yes", section = "Feature support" }
+tool_use = { value = true, under = "Mistral 5 Nano", from = "features", quote = "Function Calling Yes", section = "Feature support" }
+structured_output = { value = true, under = "Mistral 5 Nano", from = "features", quote = "Structured Outputs Yes", section = "Feature support" }
+no_training = { value = false, under = "", from = "terms", quote = "By using Labs or Preview Models, you acknowledge that (i) Mistral AI may use Customer Data and Outputs generated from Labs or Preview Models to train its artificial intelligence models", section = "4. Mistral AI Use of Customer Data and Outputs", also = [{ from = "nano", quote = "Mistral 5 Nano Mistral Ecosystem Open-Weight Public Preview", section = "Mistral 5 Nano" }], note = "It is a preview model, and turning off training does not count for those" }
+
+[[product.plans]]
+id = "mistral-5-flash"
+name = "Mistral 5 Flash"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 0.21, under = "", from = "pricing", quote = "Mistral 5 Flash | $0.21 | $0.025 | $0.6", section = "Generalist models", also = [{ from = "pricing", quote = "Model | Input | Cached input | Output", section = "Generalist models" }, { from = "pricing", quote = "Prices /M Tokens", section = "Generalist models" }], note = "A preview model. Input read from the cache costs $0.025. Batch and Priority have their own prices. Keeping the work in the EU or the US adds 10%. Tax is added." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 0.6, under = "", from = "pricing", quote = "Mistral 5 Flash | $0.21 | $0.025 | $0.6", section = "Generalist models", also = [{ from = "pricing", quote = "Model | Input | Cached input | Output", section = "Generalist models" }, { from = "pricing", quote = "Prices /M Tokens", section = "Generalist models" }] },
+]
+limits = [
+  { metric = "prompt_ktok", value = 1000, under = "Mistral 5 Flash", from = "features", quote = "Max input 1M", section = "Specifications" },
+]
+[product.plans.features]
+image_input = { value = true, under = "Mistral 5 Flash", from = "features", quote = "Image input (vision) Yes", section = "Feature support" }
+tool_use = { value = true, under = "Mistral 5 Flash", from = "features", quote = "Function Calling Yes", section = "Feature support" }
+structured_output = { value = true, under = "Mistral 5 Flash", from = "features", quote = "Structured Outputs Yes", section = "Feature support" }
+no_training = { value = false, under = "", from = "terms", quote = "By using Labs or Preview Models, you acknowledge that (i) Mistral AI may use Customer Data and Outputs generated from Labs or Preview Models to train its artificial intelligence models", section = "4. Mistral AI Use of Customer Data and Outputs", also = [{ from = "flash", quote = "Mistral 5 Flash Mistral Ecosystem Open-Weight Public Preview", section = "Mistral 5 Flash" }], note = "It is a preview model, and turning off training does not count for those" }
+
+[[product.plans]]
+id = "mistral-large-4"
+name = "Mistral Large 4"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 0.7, under = "", from = "large", quote = "Input (/M Tokens) $0.7", section = "Mistral Large 4", note = "Input read from the cache costs $0.07. Batch and Priority have their own prices. Keeping the work in the EU or the US adds 10%. Tax is added." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 2.1, under = "", from = "large", quote = "Output (/M Tokens) $2.1", section = "Mistral Large 4" },
+]
+limits = [
+  { metric = "prompt_ktok", value = 1000, under = "Mistral Large 4", from = "features", quote = "Context window 1M", section = "Specifications", note = "The prompt and the answer share it" },
+]
+[product.plans.features]
+image_input = { value = true, under = "Mistral Large 4", from = "features", quote = "Image input (vision) Yes", section = "Feature support" }
+tool_use = { value = true, under = "Mistral Large 4", from = "features", quote = "Function Calling Yes", section = "Feature support" }
+structured_output = { value = true, under = "Mistral Large 4", from = "features", quote = "Structured Outputs Yes", section = "Feature support" }
+no_training = { value = true, under = "", from = "opt_out", quote = "You may opt out of data training for Mistral Studio and related API services by following the steps below", section = "Opt out of Mistral Studio and API data training (via the Admin panel)", also = [{ from = "opt_out", quote = "disable the toggle to prevent API calls and related data from being used to improve Mistral’s services.", section = "Opt out of Mistral Studio and API data training (via the Admin panel)" }], note = "Only after you turn off a switch in the admin panel" }
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "deepseek"
+name = "DeepSeek"
+vendor = "DeepSeek"
+category = "ai_models"
+url = "https://api-docs.deepseek.com/quick_start/pricing/"
+checked = 2026-12-25T02:00:00Z
+
+[product.sources]
+pricing = { url = "https://api-docs.deepseek.com/quick_start/pricing/", covers = "prices" }
+vision = { url = "https://api-docs.deepseek.com/guides/vision/", covers = "docs" }
+
+[product.features]
+tool_use = { value = true, under = "", from = "pricing", quote = "Tool Calls | ✓ | ✓", section = "Model Details​", also = [{ from = "pricing", quote = "MODEL | deepseek-flash(1) | deepseek-v4-pro", section = "Model Details​" }] }
+structured_output = { note = "Its pages disagree. One API only promises valid JSON, not your own shape. Another says its format setting is fully supported, without naming a schema" }
+no_training = { note = "Its API terms do not say. Its privacy policy says what people type can be used to train models unless they opt out, but not whether that covers the API" }
+
+[[product.plans]]
+id = "deepseek-flash"
+name = "DeepSeek Flash"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 0.3, under = "", from = "pricing", quote = "1M INPUT TOKENS (CACHE MISS) | OFF-PEAK | $0.15 | $0.66 | PEAK | $0.3 | $1.32", section = "Model Details​", also = [{ from = "pricing", quote = "MODEL | deepseek-flash(1) | deepseek-v4-pro", section = "Model Details​" }], note = "The price at busy hours: 01:00 to 04:00 and 06:00 to 10:00 UTC, Monday to Friday, except Chinese public holidays. At other times it is half. Input read from the cache costs $0.006 at busy hours." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 1.2, under = "", from = "pricing", quote = "1M OUTPUT TOKENS | OFF-PEAK | $0.6 | $1.98 | PEAK | $1.2 | $3.96", section = "Model Details​", also = [{ from = "pricing", quote = "MODEL | deepseek-flash(1) | deepseek-v4-pro", section = "Model Details​" }], note = "The price at busy hours: 01:00 to 04:00 and 06:00 to 10:00 UTC, Monday to Friday, except Chinese public holidays. At other times it is half." },
+]
+limits = [
+  { metric = "prompt_ktok", value = 1000, under = "", from = "pricing", quote = "CONTEXT LENGTH | 1M", section = "Model Details​", note = "The prompt and the answer share it" },
+]
+[product.plans.features]
+image_input = { value = true, under = "", from = "vision", quote = "The `deepseek-flash` model accepts images alongside text", section = "Vision" }
+
+[[product.plans]]
+id = "deepseek-v4-pro"
+name = "DeepSeek V4 Pro"
+prices = [
+  { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 1.32, under = "", from = "pricing", quote = "1M INPUT TOKENS (CACHE MISS) | OFF-PEAK | $0.15 | $0.66 | PEAK | $0.3 | $1.32", section = "Model Details​", also = [{ from = "pricing", quote = "MODEL | deepseek-flash(1) | deepseek-v4-pro", section = "Model Details​" }], note = "The price at busy hours: 01:00 to 04:00 and 06:00 to 10:00 UTC, Monday to Friday, except Chinese public holidays. At other times it is half. Input read from the cache costs $0.044 at busy hours." },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 3.96, under = "", from = "pricing", quote = "1M OUTPUT TOKENS | OFF-PEAK | $0.6 | $1.98 | PEAK | $1.2 | $3.96", section = "Model Details​", also = [{ from = "pricing", quote = "MODEL | deepseek-flash(1) | deepseek-v4-pro", section = "Model Details​" }], note = "The price at busy hours: 01:00 to 04:00 and 06:00 to 10:00 UTC, Monday to Friday, except Chinese public holidays. At other times it is half." },
+]
+limits = [
+  { metric = "prompt_ktok", value = 1000, under = "", from = "pricing", quote = "CONTEXT LENGTH | 1M", section = "Model Details​", note = "The prompt and the answer share it" },
+]
+[product.plans.features]
+image_input = { value = false, under = "", from = "pricing", quote = "Vision | ✓ | Not supported", section = "Model Details​", also = [{ from = "pricing", quote = "MODEL | deepseek-flash(1) | deepseek-v4-pro", section = "Model Details​" }] }

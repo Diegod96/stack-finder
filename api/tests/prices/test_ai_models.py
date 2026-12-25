@@ -1,0 +1,140 @@
+"""AI models: every fact against its vendor's page, and bills worked out by hand."""
+
+from decimal import Decimal
+
+import pytest
+
+from stack_finder.prices.vendors import facts, listings
+from stack_finder.rules import decide
+from stack_finder.shapes import Decision, DecisionInputs, Estimate, SizeName
+from stack_finder.sizes import SIZES, for_category, sizes_for
+
+from .proof import check_fact, saved_pages
+
+PAGES = saved_pages("ai_models_pages.md")
+PRODUCTS = [x.product for x in listings().values() if x.product.category == "ai_models"]
+
+
+@pytest.mark.parametrize(
+    ("product", "plan", "input_usd", "output_usd", "prompt_ktok"),
+    [
+        ("openai", "gpt-6-luna", "0.1", "0.5", "272"),
+        ("openai", "gpt-6-luna-long", "0.2", "0.75", "922"),
+        ("openai", "gpt-6-1-terra", "1", "5", "272"),
+        ("openai", "gpt-6-1-terra-long", "2", "7.5", "922"),
+        ("openai", "gpt-6-2-sol", "2", "10", "272"),
+        ("openai", "gpt-6-2-sol-long", "4", "15", "922"),
+        ("claude", "haiku-5-5", "0.1", "0.5", "100"),
+        ("claude", "haiku-5-5-long", "0.5", "2.5", "1000"),
+        ("claude", "sonnet-5-6", "2", "10", "1000"),
+        ("claude", "opus-5-6", "4", "20", "1000"),
+        ("gemini", "gemini-3-5-flash-lite", "0.3", "2.5", "1048.576"),
+        ("gemini", "gemini-4-hydrogen", "1.5", "7.5", "1048.576"),
+        ("gemini", "gemini-helium", "1.5", "7.5", "1048.576"),
+        ("mistral", "mistral-5-nano", "0.105", "0.3", "1000"),
+        ("mistral", "mistral-5-flash", "0.21", "0.6", "1000"),
+        ("mistral", "mistral-large-4", "0.7", "2.1", "1000"),
+        # The busy-hour prices.
+        ("deepseek", "deepseek-flash", "0.3", "1.2", "1000"),
+        ("deepseek", "deepseek-v4-pro", "1.32", "3.96", "1000"),
+    ],
+)
+def test_prices_and_limits_are_on_the_page(
+    product: str, plan: str, input_usd: str, output_usd: str, prompt_ktok: str
+) -> None:
+    check_fact(PAGES, product, plan, "price input", (input_usd, 1), input_usd)
+    check_fact(PAGES, product, plan, "price output", (output_usd, 1), output_usd)
+    check_fact(PAGES, product, plan, "limit prompt_ktok", Decimal(prompt_ktok), "")
+
+
+@pytest.mark.parametrize(
+    ("product", "plans", "feature", "value", "words"),
+    [
+        ("openai", "", "image_input", True, "image"),
+        ("openai", "", "tool_use", True, "function_calling"),
+        ("openai", "", "structured_output", True, "structured_outputs"),
+        ("openai", "", "no_training", True, "not used to train"),
+        ("claude", "", "image_input", True, ""),
+        ("claude", "", "tool_use", True, ""),
+        ("claude", "", "structured_output", True, "every model"),
+        ("claude", "", "no_training", True, "will not use your inputs or outputs"),
+        ("gemini", "", "image_input", True, "Image"),
+        ("gemini", "", "tool_use", True, "Function calling"),
+        ("gemini", "", "structured_output", True, "Structured outputs"),
+        ("gemini", "", "no_training", True, "When you use Paid Services"),
+        ("mistral", "", "image_input", True, "Image input"),
+        ("mistral", "", "tool_use", True, "Function Calling"),
+        ("mistral", "", "structured_output", True, "Structured Outputs"),
+        ("mistral", "mistral-5-nano mistral-5-flash", "no_training", False, "Preview Models"),
+        ("mistral", "mistral-large-4", "no_training", True, "opt out"),
+        ("deepseek", "deepseek-flash", "image_input", True, "accepts images"),
+        ("deepseek", "deepseek-v4-pro", "image_input", False, "Not supported"),
+        ("deepseek", "", "tool_use", True, "Tool Calls"),
+    ],
+)
+def test_features_are_on_the_page(
+    product: str, plans: str, feature: str, value: bool, words: str
+) -> None:
+    check_fact(PAGES, product, plans, f"feature {feature}", value, words)
+
+
+def test_what_deepseek_does_not_say_stays_unknown() -> None:
+    unknown = {
+        (p.id, slot.key)
+        for product in PRODUCTS
+        for p in product.plans
+        for slot, fact in facts(p)
+        if fact.status == "unknown"
+    }
+    assert unknown == {
+        (f"deepseek/{plan}", feature)
+        for plan in ("deepseek-flash", "deepseek-v4-pro")
+        for feature in ("structured_output", "no_training")
+    }
+
+
+def at(name: SizeName, prompt_ktok: int | None = None) -> Decision:
+    size = for_category(next(s for s in SIZES if s.name == name), "ai_models")
+    if prompt_ktok:
+        n = Decimal(prompt_ktok)
+        usage = {**size.usage, "prompt_ktok": Estimate(low=n, value=n, high=n)}
+        size = size.model_copy(update={"usage": usage})
+    checked = PRODUCTS[0].plans[0].prices_checked_at
+    assert checked
+    inputs = DecisionInputs(category="ai_models", needs=[], size=size)
+    return decide(PRODUCTS, inputs, sizes_for("ai_models"), checked)
+
+
+@pytest.mark.parametrize(
+    ("plan", "demo", "side_project", "launch"),
+    [
+        # Million tokens in and out: 1 and 0.2, then 10 and 2, then 200 and 40.
+        ("openai/gpt-6-luna", "0.20", "2.00", "40.00"),  # 0.10 + 0.10, 1 + 1, 20 + 20
+        ("openai/gpt-6-luna-long", "0.35", "3.50", "70.00"),  # 0.20 + 0.15, 2 + 1.50, 40 + 30
+        ("claude/haiku-5-5", "0.20", "2.00", "40.00"),  # 0.10 + 0.10, 1 + 1, 20 + 20
+        ("claude/haiku-5-5-long", "1.00", "10.00", "200.00"),  # 0.50 + 0.50, 5 + 5, 100 + 100
+        ("claude/sonnet-5-6", "4.00", "40.00", "800.00"),  # 2 + 2, 20 + 20, 400 + 400
+        ("gemini/gemini-3-5-flash-lite", "0.80", "8.00", "160.00"),  # 0.30 + 0.50, 3 + 5, 60 + 100
+        ("mistral/mistral-5-nano", "0.165", "1.65", "33.00"),  # 0.105 + 0.06, 1.05 + 0.60, 21 + 12
+        ("mistral/mistral-large-4", "1.12", "11.20", "224.00"),  # 0.70 + 0.42, 7 + 4.20, 140 + 84
+        ("deepseek/deepseek-flash", "0.54", "5.40", "108.00"),  # 0.30 + 0.24, 3 + 2.40, 60 + 48
+    ],
+)
+def test_bills_match_the_sum_by_hand(plan: str, demo: str, side_project: str, launch: str) -> None:
+    by_hand: dict[SizeName, str] = {"demo": demo, "side_project": side_project, "launch": launch}
+    for name, usd in by_hand.items():
+        bill = next(r.bill for r in at(name).results if r.plan_id == plan)
+        assert bill.usd == Decimal(usd)
+
+
+@pytest.mark.parametrize(
+    ("short", "limit"),
+    [("claude/haiku-5-5", 100), ("openai/gpt-6-luna", 272), ("openai/gpt-6-1-terra", 272)],
+)
+def test_a_longer_prompt_moves_to_the_dearer_plan(short: str, limit: int) -> None:
+    def fits(prompt_ktok: int) -> set[str]:
+        return {r.plan_id for r in at("launch", prompt_ktok).results if r.status == "fits"}
+
+    assert {short, f"{short}-long"} <= fits(limit)
+    assert short not in fits(limit + 1)
+    assert f"{short}-long" in fits(limit + 1)
