@@ -13,7 +13,9 @@ from stack_finder.rules import decide
 from stack_finder.sample import sample_report
 from stack_finder.shapes import (
     AnyFact,
+    Decision,
     DecisionInputs,
+    Estimate,
     FactAsk,
     FailureReason,
     FeatureTest,
@@ -21,6 +23,7 @@ from stack_finder.shapes import (
     Need,
     Page,
     Product,
+    Project,
     ReaderSettings,
     Section,
     YesNoFact,
@@ -702,9 +705,8 @@ async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai
     facts = {fact["about"]: fact for fact in sent["pick"]["facts"]}
     assert "persistent_disk" not in facts
     assert facts["Locks held for a whole session"]["note"] == "Direct connections only"
-    assert facts["good to know"]["note"] == warning and facts["good to know"]["url"] == quote.url
-    limits = [fact for fact in sent["pick"]["facts"] if fact["about"] == "memory_gb limit"]
-    assert limits and {"plan_gives", "project_uses"} <= limits[0].keys()
+    assert facts["good to know"]["note"] == warning
+    assert facts["good to know"]["proof"] == [{"quote": quote.quote, "url": quote.url}]
     assert sent["pick"]["usd_per_month"] in decision.summary
     assert decision.flip and decision.open_needs
     changes = [decision.open_needs[0].sentence, decision.flip.sentence]
@@ -713,6 +715,96 @@ async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai
     assert "The open need" in needs
     assert not {"The other need", "The off need"} & {*needs}
     assert set(sent["runner_up"]) == {"tool", "plan", "usd_per_month"}
+
+
+def _ash(**size: Estimate) -> tuple[Project, list[Product], Decision]:
+    """A login service that the project already uses, as in the audit of the login facts."""
+
+    def fact(value: Any, *pages: str, note: str | None = None) -> dict[str, Any]:
+        quotes = [
+            {"quote": page, "url": f"https://a.example.com/{page}", "section": None}
+            | {"checked_at": NOW}
+            for page in pages
+        ]
+        return {"status": "verified", "value": value, "evidence": quotes, "note": note}
+
+    free = fact({"amount": 0, "currency": "USD", "usd": 0}, "price")
+    limits = [
+        # A saved run gives amounts back as 50000.0
+        {"metric": m, "value": fact(Decimal(value), "price"), "past_limit": fact("cutoff", "price")}
+        for m, value in (("monthly_users", "50000.0"), ("sso_connections", "0.0"))
+    ]
+    teams = fact(True, "price", "teams", note="Up to 100 active teams")
+    plan = {"id": "ash/free", "name": "Free", "prices_checked_at": NOW, "limits": limits}
+    plan |= {"prices": [{"id": "base", "label": "Free", "kind": "fixed", "price": free}]}
+    plan |= {"features": {"organizations": teams}}
+    about = {"id": "ash", "name": "Ash", "category": "logins", "plans": [plan]}
+    products = [Product.model_validate(PRODUCT.model_dump() | about)]
+    sizes = sizes_for("logins")
+    needs = [
+        _need("teams", "organizations", "must", ["logins"]),
+        _need("passkeys", "passkeys", "unknown", ["logins"]),
+    ]
+    usage: dict[Any, Estimate] = {**sizes[1].usage, **size}
+    inputs = DecisionInputs(
+        category="logins",
+        needs=needs,
+        size=sizes[1].model_copy(update={"usage": usage}),
+        uses=["ash", "fly-io"],
+    )
+    summary = "Notes for teams. Found in the code: Postgres, Runs a Dockerfile."
+    project = sample_report().project.model_copy(update={"summary": summary})
+    return project, products, decide(products, inputs, sizes, NOW)
+
+
+async def test_the_ai_reads_amounts_as_people_do_and_only_about_this_kind_of_tool(
+    conn: Conn, ai: Claude
+) -> None:
+    good = {"why": "Ash is free.", "setup_tip": "Keep to 100 teams."}
+    good |= {"setup_tip_url": "https://a.example.com/teams"}
+    ai.replies = [message(good)]
+    said = await explain(conn, "run", *_ash())
+    assert said.setup_tip_url == good["setup_tip_url"]
+    sent = _sent(ai)
+    assert sent["kind_of_tool"] == "login service"
+    assert sent["project"]["summary"] == "Notes for teams."
+    assert "Postgres" not in json.dumps(sent) and "Docker" not in json.dumps(sent)
+    assert sent["project"]["already_uses"] == ["Ash"]
+    facts = {fact["about"]: fact for fact in sent["pick"]["facts"]}
+    assert len(facts) == len(sent["pick"]["facts"])  # a note is sent once, whatever its quotes
+    assert facts["monthly_users limit"]["plan_gives"] == "50,000 users a month"
+    assert facts["monthly_users limit"]["assumed_use"] == "1,000 users a month"
+    assert "sso_connections limit" not in facts  # none of what nobody asked for
+    assert facts["The teams need"]["note"] == "Up to 100 active teams"
+    assert [x["url"][-5:] for x in facts["The teams need"]["proof"]] == ["price", "teams"]
+
+    # An amount that a person gave is a fact about the project.
+    given = Estimate(value=Decimal(4000), low=Decimal(4000), high=Decimal(4000))
+    await explain(conn, "run", *_ash(monthly_users=given))
+    limit = next(f for f in _sent(ai)["pick"]["facts"] if f["about"] == "monthly_users limit")
+    assert limit["project_uses"] == "4,000 users a month" and "assumed_use" not in limit
+
+
+@pytest.mark.parametrize(
+    ("words", "fine"),
+    [
+        # The first two are from the audits.
+        ("Ash covers up to 50000.0 users, and this project uses 1000.0.", False),
+        ("The project has no confirmed need for logins yet, so this is a low estimate.", False),
+        ("The app does not need the passkeys need.", False),
+        ("Ash covers up to 60,000 users.", False),
+        ("Ash covers up to 50,000 users, and we assume this project has 1,000.", True),
+        ("Ash covers 50000 users a month, far more than the assumed 1000.", True),
+        ("Nobody has said yet if the app needs passkeys.", True),
+    ],
+)
+async def test_a_guess_or_an_open_question_is_never_told_as_a_fact(
+    conn: Conn, ai: Claude, words: str, fine: bool
+) -> None:
+    good = {"why": "Ash is free.", "setup_tip": "x", "setup_tip_url": None}
+    ai.replies = [message(good | {"why": f"Ash is free. {words}"}), message(good)]
+    await explain(conn, "run", *_ash())
+    assert ai.models == ([CHEAP] if fine else [CHEAP, STRONG])
 
 
 async def test_a_tiny_bill_is_not_sent_as_free(conn: Conn, ai: Claude) -> None:
