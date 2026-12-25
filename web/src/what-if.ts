@@ -1,5 +1,5 @@
 // Questions for /api/decide about what else could happen. The API works out every answer.
-import type { Decision, DecisionInputs, Flip, Metric, Need, Size } from "./api";
+import type { Decision, DecisionInputs, Flip, GrowthStep, Metric, Need, Size } from "./api";
 import { ABOUT } from "./categories/index.ts";
 
 export type Zone = {
@@ -114,4 +114,9 @@ export async function askWhatIf(
       : []),
   ]);
   return found;
+}
+
+/** The plan's step in the answer for another size. There is none when that answer leaves the plan out. */
+export function stepIn(best: Decision | undefined, id: string, size: Size["name"]): GrowthStep | undefined {
+  return best?.results.find((r) => r.plan_id === id)?.growth.find((g) => g.size === size);
 }
