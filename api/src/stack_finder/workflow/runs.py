@@ -200,7 +200,7 @@ async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> 
                 "created_at": state.get("decided_at"),
                 "project": request.project,
                 "products": products,
-                "sizes": sizes_for(request.category),
+                "sizes": sizes_for(request.category, request.project),
                 "decision": state.get("decision"),
                 "explanation": state.get("explanation"),
                 "stories": found.stories,

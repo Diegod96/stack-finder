@@ -6,12 +6,21 @@ from typing import Any
 import pytest
 from httpx import ASGITransport, AsyncClient
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg.types.json import Jsonb
 
 from stack_finder import prices, workflow
 from stack_finder.ai import AIError
 from stack_finder.app import app
 from stack_finder.db import Conn
-from stack_finder.shapes import MoneyFact, NumberFact, PastLimitFact, Story, YesNoFact
+from stack_finder.shapes import (
+    CodeRef,
+    MemoryAsk,
+    MoneyFact,
+    NumberFact,
+    PastLimitFact,
+    Story,
+    YesNoFact,
+)
 from stack_finder.workflow import steps
 from stack_finder.workflow.missing import Missing, with_found
 
@@ -48,6 +57,39 @@ async def test_a_whole_run_over_http(
     assert costs == sorted(costs) and costs[-1] == run.cost_usd
     assert [e for e in run.events if e.step == "first_tool"][-1].cost_usd == COST
     assert {a.question for a in world.asks} == {"Does the Small plan support Postgres?"}
+
+
+async def test_the_memory_a_project_asks_for_is_one_step_away(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    line = CodeRef(path="chart/values.yaml", line=8, snippet="memory: 3Gi", url="https://a.com")
+    project = request().project
+    project.memory = [MemoryAsk(gb=Decimal(3), evidence=line)] * 2
+    await db.execute(
+        "insert into projects (id, project) values (%s, %s)",
+        [project.id, Jsonb(project.model_dump(mode="json"))],
+    )
+    await db.commit()
+    for p in world.products:
+        p.category = "server"
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        asked = {"project_id": "p1", "category": "server"}
+        sizes = (await client.get("/api/sizes", params=asked)).json()
+        guesses = (await client.get("/api/sizes")).json()
+        assert [s["usage"]["memory_gb"]["value"] for s in sizes] == [6, 6, 6]
+        assert [s["usage"]["memory_gb"]["value"] for s in guesses] == [0.25, 0.5, 2]
+        for wrong, status in (({"category": "server"}, 422), (asked | {"project_id": "x"}, 404)):
+            assert (await client.get("/api/sizes", params=wrong)).status_code == status
+
+        # The report starts from the same amounts, but what a person typed is what counts.
+        typed = {"value": 1, "low": 1, "high": 1}
+        size = sizes[1] | {"usage": sizes[1]["usage"] | {"memory_gb": typed}}
+        body = {"project": project.model_dump(mode="json"), "category": "server", "size": size}
+        run = await finished(db, (await client.post("/api/runs", json=body)).json()["id"])
+    assert run.report, run.error
+    assert [s.usage["memory_gb"].value for s in run.report.sizes] == [6, 6, 6]
+    assert run.report.decision.inputs.size.usage["memory_gb"].value == 1
 
 
 async def test_known_facts_cost_nothing(db: Conn, db_url: str, world: World) -> None:

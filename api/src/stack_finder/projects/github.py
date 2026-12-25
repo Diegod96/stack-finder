@@ -20,7 +20,14 @@ from .net import ProjectNotReadable, read_limited
 API = "https://api.github.com"
 # Public files at a commit. Needs no login, and does not use up the 60 free API calls an hour.
 RAW = "https://raw.githubusercontent.com"
-MAX_FILES = {"manifest": 20, "config": 20, "readme": 3, "database": 40, "source": 150}
+MAX_FILES = {
+    "manifest": 20,
+    "config": 20,
+    "readme": 3,
+    "database": 40,
+    "source": 150,
+    "kubernetes": 20,
+}
 # More files for each category with its own needs: source files, when the ones above are not all of
 # them, and then web pages.
 MORE_FILES = 10
@@ -89,6 +96,7 @@ async def read_github(source: ProjectSource) -> Project:
         or "The project does not say what it does.",
         needs=needs,
         uses=findings.uses,
+        memory=findings.memory,
         unknowns=unknowns,
         read_at=datetime.now(UTC),
     )
@@ -139,6 +147,8 @@ async def _read_files(
             partial.add(kind)
         elif kind:
             groups[kind].append(path)
+            if kind == "kubernetes":  # Read for its memory only.
+                partial.add("other")
         elif is_page(path) and entry["type"] == "blob" and entry["size"] <= MAX_FILE_BYTES:
             pages.append(path)
         elif entry["type"] != "tree" and could_be_code(path):
@@ -169,7 +179,7 @@ async def _read_files(
     chosen: list[str] = []
     notes: list[str] = []
     for kind, paths in groups.items():
-        by_depth = kind in ("manifest", "config")
+        by_depth = kind in ("manifest", "config", "kubernetes")
         paths.sort(key=lambda p: (p != linked, p.count("/"), p) if by_depth else reading_order(p))
         chosen += paths[: MAX_FILES[kind]]
         if (skipped := len(paths) - MAX_FILES[kind]) > 0:
