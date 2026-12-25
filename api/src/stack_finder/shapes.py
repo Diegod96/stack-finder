@@ -43,7 +43,8 @@ SizeName = Literal["demo", "side_project", "launch"]
 # What a project uses and what a plan limits or charges for.
 # active_hours: hours a month the project is busy, 0 to 730. vcpu: average processors in use.
 # monthly_users: people who sign in at least once a month. sso_connections: companies whose
-# people sign in with their own system. payments: a month. payment_usd: the average payment.
+# people sign in with their own system. sso_users: the people who do. payments: a month.
+# payment_usd: the average payment.
 # emails: a month. emails_per_day: on the busiest day. input_mtok and output_mtok: millions of
 # tokens a month. prompt_ktok: the longest prompt, in thousands of tokens.
 Metric = Literal[
@@ -54,6 +55,7 @@ Metric = Literal[
     "active_hours",
     "monthly_users",
     "sso_connections",
+    "sso_users",
     "payments",
     "payment_usd",
     "emails",
@@ -69,7 +71,7 @@ METRICS: dict[Category, tuple[Metric, ...]] = {
     "database": _MACHINE,
     "app_hosting": _MACHINE,
     "server": _MACHINE,
-    "logins": ("monthly_users", "sso_connections"),
+    "logins": ("monthly_users", "sso_connections", "sso_users"),
     "payments": ("payments", "payment_usd"),
     "email": ("emails", "emails_per_day"),
     "ai_models": ("input_mtok", "output_mtok", "prompt_ktok"),
@@ -99,7 +101,7 @@ KEY_METRICS: dict[Category, tuple[Metric, ...]] = {
     "ai_models": ("input_mtok", "output_mtok"),
 }
 # Most projects use none of these, and then a plan need not state them.
-ONLY_WHEN_USED: tuple[Metric, ...] = ("sso_connections",)
+ONLY_WHEN_USED: tuple[Metric, ...] = ("sso_connections", "sso_users")
 
 Feature = Literal[
     "postgres",
@@ -369,6 +371,17 @@ class Plan(Shape):
         description="The whole bill is $0 up to this much a month. Past it, all of it is "
         "charged, not only the rest",
     )
+    good_to_know: list[YesNoFact] = Field(
+        default=[],
+        description="What a person must read before they buy this plan, and no need or limit "
+        "says. The sentence is the fact's `note`, and its quotes prove it. Never affects the pick",
+    )
+    eu_copy_of: str | None = Field(
+        default=None,
+        description="The plan id this one is the European price of. It takes that plan's place "
+        "when Europe is a must, and is left out otherwise: the two often cost the same, "
+        "and that would be a tie",
+    )
     prices_checked_at: AwareDatetime | None = Field(
         description="Last time the price page was read and matched. None if never"
     )
@@ -385,6 +398,8 @@ class Plan(Shape):
         shares = {p.id for p in self.prices if p.percent}
         if any(p.offsets in shares for p in self.prices):
             raise ValueError("a credit cannot offset a percentage")
+        if any(fact.value and not fact.note for fact in self.good_to_know):
+            raise ValueError("what is good to know is said in the note")
         return self
 
 
@@ -515,6 +530,10 @@ class Size(Shape):
 
     @model_validator(mode="after")
     def _complete(self) -> Self:
+        if "monthly_users" in self.usage and "sso_users" not in self.usage:
+            # Saved before this amount was added
+            nobody = Estimate(value=Decimal(0), low=Decimal(0), high=Decimal(0))
+            self.usage["sso_users"] = nobody
         if not any(self.covers(category) for category in METRICS):
             raise ValueError("a size sets every amount of a category")
         hours = self.usage.get("active_hours")

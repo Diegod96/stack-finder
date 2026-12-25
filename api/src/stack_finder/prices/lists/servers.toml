@@ -239,8 +239,7 @@ limits = [
 # -----------------------------------------------------------------------------
 
 # Left out, though cheaper: vc2-1c-0.5gb-v6 has no IPv4 address, and vc2-1c-0.5gb-free is given
-# at random to people who apply (vultr.com/free-tier-program). The limit of 5 for vc2-1c-0.5gb is
-# from vultr.com/resources/faq, which our page reader cannot open.
+# at random to people who apply (vultr.com/free-tier-program).
 
 [[product]]
 id = "vultr"
@@ -249,7 +248,7 @@ vendor = "Vultr"
 category = "server"
 url = "https://www.vultr.com/products/cloud-compute/"
 logo = { file = "vultr.png", from = "https://www.vultr.com/apple-touch-icon.png" }
-checked = 2026-12-24T21:44:00Z
+checked = 2026-12-25T02:18:00Z
 
 [product.sources]
 plans = { url = "https://api.vultr.com/v2/plans", kind = "data", covers = "prices" }
@@ -262,6 +261,8 @@ backups = { url = "https://docs.vultr.com/support/platform/billing/how-much-does
 root = { url = "https://docs.vultr.com/support/products/compute/instances/why-did-i-not-receive-an-email-with-my-vultr-instance-root-password", covers = "docs" }
 regions = { url = "https://api.vultr.com/v2/regions", kind = "data", covers = "docs" }
 docker = { url = "https://docs.vultr.com/how-to-use-vultrs-docker-marketplace-application", covers = "docs" }
+# It has blocked our reader before. No price is on it, so a day when it fails changes nothing.
+faq = { url = "https://www.vultr.com/resources/faq/", covers = "docs" }
 full_disk = { url = "https://docs.vultr.com/support/products/compute/instances/how-do-i-recover-access-to-a-vultr-instance-that-is-at-100-disk-usage", covers = "docs" }
 
 [product.features]
@@ -276,7 +277,7 @@ id = "vc2-1c-0.5gb"
 name = "vc2-1c-0.5gb"
 region = "New Jersey (ewr)"
 prices = [
-  { id = "base", label = "vc2-1c-0.5gb", value = 3.5, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5', note = "Vultr means this one for early development and testing. It cannot be ordered through the API, and an account can have at most 5" },
+  { id = "base", label = "vc2-1c-0.5gb", value = 3.5, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5' },
   { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" },
 ]
 limits = [
@@ -284,6 +285,10 @@ limits = [
   { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1' },
   { metric = "storage_gb", value = 10, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
   { metric = "transfer_gb", value = 2560, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "512 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+]
+good_to_know = [
+  { from = "faq", quote = "The $3.50 plan is similar to the $2.50 plan but it also includes an IPv4 address by default. The limit on the $3.50 plan is 5 instances per account. Their primary purpose is for early development and testing of ideas before upgrading or snapshot re-deployment to a larger permanent instance. These plans are not available for API automation.", under = "", note = "Vultr means this server for early development and testing, allows 5 for each account, and does not sell it through its API" },
+  { from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"]', also = [{ from = "regions", quote = '"id":"ewr","city":"New Jersey","country":"US"' }], under = "", note = "It is sold in New Jersey only" },
 ]
 [product.plans.features]
 eu_region = { value = false, from = "plans", quote = '"locations":["ewr"]', note = "Sold in New Jersey only" }

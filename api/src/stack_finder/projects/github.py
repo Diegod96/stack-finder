@@ -13,7 +13,7 @@ import httpx
 
 from ..categories import ABOUT, FEATURES
 from ..shapes import Project, ProjectSource
-from .code import Repo, analyse, could_be_code, kind_of, reading_order
+from .code import Repo, analyse, could_be_code, is_page, kind_of, reading_order
 from .needs import build_needs
 from .net import ProjectNotReadable, read_limited
 
@@ -21,7 +21,8 @@ API = "https://api.github.com"
 # Public files at a commit. Needs no login, and does not use up the 60 free API calls an hour.
 RAW = "https://raw.githubusercontent.com"
 MAX_FILES = {"manifest": 20, "config": 20, "readme": 3, "database": 40, "source": 150}
-# More source files for each category with its own needs, when the ones above are not all of them.
+# More files for each category with its own needs: source files, when the ones above are not all of
+# them, and then web pages.
 MORE_FILES = 10
 MAX_FILE_BYTES = 200_000
 AT_ONCE = 16
@@ -125,6 +126,7 @@ async def _read_files(
     groups: dict[str, list[str]] = {kind: [] for kind in MAX_FILES}
     too_big: list[str] = []
     partial: set[str] = set()
+    pages: list[str] = []
     linked = ""  # The file that a Dockerfile at the top points to.
     for entry in tree:
         path = str(entry["path"])
@@ -136,6 +138,8 @@ async def _read_files(
             partial.add(kind)
         elif kind:
             groups[kind].append(path)
+        elif is_page(path) and entry["type"] == "blob" and entry["size"] <= MAX_FILE_BYTES:
+            pages.append(path)
         elif entry["type"] != "tree" and could_be_code(path):
             partial.add("other")
 
@@ -176,10 +180,14 @@ async def _read_files(
         notes.append(f"Too big to read: {_some(too_big)}")
 
     rest = groups["source"][MAX_FILES["source"] :]
+    pages.sort(key=lambda p: (p.count("/"), p))
     more = [
         path
         for about in ABOUT.values()
-        for path in [p for p in rest if about.read_first.search(p)][:MORE_FILES]
+        for path in [
+            *(p for p in rest if about.read_first.search(p)),
+            *sorted(pages, key=lambda p: not about.read_first.search(p)),
+        ][:MORE_FILES]
     ]
     more = list(dict.fromkeys(more))
 

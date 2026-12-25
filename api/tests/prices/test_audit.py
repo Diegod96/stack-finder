@@ -16,6 +16,7 @@ from .proof import check_fact, saved_pages
 PAGES = saved_pages("audit_pages.md")
 GIB = Decimal("1.073741824")  # GB
 PER_GIB = 1 / GIB
+TIB = 1024 * GIB
 GIB_PRICE = "per GiB"
 LAUNCH = "launch-0.25cu launch-0.5cu launch-1cu"
 PAID = "0.1c-256mb 0.5c-1g 1c-2g 1c-4g"
@@ -25,6 +26,10 @@ CASES: list[tuple[str, str, str, object, str]] = [
     # Databases
     ("aiven-postgres", "free developer hobbyist", "past storage_gb", "cutoff", "stops further"),
     ("aiven-postgres", "startup-4", "past storage_gb", "pay_as_you_go", "pay only for extra"),
+    ("aiven-postgres", "developer", "good_to_know 0", True, "| Developer | 15 |"),
+    ("aiven-postgres", "free", "good_to_know 0", True, "| Free | 20 |"),
+    ("aiven-postgres", "hobbyist", "good_to_know 0", True, "| Hobbyist | 25 |"),
+    ("aiven-postgres", "free developer hobbyist", "good_to_know 0", True, "reserves three"),
     ("aiven-postgres", "hobbyist", "feature backups", True, "Single backup only"),
     ("aiven-postgres", "startup-4", "past storage_gb", "pay_as_you_go", "business needs | Not"),
     ("aiven-postgres", "free developer", "feature eu_region", True, "Europe or North America"),
@@ -50,10 +55,17 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("cockroachdb", "", "feature backups", True, "default 1 hour"),
     ("cockroachdb", "", "limit transfer_gb", 0, "billed per GiB on traffic leaving"),
     ("cockroachdb", "", "past transfer_gb", "pay_as_you_go", "billed per GiB on traffic leaving"),
-    ("cockroachdb", "", "ceiling transfer_gb", 10240 * GIB, "First 10 TiB"),
     ("cockroachdb", "", "limit vcpu", 2, "2 vCPU"),
     ("cockroachdb", "standard-2vcpu", "price storage", ("0.32", PER_GIB), "$/GiB-month"),
     ("cockroachdb", "", "price transfer", ("0.09216", PER_GIB), "internet, per GiB"),
+    ("cockroachdb", "", "up_to transfer", 10 * TIB, "First 10 TiB"),
+    ("cockroachdb", "", "price transfer-10t", ("0.08704", PER_GIB), "Next 40 TiB"),
+    ("cockroachdb", "", "above transfer-10t", 10 * TIB, "First 10 TiB"),
+    ("cockroachdb", "", "up_to transfer-10t", 50 * TIB, "Next 40 TiB"),
+    ("cockroachdb", "", "price transfer-50t", ("0.07168", PER_GIB), "Next 100 TiB"),
+    ("cockroachdb", "", "up_to transfer-50t", 150 * TIB, "Next 100 TiB"),
+    ("cockroachdb", "", "price transfer-150t", ("0.0512", PER_GIB), "Over 150 TiB"),
+    ("cockroachdb", "", "above transfer-150t", 150 * TIB, "Over 150 TiB"),
     ("digitalocean-postgres", "", "feature us_region", True, "| NYC1 |"),
     ("digitalocean-postgres", "", "feature eu_region", True, "| AMS3 |"),
     ("digitalocean-postgres", "", "price storage", ("0.215", 10), GIB_PRICE),
@@ -64,6 +76,9 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("neon", LAUNCH, "feature always_on", True, "maintain an always-active compute"),
     ("planetscale-postgres", "ps-5", "feature eu_region", True, "Dublin"),
     ("planetscale-postgres", "ps-10 ps-20 ps-40", "feature eu_region", False, "us-east-1"),
+    ("planetscale-postgres", "ps-5-eu", "feature eu_region", True, "Dublin"),
+    ("planetscale-postgres", "ps-5-eu", "price base", ("5", 1), "PS-5 | arm64"),
+    ("planetscale-postgres", "ps-5-eu", "price storage", ("0.138", 1), '"rate"'),
     ("planetscale-postgres", "ps-10-eu", "feature eu_region", True, "Dublin"),
     ("planetscale-postgres", "ps-10-eu", "feature us_region", False, "Dublin"),
     ("planetscale-postgres", "ps-10-eu", "price base", ("13", 1), "PS-10 | arm64"),
@@ -97,6 +112,10 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("fly-io", "", "feature always_on", True, "will never stop Machines"),
     ("fly-io", "", "feature always_on", True, "what `fly launch` writes by default"),
     ("fly-io", "free-256mb free-512mb", "feature eu_region", True, "Frankfurt"),
+    ("fly-io", "free-256mb-eu free-512mb-eu", "feature us_region", False, "Frankfurt"),
+    ("fly-io", "free-256mb-eu", "price machine", ("2.53", 1), "Frankfurt"),
+    ("fly-io", "free-512mb-eu", "price machine", ("3.69", Decimal("1.154")), "| 1.154 |"),
+    ("fly-io", "free-256mb-eu free-512mb-eu", "free_up_to", 5, "you get $5 of usage"),
     ("fly-io", "shared-1x-256mb shared-2x-2gb", "feature eu_region", False, "Ashburn"),
     ("fly-io", "shared-1x-256mb-eu", "feature eu_region", True, "Frankfurt"),
     ("fly-io", "shared-1x-256mb-eu", "feature us_region", False, "Frankfurt"),
@@ -153,6 +172,8 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("vultr", "vc2-1c-2gb", "limit transfer_gb", 4096, "2 TB allotment of free"),
     ("vultr", "vc2-2c-4gb", "limit transfer_gb", 5120, "total of your free bandwidth"),
     ("vultr", "vc2-1c-0.5gb", "feature eu_region", False, '["ewr"]'),
+    ("vultr", "vc2-1c-0.5gb", "good_to_know 0", True, "early development and testing"),
+    ("vultr", "vc2-1c-0.5gb", "good_to_know 1", True, "New Jersey"),
     ("vultr", "", "feature docker", True, "Docker Community Edition"),
     ("vultr", "", "past storage_gb", "cutoff", "disk space is full"),
 ]

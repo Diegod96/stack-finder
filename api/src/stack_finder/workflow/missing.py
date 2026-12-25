@@ -37,6 +37,7 @@ _METRICS: dict[Metric, str] = {
     "active_hours": "Running hours per month",
     "monthly_users": "Monthly active users",
     "sso_connections": "SSO connections",
+    "sso_users": "SSO monthly active users",
     "payments": "Payments per month",
     "payment_usd": "Payment amount",
     "emails": "Emails per month",

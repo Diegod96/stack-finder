@@ -106,6 +106,31 @@ Self-serve SSO is free in development. Production use requires the Pro or Busine
 | 5,000 | $350 | $1,000 |
 | 7,500 | $525 | $1,200 |
 | 10,000 | $700 | $1,600 |
+| 20,000 | $1,400 | $3,200 |
+| 30,000 | $2,100 | Contact us |
+| 40,000 | $2,800 | Not available |
+| 50,000 | $3,500 | Not available |
+
+## B2B Pricing
+
+### B2B Base Price by MAUs (monthly)
+
+| MAUs | Essentials | Professional |
+|------|-----------|--------------|
+| 500 | $150 | $800 |
+| 1,000 | $300 | $800 |
+| 2,500 | $700 | $1,200 |
+| 5,000 | $1,300 | $1,500 |
+| 7,500 | $1,725 | $1,800 |
+| 10,000 | $2,100 | $2,400 |
+| 20,000 | $3,800 | Contact us |
+| 30,000+ | Contact us | Contact us |
+
+### B2B Add-ons
+
+**Enterprise SSO Connections**
+- Essentials: 3 included. $100/month ($1,100/year) per additional connection (max 30 total)
+- Professional: 5 included. $100/month ($1,100/year) per additional connection (max 30 total)
 
 ## Feature Comparison
 
@@ -159,6 +184,11 @@ Self-serve SSO is free in development. Production use requires the Pro or Busine
 |---|---|---|---|---|
 | Role Management | Not available | Included | Included | Included |
 
+<!-- page: https://auth0.com/docs/troubleshoot/customer-support/operational-policies/entity-limit-policy -->
+### Free
+
+Free tenants only support a maximum of two social connections.
+
 <!-- page: https://supabase.com/pricing -->
 # Predictable pricing, designed to scale
 
@@ -211,12 +241,35 @@ $25
 
 You will be notified when you exceed the Free Plan quota. It is important to take action at this point. If you continue to exceed the limits, service restrictions will apply. To avoid service restrictions, you can [manage your usage](https://supabase.com/docs/guides/platform/manage-your-usage) or upgrade to a paid plan. Learn more about restrictions in the [Fair Use Policy](https://supabase.com/docs/guides/platform/billing-faq#fair-use-policy) section.
 
+<!-- page: https://supabase.com/docs/guides/platform/manage-your-usage/monthly-active-users-sso -->
+# Manage Monthly Active SSO Users usage
+
+## How charges are calculated
+
+You are charged by SSO MAU.
+
+## Pricing
+
+| Plan | Quota | Over-Usage |
+| --- | --- | --- |
+| Pro | 50 | $0.015 per SSO MAU |
+| Team | 50 | $0.015 per SSO MAU |
+| Enterprise | Custom | Custom |
+
+## Exceeding Quotas
+
+If you are on a paid plan and have [Spend Cap](https://supabase.com/docs/guides/platform/cost-control#spend-cap) disabled or your organization is on Team Plan or above, you will pay for any overages.
+
 <!-- page: https://supabase.com/docs/guides/auth/passkeys -->
 # Passkey authentication
 
 Allow users to sign in with passkeys (WebAuthn)
 
 <!-- page: https://cloud.google.com/identity-platform/pricing -->
+## Pricing overview
+
+Identity Platform charges per Monthly Active User (MAU) for most sign-in methods. Any account that has signed in within a given month is considered an active user. Inactive users are stored at no cost.
+
 ## Pricing table
 
 ### Tier 1 providers
@@ -224,6 +277,15 @@ Allow users to sign in with passkeys (WebAuthn)
 |  | Price per MAU ($) |
 | --- | --- |
 | Monthly Active Users (MAU) | 0 count to 50,000 count $0.00 (Free) / 1 count, per 1 month / account 50,000 count to 100,000 count $0.0055 / 1 count, per 1 month / account 100,000 count to 1,000,000 count $0.0046 / 1 count, per 1 month / account 1,000,000 count to 10,000,000 count $0.0032 / 1 count, per 1 month / account 10,000,000 count and above $0.0025 / 1 count, per 1 month / account |
+
+### Tier 2 providers
+
+- OpenID Connect (OIDC)
+- Security Assertion Markup Language (SAML)
+
+|  | Price per MAU ($) |
+| --- | --- |
+| Monthly Active Users (MAU) | 0 count to 50 count $0.00 (Free) / 1 count, per 1 month / project 50 count and above $0.015 / 1 count, per 1 month / project |
 
 <!-- page: https://cloud.google.com/identity-platform/docs/product-comparison -->
 # Differences between Identity Platform and Firebase Authentication

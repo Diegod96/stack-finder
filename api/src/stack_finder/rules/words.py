@@ -14,6 +14,7 @@ METRIC_NAMES: dict[Metric, str] = {
     "active_hours": "Busy hours",
     "monthly_users": "Monthly users",
     "sso_connections": "Company sign-in",
+    "sso_users": "People signing in through a company",
     "payments": "Payments",
     "payment_usd": "Average payment",
     "emails": "Emails",
@@ -30,6 +31,7 @@ _UNITS: dict[Metric, tuple[str, str]] = {
     "active_hours": (" hours", " of busy time"),
     "monthly_users": (" users", " a month"),
     "sso_connections": (" companies", " with their own sign-in"),
+    "sso_users": (" people", " signing in through a company"),
     "payments": (" payments", " a month"),
     "payment_usd": ("", " for an average payment"),
     "emails": (" emails", " a month"),
@@ -41,6 +43,7 @@ _UNITS: dict[Metric, tuple[str, str]] = {
 _ONE: dict[Metric, str] = {
     "monthly_users": " user",
     "sso_connections": " company",
+    "sso_users": " person",
     "payments": " payment",
     "emails": " email",
     "emails_per_day": " email",

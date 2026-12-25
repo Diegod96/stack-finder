@@ -36,8 +36,9 @@ _AMOUNTS: dict[Metric, tuple[Estimate, Estimate, Estimate]] = {
     ),
     # Nobody has company customers until they say so.
     "sso_connections": (_about("0", "0", "0"), _about("0", "0", "0"), _about("0", "0", "0")),
+    "sso_users": (_about("0", "0", "0"), _about("0", "0", "0"), _about("0", "0", "0")),
     "payments": (
-        _about("0", "5", "20"),
+        _about("1", "5", "20"),
         _about("10", "50", "300"),
         _about("200", "1000", "5000"),
     ),

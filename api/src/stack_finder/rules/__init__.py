@@ -13,6 +13,7 @@ from ..shapes import (
     DecisionInputs,
     FeatureTest,
     GrowthStep,
+    Plan,
     PlanResult,
     Product,
     Size,
@@ -44,10 +45,10 @@ def decide(
     """
     rules = Rules(inputs, now)
     plans = [
-        (product, rules.plan_to_judge(plan))
+        (product, plan)
         for product in sorted(products, key=lambda p: p.id)
         if product.category == inputs.category
-        for plan in product.plans
+        for plan in rules.plans_of(product)
     ]
     usage = rules.usage_of(inputs.size)
     ordered = in_order(rules, [judge(rules, *p, usage) for p in plans])
@@ -99,7 +100,7 @@ def decide(
             [
                 _summary(ordered, best, decided_by),
                 *(_good_to_know(rules, pick, usage, pick.plan.id in sleepers) if pick else []),
-                *(_counted_anyway(inputs.size, usage) if pick else []),
+                *(_counted_anyway(pick.plan, inputs.size, usage) if pick else []),
                 *([NOT_COMPARED[inputs.category]] if inputs.category in NOT_COMPARED else []),
             ]
         ),
@@ -185,13 +186,16 @@ def _plans(count: int) -> str:
     return f"{count} plan{'' if count == 1 else 's'}"
 
 
-def _counted_anyway(size: Size, usage: Usage) -> list[str]:
-    """An amount that the size leaves at 0, and a must does not."""
-    return [
-        f"This price counts {full(metric, use)}, as that is a must."
+def _counted_anyway(plan: Plan, size: Size, usage: Usage) -> list[str]:
+    """Amounts that this plan limits or charges for, that the size leaves at 0 and a must does
+    not."""
+    listed = {x.metric for x in (*plan.limits, *plan.prices)}
+    counted = [
+        full(metric, use)
         for metric, use in usage.items()
-        if metric in ONLY_WHEN_USED and use > size.usage[metric].value == 0
+        if metric in ONLY_WHEN_USED and metric in listed and use > size.usage[metric].value == 0
     ]
+    return [f"This price counts {' and '.join(counted)}, as that is a must."] if counted else []
 
 
 def _good_to_know(rules: Rules, pick: Judged, usage: Usage, sleeps: bool) -> list[str]:
@@ -206,7 +210,7 @@ def _good_to_know(rules: Rules, pick: Judged, usage: Usage, sleeps: bool) -> lis
             said.append(
                 "This plan does not stay on all the time: it can sleep or stop by itself."
                 if always_on
-                else f"{need.label}: not supported by this plan."
+                else f"“{need.label}” is not offered by this plan."
             )
         elif always_on and sleeps:
             busy = full("active_hours", usage["active_hours"])
@@ -218,10 +222,13 @@ def _good_to_know(rules: Rules, pick: Judged, usage: Usage, sleeps: bool) -> lis
         if value is None or usage[limit.metric] <= value or past(limit) != "pay_as_you_go":
             continue
         if after and after.note:
-            said.append(f"This size goes past {full(limit.metric, value)}. {after.note}.")
+            # A note is a sentence or only a condition: "Once you switch off the spend cap".
+            note = after.note[0].lower() + after.note[1:]
+            over = full(limit.metric, value)
+            said.append(f"This size goes past {over}, and more costs extra: {note}.")
     free = pick.plan.free_up_to
     if free and pick.cost.total == 0 and max(pick.cost.before_minimum, pick.cost.minimum) > 0:
         said.append(f"Past {dollars(pick.cost.free_up_to)} a month, all of it is charged.")
         if free.note:
             said.append(f"{free.note}.")
-    return said
+    return said + [f"{fact.note}." for fact in pick.plan.good_to_know if fact.value]

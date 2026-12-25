@@ -224,7 +224,7 @@ def test_a_deal_breaker_beats_missing_proof() -> None:
     broken = tool("ash", price(None), postgres=False)
     found = only(broken, needs=needs)
     assert found.status == "fails"
-    assert found.reasons == ["postgres: not supported."]
+    assert found.reasons == ["“postgres” is not offered."]
     # Only a must can remove a tool.
     for level in ("nice", "not_needed", "unknown"):
         nice = [must("postgres", level)]
@@ -491,7 +491,7 @@ def test_a_project_that_must_never_sleep_is_billed_all_month() -> None:
     )
     assert "only 270 hours" in result(asleep, "ash").checks[0].reason
     assert awake.summary.endswith("$10.00 a month.")
-    assert ash.checks[0].reason == "always_on: supported."
+    assert ash.checks[0].reason == "“always_on” is offered."
 
 
 def _noted(text: str) -> Limit:
@@ -519,7 +519,18 @@ def _noted(text: str) -> Limit:
                 limits=[limit("storage_gb", "50"), _noted("Without a card, everything stops")],
             ),
             "not_needed",
-            "This size goes past 5 GB of data transfer. Without a card, everything stops.",
+            "This size goes past 5 GB of data transfer, and more costs extra: without a card, "
+            "everything stops.",
+        ),
+        (
+            tool(
+                "ash",
+                use("transfer_gb", "0.15"),
+                limits=[limit("storage_gb", "50"), _noted("Once you switch off the spend cap")],
+            ),
+            "not_needed",
+            "This size goes past 5 GB of data transfer, and more costs extra: once you switch off "
+            "the spend cap.",
         ),
         (
             tool("ash", price("3.85"), free=price("5").price),
@@ -539,7 +550,41 @@ def test_the_summary_says_what_to_know_about_the_pick(
 def test_the_summary_says_an_open_need_is_not_supported() -> None:
     plan = tool("ash", price("5"), postgres=False)
     summary = run(plan, needs=[must("postgres", "unknown")]).summary
-    assert summary.endswith("$5.00 a month. postgres: not supported by this plan.")
+    assert summary.endswith("$5.00 a month. “postgres” is not offered by this plan.")
+
+
+def test_the_summary_says_what_a_vendor_says_about_the_pick() -> None:
+    told = YesNoFact(status="verified", value=True, evidence=[QUOTE], note="Meant for testing")
+    ash = tool("ash", price("4"))
+    ash.plans[0].good_to_know = [told]
+    assert run(ash, tool("birch", price("5"))).summary.endswith("$4.00 a month. Meant for testing.")
+    # It never changes the pick, and is not said about a plan that lost.
+    assert "testing" not in run(ash, tool("birch", price("3"))).summary
+
+
+def test_the_price_in_europe_counts_only_when_europe_is_a_must() -> None:
+    # As with Fly.io: the same $0 at first, but the free amount is used up sooner in Europe.
+    five = price("5").price
+    ash = tool("ash", price("3.69"), use("transfer_gb", "0.1"), free=five, eu_region=True)
+    europe = tool("ash", price("4.26"), use("transfer_gb", "0.1"), free=five, eu_region=True)
+    copy = europe.plans[0].model_copy(update={"id": "ash/plan-eu", "eu_copy_of": "ash/plan"})
+    ash.plans.append(copy)
+    for level, pick, usd in (
+        ("must", "ash/plan-eu", "5.26"),
+        ("nice", "ash/plan", "0"),
+        ("unknown", "ash/plan", "0"),
+    ):
+        decision = run(ash, needs=[must("eu_region", level)])
+        found = [(r.plan_id, r.bill.usd) for r in decision.results]
+        assert (decision.pick, found) == (pick, [(pick, Decimal(usd))])
+
+
+def test_an_unknown_price_gives_the_real_reason() -> None:
+    fact = MoneyFact(status="unknown", note="Sold by the call, not by the month")
+    ash = tool("ash", price("1").model_copy(update={"price": fact}))
+    assert only(ash).reasons == [
+        'The price of "fixed" is not stated. Sold by the call, not by the month.'
+    ]
 
 
 def test_amounts_in_gib_are_said_in_the_vendors_unit() -> None:

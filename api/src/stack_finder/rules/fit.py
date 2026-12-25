@@ -52,6 +52,7 @@ class Rules:
             for n in self.needs
             if n.level == "must" and isinstance(n.test, FeatureTest)
         }
+        self.in_europe = "eu_region" in musts
         workers = "background_workers" in musts
         self.processes = 2 if workers and self.category == "app_hosting" else 1
         self.least: Usage = {}
@@ -60,6 +61,7 @@ class Rules:
             self.least["active_hours"] = Fraction(HOURS_PER_MONTH)
         if "enterprise_sso" in musts:
             self.least["sso_connections"] = Fraction(1)
+            self.least["sso_users"] = Fraction(1)
 
     def usage_of(self, size: Size) -> Usage:
         """A project that must never sleep is busy all month. One that must let a company sign in
@@ -74,6 +76,15 @@ class Rules:
         least = self.least.get(metric, Fraction(0))
         likely = size.usage[metric]
         return max(Fraction(likely.low), least), max(Fraction(likely.high), least)
+
+    def plans_of(self, product: Product) -> list[Plan]:
+        """A plan and its European copy never compete: they would often tie."""
+        copied = {plan.eu_copy_of for plan in product.plans}
+        return [
+            self.plan_to_judge(plan)
+            for plan in product.plans
+            if (plan.id not in copied if self.in_europe else not plan.eu_copy_of)
+        ]
 
     def plan_to_judge(self, plan: Plan) -> Plan:
         """Disk is ignored for app hosting."""
@@ -165,9 +176,11 @@ def judge(rules: Rules, product: Product, plan: Plan, usage: Usage) -> Judged:
             continue
         fact = plan.features.get(need.test.feature)
         if fact is None or fact.value is None:
-            missing.append((f"no proof for “{need.label}”", f"{need.label}: no proof either way."))
+            missing.append(
+                (f"no proof for “{need.label}”", f"“{need.label}”: no proof either way.")
+            )
         elif not fact.value:
-            fails.append((f"no support for “{need.label}”", f"{need.label}: not supported."))
+            fails.append((f"no support for “{need.label}”", f"“{need.label}” is not offered."))
     for limit in plan.limits:
         value, use = amount(limit), usage[limit.metric]
         if value is None:
@@ -216,14 +229,15 @@ def check(need: Need, plan: Plan, bill: Cost, busy: Fraction | None = None) -> C
     if isinstance(need.test, FeatureTest):
         fact = plan.features.get(need.test.feature)
         value = fact.value if fact else None
-        words = {True: "supported", False: "not supported", None: "no proof either way"}
+        # As a quote, since a label can be a sentence: "Does not train on what you send".
+        words = {True: " is offered", False: " is not offered", None: ": no proof either way"}
         if busy is not None and need.test.feature == "always_on":
             hours = full("active_hours", busy)
             words[True] += f", but this price is for only {hours} a month"
         return Check(
             need_id=need.id,
             status="unknown" if value is None else "pass" if value else "fail",
-            reason=f"{need.label}: {words[value]}.",
+            reason=f"“{need.label}”{words[value]}.",
             fact_status=fact.status if fact else "unknown",
             evidence=fact.evidence if fact else [],
         )

@@ -232,6 +232,9 @@ SITES = {
     "lightsail": "awsstatic.com",
 }
 
+# A vendor's own host for images, when its icon is not on the product's site.
+IMAGE_HOSTS = {"gemini": "www.gstatic.com"}
+
 
 def test_every_product_has_a_saved_logo_from_its_vendor() -> None:
     list_ = vendors.listings()
@@ -239,10 +242,10 @@ def test_every_product_has_a_saved_logo_from_its_vendor() -> None:
     assert old == set(SITES)
     sources: dict[str, tuple[str, str]] = {}
     for id, x in list_.items():
-        if id not in old and not x.product.logo_url:
-            continue  # The page then shows its own mark.
         assert x.product.logo_url and x.logo_from, id
-        site = SITES.get(id) or ".".join(httpx.URL(x.product.url).host.split(".")[-2:])
+        site = (SITES | IMAGE_HOSTS).get(id) or ".".join(
+            httpx.URL(x.product.url).host.split(".")[-2:]
+        )
         assert f".{httpx.URL(x.logo_from).host}".endswith(f".{site}"), id
         # One file has one source and one vendor.
         whose = (x.logo_from, x.product.vendor)

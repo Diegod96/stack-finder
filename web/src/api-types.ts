@@ -202,7 +202,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
+            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
             /** Limit */
             limit: number;
             /** Usage */
@@ -419,7 +419,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
+            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
             /** From Value */
             from_value: number;
             /** To Value */
@@ -480,7 +480,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
+            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
             value: components["schemas"]["NumberFact"];
             past_limit: components["schemas"]["PastLimitFact"] | null;
         };
@@ -646,6 +646,17 @@ export interface components {
             /** @description The whole bill is $0 up to this much a month. Past it, all of it is charged, not only the rest */
             free_up_to?: components["schemas"]["MoneyFact"] | null;
             /**
+             * Good To Know
+             * @description What a person must read before they buy this plan, and no need or limit says. The sentence is the fact's `note`, and its quotes prove it. Never affects the pick
+             * @default []
+             */
+            good_to_know: components["schemas"]["YesNoFact"][];
+            /**
+             * Eu Copy Of
+             * @description The plan id this one is the European price of. It takes that plan's place when Europe is a must, and is left out otherwise: the two often cost the same, and that would be a tie
+             */
+            eu_copy_of?: string | null;
+            /**
              * Prices Checked At
              * @description Last time the price page was read and matched. None if never
              */
@@ -723,7 +734,7 @@ export interface components {
              * Metric
              * @description Set for usage only
              */
-            metric?: ("memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok") | null;
+            metric?: ("memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok") | null;
             /**
              * Per
              * @description Turned into months: hour x 730, year / 12. Ignored for MONTHLY_TOTALS, such as transfer_gb and emails

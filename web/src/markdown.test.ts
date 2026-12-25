@@ -33,7 +33,7 @@ test("the file holds the inputs, pick, reasons, table and dated quotes", () => {
   assert.match(file, /At 26\.6 GB of data transfer/);
   assert.match(file, /\| Data transfer \| 8 GB \| 2 to 30 \|/);
   assert.match(file, /\[src\/worker\.ts:9\]\(https:\/\/github\.com\//);
-  assert.match(file, /Quarry DB Starter: Locks held for a whole session: not supported\./);
+  assert.match(file, /Quarry DB Starter: “Locks held for a whole session” is not offered\./);
   assert.match(file, /"\$19 \/ month" \(\$19\.00 a month\) from \[https:\S+\), checked 22 Dec 2026/);
   assert.match(file, /€6\.00 a month, about \$7\.02 at 1\.17 on 22 Dec 2026/);
   assert.match(file, /Prices are 41 days old/);
@@ -136,6 +136,47 @@ test("prices are shown in the vendor's own unit and steps", () => {
   assert.equal(amountCell(plan, "storage_gb").status, "unknown");
   assert.equal(amount("transfer_gb", 53.6870912), "53.69 GB (50 GiB)");
   assert.equal(amount("transfer_gb", 53.69), "53.69 GB");
+});
+
+test("an amount the plan never charges for and never limits says no limit", () => {
+  const { plan } = findPlan(structuredClone(report).products, "harbor-postgres/1gb");
+  const storage = plan.prices.find((p) => p.metric === "storage_gb")!;
+  const at = (value: number) => ({ status: "verified" as const, value, evidence: storage.price!.evidence });
+  const free = { ...storage.price!, value: { amount: 0, currency: "USD", usd: 0 } };
+  const daily: Price = { ...storage, metric: "emails_per_day", price: free };
+  const limit = { metric: "emails_per_day" as const, value: at(100), past_limit: null };
+  const cases: [Price[], typeof plan.limits, string][] = [
+    [[daily], [], "No limit"],
+    [[{ ...daily, up_to: at(500) }, { ...daily, above: at(500) }], [], "No limit"],
+    // Nothing says what happens past 500, and here a price or a limit does.
+    [[{ ...daily, up_to: at(500) }], [], "$0.00 per email a day a month, up to 500 emails"],
+    [[daily, storage].map((p) => ({ ...p, metric: "emails_per_day" })), [], "$0.00 per email a day a month + $0.30 per email a day a month"],
+    [[{ ...daily, percent: at(2) }], [], "2% + $0.00 per email a day a month"],
+    [[daily], [limit], "100 emails"],
+  ];
+  for (const [prices, limits, words] of cases) {
+    assert.equal(amountCell({ ...plan, prices, limits }, "emails_per_day").text, words);
+  }
+  assert.equal(amountCell({ ...plan, prices: [daily], limits: [] }, "emails_per_day").quotes[0].price, "No charge");
+  assert.equal(priceWords({ ...daily, price: { ...free, status: "unknown", value: null, evidence: [] } }), undefined);
+});
+
+test("the note of a price with no value is said once", () => {
+  const { plan } = findPlan(structuredClone(report).products, "harbor-postgres/1gb");
+  const row = structuredClone(result(report.decision, plan.id));
+  const note = "Read out by its sales team only";
+  plan.prices[0].price = { status: "unknown", value: null, evidence: [], note };
+  const why = `The price of "${plan.prices[0].label}" is not stated. ${note}`;
+  Object.assign(row.bill, { usd: null, missing: [why] });
+  assert.deepEqual(costCell(row, plan).notes, [why]);
+});
+
+test("what is good to know about a plan is in the file with its quote", () => {
+  const copy = structuredClone(report);
+  const { plan } = findPlan(copy.products, "harbor-postgres/1gb");
+  const evidence = [{ ...plan.prices[0].price!.evidence[0], quote: "for testing of ideas" }];
+  plan.good_to_know = [{ status: "verified", value: true, evidence, note: "It is meant for testing" }];
+  assert.match(decisionMarkdown(copy, copy.decision), /- It is meant for testing: "for testing of ideas" from \[https/);
 });
 
 test("a plan that is free up to an amount says so, with its quote", () => {
