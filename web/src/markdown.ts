@@ -12,6 +12,7 @@ import {
   money,
   needCell,
   neverSleeps,
+  noTeams,
   number,
   oldPrice,
   planName,
@@ -91,6 +92,9 @@ export function decisionMarkdown(report: Report, decision: Decision): string {
         const { value, low, high } = inputs.size.usage[m];
         if (m === "active_hours" && neverSleeps(inputs)) {
           return [METRICS[m].name, amount(m, 730), "All month, as it must never sleep"];
+        }
+        if (m === "teams" && noTeams(inputs)) {
+          return [METRICS[m].name, "Not used", "Counted only when teams are a must-have"];
         }
         const range = low === high ? "Set exactly" : `${number(low)} to ${number(high)}`;
         return [METRICS[m].name, amount(m, value), range];

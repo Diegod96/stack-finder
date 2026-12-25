@@ -6,6 +6,7 @@ import {
   headline,
   METRICS,
   neverSleeps,
+  noTeams,
   number,
   planName,
   SOURCES,
@@ -358,7 +359,9 @@ function Slider(props: {
         <span>{amount(metric, high)}</span>
       </div>
       <p id={`${metric}-range`} className="sub">
-        {likely(metric, size)} {zone && known && changes(zone, known.products)}
+        {metric === "teams" && known && noTeams(known.decision.inputs)
+          ? "Not used now. Teams count only when they are a must-have."
+          : `${likely(metric, size)} ${zone && known ? changes(zone, known.products) : ""}`}
       </p>
     </li>
   );

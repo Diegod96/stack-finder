@@ -13,6 +13,7 @@ METRIC_NAMES: dict[Metric, str] = {
     "transfer_gb": "Data transfer",
     "active_hours": "Busy hours",
     "monthly_users": "Monthly users",
+    "teams": "Teams",
     "sso_connections": "Company sign-in",
     "sso_users": "People signing in through a company",
     "payments": "Payments",
@@ -30,6 +31,7 @@ _UNITS: dict[Metric, tuple[str, str]] = {
     "transfer_gb": (" GB", " of data transfer"),
     "active_hours": (" hours", " of busy time"),
     "monthly_users": (" users", " a month"),
+    "teams": (" teams", ""),
     "sso_connections": (" companies", " with their own sign-in"),
     "sso_users": (" people", " signing in through a company"),
     "payments": (" payments", " a month"),
@@ -42,6 +44,7 @@ _UNITS: dict[Metric, tuple[str, str]] = {
 }
 _ONE: dict[Metric, str] = {
     "monthly_users": " user",
+    "teams": " team",
     "sso_connections": " company",
     "sso_users": " person",
     "payments": " payment",

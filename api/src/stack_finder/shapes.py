@@ -37,12 +37,16 @@ class Shape(BaseModel):
 Category = Literal["database", "app_hosting", "server", "logins", "payments", "email", "ai_models"]
 CellStatus = Literal["verified", "unknown", "conflict", "failed"]
 FailureReason = Literal["blocked", "timed_out", "empty", "error"]
-PastLimit = Literal["cutoff", "pause", "pay_as_you_go", "unknown"]
+# next_size: billed for the next size up, which is a plan of its own.
+PastLimit = Literal["cutoff", "pause", "next_size", "pay_as_you_go", "unknown"]
+# Past these the plan does not fit.
+CEILINGS: tuple[PastLimit, ...] = ("cutoff", "pause", "next_size")
 SizeName = Literal["demo", "side_project", "launch"]
 
 # What a project uses and what a plan limits or charges for.
 # active_hours: hours a month the project is busy, 0 to 730. vcpu: average processors in use.
-# monthly_users: people who sign in at least once a month. sso_connections: companies whose
+# monthly_users: people who sign in at least once a month. teams: teams with an active member in
+# a month, counted only when `organizations` is a must. sso_connections: companies whose
 # people sign in with their own system. sso_users: the people who do. payments: a month.
 # payment_usd: the average payment.
 # emails: a month. emails_per_day: on the busiest day. input_mtok and output_mtok: millions of
@@ -54,6 +58,7 @@ Metric = Literal[
     "transfer_gb",
     "active_hours",
     "monthly_users",
+    "teams",
     "sso_connections",
     "sso_users",
     "payments",
@@ -71,7 +76,7 @@ METRICS: dict[Category, tuple[Metric, ...]] = {
     "database": _MACHINE,
     "app_hosting": _MACHINE,
     "server": _MACHINE,
-    "logins": ("monthly_users", "sso_connections", "sso_users"),
+    "logins": ("monthly_users", "teams", "sso_connections", "sso_users"),
     "payments": ("payments", "payment_usd"),
     "email": ("emails", "emails_per_day"),
     "ai_models": ("input_mtok", "output_mtok", "prompt_ktok"),
@@ -95,13 +100,13 @@ KEY_METRICS: dict[Category, tuple[Metric, ...]] = {
     "database": ("storage_gb", "transfer_gb"),
     "app_hosting": ("transfer_gb",),
     "server": ("storage_gb", "transfer_gb"),
-    "logins": ("monthly_users", "sso_connections"),
+    "logins": ("monthly_users", "teams", "sso_connections"),
     "payments": ("payments",),
     "email": ("emails",),
     "ai_models": ("input_mtok", "output_mtok"),
 }
 # Most projects use none of these, and then a plan need not state them.
-ONLY_WHEN_USED: tuple[Metric, ...] = ("sso_connections", "sso_users")
+ONLY_WHEN_USED: tuple[Metric, ...] = ("teams", "sso_connections", "sso_users")
 
 Feature = Literal[
     "postgres",
@@ -327,7 +332,7 @@ class Limit(Shape):
     """How much of `metric` a plan gives.
 
     A plan can have two limits on one metric: an included amount that is `pay_as_you_go`,
-    and a ceiling that is `cutoff` or `pause`. SIZE_METRICS are how big one thing is, such as
+    and a ceiling, one of CEILINGS. SIZE_METRICS are how big one thing is, such as
     the machine, so `past_limit` is None for them. An amount above a ceiling does not fit.
     An amount above a limit whose `past_limit` is unknown means the bill is unknown.
 
@@ -381,6 +386,17 @@ class Plan(Shape):
         description="The plan id this one is the European price of. It takes that plan's place "
         "when Europe is a must, and is left out otherwise: the two often cost the same, "
         "and that would be a tie",
+    )
+    becomes: str | None = Field(
+        default=None,
+        description="With `free_up_to`: the plan id this one turns into once that is used up. "
+        "It then no longer fits, as that plan takes over. The two cost the same, "
+        "and that would be a tie",
+    )
+    long_prompts_of: str | None = Field(
+        default=None,
+        description="The plan id this one is the price for longer prompts of. It is left out "
+        "while the longest prompt fits that plan, since the vendor then charges that price",
     )
     prices_checked_at: AwareDatetime | None = Field(
         description="Last time the price page was read and matched. None if never"
@@ -530,10 +546,11 @@ class Size(Shape):
 
     @model_validator(mode="after")
     def _complete(self) -> Self:
-        if "monthly_users" in self.usage and "sso_users" not in self.usage:
-            # Saved before this amount was added
-            nobody = Estimate(value=Decimal(0), low=Decimal(0), high=Decimal(0))
-            self.usage["sso_users"] = nobody
+        if "monthly_users" in self.usage:
+            # Saved before these amounts were added
+            none = Estimate(value=Decimal(0), low=Decimal(0), high=Decimal(0))
+            self.usage.setdefault("teams", none)
+            self.usage.setdefault("sso_users", none)
         if not any(self.covers(category) for category in METRICS):
             raise ValueError("a size sets every amount of a category")
         hours = self.usage.get("active_hours")
@@ -685,7 +702,8 @@ class Decision(Shape):
     tied: list[str] = Field(default=[], description="Plan ids to ask the person about")
     decided_by: Literal["only_fit", "cost", "already_used", "room_to_grow", "person"] | None
     results: list[PlanResult] = Field(
-        description="Every plan. Fits (best first), price_too_old, missing_proof, fails"
+        description="Every plan, except one that `long_prompts_of` leaves out. "
+        "Fits (best first), price_too_old, missing_proof, fails"
     )
     flip: Flip | None = Field(description="None when no number in the likely ranges changes it")
     summary: str = Field(description="One plain sentence written by code")

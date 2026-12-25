@@ -10,6 +10,7 @@ import {
   explanationFor,
   findPlan,
   needCell,
+  noTeams,
   planName,
   priceWords,
   result,
@@ -283,4 +284,23 @@ test("percentages, bands and prices for many at once read as on the vendor's pag
   assert.equal(amount("sso_connections", 1), "1 company");
   assert.equal(amount("prompt_ktok", 200), "200 thousand tokens");
   assert.equal(amount("prompt_ktok", 1000), "1 million tokens");
+});
+
+test("a size's limit says you pay for the next size, and teams count only as a must", () => {
+  const { plan } = findPlan(report.products, report.decision.pick!);
+  const limit = structuredClone(plan.limits.find((l) => l.past_limit)!);
+  limit.metric = "monthly_users";
+  limit.value = { ...limit.value, status: "verified", value: 500 };
+  limit.past_limit = { ...limit.past_limit!, status: "verified", value: "next_size" };
+  const cell = amountCell({ ...plan, limits: [limit], prices: [] }, "monthly_users");
+  assert.equal(cell.text, "500 users, then you pay for the next size");
+
+  const { inputs } = structuredClone(report.decision);
+  const teams = structuredClone(inputs.needs[0]);
+  teams.categories = [inputs.category];
+  teams.test = { type: "feature", feature: "organizations" };
+  for (const level of ["must", "nice", "unknown", "not_needed"] as const) {
+    teams.level = level;
+    assert.equal(noTeams({ ...inputs, needs: [teams] }), level !== "must");
+  }
 });

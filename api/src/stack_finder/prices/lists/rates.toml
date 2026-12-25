@@ -20,6 +20,9 @@
 # `good_to_know` on a plan lists what a person must read before they buy it. The `note` is what they
 #           read, and the quote proves it.
 # `eu_copy_of` on a plan names the plan it is the European price of. Only one of the two is compared.
+# `becomes` on a plan with `free_up_to` names the plan it turns into once that is used up.
+# `long_prompts_of` names the plan whose longer prompts this one is the price of. It is left out while
+#           the longest prompt fits that plan.
 # Features under [product.features] are true of every plan; a plan's own come first.
 # `under` is the name the page puts the quote under, when it is not the plan's own name.
 # `under = ""` means the quote is not under a plan: it is true of all, or names the plan itself.

@@ -13,6 +13,7 @@ import {
   money,
   needCell,
   neverSleeps,
+  noTeams,
   number,
   oldPrice,
   planLabel,
@@ -534,6 +535,9 @@ function ProjectSide({ column, row, decision }: { column: Column; row: PlanResul
         <p className="sub">The project must never sleep, so it counts as busy all month.</p>
       </>
     );
+  }
+  if (column.kind === "amount" && column.metric === "teams" && noTeams(decision.inputs)) {
+    return <p className="sub">Not used now. Teams count only when they are a must-have.</p>;
   }
   if (column.kind === "amount") {
     const { value, low, high } = size.usage[column.metric];

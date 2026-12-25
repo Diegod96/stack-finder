@@ -202,7 +202,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
+            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "teams" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
             /** Limit */
             limit: number;
             /** Usage */
@@ -211,7 +211,7 @@ export interface components {
              * Past Limit
              * @enum {string}
              */
-            past_limit: "cutoff" | "pause" | "pay_as_you_go" | "unknown";
+            past_limit: "cutoff" | "pause" | "next_size" | "pay_as_you_go" | "unknown";
         };
         /** BudgetTest */
         BudgetTest: {
@@ -317,7 +317,7 @@ export interface components {
             decided_by: ("only_fit" | "cost" | "already_used" | "room_to_grow" | "person") | null;
             /**
              * Results
-             * @description Every plan. Fits (best first), price_too_old, missing_proof, fails
+             * @description Every plan, except one that `long_prompts_of` leaves out. Fits (best first), price_too_old, missing_proof, fails
              */
             results: components["schemas"]["PlanResult"][];
             /** @description None when no number in the likely ranges changes it */
@@ -419,7 +419,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
+            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "teams" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
             /** From Value */
             from_value: number;
             /** To Value */
@@ -467,7 +467,7 @@ export interface components {
          * @description How much of `metric` a plan gives.
          *
          *     A plan can have two limits on one metric: an included amount that is `pay_as_you_go`,
-         *     and a ceiling that is `cutoff` or `pause`. SIZE_METRICS are how big one thing is, such as
+         *     and a ceiling, one of CEILINGS. SIZE_METRICS are how big one thing is, such as
          *     the machine, so `past_limit` is None for them. An amount above a ceiling does not fit.
          *     An amount above a limit whose `past_limit` is unknown means the bill is unknown.
          *
@@ -480,7 +480,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
+            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "teams" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
             value: components["schemas"]["NumberFact"];
             past_limit: components["schemas"]["PastLimitFact"] | null;
         };
@@ -590,7 +590,7 @@ export interface components {
              */
             status: "verified" | "unknown" | "conflict" | "failed";
             /** Value */
-            value?: ("cutoff" | "pause" | "pay_as_you_go" | "unknown") | null;
+            value?: ("cutoff" | "pause" | "next_size" | "pay_as_you_go" | "unknown") | null;
             /**
              * Evidence
              * @default []
@@ -656,6 +656,16 @@ export interface components {
              * @description The plan id this one is the European price of. It takes that plan's place when Europe is a must, and is left out otherwise: the two often cost the same, and that would be a tie
              */
             eu_copy_of?: string | null;
+            /**
+             * Becomes
+             * @description With `free_up_to`: the plan id this one turns into once that is used up. It then no longer fits, as that plan takes over. The two cost the same, and that would be a tie
+             */
+            becomes?: string | null;
+            /**
+             * Long Prompts Of
+             * @description The plan id this one is the price for longer prompts of. It is left out while the longest prompt fits that plan, since the vendor then charges that price
+             */
+            long_prompts_of?: string | null;
             /**
              * Prices Checked At
              * @description Last time the price page was read and matched. None if never
@@ -734,7 +744,7 @@ export interface components {
              * Metric
              * @description Set for usage only
              */
-            metric?: ("memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok") | null;
+            metric?: ("memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "teams" | "sso_connections" | "sso_users" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok") | null;
             /**
              * Per
              * @description Turned into months: hour x 730, year / 12. Ignored for MONTHLY_TOTALS, such as transfer_gb and emails

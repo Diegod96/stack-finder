@@ -36,6 +36,7 @@ _METRICS: dict[Metric, str] = {
     "transfer_gb": "Outbound transfer in GB per month",
     "active_hours": "Running hours per month",
     "monthly_users": "Monthly active users",
+    "teams": "Organizations",
     "sso_connections": "SSO connections",
     "sso_users": "SSO monthly active users",
     "payments": "Payments per month",

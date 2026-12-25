@@ -871,7 +871,7 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "e7edacfd62f5538b"
+   "all of it": "4f828ac31775e7c2"
   },
   "vendors, app_hosting, A booking app for dentists. It, demo": {
    "pick": [
@@ -898,29 +898,23 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, nothing fits any more.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "70ad88ce85c66729"
+   "all of it": "f361cf3117c473ca"
   },
   "vendors, app_hosting, Celery background workers, web, demo": {
-   "pick": [
-    "fly-io/free-256mb-eu",
-    "fly-io/shared-1x-256mb-eu"
-   ],
-   "runner_up": null,
+   "pick": "fly-io/shared-1x-256mb-eu",
+   "runner_up": "northflank/compute-10",
    "bills": "1389.15928",
    "flip": "At 0.26 GB of memory instead of 0.25 GB, the pick becomes Railway Hobby.",
-   "summary": "Fly.io Free in Frankfurt and Fly.io shared-cpu-1x with 256MB RAM in Frankfurt are level at $5.08 a month. Which do you prefer?",
-   "all of it": "afd615ed8b7c0341"
+   "summary": "Fly.io shared-cpu-1x with 256MB RAM in Frankfurt costs the least of the plans that fit: $5.08 a month.",
+   "all of it": "d0ab32013db8f72c"
   },
   "vendors, app_hosting, Celery background workers, web, side_project": {
-   "pick": [
-    "fly-io/free-512mb-eu",
-    "fly-io/shared-1x-512mb-eu"
-   ],
-   "runner_up": null,
+   "pick": "fly-io/shared-1x-512mb-eu",
+   "runner_up": "northflank/compute-20",
    "bills": "1402.08928",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Railway Hobby.",
-   "summary": "Fly.io Free in Frankfurt and Fly.io shared-cpu-1x with 512MB RAM in Frankfurt are level at $8.68 a month. Which do you prefer?",
-   "all of it": "67f3197b4fbeb839"
+   "summary": "Fly.io shared-cpu-1x with 512MB RAM in Frankfurt costs the least of the plans that fit: $8.68 a month.",
+   "all of it": "bd915e1bab579810"
   },
   "vendors, app_hosting, Celery background workers, web, launch": {
    "pick": "fly-io/shared-2x-2gb-eu",
@@ -928,7 +922,7 @@
    "bills": "1667.15721544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, nothing fits any more.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM in Frankfurt is the only plan that fits: $33.90 a month.",
-   "all of it": "f154b29c643f8410"
+   "all of it": "2dbf8406bced4f16"
   },
   "vendors, app_hosting, Moving from MySQL to Postgres , demo": {
    "pick": [
@@ -955,7 +949,7 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "953fb4c7a10ff13d"
+   "all of it": "92d865f0e85b75c0"
   },
   "vendors, app_hosting, invoice-bell, demo": {
    "pick": "fly-io/free-256mb",
@@ -963,18 +957,15 @@
    "bills": "1382.94276",
    "flip": "At 0.26 GB of memory instead of 0.25 GB, the pick becomes Railway Hobby.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "4deb011f66eda9d3"
+   "all of it": "273c47dbb538a640"
   },
   "vendors, app_hosting, invoice-bell, side_project": {
-   "pick": [
-    "fly-io/free-512mb",
-    "fly-io/shared-1x-512mb"
-   ],
-   "runner_up": null,
+   "pick": "fly-io/shared-1x-512mb",
+   "runner_up": "digitalocean-app-platform/s-1vcpu-0.5gb",
    "bills": "1395.73276",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
-   "summary": "Fly.io Free and Fly.io shared-cpu-1x with 512MB RAM are level at $7.54 a month. Which do you prefer?",
-   "all of it": "78acbe56a99aa622"
+   "summary": "Fly.io shared-cpu-1x with 512MB RAM costs the least of the plans that fit: $7.54 a month.",
+   "all of it": "c189877cbe31e124"
   },
   "vendors, app_hosting, invoice-bell, launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -982,7 +973,7 @@
    "bills": "1665.34069544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $29.78 a month.",
-   "all of it": "cfd9b0848102d395"
+   "all of it": "53bad3ce12f84bf5"
   },
   "vendors, app_hosting, room, demo": {
    "pick": [
@@ -1009,7 +1000,7 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "361577aa377fa98b"
+   "all of it": "bcbaea726d93275d"
   },
   "vendors, app_hosting, kuma, demo": {
    "pick": "fly-io/free-512mb",
@@ -1033,7 +1024,7 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "43148d6741174aa4"
+   "all of it": "4d276c9682e936e8"
   },
   "vendors, app_hosting, vaultwarden, demo": {
    "pick": "fly-io/free-512mb",
@@ -1057,7 +1048,7 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "1299ed320924eaa7"
+   "all of it": "195a0aa7c26529ae"
   },
   "vendors, app_hosting, the demo, demo": {
    "pick": "fly-io/free-256mb",
@@ -1065,18 +1056,15 @@
    "bills": "1382.94276",
    "flip": "At 0.26 GB of memory instead of 0.25 GB, the pick becomes Railway Hobby.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "31fbcab896ea80e5"
+   "all of it": "86005c2a63824c5a"
   },
   "vendors, app_hosting, the demo, side_project": {
-   "pick": [
-    "fly-io/free-512mb",
-    "fly-io/shared-1x-512mb"
-   ],
-   "runner_up": null,
+   "pick": "fly-io/shared-1x-512mb",
+   "runner_up": "digitalocean-app-platform/s-1vcpu-0.5gb",
    "bills": "1395.73276",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
-   "summary": "Fly.io Free and Fly.io shared-cpu-1x with 512MB RAM are level at $7.54 a month. Which do you prefer?",
-   "all of it": "fa02334272c0d9fc"
+   "summary": "Fly.io shared-cpu-1x with 512MB RAM costs the least of the plans that fit: $7.54 a month.",
+   "all of it": "c764c7231af69471"
   },
   "vendors, app_hosting, the demo, launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -1084,7 +1072,7 @@
    "bills": "1665.34069544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $29.78 a month.",
-   "all of it": "9b6a4df48c9784b8"
+   "all of it": "2649672936f114e8"
   },
   "vendors, app_hosting, the sample, demo": {
    "pick": "fly-io/free-256mb",
@@ -1092,18 +1080,15 @@
    "bills": "1382.94276",
    "flip": "At 0.26 GB of memory instead of 0.25 GB, the pick becomes Railway Hobby.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "464f60afcc3ec861"
+   "all of it": "d8f047a4aed007cc"
   },
   "vendors, app_hosting, the sample, side_project": {
-   "pick": [
-    "fly-io/free-512mb",
-    "fly-io/shared-1x-512mb"
-   ],
-   "runner_up": null,
+   "pick": "fly-io/shared-1x-512mb",
+   "runner_up": "digitalocean-app-platform/s-1vcpu-0.5gb",
    "bills": "1395.73276",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
-   "summary": "Fly.io Free and Fly.io shared-cpu-1x with 512MB RAM are level at $7.54 a month. Which do you prefer?",
-   "all of it": "dfb9c697a53de78d"
+   "summary": "Fly.io shared-cpu-1x with 512MB RAM costs the least of the plans that fit: $7.54 a month.",
+   "all of it": "5751aabf810564da"
   },
   "vendors, app_hosting, the sample, launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -1111,7 +1096,7 @@
    "bills": "1665.34069544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $29.78 a month.",
-   "all of it": "360cde25c9fbb490"
+   "all of it": "0e39bd14504ea2a4"
   },
   "vendors, server, An app., demo": {
    "pick": "vultr/vc2-1c-0.5gb",

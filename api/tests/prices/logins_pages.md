@@ -36,7 +36,15 @@
 
 - 100 MRO included per app
 
+- Up to 20 members per Organization
+
 - Includes Admin & Member roles
+
+**Enhanced add-on — $100/mo ($85/mo billed annually):**
+- 100 MRO included per app (Additional $1/mo each; volume discounts available)
+- Unlimited members per Organization
+- Verified Domains & Automatic Invitations
+- Custom Roles & Rolesets
 
 ## Volume Pricing
 
@@ -48,6 +56,16 @@
 | 100,001 - 1,000,000 | $0.018/mo each |
 | 1,000,001 - 10,000,000 | $0.015/mo each |
 | 10,000,001+ | $0.012/mo each |
+
+### Monthly Retained Organizations (MROs)
+
+| Range | Price |
+|---|---|
+| 100 MROs | included per app |
+| 101 - 1,000 | $1/mo each |
+| 1,001 - 10,000 | $0.90/mo each |
+| 10,001 - 100,000 | $0.75/mo each |
+| 100,001+ | $0.60/mo each |
 
 ### Enterprise SSO connections (SAML / OIDC / EASIE)
 
@@ -75,6 +93,11 @@ Once you exceed 50,000 monthly retained users you will be required to upgrade to
 
 Self-serve SSO is free in development. Production use requires the Pro or Business plan, which includes one SSO connection per app. Additional SSO connections are $75/mo each, with volume discounts. These Organizations count toward MRO usage only when they meet the monthly retained organization definition. The first 100 MROs per app are included.
 
+<!-- page: https://clerk.com/organizations -->
+What does pricing look like for Clerk Organizations?
+
+Clerk's B2B/B2C SaaS features are available on all plans, with optional advanced features offered through the B2B Authentication Add-on. The Free plan includes 100 monthly retained organizations (MROs) with up to 20 members per organization, and supports invitation flows and basic roles. The B2B Authentication Add-on costs $1 per MRO, with your first 100 MROs free, and supports unlimited members per organization.
+
 <!-- page: https://auth0.com/pricing -->
 # Auth0 Pricing
 
@@ -93,6 +116,10 @@ Self-serve SSO is free in development. Production use requires the Pro or Busine
 ### Plan Highlights
 
 **Essentials — from $35/month**
+
+**Enterprise — Contact us**
+- Everything in Professional, plus:
+- Custom User & SSO Tiers
 
 *Pricing is available only at the listed MAU tiers. If your usage falls between tiers, you are billed at the next tier up.*
 
@@ -185,6 +212,15 @@ Self-serve SSO is free in development. Production use requires the Pro or Busine
 | Role Management | Not available | Included | Included | Included |
 
 <!-- page: https://auth0.com/docs/troubleshoot/customer-support/operational-policies/entity-limit-policy -->
+Entity limits are hard limits on entities that are enforced for the health of our platform; they are not a component of pricing, though they can differ for groups of pricing plans.
+
+### Organizations
+
+| Entity | Limit |
+| --- | --- |
+| Organizations per Tenant | 100,000 |
+| Members per Organization | 100,000 |
+
 ### Free
 
 Free tenants only support a maximum of two social connections.
@@ -265,6 +301,14 @@ If you are on a paid plan and have [Spend Cap](https://supabase.com/docs/guides/
 
 Allow users to sign in with passkeys (WebAuthn)
 
+<!-- page: https://cloud.google.com/identity-platform/quotas -->
+## Tenants per project
+
+| Billing model | Limit |
+| --- | --- |
+| Instrumentless | 2 tenants/project |
+| Billing instrument | Unlimited |
+
 <!-- page: https://cloud.google.com/identity-platform/pricing -->
 ## Pricing overview
 
@@ -340,6 +384,8 @@ AuthKit includes email + password, social login, passkeys, MFA, magic auth, and 
 # Users and Organizations
 
 ## Organizations
+
+There is no limit to the number of organizations you can create in WorkOS.
 
 ### Organization memberships
 

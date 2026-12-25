@@ -225,6 +225,11 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
         )
 
     def plan(entry: dict[str, Any]) -> Plan:
+        others = {
+            key: f"{raw['id']}/{entry[key]}"
+            for key in ("eu_copy_of", "becomes", "long_prompts_of")
+            if key in entry
+        }
         plan_id = f"{raw['id']}/{entry['id']}"
         name = entry.get("under", entry["name"])
         prices = [price(p, plan_id, name) for p in entry["prices"]]
@@ -269,7 +274,7 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
                 )
                 for i, x in enumerate(entry.get("good_to_know", []))
             ],
-            eu_copy_of=f"{raw['id']}/{entry['eu_copy_of']}" if "eu_copy_of" in entry else None,
+            **others,
             prices_checked_at=checked,
         )
 

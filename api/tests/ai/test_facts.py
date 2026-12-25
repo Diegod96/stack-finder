@@ -9,6 +9,7 @@ from conftest import Claude, message
 from stack_finder.ai import AIError, explain, find_facts, set_limit
 from stack_finder.ai.claude import CHEAP, STRONG
 from stack_finder.db import Conn
+from stack_finder.prices.vendors import listings
 from stack_finder.rules import decide
 from stack_finder.sample import sample_report
 from stack_finder.shapes import (
@@ -772,3 +773,21 @@ async def test_empty_table_row_does_not_crash_proof_check(conn: Conn, ai: Claude
     facts = await find(conn, [page(md)], asks("money", "Pro"))
     assert facts["a"].status == "verified"
     assert isinstance(facts["a"].value, Money) and facts["a"].value.amount == Decimal("25")
+
+
+async def test_the_number_of_teams_is_sent_only_when_teams_are_a_must(
+    conn: Conn, ai: Claude
+) -> None:
+    listing = listings()["clerk"]
+    size = sizes_for("logins")[1]
+    for level in ("must", "nice"):
+        needs = [_need("teams", "organizations", level, ["logins"])]
+        asked = DecisionInputs(category="logins", needs=needs, size=size)
+        decision = decide([listing.product], asked, [size], listing.checked)
+        ai.replies = [
+            message({"why": "Clerk costs least.", "setup_tip": "x", "setup_tip_url": None})
+        ]
+        await explain(conn, "run", sample_report().project, [listing.product], decision)
+        about = [fact["about"] for fact in _sent(ai)["pick"]["facts"]]
+        assert ("teams limit" in about) == (level == "must")
+        assert "monthly_users limit" in about
