@@ -30,13 +30,6 @@ _NOT_SOLD = r"\bnot (?:available|included)\b|\|\s*No\s*$"
 _THE_MOST = r"\bmax(?:imum)?\b|\bup to\b"
 
 
-# Being fixed in their own lists right now. Delete this with that change.
-_BEING_FIXED = {
-    "planetscale-postgres transfer_gb pay_as_you_go",
-    "render-postgres storage_gb cutoff",
-}
-
-
 def says(value: str, quote: str, *, nothing: bool = False, ceiling: bool = False) -> bool:
     words = [_BEHAVIOR.get(value) if value != "pay_as_you_go" else None, _MORE[value]]
     if value == "cutoff":
@@ -87,4 +80,4 @@ def test_every_quote_says_what_happens_past_the_limit() -> None:
                     for e in past.evidence
                 ):
                     silent[f"{listing.product.id} {limit.metric} {past.value}"].add(plan.id)
-    assert not {row: plans for row, plans in silent.items() if row not in _BEING_FIXED}
+    assert not silent
