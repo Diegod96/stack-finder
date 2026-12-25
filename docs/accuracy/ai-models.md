@@ -1,5 +1,7 @@
 # AI model facts audit
 
+This is the check from **before** the fixes. For the check after them, see [accuracy.md](../accuracy.md).
+
 ## Totals
 
 | Facts | Right | Wrong | Wrongly unknown | Could not check |

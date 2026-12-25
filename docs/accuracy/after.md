@@ -1,6 +1,8 @@
-# After the fixes: the detail
+# After the fixes: databases, app hosting and servers
 
-This is the last check, on six live reports made on 24 December 2026 after three rounds of fixes. [accuracy.md](../accuracy.md) has the short version.
+This is the last check, on six live reports made on 24 December 2026 after three rounds of fixes. [accuracy.md](../accuracy.md) has the short version. The four newer kinds of tool are in [their own file](after-new-kinds.md).
+
+We have not counted these facts again since. What we fixed later is marked "fixed since".
 
 ## Facts
 
@@ -18,15 +20,17 @@ This is the last check, on six live reports made on 24 December 2026 after three
 - **GB or GiB.** We count a vendor's GB as GB unless its own page says it means GiB. Railway's price per KB hints at GiB, but does not say so.
 - **Links:** every page we cite loaded on 2026-12-24, and every quote was on its page.
 
-### Not right yet
+### Not right in this check, fixed since
+
+The price list can now hold prices that go down in steps, and it has all four of CockroachDB's.
 
 | Tool and plan | Fact | We say | The vendor says | Quote | Link | Result |
 |---|---|---|---|---|---|---|
-| CockroachDB: Standard, and Standard in Ireland (2 facts) | What happens past 10 TiB of transfer | unknown | You pay a lower price: $0.08704 per GiB for the next 40 TiB, then $0.07168, then $0.0512. Our price list holds only one price. | "\|US, Canada, and Europe regions\|$0.09216\|$0.08704\|$0.07168\|$0.0512\|" | [cockroachlabs.com](https://www.cockroachlabs.com/pdf/Consumption_table_pricing.pdf) | wrongly unknown |
+| CockroachDB: Standard, and Standard in Ireland (2 facts) | What happens past 10 TiB of transfer | unknown | You pay a lower price: $0.08704 per GiB for the next 40 TiB, then $0.07168, then $0.0512. Our price list held only one price. | "\|US, Canada, and Europe regions\|$0.09216\|$0.08704\|$0.07168\|$0.0512\|" | [cockroachlabs.com](https://www.cockroachlabs.com/pdf/Consumption_table_pricing.pdf) | wrongly unknown |
 
-**Bills for Europe.** PlanetScale PS-5 and Fly.io's two Free plans are listed once, at the US price. The facts are right for the US, and their notes say what costs more. PS-5 costs the same $5 in Dublin, but extra storage there is [$0.138 per GB](https://api.planetscale.com/www/storage-rates?region=eu-west), not $0.125. Fly.io's machines cost about 15% more in Frankfurt, so there the free $5 runs out sooner.
+**Bills for Europe, fixed since.** In this check PlanetScale PS-5 and Fly.io's two Free plans were listed once, at the US price. They now have a European price too, used when a project must stay in Europe. PS-5 costs the same $5 in Dublin, but extra storage there is [$0.138 per GB](https://api.planetscale.com/www/storage-rates?region=eu-west), not $0.125. Fly.io's machines cost about 15% more in Frankfurt, so there the free $5 runs out sooner.
 
-None of these changes a pick.
+None of these changed a pick here.
 
 ### Rightly unknown
 
@@ -80,6 +84,6 @@ Before you follow a pick:
 
 - **Fly.io Free is $0 only if you set it up with care.** It needs a personal account with a card, the $5 not used by other apps, and one machine, not two. Fly.io's [usual settings](https://docs.fly.io/launch/autostop-autostart) also stop the machine when nobody visits, so turn that off. The report says so.
 - **The app hosting bills have conditions.** Fly.io's $3.69 is for a 30-day month in Ashburn or Secaucus. Render's $0.45 needs a card, and all 5 GB of its free transfer unused. Neither includes the database umami needs.
-- **Miniflux opens more connections than Aiven Developer allows.** It opens [up to 20](https://github.com/miniflux/v2/blob/09473722554f9996a22b9abbcea1ad75f68c2e52/internal/config/options.go#L179-L181), and the plan allows [15, some of them reserved](https://aiven.io/docs/products/postgresql/reference/pg-connection-limits). Lower `DATABASE_MAX_CONNS`. The report does not say this.
+- **Miniflux opens more connections than Aiven Developer allows.** It opens [up to 20](https://github.com/miniflux/v2/blob/09473722554f9996a22b9abbcea1ad75f68c2e52/internal/config/options.go#L179-L181), and the plan allows [15, some of them reserved](https://aiven.io/docs/products/postgresql/reference/pg-connection-limits). Lower `DATABASE_MAX_CONNS`. That report did not say this. Fixed since: Aiven's connection limits are now shown beside the plan.
 - **The $3.50 Vultr server is a tight fit.** Its 512 MB is the whole server, so uptime-kuma and Vaultwarden leave no memory for the system itself. Vultr's [FAQ](https://www.vultr.com/resources/faq/) says it is for "early development and testing", and allows 5 per account. If you keep passwords on it, think about the next size up, at $5.
-- **One setup tip has the wrong link.** The uptime-kuma tip says the Vultr server cannot be ordered through the API. That is true, but the page it links to does not say so. The FAQ does.
+- **One setup tip had the wrong link.** The uptime-kuma tip said the Vultr server cannot be ordered through the API. That is true, but the page it linked to does not say so. The FAQ does. Fixed since: the FAQ is now our proof for it, shown beside the pick.

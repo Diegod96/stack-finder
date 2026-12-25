@@ -2,7 +2,7 @@
 
 We checked every email fact in the saved reports for `gokulkrishh/expense.fyi` and `Worklenz/worklenz` against the live vendor pages. The person who checked did not build this category.
 
-This is the check from **before** the fixes.
+This is the check from **before** the fixes. For the check after them, see [accuracy.md](../accuracy.md).
 
 ## 1. Totals
 
