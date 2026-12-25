@@ -39,6 +39,8 @@ class Sign(NamedTuple):
     question: str | None = None
     files: re.Pattern[str] | None = None
     """Only in files whose path has this. None for all code and settings."""
+    places: int = 1
+    """How many lines must show it. More than 1 leaves out scripts and checks run by hand."""
 
 
 @dataclass(frozen=True)
