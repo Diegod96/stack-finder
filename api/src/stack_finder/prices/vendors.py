@@ -104,6 +104,8 @@ def facts(plan: Plan) -> Iterator[tuple[Slot, AnyFact]]:
         yield Slot("first_paid", ""), plan.first_paid_price
     if plan.free_up_to:
         yield Slot("free_up_to", ""), plan.free_up_to
+    for i, known in enumerate(plan.good_to_know):
+        yield Slot("good_to_know", str(i)), known
 
 
 def with_facts(plan: Plan, new: dict[Slot, AnyFact]) -> Plan:
@@ -121,6 +123,8 @@ def with_facts(plan: Plan, new: dict[Slot, AnyFact]) -> Plan:
             data["limits"][int(key)]["past_limit"] = value
         elif part == "feature":
             data["features"][key] = value
+        elif part == "good_to_know":
+            data["good_to_know"][int(key)] = value
         else:
             data["first_paid_price" if part == "first_paid" else part] = value
     return Plan.model_validate(data)
@@ -259,6 +263,13 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
             free_up_to=MoneyFact.model_validate(fact(free, plan_id, Slot("free_up_to", ""), ""))
             if free
             else None,
+            good_to_know=[
+                YesNoFact.model_validate(
+                    fact({"value": True} | x, plan_id, Slot("good_to_know", str(i)), name)
+                )
+                for i, x in enumerate(entry.get("good_to_know", []))
+            ],
+            eu_copy_of=f"{raw['id']}/{entry['eu_copy_of']}" if "eu_copy_of" in entry else None,
             prices_checked_at=checked,
         )
 

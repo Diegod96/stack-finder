@@ -6,6 +6,7 @@ import {
   day,
   explanationFor,
   findPlan,
+  goodToKnow,
   LEVELS,
   METRICS,
   money,
@@ -150,6 +151,7 @@ export function decisionMarkdown(report: Report, decision: Decision): string {
     ];
     const lines = cells
       .flatMap((c) => c.quotes)
+      .concat(goodToKnow(plan))
       .map(({ about, evidence: e, price }) => {
         const where = `${link(webLink(e.url) ?? e.url, e.url)}, checked ${day(e.checked_at)}`;
         return `- ${plain(about)}: "${plain(e.quote)}"${price ? ` (${plain(price)})` : ""} from ${where}`;

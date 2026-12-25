@@ -46,6 +46,7 @@ _METRIC_WORDS: dict[Metric, str] = {
     "active_hours": "running hours per month",
     "monthly_users": "monthly active users",
     "sso_connections": "SSO connections",
+    "sso_users": "SSO monthly active users",
     "payments": "payments per month",
     "payment_usd": "payment amount",
     "emails": "emails per month",
@@ -310,10 +311,14 @@ async def _save_check(conn: Conn, id: str, page: Page, content_hash: str | None)
 
 
 def _is_gone(x: Listing, item: _Lost, good: dict[str, Page]) -> bool:
-    """The page that had this price does not name the plan at all."""
-    name = x.under.get((item.plan.id, item.slot)) or item.plan.name
-    pages = [good[url] for url in _urls(item.last) if url in good]
-    return not any(check_quote(name, page, None).ok for page in pages)
+    """Every page this price came from was read, and none names the plan. A price that is not
+    under its plan's name is still there while one of its quotes is."""
+    under = x.under.get((item.plan.id, item.slot))
+    signs = [under] if under else [item.plan.name, *(e.quote for e in item.last.evidence)]
+    urls = _urls(item.last)
+    return urls <= good.keys() and not any(
+        check_quote(sign, good[url], None).ok for url in urls for sign in signs
+    )
 
 
 # --- What code could not read -------------------------------------------------
@@ -382,6 +387,8 @@ def _question(plan: Plan, slot: Slot) -> str:
         return "What is the monthly price of the cheapest paid plan?"
     if slot.part == "free_up_to":
         return "How much usage is free each month?"
+    if slot.part == "good_to_know":
+        return f"Is this still true? {plan.good_to_know[int(slot.key)].note}"
     if slot.part == "feature":
         return f"Does it offer {_OFFERS.get(slot.key, slot.key.replace('_', ' '))}?"
     limit = plan.limits[int(slot.key)]
@@ -410,7 +417,11 @@ def name_of(plan: Plan, slot: Slot) -> str:
             "up_to": f"where {slot.key} ends",
             "sold_in": f"the steps {slot.key} is sold in",
         }[slot.part]
-    whole_plan = {"first_paid": "the first paid price", "free_up_to": "how much is free"}
+    whole_plan = {
+        "first_paid": "the first paid price",
+        "free_up_to": "how much is free",
+        "good_to_know": "what is good to know",
+    }
     return whole_plan.get(slot.part, slot.key)
 
 

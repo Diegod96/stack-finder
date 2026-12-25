@@ -1,9 +1,11 @@
+import { Fragment } from "react";
 import type { Decision, Report } from "@/api";
 import {
   costCell,
   day,
   explanationFor,
   findPlan,
+  goodToKnow,
   headline,
   money,
   oldPrice,
@@ -116,6 +118,7 @@ export function Answer(props: {
   const words = explanationFor(report, decision);
   const old = oldPrice(row);
   const foreign = vendorCurrencies(plan).length > 0;
+  const proofs = goodToKnow(plan);
   return (
     <section className="card hero" aria-labelledby="answer">
       <div className="hero-body with-art">
@@ -153,6 +156,18 @@ export function Answer(props: {
         <p className="hero-why">
           {decision.summary} {words?.why}
         </p>
+        {proofs.length > 0 && (
+          <p className="sub">
+            Proof:{" "}
+            {proofs.map(({ evidence: { quote, url } }) => (
+              // A row of a table or of the vendor's data means little on its own, so only its link.
+              <Fragment key={quote}>
+                {/^[A-Z]/.test(quote) && `“${quote}” `}
+                <Out href={url}>{url.replace(/^https?:\/\//, "")}</Out>{" "}
+              </Fragment>
+            ))}
+          </p>
+        )}
         <p className="sub">
           Code picked the plan from saved facts.{words?.why && " AI wrote the explanation afterwards."}
         </p>

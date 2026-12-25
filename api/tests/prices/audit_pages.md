@@ -393,6 +393,7 @@ Neon compute scales to zero after an _inactive_ period of 5 minutes. For Neon Fr
 
 | SKU     | Architecture | vCPU | Memory  | Monthly price (USD) |
 | ------- | ------------ | ---- | ------- | ------------------- |
+| PS-5    | arm64        | 1/16 | 512 MiB | $5                  |
 | PS-10   | arm64        | 1/8  | 1 GiB   | $13                 |
 | PS-20   | arm64        | 1/4  | 2 GiB   | $19                 |
 | PS-40   | arm64        | 1/2  | 4 GiB   | $31                 |
@@ -530,3 +531,23 @@ If customers go over the traffic limit, then we charge them for the additional t
 					"instance_bandwidth_credits": 1,
 					"free_bandwidth_credits": 2048,
 					"purchased_bandwidth_credits": 0,
+
+<!-- page: https://aiven.io/docs/products/postgresql/reference/pg-connection-limits -->
+## `max_connections` defaults[​](https://aiven.io/docs/products/postgresql/reference/pg-connection-limits#max_connections-defaults)
+
+| Plan | Max connections |
+| --- | --- |
+| Developer | 15 |
+| Free | 20 |
+| Hobbyist | 25 |
+| Startup/Business/Premium-4 | 100 |
+
+## Reserved connections[​](https://aiven.io/docs/products/postgresql/reference/pg-connection-limits#reserved-connections)
+
+Every Aiven for PostgreSQL service reserves three connections for superuser access, which Aiven uses to manage the service. Depending on the PostgreSQL version and the service, Aiven reserves three more connections for monitoring, for a total of six.
+
+<!-- page: https://www.vultr.com/resources/faq/ -->
+The $2.50 IPv6 only sandbox plan is intended for general platform testing and it is limited to 2 instances per account. The $3.50 plan is similar to the $2.50 plan but it also includes an IPv4 address by default. The limit on the $3.50 plan is 5 instances per account. Their primary purpose is for early development and testing of ideas before upgrading or snapshot re-deployment to a larger permanent instance. These plans are not available for API automation.
+
+<!-- page: https://api.vultr.com/v2/regions -->
+{"regions":[{"id":"ewr","city":"New Jersey","country":"US","continent":"North America"}]}

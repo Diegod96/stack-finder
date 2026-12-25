@@ -5,15 +5,29 @@ import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
 from fractions import Fraction
+from typing import Literal
 
 import pytest
 
 from stack_finder.db import Conn
 from stack_finder.prices import add_commands, job, store, vendors
 from stack_finder.prices.vendors import Slot, facts, listings
+from stack_finder.rules import decide
 from stack_finder.rules.bill import Cost, Usage, cost
 from stack_finder.rules.words import METRIC_NAMES
-from stack_finder.shapes import Evidence, Money, MoneyFact, NumberFact, Plan
+from stack_finder.shapes import (
+    Category,
+    DecisionInputs,
+    Evidence,
+    FeatureTest,
+    Money,
+    MoneyFact,
+    Need,
+    NumberFact,
+    Plan,
+    Size,
+)
+from stack_finder.sizes import sizes_for
 
 from .conftest import DOCS, PRICES, VENDORS, Web
 
@@ -252,7 +266,7 @@ async def test_new_words_about_what_is_free_stay_held_while_their_page_is_down(
 
 
 def test_a_plan_that_charges_from_the_first_gib_has_a_bill() -> None:
-    """CockroachDB: one price up to 10 TiB, and another past it that the list does not have."""
+    """CockroachDB, whose price also drops with use."""
     plans = listings()["cockroachdb"].product.plans
 
     def bill(plan: Plan, gib: int) -> Cost:
@@ -263,9 +277,53 @@ def test_a_plan_that_charges_from_the_first_gib_has_a_bill() -> None:
     for plan in plans:
         nothing = bill(plan, 0).total
         assert nothing is not None
-        for gib in (1, 10240):
-            assert bill(plan, gib).total == nothing + gib * Fraction("0.09216")
-        assert bill(plan, 10241).total is None
+        # The price drops past 10, 50 and 150 TiB, and 1 TiB is 1,024 GiB.
+        for gib, usd in (
+            (1, "0.09216"),
+            (10_240, "943.7184"),
+            (10_241, "943.80544"),
+            (51_200, "4508.8768"),  # and 40,960 x 0.08704
+            (51_201, "4508.94848"),
+            (153_600, "11848.9088"),  # and 102,400 x 0.07168
+            (153_601, "11848.96"),
+        ):
+            assert bill(plan, gib).total == nothing + Fraction(usd)
+
+
+@pytest.mark.parametrize(
+    ("product", "category", "used", "europe", "elsewhere"),
+    [
+        # 10 GB past what is included: $0.138 in Dublin, and $0.125 in the US.
+        ("planetscale-postgres", "database", {"storage_gb": 20}, "6.38", "6.25"),
+        # 3.69 x 1.154 + 45 x 0.02 is past the $5 that is free, and 3.69 + 45 x 0.02 is not.
+        ("fly-io", "app_hosting", {"memory_gb": 0.5, "transfer_gb": 45}, "5.15826", "0"),
+    ],
+)
+def test_a_project_in_europe_gets_the_price_there(
+    product: str, category: Category, used: dict[str, float], europe: str, elsewhere: str
+) -> None:
+    listing = listings()[product]
+    size = sizes_for(category)[0].model_dump()
+    for metric, value in used.items():
+        size["usage"][metric] = {"low": value, "value": value, "high": value}
+    levels: tuple[tuple[Literal["must", "nice"], str], ...] = (
+        ("must", europe),
+        ("nice", elsewhere),
+    )
+    for level, usd in levels:
+        need = Need(
+            id="eu",
+            label="Hosted in Europe",
+            categories=[category],
+            test=FeatureTest(feature="eu_region"),
+            level=level,
+            source="person",
+            why="You said so.",
+        )
+        inputs = DecisionInputs(category=category, needs=[need], size=Size.model_validate(size))
+        found = decide([listing.product], inputs, [], listing.checked)
+        assert found.results[0].bill.usd == Decimal(usd)
+        assert found.results[0].plan_id.endswith("-eu") == (level == "must")
 
 
 def test_hetzner_charges_one_euro_for_each_1000_gb_in_blocks_of_100_mb() -> None:

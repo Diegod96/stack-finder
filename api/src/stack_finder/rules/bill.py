@@ -145,7 +145,8 @@ def _steps(price: Price, used: Fraction, smooth: Metric | None) -> Fraction:
 
 def _missing_price(price: Price) -> str:
     if price.price and price.price.value is None:
-        return not_proven(f'The price of "{price.label}"', price.price)
+        why = not_proven(f'The price of "{price.label}"', price.price)
+        return f"{why}. {price.price.note}" if price.price.note else why
     if price.percent and price.percent.value is None:
         return not_proven(f'The percentage of "{price.label}"', price.percent)
     return f'The exchange rate for "{price.label}" is not known'

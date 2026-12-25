@@ -645,6 +645,38 @@ async def test_the_words_never_say_a_plan_that_sleeps_stays_on(conn: Conn, ai: C
         decision.summary += " This plan can sleep or stop by itself."
 
 
+async def test_the_words_never_call_a_nice_need_a_must(conn: Conn, ai: Claude) -> None:
+    # As in the demo: "meets every must need for pubplatform, including Postgres, session locks,
+    # LISTEN/NOTIFY, automatic backups, and an always-on server". Backups were only nice to have.
+    report = sample_report()
+    decision = report.decision
+    name = next(p.name for p in report.products for x in p.plans if x.id == decision.pick)
+    backups = next(n for n in decision.inputs.needs if n.label == "Automatic backups")
+    honest = {"why": f"{name} costs least.", "setup_tip": "x", "setup_tip_url": None}
+    wrong = (
+        "meets every must need, including Postgres and automatic backups.",
+        "has the backups this project must have.",
+        "has all the must-haves: Postgres and backups.",
+        "makes backups. They matter, and automatic backups are a must.",
+        "fits, as the project requires automatic backups.",
+    )
+    right = (
+        "meets every must need. It also makes automatic backups.",
+        "meets every must need, and the nice-to-have automatic backups.",
+        "makes backups, but you must switch them on.",
+    )
+    for level in ("nice", "unknown", "must"):
+        backups.level = level
+        for field in ("why", "setup_tip"):
+            for words in (*wrong, *right):
+                ai.asked.clear()
+                ai.replies = [message(honest | {field: f"{name} {words}"}), message(honest)]
+                await explain(conn, "run", report.project, report.products, decision)
+                fine = level == "must" or words in right
+                assert ai.models == ([CHEAP] if fine else [CHEAP, STRONG]), (level, words)
+    assert "`must`" in ai.asked[-1]["system"][0]["text"]
+
+
 async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai: Claude) -> None:
     # As in the hosting audit: a tip about a disk, for an app that stores nothing.
     report = sample_report()
@@ -654,6 +686,10 @@ async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai
     quote = plan.prices[0].price.evidence[0]
     plan.features["persistent_disk"] = YesNoFact(status="verified", value=False, evidence=[quote])
     plan.features["session_locks"].note = "Direct connections only"
+    warning = "It allows 15 connections at once"
+    plan.good_to_know = [
+        YesNoFact(status="verified", value=True, evidence=[quote], note=warning),
+    ]
     decision.inputs.needs += [
         _need("open", "always_on", "unknown"),
         _need("other", "docker", "must", ["server"]),
@@ -666,6 +702,7 @@ async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai
     facts = {fact["about"]: fact for fact in sent["pick"]["facts"]}
     assert "persistent_disk" not in facts
     assert facts["Locks held for a whole session"]["note"] == "Direct connections only"
+    assert facts["good to know"]["note"] == warning and facts["good to know"]["url"] == quote.url
     limits = [fact for fact in sent["pick"]["facts"] if fact["about"] == "memory_gb limit"]
     assert limits and {"plan_gives", "project_uses"} <= limits[0].keys()
     assert sent["pick"]["usd_per_month"] in decision.summary
@@ -724,7 +761,7 @@ async def test_with_no_fit_the_tip_is_about_what_blocked_it(conn: Conn, ai: Clau
     assert "no proof for “The docker need”" in decision.summary
     words = await explain(conn, "run", report.project, report.products, decision)
     assert words.setup_tip == (
-        "Quarry DB Starter comes closest. What stops it: The docker need: no proof either way."
+        "Quarry DB Starter comes closest. What stops it: “The docker need”: no proof either way."
     )
     assert not ai.asked  # Code knows the answer, so it costs nothing
 

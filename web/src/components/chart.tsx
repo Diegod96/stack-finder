@@ -92,8 +92,8 @@ export function Chart(props: {
         <div>
           <h2 id="value">Best buys</h2>
           <p className="sub">
-            {dots.length} of {decision.results.length} plans plotted. Nothing that fits costs less than a best
-            buy and gives as much.
+            {dots.length} of {decision.results.length} plans plotted. No other plan on the chart costs less than a
+            best buy and gives as much.
           </p>
         </div>
         {sides.length > 1 && (
@@ -122,8 +122,8 @@ export function Chart(props: {
               </p>
               <p>
                 {active.best
-                  ? `Best buy. Nothing here gives ${gives(side, active.gets)} or more for less.`
-                  : `That is above the cheapest plan here with at least ${gives(side, active.gets)}.`}
+                  ? `Best buy. No other plan on the chart gives ${gives(side, active.gets)} or more for less.`
+                  : `That is above the cheapest plan on the chart with at least ${gives(side, active.gets)}.`}
               </p>
             </div>
             <ul className="dots" aria-label="Plans on the chart">

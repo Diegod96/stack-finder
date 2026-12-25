@@ -161,6 +161,52 @@ async def test_odd_changes_are_held(
     assert await states(db) == ["published", "held"]
 
 
+RATES_PAGE = "https://acme.example.com/rates"
+
+
+@pytest.mark.parametrize(
+    ("change", "failing", "gone"),
+    [
+        # The price needs both pages. Only the rate changed, and that page names no plan.
+        ({RATES_PAGE: "| Frankfurt | 1.2 |"}, set[str](), False),
+        # The page that names the plan could not be read, so nobody knows.
+        ({RATES_PAGE: "| Frankfurt | 1.2 |"}, {PRICES}, False),
+        ({PRICES: "# Big\n€50 / month", RATES_PAGE: "| Paris | 1.2 |"}, set[str](), True),
+    ],
+)
+async def test_a_plan_is_gone_only_when_no_page_of_its_price_shows_it(
+    db: Conn,
+    web: Web,
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, str],
+    failing: set[str],
+    gone: bool,
+) -> None:
+    text = VENDORS.replace(
+        "docs = {", f'rates = {{ url = "{RATES_PAGE}", covers = "prices" }}\ndocs = {{', 1
+    ).replace(
+        'quote = "$20 / month" }]',
+        'quote = "$20 / month", under = "", '
+        'also = [{ from = "rates", quote = "| Frankfurt | 1.1 |" }] }]',
+        1,
+    )
+    # The list's own name for it. The page says only "Small".
+    text = text.replace('name = "Small"', 'name = "Small in Frankfurt"', 1)
+    for quote in ("1 GB of memory", "10 GB of storage"):
+        text = text.replace(f'"{quote}"', f'"{quote}", under = "Small"')
+    listing = vendors.parse(text)
+    for module in (job, store):
+        monkeypatch.setattr(module, "listings", lambda: listing)
+    web.pages[RATES_PAGE] = "| Frankfurt | 1.1 |"
+    await refresh(db)
+    web.tomorrow()
+    web.pages |= change
+    web.failing = dict.fromkeys(failing, "blocked")
+    (said,) = [line for line in await run(db) if line.startswith("acme-db/small: held")]
+    assert ("not on the page any more" in said) == gone
+    assert ("the quote for base is gone" in said) != gone
+
+
 async def test_exactly_a_quarter_is_not_held(db: Conn, web: Web) -> None:
     await refresh(db)
     web.edit("$20", "$25")

@@ -137,7 +137,10 @@ function Welcome() {
   return (
     <section className="card welcome">
       <h1>Find the right tool and plan for your project</h1>
-      <p>We compare databases, app hosting and servers, and show the proof for every price and limit.</p>
+      <p>
+        We compare databases, app hosting, servers, login services, payment services, email services and AI
+        models, and show the proof for every price and limit.
+      </p>
       <ol>
         <li>
           <strong>Paste your project</strong>

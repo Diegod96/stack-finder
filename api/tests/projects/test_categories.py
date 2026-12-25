@@ -75,3 +75,43 @@ async def test_more_files_are_read_and_change_no_other_need(
     lock = need(project, "session_locks")
     assert lock and lock.source == "guess"
     assert "3 of 4 code files were not read, to stay quick" in project.unknowns
+
+
+async def test_a_script_loaded_only_by_a_page_is_found(web: Web) -> None:
+    files = {
+        "package.json": "{}",
+        "public/checkout.html": '<script\n  src="https://js.stripe.com/v3/"></script>',
+        "templates/base.html": '<!-- <script src="https://cdn.paddle.com/p.js"></script> -->\n'
+        "<p>We never load https://www.paypal.com/sdk/js here</p>\n"
+        "<script>db.query('SELECT pg_advisory_lock(1)')</script>",
+        "docs/old.html": '<script src="https://www.paypal.com/sdk/js?client-id=x"></script>',
+    }
+    project = await read(web, files)
+    assert project.uses and [u.product_id for u in project.uses] == ["stripe"]
+    assert [e.path for e in project.uses[0].evidence] == ["public/checkout.html"]
+    # A page says nothing about the other kinds of tool.
+    lock = need(project, "session_locks")
+    assert lock and lock.source == "guess"
+
+
+async def test_pages_never_push_out_code_or_pass_the_limit(
+    web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(reader.MAX_FILES, "source", 1)
+    monkeypatch.setattr(reader, "MORE_FILES", 2)
+    files = {
+        "src/server.ts": "",
+        "src/deep/er/checkout.ts": "",
+        "src/deep/er/billing.ts": "",
+        "src/deep/er/login.ts": "",
+        "a.html": "",
+        "b.html": "",
+        "z/login.html": "",
+    }
+    await read(web, files)
+    fetched = {url.rpartition("/")[2] for url in web.urls} & {f.rpartition("/")[2] for f in files}
+    # Payments has its two files of code. Logins has one, and then the page named after it.
+    assert fetched >= {"server.ts", "checkout.ts", "billing.ts", "login.ts", "login.html"}
+    # The other two kinds have no code of their own, so they take the pages nearest the top.
+    assert {"a.html", "b.html"} <= fetched
+    assert len(web.urls) == len(set(web.urls))

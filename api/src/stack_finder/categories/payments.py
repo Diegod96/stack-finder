@@ -151,6 +151,12 @@ ABOUT = About(
     },
     generic={
         "paddle": Generic("Paddle payments", ("paddle.com",), _MONEY),
-        "polar": Generic("Polar.sh", ("polar.sh",), _MONEY),
+        # polar.sh itself also hosts blogs about anything, written by the people who sell there.
+        "polar": Generic(
+            "Polar.sh",
+            ("blog.polar.sh",),
+            re.compile(rf"{_MONEY.pattern}|\bpolar\.sh\b|\b(?:funding|moneti[sz]ation)\b", re.I),
+        ),
+        "creem": Generic("Creem payments", ("creem.io",), _MONEY),
     },
 )

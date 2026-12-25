@@ -38,7 +38,9 @@ repeat it.
 
 Write in plain, short sentences for someone who is not an expert:
 - `why`: two or three sentences on why this plan was picked for this project. Name the tool. If \
-`summary` says the plan can sleep, do not say when it stays on.
+`summary` says the plan can sleep, do not say when it stays on. Only a need whose `level` is \
+`must` is a must. The others would only help: never call one a must or required, and never list \
+one with the musts.
 - `setup_tip`: the one thing this project is most likely to get wrong when setting up the picked \
 tool. Say what to do and why it matters here. Best is a fact with a `note` that says what to \
 switch on, switch off, add or connect to first. Next best is how to set up something in `needs` \
@@ -70,6 +72,15 @@ _STAYS_ON = re.compile(
     r"|all the time|all month|around the clock)\b",
     re.IGNORECASE,
 )
+
+# Calls something a must. "You must switch them on" does not.
+_A_MUST = re.compile(
+    r"\bmusts\b|\bmust[- ](?:have|need)s?\b|\b(?:a|every|all|each|the) must\b"
+    r"|\b(?:project|app|it|that|which) requires\b|\brequired\b|\brequirements?\b"
+    r"|\bessential\b|\bmandatory\b",
+    re.IGNORECASE,
+)
+_ONLY_NICE = re.compile(r"\bnice\b|\boptional\b|\bnot (?:a must|required)\b", re.IGNORECASE)
 
 
 async def explain(
@@ -109,12 +120,28 @@ async def explain(
             and names_pick
             and not contradicts
             and not forbidden
+            and not _calls_a_must(words, decision)
             and _numbers(words) <= _numbers(text)
         ):
             if result.setup_tip_url not in urls:
                 result.setup_tip_url = None
             return result
     raise AIError("Claude did not give a usable explanation")
+
+
+def _calls_a_must(words: str, decision: Decision) -> bool:
+    """Is a need that is only nice, or still open, named in a sentence about musts?"""
+    names = [
+        name.casefold()
+        for n in decision.inputs.needs
+        if n.level in ("nice", "unknown") and decision.inputs.category in n.categories
+        for name in (n.label, n.test.feature.replace("_", " ") if n.test.type == "feature" else "")
+        if name
+    ]
+    return any(
+        _A_MUST.search(said) and not _ONLY_NICE.search(said) and any(n in said for n in names)
+        for said in re.split(r"(?<=[.!?])\s+", words.casefold())
+    )
 
 
 def _no_fit(products: list[Product], decision: Decision) -> Explanation:
@@ -223,4 +250,6 @@ def _proof(decision: Decision, plan: Plan, result: PlanResult, needs: list[Need]
         # What the plan lacks and nobody asked for makes for a tip about nothing.
         if fact.value or feature in asked:
             add(asked.get(feature, feature), fact)
+    for fact in plan.good_to_know:
+        add("good to know", fact)
     return {"checks": [c.reason for c in result.checks if c.need_id in settled], "facts": facts}

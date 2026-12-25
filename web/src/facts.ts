@@ -27,6 +27,7 @@ export const METRICS: Record<Metric, { name: string; many: string; one?: string;
   vcpu: { name: "Processors", many: "processors", one: "processor", box: "", per: "processor" },
   monthly_users: { name: "Monthly users", many: "users", one: "user", box: "users / mo", per: "user" },
   sso_connections: { name: "Company sign-in", many: "companies", one: "company", box: "companies", per: "company" },
+  sso_users: { name: "People in company sign-in", many: "people", one: "person", box: "people / mo", per: "person" },
   payments: { name: "Payments", many: "payments", one: "payment", box: "a month", per: "payment" },
   payment_usd: { name: "Average payment", many: "dollars", box: "", per: "dollar" },
   emails: { name: "Emails", many: "emails", one: "email", box: "a month", per: "email" },
@@ -38,7 +39,7 @@ export const METRICS: Record<Metric, { name: string; many: string; one?: string;
 /** How big one thing is. Nothing happens "past" these: a bigger one does not fit. */
 export const SIZE_METRICS: Metric[] = ["memory_gb", "vcpu", "prompt_ktok"];
 /** Things nobody has half of. */
-export const COUNTED: Metric[] = ["monthly_users", "sso_connections", "payments", "emails", "emails_per_day"];
+export const COUNTED: Metric[] = ["monthly_users", "sso_connections", "sso_users", "payments", "emails", "emails_per_day"];
 /** Totals for a month already, so a price's `per` means nothing for them. */
 const MONTHLY_TOTALS: Metric[] = ["transfer_gb", "active_hours", "payments", "emails", "input_mtok", "output_mtok"];
 
@@ -285,10 +286,14 @@ const shareWords = (price: Price) => (price.percent?.value == null ? "" : `${num
 const justShare = (price: Price) =>
   price.percent?.value == null ? undefined : `${number(price.percent.value)}% of each payment${bandWords(price)}`;
 
+/** "$0.00 per email a day": however much is used, this price adds nothing. */
+const freeToUse = (price: Price) => !!price.metric && !price.percent && price.price?.value?.amount === 0;
+
 /** "€6.00 a month, about $7.02 at ...", or nothing when the price is not verified. */
 export function priceWords(price: Price): string | undefined {
   if (!price.price) return justShare(price);
   if (!price.price.value || (price.percent && price.percent.value == null)) return undefined;
+  if (freeToUse(price)) return `No charge${bandWords(price)}`;
   return shareWords(price) + vendorPrice(price.price.value, perWords(price));
 }
 
@@ -374,6 +379,8 @@ export function amountCell(plan: Plan, metric: Metric): Cell {
         return amount(metric, l.value.value!) + (past ?? "");
       })
       .join("; ");
+  } else if (!limits.length && prices.every(freeToUse) && prices.some((p) => !p.up_to)) {
+    text = "No limit";
   } else if (!limits.length && usage.length) {
     text = usage.join(" + ");
   }
@@ -403,12 +410,21 @@ export function costCell(row: PlanResult, plan: Plan): Cell {
     price: freeWords(plan),
   }));
   const known = row.bill.usd !== null;
+  const { missing } = row.bill;
   return {
     status: known ? "verified" : broken === "verified" ? "unknown" : broken,
     text: row.bill.usd === null ? "Unknown" : money(row.bill.usd),
     quotes: uniqueQuotes([...freeQuotes, ...plan.prices.flatMap(priceQuotes)]),
-    notes: unique([...row.bill.missing, ...facts.flatMap(notes)]),
+    // The reason a price is missing ends with that price's note.
+    notes: unique([...missing, ...facts.flatMap(notes).filter((n) => !missing.some((m) => m.endsWith(n)))]),
   };
+}
+
+/** What to read before buying the plan. `about` is what it says, and the summary says it too. */
+export function goodToKnow(plan: Plan): Quote[] {
+  return (plan.good_to_know ?? []).flatMap((fact) =>
+    fact.value ? fact.evidence.map((evidence) => ({ about: fact.note ?? "", evidence })) : [],
+  );
 }
 
 function uniqueQuotes(quotes: Quote[]): Quote[] {

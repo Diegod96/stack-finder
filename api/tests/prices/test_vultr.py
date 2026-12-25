@@ -1,4 +1,4 @@
-"""Vultr's FAQ page blocks our reader, so its facts moved to docs.vultr.com. And its $3.50 plan."""
+"""Vultr's FAQ page has blocked our reader, so no price or limit is from it. And its $3.50 plan."""
 
 from datetime import UTC, datetime
 
@@ -7,7 +7,7 @@ import pytest
 from stack_finder.db import Conn
 from stack_finder.prices import job, store, vendors
 from stack_finder.rules import decide
-from stack_finder.shapes import DecisionInputs, Feature, FeatureTest, Need
+from stack_finder.shapes import Decision, DecisionInputs, Feature, FeatureTest, Need
 from stack_finder.sizes import SIZES
 
 from .conftest import Web
@@ -32,10 +32,14 @@ FREE_GB = "https://raw.githubusercontent.com/vultr/govultr/master/account_test.g
 # Saved on 24 December 2026. The two data pages are cut down to what the list uses.
 PAGES = {
     "https://api.vultr.com/v2/plans": """{"plans":[
-{"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"locations":["ewr"]},
+{"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"]},
 {"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5,"hourly_cost":0.007},
 {"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048,"monthly_cost":10,"hourly_cost":0.014},
 {"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027}]}""",
+    FAQ: "The $3.50 plan is similar to the $2.50 plan but it also includes an IPv4 address by "
+    "default. The limit on the $3.50 plan is 5 instances per account. Their primary purpose is for "
+    "early development and testing of ideas before upgrading or snapshot re-deployment to a larger "
+    "permanent instance. These plans are not available for API automation.",
     "https://api.vultr.com/v2/regions": """{"regions":[
 {"id":"ewr","city":"New Jersey","country":"US","continent":"North America"},
 {"id":"fra","city":"Frankfurt","country":"DE","continent":"Europe"}]}""",
@@ -106,9 +110,27 @@ async def test_published_facts_move_off_the_faq_page(
 
     web.tomorrow()
     assert await job.run(db) == []
-    assert ROOT not in web.read  # no price on it, so once a week
+    assert not {ROOT, FAQ} & set(web.read)  # no price on them, so once a week
     assert {OVERAGE, BACKUPS} <= set(web.read)
     assert web.asked == []
+
+
+async def test_a_blocked_faq_page_changes_nothing(
+    db: Conn, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listing = vendors.listings()["vultr"]
+    for module in (job, store):
+        monkeypatch.setattr(module, "listings", lambda: {"vultr": listing})
+    web.pages = PAGES
+    web.now = datetime.now(UTC)
+    web.failing = {FAQ: "blocked"}
+    assert await job.run(db) == [f"vultr: blocked, kept the last facts: {FAQ}"]
+    plan = (await store.published(db))["vultr/vc2-1c-0.5gb"].plan
+    assert plan.prices_checked_at == web.now
+    faq, sold_in = plan.good_to_know
+    assert faq == listing.product.plans[0].good_to_know[0]
+    assert sold_in.evidence[0].checked_at == web.now
+    assert await store.held(db) == {}
 
 
 def test_the_smallest_server_is_picked_only_where_it_is_sold() -> None:
@@ -118,7 +140,7 @@ def test_the_smallest_server_is_picked_only_where_it_is_sold() -> None:
     assert checked
     size = next(s for s in SIZES if s.name == "side_project")
 
-    def pick(*features: Feature) -> str | None:
+    def decision(*features: Feature) -> Decision:
         needs = [
             Need(
                 id=name,
@@ -132,8 +154,10 @@ def test_the_smallest_server_is_picked_only_where_it_is_sold() -> None:
             for name in features
         ]
         inputs = DecisionInputs(category="server", needs=needs, size=size)
-        return decide(products, inputs, SIZES, checked).pick
+        return decide(products, inputs, SIZES, checked)
 
-    assert pick("docker") == "vultr/vc2-1c-0.5gb"
-    assert pick("docker", "us_region") == "vultr/vc2-1c-0.5gb"
-    assert pick("docker", "eu_region") == "digitalocean-droplets/basic-512mb"
+    for found in (decision("docker"), decision("docker", "us_region")):
+        assert found.pick == "vultr/vc2-1c-0.5gb"
+        assert "Vultr means this server for early development and testing" in found.summary
+        assert "It is sold in New Jersey only." in found.summary
+    assert decision("docker", "eu_region").pick == "digitalocean-droplets/basic-512mb"

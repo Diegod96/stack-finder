@@ -103,6 +103,13 @@ def kind_of(path: str) -> str | None:
     return "source" if _SOURCE.search(path) else None
 
 
+def is_page(path: str) -> bool:
+    """A page can load a payment or login script that no code file mentions."""
+    return path.endswith((".html", ".htm")) and not (
+        _SKIP_DIR.search(path) or _SKIP_FILE.search(path)
+    )
+
+
 def could_be_code(path: str) -> bool:
     """False for tests, pictures, settings of tools and other files that say nothing about needs."""
     return not (_SKIP_DIR.search(path) or _SKIP_FILE.search(path) or _HARMLESS.search(path))
@@ -157,6 +164,8 @@ _STYLES = {
     "sql": "sql",
     "xml": "xml",
     "csproj": "xml",
+    "html": "xml",
+    "htm": "xml",
     **dict.fromkeys(
         "js jsx ts tsx mjs cjs go rs java kt kts cs scala prisma gradle mod".split(), "slash"
     ),
@@ -180,6 +189,15 @@ def without_comments(path: str, text: str) -> str:
     return style.sub(
         lambda m: _blank(m[0]) if m.groupdict()["comment"] else _without_sql_comments(m[0]), text
     )
+
+
+def _only_scripts(page: str) -> str:
+    """The words on a page are not code, so only its script tags stay. Lines still match."""
+    at, kept = 0, ""
+    for script in re.finditer(r"<script\b.*?(?:</script>|\Z)", page, re.S | re.I):
+        kept += _blank(page[at : script.start()]) + script[0]
+        at = script.end()
+    return kept + _blank(page[at:])
 
 
 def _without_sql_comments(quoted: str) -> str:
@@ -955,9 +973,10 @@ def analyse(repo: Repo) -> Findings:
 
     # The other categories, each with its own signs.
     raw_lines |= {path: text.split("\n") for path, text in repo.more.items()}
-    lines = {path: found for path, found in lines.items() if _app_code(path)} | {
-        path: without_comments(path, text).split("\n") for path, text in repo.more.items()
-    }
+    lines = {path: found for path, found in lines.items() if _app_code(path)}
+    for path, text in repo.more.items():
+        code = without_comments(path, text)
+        lines[path] = (_only_scripts(code) if is_page(path) else code).split("\n")
     for path, found in lines.items():
         for index, line in enumerate(found):
             if not line.strip() or len(line) > MAX_LINE:

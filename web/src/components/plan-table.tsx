@@ -87,10 +87,16 @@ function useNarrow(): boolean {
   return useSyncExternalStore(watchNarrow, () => matchMedia(NARROW).matches, () => false);
 }
 
-/** The columns past the right edge. One that only loses its empty side padding is not hidden. */
-function hiddenColumns(box: HTMLElement): HTMLElement[] {
-  const edge = box.getBoundingClientRect().right + 12;
-  return [...box.querySelectorAll<HTMLElement>("thead th")].filter((th) => th.getBoundingClientRect().right > edge);
+/** The columns past the right edge, and those behind the plan names, which stay in place. One that
+ *  only loses its empty side padding is not hidden. */
+function hiddenColumns(box: HTMLElement): { before: HTMLElement[]; after: HTMLElement[] } {
+  const [names, ...columns] = box.querySelectorAll<HTMLElement>("thead th");
+  const left = names.getBoundingClientRect().right - 12;
+  const right = box.getBoundingClientRect().right + 12;
+  return {
+    before: columns.filter((th) => th.getBoundingClientRect().left < left),
+    after: columns.filter((th) => th.getBoundingClientRect().right > right),
+  };
 }
 
 type Shared = {
@@ -117,6 +123,7 @@ export function PlanTable(props: {
   const scroll = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const [hidden, setHidden] = useState(0);
+  const [passed, setPassed] = useState(0);
   const jump = open?.jump ?? 0;
 
   // A "See proof" link somewhere else on the page brings the person here.
@@ -137,11 +144,15 @@ export function PlanTable(props: {
     if (scroll.current) scroll.current.scrollLeft = 0;
   }, [size]);
 
-  // Counts the columns past the right edge, so the page can say they are there.
+  // Counts the columns out of view, so the page can say they are there.
   useEffect(() => {
     const box = scroll.current;
     if (!box) return;
-    const count = () => setHidden(hiddenColumns(box).length);
+    const count = () => {
+      const { before, after } = hiddenColumns(box);
+      setHidden(after.length);
+      setPassed(before.length);
+    };
     const watch = new ResizeObserver(count);
     watch.observe(box);
     watch.observe(box.querySelector("table")!);
@@ -150,6 +161,7 @@ export function PlanTable(props: {
       watch.disconnect();
       box.removeEventListener("scroll", count);
       setHidden(0);
+      setPassed(0);
     };
   }, [narrow]);
 
@@ -158,8 +170,14 @@ export function PlanTable(props: {
     // This button goes away at the last column, so the keyboard moves on to the table.
     box.focus({ preventScroll: true });
     // The first cut-off column lands just right of the plan names, which stay in place.
-    const [next] = hiddenColumns(box);
+    const [next] = hiddenColumns(box).after;
     if (next) box.scrollLeft = next.offsetLeft - box.querySelector("th")!.offsetWidth;
+  }
+
+  function showFirst() {
+    const box = scroll.current!;
+    box.focus({ preventScroll: true });
+    box.scrollLeft = 0;
   }
 
   function close() {
@@ -226,7 +244,7 @@ export function PlanTable(props: {
       ) : (
         <div className={hidden ? "wide more" : "wide"}>
           <div ref={scroll} className="scroll" role="region" aria-labelledby="plans" tabIndex={0}>
-            <WideTable {...shared} />
+            <WideTable {...shared} passed={passed} onFirst={showFirst} />
           </div>
         </div>
       )}
@@ -234,13 +252,21 @@ export function PlanTable(props: {
   );
 }
 
-function WideTable({ report, decision, columns, open, opener, onOpen, onClose }: Shared) {
+function WideTable(props: Shared & { passed: number; onFirst: () => void }) {
+  const { report, decision, columns, open, opener, onOpen, onClose, passed } = props;
   const { products } = report;
   return (
     <table className="plans">
       <thead>
         <tr>
-          <th scope="col">Plan</th>
+          <th scope="col">
+            Plan{" "}
+            {passed > 0 && (
+              <button type="button" className="link" onClick={props.onFirst}>
+                Back to the first {passed === 1 ? "column" : `${passed} columns`}
+              </button>
+            )}
+          </th>
           {columns.map((c) => (
             <th scope="col" key={c.id}>
               {c.title}

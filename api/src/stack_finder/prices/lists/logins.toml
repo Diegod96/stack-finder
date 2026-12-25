@@ -1,8 +1,8 @@
 # ===== Login services ========================================================
 # How to write one: rates.toml. Notes on this list:
 # - A plan is for one price list. Paying by the year is cheaper at Clerk and Auth0, and is in a note.
-# - Some vendors charge for each person who signs in through their company, not for each company.
-#   How many people that is cannot be known, so that price has no value.
+# - Some vendors charge for each person who signs in through their company, `sso_users`, and not for
+#   each company, `sso_connections`.
 
 [[product]]
 id = "clerk"
@@ -64,8 +64,10 @@ passkeys = { value = true, from = "pricing", quote = "Authenticate with any form
 mfa = { value = true, from = "pricing", quote = "Allow users to enable multifactor authentication with authenticator applications, SMS codes, and backup codes. | Yes", section = "Authentication & user features", note = "Codes sent by text message cost extra" }
 enterprise_sso = { value = true, from = "pricing", quote = "Enterprise single sign-on with SAML, OIDC, or EASIE. Connections can be linked to Organizations. | 1 connection included per app", section = "Authentication & user features" }
 
-# The price is for all use up to the tier's size, so each tier is a plan. These are the prices for
-# apps used by consumers (B2C). The page's B2B prices start at $150.
+# The price is for all use up to the tier's size, so each tier is a plan. Left out, as with no
+# mix of needs, users and companies is one the pick or the runner-up:
+# - the consumer (B2C) tiers past 10,000 users, from $1,400. Free holds 25,000.
+# - the business (B2B) tiers past 1,000 users, from $700.
 [[product]]
 id = "auth0"
 name = "Auth0"
@@ -73,10 +75,11 @@ vendor = "Auth0"
 category = "logins"
 url = "https://auth0.com"
 logo = { file = "auth0.png", from = "https://cdn.auth0.com/website/website/favicons/auth0-favicon-180.png" }
-checked = 2026-12-25T02:01:00Z
+checked = 2026-12-25T02:18:00Z
 
 [product.sources]
 pricing = { url = "https://auth0.com/pricing", covers = "prices" }
+limits = { url = "https://auth0.com/docs/troubleshoot/customer-support/operational-policies/entity-limit-policy", covers = "docs" }
 
 [[product.plans]]
 id = "free"
@@ -90,7 +93,7 @@ limits = [
   { metric = "sso_connections", value = 1, from = "pricing", quote = "1 Enterprise Connection (NEW)", section = "Free Plan", past = { value = "cutoff", from = "pricing", quote = "Enterprise Connections | 1", section = "Authentication", also = [{ from = "pricing", quote = "ADD-ON = available as paid add-on", section = "Feature Comparison" }], under = "", note = "Only paid plans show an add-on for more" } },
 ]
 [product.plans.features]
-social_login = { value = true, from = "pricing", quote = "Unlimited Social Connections", section = "Free Plan" }
+social_login = { value = true, from = "pricing", quote = "Unlimited Social Connections", under = "", section = "Free Plan", also = [{ from = "limits", quote = "Free tenants only support a maximum of two social connections.", section = "Free" }], note = "Two kinds of account at most, such as Google and GitHub, says its limits page. Its price page says there is no limit" }
 passkeys = { value = true, from = "pricing", quote = "Passkeys | Included", section = "Authentication" }
 mfa = { value = false, from = "pricing", quote = "Pro MFA Factors | Not available", section = "Security & Compliance", also = [{ from = "pricing", quote = "Enterprise MFA Factors | Not available", section = "Security & Compliance" }] }
 organizations = { value = false, from = "pricing", quote = "Role Management | Not available", section = "User Management", also = [{ from = "pricing", quote = "Organizations | 5", section = "Authentication" }], note = "It has 5 teams with members, but no roles" }
@@ -209,7 +212,46 @@ mfa = { value = true, from = "pricing", quote = "Pro MFA Factors | Included", se
 organizations = { value = true, from = "pricing", quote = "Organizations | 10", section = "Authentication", also = [{ from = "pricing", quote = "Role Management | Included", section = "User Management" }], note = "Up to 10 teams. The plans for apps sold to businesses have no such limit, and start at $150 a month" }
 enterprise_sso = { value = false, from = "pricing", quote = "Enterprise Connections | Not available", section = "Authentication", note = "Only for companies that use Okta. The plans for apps sold to businesses have it, from $150 a month" }
 
-# Its price buys the whole Supabase plan, with a database. Supabase the database is in databases.toml.
+[[product.plans]]
+id = "b2b-essentials-500"
+name = "B2B Essentials, 500 users"
+under = "Essentials"
+prices = [
+  { id = "base", label = "B2B Essentials plan for 500 users", value = 150, from = "pricing", quote = "500 | $150", section = "B2B Base Price by MAUs (monthly)", note = "The price for apps sold to businesses. Paying by the year saves one month in twelve" },
+  { id = "sso", label = "Companies with their own sign-in, past 3", kind = "usage", metric = "sso_connections", value = 100, from = "pricing", quote = "Essentials: 3 included. $100/month ($1,100/year) per additional connection (max 30 total)", under = "", section = "B2B Add-ons" },
+]
+limits = [
+  { metric = "monthly_users", value = 500, from = "pricing", quote = "500 | $150", section = "B2B Base Price by MAUs (monthly)", past = { value = "cutoff", from = "pricing", quote = "Pricing is available only at the listed MAU tiers. If your usage falls between tiers, you are billed at the next tier up.", under = "", section = "Plan Highlights", note = "Logins keep working, but you pay for the next size" } },
+  { metric = "sso_connections", value = 3, from = "pricing", quote = "Essentials: 3 included. $100/month ($1,100/year) per additional connection (max 30 total)", under = "", section = "B2B Add-ons", past = { value = "pay_as_you_go", from = "pricing", quote = "Essentials: 3 included. $100/month ($1,100/year) per additional connection (max 30 total)", under = "", section = "B2B Add-ons" } },
+  { metric = "sso_connections", value = 30, from = "pricing", quote = "Essentials: 3 included. $100/month ($1,100/year) per additional connection (max 30 total)", under = "", section = "B2B Add-ons", past = { value = "cutoff", from = "pricing", quote = "Essentials: 3 included. $100/month ($1,100/year) per additional connection (max 30 total)", under = "", section = "B2B Add-ons" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Social Connections | Unlimited", section = "Authentication" }
+passkeys = { value = true, from = "pricing", quote = "Passkeys | Included", section = "Authentication" }
+mfa = { value = true, from = "pricing", quote = "Pro MFA Factors | Included", section = "Security & Compliance" }
+organizations = { value = true, from = "pricing", quote = "Organizations | Unlimited**", section = "Authentication", also = [{ from = "pricing", quote = "Role Management | Included", section = "User Management" }] }
+enterprise_sso = { value = true, from = "pricing", quote = "Enterprise Connections | 3 + ADD-ON", section = "Authentication" }
+
+[[product.plans]]
+id = "b2b-essentials-1000"
+name = "B2B Essentials, 1,000 users"
+under = "Essentials"
+prices = [
+  { id = "base", label = "B2B Essentials plan for 1,000 users", value = 300, from = "pricing", quote = "1,000 | $300", section = "B2B Base Price by MAUs (monthly)", note = "The price for apps sold to businesses. Paying by the year saves one month in twelve" },
+  { id = "sso", label = "Companies with their own sign-in, past 3", kind = "usage", metric = "sso_connections", value = 100, from = "pricing", quote = "Essentials: 3 included. $100/month ($1,100/year) per additional connection (max 30 total)", under = "", section = "B2B Add-ons" },
+]
+limits = [
+  { metric = "monthly_users", value = 1000, from = "pricing", quote = "1,000 | $300", section = "B2B Base Price by MAUs (monthly)", past = { value = "cutoff", from = "pricing", quote = "Pricing is available only at the listed MAU tiers. If your usage falls between tiers, you are billed at the next tier up.", under = "", section = "Plan Highlights", note = "Logins keep working, but you pay for the next size" } },
+  { metric = "sso_connections", value = 3, from = "pricing", quote = "Essentials: 3 included. $100/month ($1,100/year) per additional connection (max 30 total)", under = "", section = "B2B Add-ons", past = { value = "pay_as_you_go", from = "pricing", quote = "Essentials: 3 included. $100/month ($1,100/year) per additional connection (max 30 total)", under = "", section = "B2B Add-ons" } },
+  { metric = "sso_connections", value = 30, from = "pricing", quote = "Essentials: 3 included. $100/month ($1,100/year) per additional connection (max 30 total)", under = "", section = "B2B Add-ons", past = { value = "cutoff", from = "pricing", quote = "Essentials: 3 included. $100/month ($1,100/year) per additional connection (max 30 total)", under = "", section = "B2B Add-ons" } },
+]
+[product.plans.features]
+social_login = { value = true, from = "pricing", quote = "Social Connections | Unlimited", section = "Authentication" }
+passkeys = { value = true, from = "pricing", quote = "Passkeys | Included", section = "Authentication" }
+mfa = { value = true, from = "pricing", quote = "Pro MFA Factors | Included", section = "Security & Compliance" }
+organizations = { value = true, from = "pricing", quote = "Organizations | Unlimited**", section = "Authentication", also = [{ from = "pricing", quote = "Role Management | Included", section = "User Management" }] }
+enterprise_sso = { value = true, from = "pricing", quote = "Enterprise Connections | 3 + ADD-ON", section = "Authentication" }
+
 [[product]]
 id = "supabase-auth"
 name = "Supabase Auth"
@@ -217,11 +259,12 @@ vendor = "Supabase"
 category = "logins"
 url = "https://supabase.com/auth"
 logo = { file = "supabase.png", from = "https://supabase.com/favicon/apple-icon-180x180.png" }
-checked = 2026-12-25T02:01:00Z
+checked = 2026-12-25T02:18:00Z
 
 [product.sources]
 pricing = { url = "https://supabase.com/pricing", covers = "prices" }
 quota = { url = "https://supabase.com/docs/guides/platform/billing-faq", covers = "docs" }
+sso = { url = "https://supabase.com/docs/guides/platform/manage-your-usage/monthly-active-users-sso", covers = "prices" }
 passkeys = { url = "https://supabase.com/docs/guides/auth/passkeys", covers = "docs" }
 
 [product.features]
@@ -255,10 +298,12 @@ name = "Pro"
 prices = [
   { id = "base", label = "Supabase Pro plan", value = 25, from = "pricing", quote = "For production applications with the power to scale. From $25 / month", section = "Pro", note = "This buys the whole Supabase plan: one project with a database, file storage and logins. A bigger database costs more" },
   { id = "users", label = "Users past 100,000", kind = "usage", metric = "monthly_users", value = 0.00325, from = "pricing", quote = "100,000 monthly active users then $0.00325 per MAU", section = "Pro" },
-  { id = "sso", label = "Company sign-in, charged for each person", kind = "usage", metric = "sso_connections", note = "$0.015 a month for each person who signs in through a company, past the first 50. It does not depend on how many companies there are" },
+  { id = "sso", label = "Companies with their own sign-in", kind = "usage", metric = "sso_connections", value = 0, from = "sso", quote = "You are charged by SSO MAU.", under = "", section = "How charges are calculated", note = "Charged for each person, not for each company" },
+  { id = "sso-users", label = "People signing in through a company, past 50", kind = "usage", metric = "sso_users", value = 0.015, from = "sso", quote = "| Pro | 50 | $0.015 per SSO MAU |", section = "Pricing" },
 ]
 limits = [
   { metric = "monthly_users", value = 100000, from = "pricing", quote = "100,000 monthly active users then $0.00325 per MAU", section = "Pro", past = { value = "pay_as_you_go", from = "pricing", quote = "100,000 monthly active users then $0.00325 per MAU", section = "Pro", note = "Once you switch off the spend cap, which is on by default" } },
+  { metric = "sso_users", value = 50, from = "sso", quote = "| Pro | 50 | $0.015 per SSO MAU |", section = "Pricing", past = { value = "pay_as_you_go", from = "sso", quote = "If you are on a paid plan and have Spend Cap disabled or your organization is on Team Plan or above, you will pay for any overages.", under = "", section = "Exceeding Quotas", note = "Once you switch off the spend cap, which is on by default" } },
 ]
 [product.plans.features]
 social_login = { value = true, from = "pricing", quote = "Social OAuth providers | Included in", section = "Free" }
@@ -272,7 +317,7 @@ vendor = "Google"
 category = "logins"
 url = "https://cloud.google.com/security/products/identity-platform"
 logo = { file = "google.png", from = "https://www.google.com/images/branding/googleg/1x/googleg_standard_color_128dp.png" }
-checked = 2026-12-25T02:01:00Z
+checked = 2026-12-25T02:18:00Z
 
 [product.sources]
 pricing = { url = "https://cloud.google.com/identity-platform/pricing", covers = "prices" }
@@ -294,10 +339,12 @@ prices = [
   { id = "users-100k", label = "Users, 100,000 to 1 million", kind = "usage", metric = "monthly_users", value = 0.0046, from = "pricing", quote = "100,000 count to 1,000,000 count $0.0046 / 1 count, per 1 month / account", under = "", section = "Tier 1 providers", above = { value = 100000, from = "pricing", quote = "100,000 count to 1,000,000 count", under = "", section = "Tier 1 providers" }, up_to = { value = 1000000, from = "pricing", quote = "100,000 count to 1,000,000 count", under = "", section = "Tier 1 providers" } },
   { id = "users-1m", label = "Users, 1 million to 10 million", kind = "usage", metric = "monthly_users", value = 0.0032, from = "pricing", quote = "1,000,000 count to 10,000,000 count $0.0032 / 1 count, per 1 month / account", under = "", section = "Tier 1 providers", above = { value = 1000000, from = "pricing", quote = "1,000,000 count to 10,000,000 count", under = "", section = "Tier 1 providers" }, up_to = { value = 10000000, from = "pricing", quote = "1,000,000 count to 10,000,000 count", under = "", section = "Tier 1 providers" } },
   { id = "users-10m", label = "Users past 10 million", kind = "usage", metric = "monthly_users", value = 0.0025, from = "pricing", quote = "10,000,000 count and above $0.0025 / 1 count, per 1 month / account", under = "", section = "Tier 1 providers", above = { value = 10000000, from = "pricing", quote = "10,000,000 count and above", under = "", section = "Tier 1 providers" } },
-  { id = "sso", label = "Company sign-in, charged for each person", kind = "usage", metric = "sso_connections", note = "$0.015 a month for each person who signs in through a company, past the first 50. It does not depend on how many companies there are" },
+  { id = "sso", label = "Companies with their own sign-in", kind = "usage", metric = "sso_connections", value = 0, from = "pricing", quote = "Identity Platform charges per Monthly Active User (MAU) for most sign-in methods.", under = "", section = "Pricing overview", also = [{ from = "pricing", quote = "OpenID Connect (OIDC) Security Assertion Markup Language (SAML) | | Price per MAU ($) |", section = "Tier 2 providers" }], note = "Charged for each person, not for each company" },
+  { id = "sso-users", label = "People signing in through a company, past 50", kind = "usage", metric = "sso_users", value = 0.015, from = "pricing", quote = "50 count and above $0.015 / 1 count, per 1 month / project", under = "", section = "Tier 2 providers" },
 ]
 limits = [
   { metric = "monthly_users", value = 50000, from = "pricing", quote = "0 count to 50,000 count $0.00 (Free)", under = "", section = "Tier 1 providers", note = "Shared by every project on the same billing account", past = { value = "pay_as_you_go", from = "pricing", quote = "50,000 count to 100,000 count $0.0055 / 1 count, per 1 month / account", under = "", section = "Tier 1 providers" } },
+  { metric = "sso_users", value = 50, from = "pricing", quote = "0 count to 50 count $0.00 (Free)", under = "", section = "Tier 2 providers", past = { value = "pay_as_you_go", from = "pricing", quote = "50 count and above $0.015 / 1 count, per 1 month / project", under = "", section = "Tier 2 providers" } },
 ]
 
 [[product]]

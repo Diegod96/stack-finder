@@ -2276,7 +2276,7 @@
      {
       "need_id": "postgres",
       "status": "pass",
-      "reason": "Postgres: supported.",
+      "reason": "“Postgres” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2290,7 +2290,7 @@
      {
       "need_id": "session-locks",
       "status": "pass",
-      "reason": "Locks held for a whole session: supported.",
+      "reason": "“Locks held for a whole session” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2304,7 +2304,7 @@
      {
       "need_id": "backups",
       "status": "unknown",
-      "reason": "Automatic backups: no proof either way.",
+      "reason": "“Automatic backups”: no proof either way.",
       "fact_status": "conflict",
       "evidence": [
        {
@@ -2470,7 +2470,7 @@
      {
       "need_id": "postgres",
       "status": "pass",
-      "reason": "Postgres: supported.",
+      "reason": "“Postgres” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2484,7 +2484,7 @@
      {
       "need_id": "session-locks",
       "status": "pass",
-      "reason": "Locks held for a whole session: supported.",
+      "reason": "“Locks held for a whole session” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2498,7 +2498,7 @@
      {
       "need_id": "backups",
       "status": "pass",
-      "reason": "Automatic backups: supported.",
+      "reason": "“Automatic backups” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2623,7 +2623,7 @@
      {
       "need_id": "postgres",
       "status": "pass",
-      "reason": "Postgres: supported.",
+      "reason": "“Postgres” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2637,7 +2637,7 @@
      {
       "need_id": "session-locks",
       "status": "pass",
-      "reason": "Locks held for a whole session: supported.",
+      "reason": "“Locks held for a whole session” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2651,7 +2651,7 @@
      {
       "need_id": "backups",
       "status": "pass",
-      "reason": "Automatic backups: supported.",
+      "reason": "“Automatic backups” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2776,7 +2776,7 @@
      {
       "need_id": "postgres",
       "status": "pass",
-      "reason": "Postgres: supported.",
+      "reason": "“Postgres” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2790,7 +2790,7 @@
      {
       "need_id": "session-locks",
       "status": "pass",
-      "reason": "Locks held for a whole session: supported.",
+      "reason": "“Locks held for a whole session” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2804,7 +2804,7 @@
      {
       "need_id": "backups",
       "status": "unknown",
-      "reason": "Automatic backups: no proof either way.",
+      "reason": "“Automatic backups”: no proof either way.",
       "fact_status": "conflict",
       "evidence": [
        {
@@ -2970,7 +2970,7 @@
      {
       "need_id": "postgres",
       "status": "pass",
-      "reason": "Postgres: supported.",
+      "reason": "“Postgres” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2984,7 +2984,7 @@
      {
       "need_id": "session-locks",
       "status": "pass",
-      "reason": "Locks held for a whole session: supported.",
+      "reason": "“Locks held for a whole session” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -2998,7 +2998,7 @@
      {
       "need_id": "backups",
       "status": "pass",
-      "reason": "Automatic backups: supported.",
+      "reason": "“Automatic backups” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -3160,7 +3160,7 @@
      {
       "need_id": "postgres",
       "status": "pass",
-      "reason": "Postgres: supported.",
+      "reason": "“Postgres” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -3174,7 +3174,7 @@
      {
       "need_id": "session-locks",
       "status": "pass",
-      "reason": "Locks held for a whole session: supported.",
+      "reason": "“Locks held for a whole session” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -3188,7 +3188,7 @@
      {
       "need_id": "backups",
       "status": "pass",
-      "reason": "Automatic backups: supported.",
+      "reason": "“Automatic backups” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -3253,14 +3253,14 @@
     "product_id": "fjord-data",
     "status": "missing_proof",
     "reasons": [
-     "Locks held for a whole session: no proof either way.",
+     "“Locks held for a whole session”: no proof either way.",
      "Data transfer limit is not stated."
     ],
     "checks": [
      {
       "need_id": "postgres",
       "status": "pass",
-      "reason": "Postgres: supported.",
+      "reason": "“Postgres” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -3274,14 +3274,14 @@
      {
       "need_id": "session-locks",
       "status": "unknown",
-      "reason": "Locks held for a whole session: no proof either way.",
+      "reason": "“Locks held for a whole session”: no proof either way.",
       "fact_status": "failed",
       "evidence": []
      },
      {
       "need_id": "backups",
       "status": "unknown",
-      "reason": "Automatic backups: no proof either way.",
+      "reason": "“Automatic backups”: no proof either way.",
       "fact_status": "unknown",
       "evidence": []
      },
@@ -3348,7 +3348,7 @@
      {
       "need_id": "postgres",
       "status": "pass",
-      "reason": "Postgres: supported.",
+      "reason": "“Postgres” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -3362,7 +3362,7 @@
      {
       "need_id": "session-locks",
       "status": "pass",
-      "reason": "Locks held for a whole session: supported.",
+      "reason": "“Locks held for a whole session” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -3376,7 +3376,7 @@
      {
       "need_id": "backups",
       "status": "fail",
-      "reason": "Automatic backups: not supported.",
+      "reason": "“Automatic backups” is not offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -3486,13 +3486,13 @@
     "product_id": "quarry-db",
     "status": "fails",
     "reasons": [
-     "Locks held for a whole session: not supported."
+     "“Locks held for a whole session” is not offered."
     ],
     "checks": [
      {
       "need_id": "postgres",
       "status": "pass",
-      "reason": "Postgres: supported.",
+      "reason": "“Postgres” is offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -3506,7 +3506,7 @@
      {
       "need_id": "session-locks",
       "status": "fail",
-      "reason": "Locks held for a whole session: not supported.",
+      "reason": "“Locks held for a whole session” is not offered.",
       "fact_status": "verified",
       "evidence": [
        {
@@ -3520,7 +3520,7 @@
      {
       "need_id": "backups",
       "status": "pass",
-      "reason": "Automatic backups: supported.",
+      "reason": "“Automatic backups” is offered.",
       "fact_status": "verified",
       "evidence": [
        {

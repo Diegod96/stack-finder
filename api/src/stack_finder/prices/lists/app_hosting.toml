@@ -175,7 +175,7 @@ vendor = "Fly.io"
 category = "app_hosting"
 url = "https://fly.io"
 logo = { file = "fly-io.ico", from = "https://fly.io/favicon.ico" }
-checked = 2026-12-24T21:29:00Z
+checked = 2026-12-25T02:18:00Z
 
 [product.sources]
 pricing = { url = "https://fly.io/docs/about/pricing/", covers = "prices" }
@@ -222,6 +222,31 @@ also = [{ from = "free", quote = "When you use up the $5, your organization move
 note = "For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false"
 
 [[product.plans]]
+id = "free-256mb-eu"
+eu_copy_of = "free-256mb"
+under = 'Started Machine, `shared-cpu-1x` with 256MB RAM'
+name = "Free in Frankfurt"
+region = "Frankfurt, Germany (fra)"
+prices = [
+  { id = "machine", label = "shared-cpu-1x, 256MB, always on", per_process = true, value = 2.53, from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 | $2.53 |", under = "Frankfurt, Germany", section = "Machines — compute by region", note = "The $2.53 is for shared-cpu-1x with 256MB" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.25, from = "pricing", quote = "`shared-cpu-1x` with 256MB RAM | $2.19/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
+]
+[product.plans.features]
+us_region = { value = false, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+[product.plans.free_up_to]
+value = 5
+from = "free"
+quote = "With a credit card: you get $5 of usage every month"
+section = "How the Free plan works"
+also = [{ from = "free", quote = "When you use up the $5, your organization moves to Developer automatically, so nothing stops. The month's $5 is removed, and the whole month's usage is billed at standard rates from the first cent, not just the usage above $5.", section = "When the $5 runs out" }]
+note = "For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false"
+
+[[product.plans]]
 id = "free-512mb"
 under = 'Started Machine, `shared-cpu-1x` with 512MB RAM'
 name = "Free"
@@ -236,6 +261,31 @@ limits = [
 ]
 [product.plans.features]
 eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions", note = "This machine costs $4.26 in Frankfurt, so the $5 is used up sooner. Past it, the whole month is billed" }
+[product.plans.free_up_to]
+value = 5
+from = "free"
+quote = "With a credit card: you get $5 of usage every month"
+section = "How the Free plan works"
+also = [{ from = "free", quote = "When you use up the $5, your organization moves to Developer automatically, so nothing stops. The month's $5 is removed, and the whole month's usage is billed at standard rates from the first cent, not just the usage above $5.", section = "When the $5 runs out" }]
+note = "For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false"
+
+[[product.plans]]
+id = "free-512mb-eu"
+eu_copy_of = "free-512mb"
+under = 'Started Machine, `shared-cpu-1x` with 512MB RAM'
+name = "Free in Frankfurt"
+region = "Frankfurt, Germany (fra)"
+prices = [
+  { id = "machine", label = "shared-cpu-1x, 512MB, always on", per_process = true, units = 1.154, value = 3.69, from = "pricing", quote = "| Started Machine, `shared-cpu-1x` with 512MB RAM | $3.69/month |", section = "Everything we bill for", under = "", also = [{ from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 |", section = "Machines — compute by region" }], note = "Fly.io sells Frankfurt at 1.154 times this price" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "`shared-cpu-1x` with 512MB RAM | $3.69/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
+]
+[product.plans.features]
+us_region = { value = false, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
 [product.plans.free_up_to]
 value = 5
 from = "free"

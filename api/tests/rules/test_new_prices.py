@@ -247,6 +247,31 @@ def test_company_sign_in_as_a_must_counts_one_company() -> None:
     assert bills == {"ash": 125, "birch": None}  # what birch asks for a company is not known
     assert decision.pick == "ash/plan"
     assert "This price counts 1 company with their own sign-in" in decision.summary
+    # Some charge for each person who signs in that way, and not for each company.
+    cedar = of(
+        "logins",
+        "cedar",
+        free,
+        use("sso_connections", "0"),
+        use("sso_users", "0.015"),
+        limits=[limit("sso_users", "50", "pay_as_you_go")],
+        enterprise_sso=True,
+    )
+    for people, usd in ((0, "0"), (50, "0"), (60, "0.15")):
+        found = run("logins", cedar, needs=(need,), sso_users=people).results[0]
+        assert found.bill.usd == Decimal(usd)
+
+
+def test_a_size_saved_before_an_amount_was_added_still_opens() -> None:
+    size = sizes_for("logins")[0].model_dump(mode="json")
+    del size["usage"]["sso_users"]
+    assert Size.model_validate(size) == sizes_for("logins")[0]
+
+
+def test_no_starting_size_can_be_nudged_to_nothing() -> None:
+    # A tip would say "At 0 payments a month ...".
+    for size in SIZES:
+        assert not [m for m, x in size.usage.items() if x.low == 0 < x.high], size.name
 
 
 def test_ai_models_say_what_was_not_compared() -> None:
