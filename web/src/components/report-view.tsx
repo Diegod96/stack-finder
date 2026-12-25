@@ -13,7 +13,7 @@ import { Amounts, Needs } from "./inputs";
 import { PlanTable, type OpenCell } from "./plan-table";
 import { SavePanel } from "./save";
 import { Stories } from "./stories";
-import { Icon, Out } from "./ui";
+import { Icon, ProjectLine, useHeading } from "./ui";
 
 type Choices = { inputs: DecisionInputs; sizes: Size[] };
 
@@ -42,17 +42,16 @@ export function ReportView(props: {
   const latest = useRef<AbortController>(undefined);
   // One drag of a slider: shown at once, sent when the hand rests, undone in one go.
   const drag = useRef<{ key: string; timer: ReturnType<typeof setTimeout> }>(undefined);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const heading = useHeading();
   const { inputs, sizes } = choices;
 
-  useEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-    window.scrollTo(0, 0);
-    return () => {
+  useEffect(
+    () => () => {
       clearTimeout(drag.current?.timer);
       latest.current?.abort();
-    };
-  }, []);
+    },
+    [],
+  );
 
   // The extra answers behind the sliders and questions. The page works without them.
   useEffect(() => {
@@ -175,16 +174,7 @@ export function ReportView(props: {
               </span>
             )}
           </div>
-          <p className="sub">
-            {project.summary} Read {day(project.read_at)}
-            {project.commit && ` at commit ${project.commit.slice(0, 7)}`}.
-            {project.source.kind !== "description" && (
-              <>
-                {" "}
-                <Out href={project.source.text}>Open the project</Out>
-              </>
-            )}
-          </p>
+          <ProjectLine project={project} />
         </div>
         <div className="row">
           {onBack && (

@@ -224,11 +224,8 @@ class Running:
 def ready(url: str, seconds: float = 60) -> None:
     until = time.time() + seconds
     while time.time() < until:
-        try:
-            if httpx.get(url, timeout=5).status_code == 200:
-                return
-        except httpx.HTTPError:
-            pass
+        if httpx_status(url) == 200:
+            return
         time.sleep(0.02)
     raise SystemExit(f"{url} did not start")
 

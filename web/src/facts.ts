@@ -204,7 +204,7 @@ export function explanationFor(report: Report, decision: Decision) {
 
 // --- Table cells -------------------------------------------------------------
 
-export type Quote = { about: string; evidence: Evidence; price?: string };
+type Quote = { about: string; evidence: Evidence; price?: string };
 export type Cell = {
   /** null: this is about the project, so no vendor fact is involved. */
   status: CellStatus | null;
@@ -320,7 +320,7 @@ function priceFacts(price: Price): AnyFact[] {
 }
 
 /** "The whole bill is $0 up to $5.00 a month. Past that, all of it is charged." */
-export function freeWords(plan: Plan): string | undefined {
+function freeWords(plan: Plan): string | undefined {
   const free = plan.free_up_to?.value;
   return free
     ? `The whole bill is $0 up to ${vendorPrice(free, "a month")}. Past that, all of it is charged.`

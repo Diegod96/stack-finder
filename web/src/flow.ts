@@ -62,7 +62,7 @@ export type FlowApi = {
   getReport(id: string, signal: AbortSignal): Promise<Report>;
 };
 
-export const POLL_MS = 1000;
+const POLL_MS = 1000;
 const SLOWEST_POLL_MS = 8000;
 
 /** A GitHub link, a site or a description. The API checks links properly. */
@@ -94,7 +94,7 @@ export function sizesFor({ sizes, category }: Setup): Size[] {
   }));
 }
 
-export function toRequest(setup: Setup): RunRequest {
+function toRequest(setup: Setup): RunRequest {
   return {
     project: { ...setup.project, needs: setup.needs },
     category: setup.category,

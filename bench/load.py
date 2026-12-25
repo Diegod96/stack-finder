@@ -55,12 +55,12 @@ async def inputs() -> dict[str, Any]:
 
 
 async def read(phase: str, urls: list[str], at_once: int, quotes: dict[str, Any], **how: Any):
-    todo = list(enumerate(urls))[::-1]
+    todo = urls[::-1]
 
     async def worker() -> None:
         async with await psycopg.AsyncConnection.connect(database_url()) as conn:
             while todo:
-                _, url = todo.pop()
+                url = todo.pop()
                 request = PageRequest(url=url, settings=ReaderSettings(**how))
                 started = time.time()
                 page = (await read_pages(conn, [request], max_age_hours=0))[0]

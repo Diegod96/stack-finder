@@ -1,12 +1,10 @@
 "use client";
 
-import { useEffect, useRef } from "react";
 import type { Category } from "@/api";
 import { ABOUT } from "@/categories";
-import { day } from "@/facts";
 import { chosen, type Setup } from "@/flow";
 import { Amounts, Needs } from "./inputs";
-import { Choice, Icon, Logo, Out } from "./ui";
+import { Choice, Icon, Logo, ProjectLine, useHeading } from "./ui";
 
 /** What we found in the project, and what to compare. Nothing has been spent yet. */
 export function SetupView(props: {
@@ -21,11 +19,7 @@ export function SetupView(props: {
 }) {
   const { setup, starting, onEdit } = props;
   const { project, products, category } = setup;
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-    window.scrollTo(0, 0);
-  }, []);
+  const heading = useHeading();
 
   const size = setup.sizes.find((s) => s.name === setup.size)!;
   const start = setup.startSizes.find((s) => s.name === setup.size)!;
@@ -40,16 +34,7 @@ export function SetupView(props: {
         <legend className="sr">Check the project and choose tools</legend>
         <header className="intro">
           <h1 ref={heading} tabIndex={-1}>{project.name}</h1>
-          <p className="sub">
-            {project.summary} Read {day(project.read_at)}
-            {project.commit && ` at commit ${project.commit.slice(0, 7)}`}.
-            {project.source.kind !== "description" && (
-              <>
-                {" "}
-                <Out href={project.source.text}>Open the project</Out>
-              </>
-            )}
-          </p>
+          <ProjectLine project={project} />
         </header>
 
         <section className="card pad" aria-labelledby="category">

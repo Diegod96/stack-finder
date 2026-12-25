@@ -91,7 +91,7 @@ export default function Home() {
       <main className="frame">
         {flow.step === "start" && flow.error && <p role="alert" className="change bad">{flow.error}</p>}
         {reading && (
-          <p role="status" className="card pad reading">
+          <p role="status" className="card pad">
             {reading === "demo"
               ? "Opening the demo, a recorded run of a real project"
               : "Reading your project. We only read a few files, and never run any code."}
