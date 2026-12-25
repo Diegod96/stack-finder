@@ -77,7 +77,8 @@ async def test_same_answers(web: Web, sample_files: dict[str, str]) -> None:
                 for size in sizes:
                     inputs = DecisionInputs(category=category, needs=found.needs, size=size)
                     decision = decide(products, inputs, sizes, now)
-                    whole = decision.model_dump(mode="json")
+                    # The saved answers are older than the open needs. tests/rules checks those.
+                    whole = decision.model_dump(mode="json", exclude={"open_needs"})
                     whole["inputs"]["needs"] = [
                         n.model_dump(mode="json") for n in shared_needs(found)
                     ]

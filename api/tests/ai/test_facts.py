@@ -708,6 +708,9 @@ async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai
     assert facts["good to know"]["note"] == warning
     assert facts["good to know"]["proof"] == [{"quote": quote.quote, "url": quote.url}]
     assert sent["pick"]["usd_per_month"] in decision.summary
+    assert decision.flip and decision.open_needs
+    changes = [decision.open_needs[0].sentence, decision.flip.sentence]
+    assert sent["what_would_change_it"] == changes
     needs = [need["need"] for need in sent["project"]["needs"]]
     assert "The open need" in needs
     assert not {"The other need", "The off need"} & {*needs}
