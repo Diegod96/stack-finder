@@ -248,6 +248,7 @@ checked = 2026-12-25T07:08:00Z
 [product.sources]
 pricing = { url = "https://aws.amazon.com/ses/pricing/", covers = "prices" }
 home = { url = "https://aws.amazon.com/ses/", covers = "docs" }
+contacts = { url = "https://docs.aws.amazon.com/ses/latest/dg/sending-email-list-management.html", covers = "docs" }
 smtp = { url = "https://docs.aws.amazon.com/ses/latest/dg/smtp-credentials.html", covers = "docs" }
 events = { url = "https://docs.aws.amazon.com/ses/latest/dg/monitor-sending-activity-using-notifications.html", covers = "docs" }
 receive = { url = "https://docs.aws.amazon.com/ses/latest/dg/receiving-email.html", covers = "docs" }
@@ -257,7 +258,7 @@ new_account = { url = "https://docs.aws.amazon.com/ses/latest/dg/request-product
 smtp = { value = true, from = "pricing", quote = "Send transactional and marketing email at scale using the SES API, SMTP interface, or an AWS SDK.", section = "Compare plans", also = [{ from = "smtp", quote = "You need Amazon SES SMTP credentials to access the SES SMTP interface.", section = "Obtaining Amazon SES SMTP credentials using IAM" }], note = "Use the SES SMTP interface. The other choice, Mail Manager SMTP, also charges for processing each email" }
 email_webhooks = { value = true, from = "events", quote = "Amazon SES can notify you of bounce or complaint events in three ways: by sending a notification email, by notifying an Amazon SNS topic, or by publishing sending events.", section = "Setting up event notifications for Amazon SES", note = "It goes through Amazon SNS, which you set up to call your app" }
 inbound_email = { value = true, from = "receive", quote = "you can also configure SES to receive email on behalf of one or more of your domains", section = "Email receiving with Amazon SES", note = "Only in some AWS regions. Received emails are charged apart, and are not in the price" }
-marketing_email = { value = true, from = "home", quote = "Whether you use an email software to send transactional emails, marketing emails, or newsletter emails, you pay only for what you use.", section = "Why Amazon SES?", note = "It sends them. Writing them and keeping the list is up to you or another tool" }
+marketing_email = { value = true, from = "home", quote = "Whether you use an email software to send transactional emails, marketing emails, or newsletter emails, you pay only for what you use.", section = "Why Amazon SES?", also = [{ from = "contacts", quote = "Only one contact list is allowed per AWS account.", section = "List management overview" }, { from = "contacts", quote = "A list can have a maximum of 20 topics.", section = "List management overview" }, { from = "contacts", quote = "SES adds unsubscribe links to email that you send with a topic whose `SubscriptionManagement` is `ENABLED`.", section = "Creating a contact list" }], note = "It sends them, keeps one contact list with up to 20 topics, and can add unsubscribe links. Your own code runs all of it" }
 
 [[product.good_to_know]]
 from = "new_account"

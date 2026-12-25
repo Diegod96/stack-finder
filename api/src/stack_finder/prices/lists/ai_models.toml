@@ -140,6 +140,7 @@ checked = 2026-12-25T07:06:00Z
 [product.sources]
 pricing = { url = "https://platform.claude.com/docs/en/about-claude/pricing", covers = "prices" }
 models = { url = "https://platform.claude.com/docs/en/about-claude/models/overview", covers = "prices" }
+fast = { url = "https://platform.claude.com/docs/en/build-with-claude/fast-mode", covers = "docs" }
 structured = { url = "https://platform.claude.com/docs/en/build-with-claude/structured-outputs", covers = "docs" }
 training = { url = "https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training", covers = "docs" }
 
@@ -188,10 +189,13 @@ id = "opus-5-6"
 name = "Claude Opus 5.6"
 prices = [
   { id = "input", label = "Input, per million tokens", kind = "usage", metric = "input_mtok", value = 4, under = "Claude Opus 5.6", from = "models", quote = "Pricing $4 / input MTok, $20 / output MTok", section = "Latest models", note = "MTok means a million tokens. Input read from the cache costs $0.20, and writing to it $5. Batch is half price. Running only in the US adds 10%. Tax is not included." },
-  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 20, under = "Claude Opus 5.6", from = "models", quote = "Pricing $4 / input MTok, $20 / output MTok", section = "Latest models", note = "MTok means a million tokens. The tokens it uses to think count as output. Fast mode is double" },
+  { id = "output", label = "Output, per million tokens", kind = "usage", metric = "output_mtok", value = 20, under = "Claude Opus 5.6", from = "models", quote = "Pricing $4 / input MTok, $20 / output MTok", section = "Latest models", note = "MTok means a million tokens. The tokens it uses to think count as output" },
 ]
 limits = [
   { metric = "prompt_ktok", value = 1000, under = "Claude Opus 5.6", from = "models", quote = "Context window 1M tokens", section = "Latest models", note = "The prompt and the answer share it" },
+]
+good_to_know = [
+  { under = "", from = "fast", quote = "For Claude Opus 5.6, it’s available on Claude Models on Google Cloud (Anthropic managed) and Claude Models on Google Cloud (Google managed).", also = [{ from = "fast", quote = "Messages API | Available | Claude Fable 5.2, Claude Mythos 5.2, Claude Opus 5.5", section = "Claude API" }, { from = "pricing", quote = "Claude Opus 5.6 | $8 USD / MTok | $40 USD / MTok", section = "Fast mode pricing" }, { from = "pricing", quote = "For Claude Opus 5.6, these prices apply on Claude Models on Google Cloud (Anthropic managed).", section = "Fast mode pricing" }], note = "Fast mode is offered only for Claude on Google Cloud, and costs double where Anthropic runs it there. Anthropic's own API does not have it for this model" },
 ]
 
 # -----------------------------------------------------------------------------
