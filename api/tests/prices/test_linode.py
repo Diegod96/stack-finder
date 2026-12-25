@@ -1,4 +1,5 @@
-"""akamai.com blocks our reader on Cloudflare, so Linode's facts moved off its pricing page."""
+"""akamai.com blocks our reader on Cloudflare. Its pricing page proves only that extra transfer is
+per GB, which no other page says, and it may fail without changing anything."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -8,12 +9,13 @@ import pytest
 from stack_finder.db import Conn
 from stack_finder.prices import job, store, vendors
 from stack_finder.prices.vendors import Slot
-from stack_finder.shapes import NumberFact, Plan
+from stack_finder.shapes import Evidence, Money, MoneyFact, NumberFact, Plan
 
 from .conftest import Web
 
 BLOCKED = "https://www.akamai.com/cloud/pricing/cpu"
 API = "https://api.linode.com/v4"
+SAID = f"linode: blocked, kept the last facts: {BLOCKED}"
 DOCS = "https://techdocs.akamai.com/cloud-computing/docs"
 TRANSFER = f"{API}/network-transfer/prices"
 BILLING = f"{DOCS}/understanding-how-billing-works"
@@ -96,6 +98,7 @@ async def test_published_facts_move_off_the_blocked_page(
 ) -> None:
     plans = _linode_only(monkeypatch)
     web.pages = PAGES
+    web.failing = {BLOCKED: "blocked"}
     web.now = datetime.now(UTC)
 
     # As it was: two facts from the blocked page, and transfer counted in GB.
@@ -117,8 +120,8 @@ async def test_published_facts_move_off_the_blocked_page(
     # When the job published them. The file must be newer than this to replace them.
     await db.execute("update plan_versions set created_at = '2026-12-24T20:31:00Z'")
 
-    assert await job.run(db) == []  # nothing moved, held or failed: every quote is on its page
-    assert set(web.read) == set(PAGES)
+    assert await job.run(db) == [SAID]  # nothing moved or held: every other quote is on its page
+    assert set(web.read) == {*PAGES, BLOCKED}
     assert web.asked == []
     assert await store.held(db) == {}
     new = await store.published(db)
@@ -131,26 +134,38 @@ async def test_published_facts_move_off_the_blocked_page(
         assert _transfer(plan)[1].value == included * GIB
         for _, fact in vendors.facts(plan):
             assert fact.status == "verified"
-            assert all(e.url in PAGES and e.checked_at == web.now for e in fact.evidence)
+            read = [e for e in fact.evidence if e.url != BLOCKED]
+            assert read and all(e.url in PAGES and e.checked_at == web.now for e in read)
         assert plan.prices_checked_at == web.now
 
     web.tomorrow()
-    assert await job.run(db) == []
-    assert set(web.read) == {f"{API}/linode/types", TRANSFER}  # the docs once a week
+    assert await job.run(db) == [SAID]
+    # The docs once a week, and the blocked page until it can be read.
+    assert set(web.read) == {f"{API}/linode/types", TRANSFER, BLOCKED}
     assert web.asked == []
 
 
-async def test_a_new_transfer_price_needs_no_person(
+async def test_a_new_transfer_price_is_read_again_by_the_ai(
     db: Conn, web: Web, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Three quotes prove it, so code alone does not change it."""
     _linode_only(monkeypatch)
     web.pages = PAGES
+    web.failing = {BLOCKED: "blocked"}
     web.now = datetime.now(UTC)
-    assert await job.run(db) == []
+    assert await job.run(db) == [SAID]
 
     web.tomorrow()
     web.pages = PAGES | {TRANSFER: PAGES[TRANSFER].replace("0.005", "0.006")}
+    web.answers["None money"] = MoneyFact(  # the page names no plan
+        status="verified",
+        value=Money(amount=Decimal("0.006"), currency="USD", usd=Decimal("0.006")),
+        evidence=[
+            Evidence(quote='"hourly": 0.006', url=TRANSFER, section=None, checked_at=web.now)
+        ],
+    )
     said = await job.run(db)
-    assert len(said) == 3 and all("transfer 0.005 USD -> 0.006 USD" in line for line in said)
+    assert len(web.asked) == 3
+    assert said[0] == SAID
+    assert len(said) == 4 and all("transfer 0.005 USD -> 0.006 USD" in x for x in said[1:]), said
     assert await store.held(db) == {}
-    assert web.asked == []

@@ -234,6 +234,10 @@ Subscriptions let you bill customers at regular intervals rather than collect on
 | --- | --- | --- |
 | Card processing | 2.90% × 110.00 + 0.30 USD | 3.49 USD |
 
+# Stripe Managed Payments pricing and payment methods
+
+Each successful Managed Payments transaction costs the payment method's **processing fee** plus a **3.5% Managed Payments fee** on the full amount, including tax.
+
 <!-- page: https://docs.stripe.com/payouts -->
 ## Payout fees
 
@@ -311,6 +315,14 @@ Here's an example breakdown where someone in France (20% VAT) buys a digital pro
 ## Payout Fees
 
 CREEM charges 7 USD/EUR or 1% of the payout amount, whichever is higher, to cover bank transfer costs.
+
+# Payouts
+
+## Additional Product Fees
+
+### Splits Payment Functionality
+
+When using CREEM's splits payment feature, an additional **2% fee** is applied to the transaction amount before any commission is distributed to the participating parties.
 
 <!-- page: https://www.paypal.com/us/business/accept-payments/recurring-payments -->
 ### Simple integration

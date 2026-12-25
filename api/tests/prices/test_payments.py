@@ -65,8 +65,8 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("paypal", "cards expanded", "feature subscriptions", False, "3.49% + $0.49 per USD"),
     ("paypal", "checkout", "feature usage_billing", True, "based on usage or consumption"),
     ("paypal", "checkout", "feature usage_billing", True, "buyers and merchants in the United"),
-    ("paypal", "cards expanded", "feature usage_billing", False, "based on usage or consumption"),
-    ("paypal", "cards expanded", "feature usage_billing", False, "3.49% + $0.49 per USD"),
+    ("paypal", "cards", "feature usage_billing", False, "based on usage or consumption"),
+    ("paypal", "cards", "feature usage_billing", False, "3.49% + $0.49 per USD"),
     ("paypal", "", "feature merchant_of_record", False, "solely your responsibility"),
     ("paypal", "", "feature marketplace_payouts", True, "for your marketplace"),
     ("paypal", "", "feature marketplace_payouts", True, "PayPal Checkout and Expanded Checkout"),
@@ -86,7 +86,8 @@ def test_what_no_page_says_is_unknown() -> None:
         for name, fact in plan.features.items()
         if fact.value is None and fact.note
     }
-    assert not unknown
+    # PayPal states no fee for a saved card that your own code charges later.
+    assert unknown == {("paypal/expanded", "usage_billing")}
 
 
 # product, plans, part of the plan, what its note must say, words its proof must hold. For every
@@ -147,7 +148,9 @@ NOTES = [
         "",
     ),
     ("paypal", "cards expanded", "feature subscriptions", "a one-time card payment", ""),
-    ("paypal", "cards expanded", "feature usage_billing", "each one then costs 3.49%", ""),
+    ("paypal", "cards", "feature usage_billing", "each one then costs 3.49%", ""),
+    ("paypal", "expanded", "price payment", "costs 3.49% + $0.49", "| 0.49 USD"),
+    ("stripe", "", "feature merchant_of_record", "for 3.5% more", "3.5% Managed Payments fee"),
     ("stripe", "", "feature merchant_of_record", "0.5% of each payment", "0.5% per transaction"),
     ("stripe", "", "feature merchant_of_record", "made with Billing, Checkout", "Payment Links"),
     ("stripe", "", "feature merchant_of_record", "50 cents a payment", "payment APIs"),
@@ -250,6 +253,7 @@ def needs(*must: Feature) -> tuple[Need, ...]:
     [
         ((), 50, 20, "paypal/expanded"),  # 43.40, and Stripe is 44
         (("subscriptions",), 50, 20, "stripe/payments-billing"),
+        (("usage_billing",), 50, 20, "stripe/payments-billing"),  # not PayPal Expanded at 43.40
         (("subscriptions", "merchant_of_record"), 50, 20, "creem/pay-as-you-go"),
         (("subscriptions", "merchant_of_record"), 1000, 30, "polar/growth"),
         (("subscriptions", "marketplace_payouts"), 1000, 30, "stripe/payments-billing"),

@@ -24,6 +24,14 @@ Each received email counts towards your transactional emails quota.
 
 Yes. A newsletter can be sent through the /emails API, or through the /broadcasts API or the Broadcasts interface in the dashboard. Either way your recipients must have consented to receive it and must be able to unsubscribe: Broadcasts handle the unsubscribe link for you when your message includes the {{{RESEND_UNSUBSCRIBE_URL}}} placeholder, while emails sent through the /emails API need your own visible unsubscribe link plus the List-Unsubscribe and List-Unsubscribe-Post headers. Every recipient of an /emails API send counts as one email against your transactional quota; broadcasts count against your contacts instead.
 
+# Resend Pricing
+
+## Marketing Email
+
+| Plan          | Price   | Contacts/mo |
+| ------------- | ------- | ----------- |
+| Pro marketing | $40/mo  | 5,000       |
+
 <!-- page: https://resend.com/docs/knowledge-base/account-quotas-and-limits -->
 # What are Resend account quotas and limits?
 
@@ -36,6 +44,18 @@ When a quota stops a send, the API returns a `429` error with `daily_quota_excee
 ## Overage Limits
 
 Paid plans can turn on pay-as-you-go overages, which let you keep sending emails after you reach your monthly quota. Overages are off until a team admin turns on **Transactional pay-as-you-go** on the [Usage page](https://resend.com/settings/usage). While they are off, sending stops at your monthly quota until the next billing cycle.
+
+# What are Resend account quotas and limits?
+
+## Free Account Quotas and Limits
+
+* Marketing emails: unlimited emails to up to 1,000 contacts per month.
+
+# What are Resend account quotas and limits?
+
+## Overage Limits
+
+> Overage sending is capped by an overage limit, set as a percentage of your monthly quota. The default is 400%, so you can send up to 5x your monthly quota in a billing cycle. Once you reach the limit, sending is paused until the next billing cycle.
 
 <!-- page: https://resend.com/docs/webhooks/emails/bounced -->
 # email.bounced
@@ -95,6 +115,12 @@ All new accounts start off on our free developer plan with 100 emails per month.
 ### Can I send bulk marketing email through Postmark?
 
 Yes you can! To comply with industry best practices and to maintain our high deliverability, it's important though that transactional and marketing emails never mix. That's why we created [Message Streams](https://postmarkapp.com/message-streams), a parallel but completely separate sending infrastructures for your transactional and broadcast emails.
+
+## How many emails do you send and receive each month?
+
+### Platform
+
+Extra emails @ $1.20 / 1,000
 
 <!-- page: https://postmarkapp.com/support/article/1107-how-does-monthly-pricing-work -->
 ### Custom activity retention: **Starts at $5**/month
@@ -346,6 +372,12 @@ Email Sending and Email Routing are available on both the Workers Free and Worke
 # SMTP
 
 Cloudflare Email Service exposes an authenticated SMTP submission endpoint so you can send emails from any application, framework, or off-the-shelf mail client that speaks SMTP. Use SMTP when the [REST API](https://developers.cloudflare.com/email-service/api/send-emails/rest-api/) and the [Workers binding](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/) are not a good fit — for example, when integrating an existing application that already speaks SMTP, or a language-native SMTP library (Nodemailer, `smtplib`, PHPMailer, JavaMail).
+
+# SMTP
+
+## Endpoint
+
+Cloudflare only offers SMTP submission on port `465` with implicit TLS. Plaintext SMTP, opportunistic `STARTTLS` on port `587`, and unauthenticated relay on port `25` are not supported for outbound submission. Port `25` is reserved for inbound mail to [Email Routing](https://developers.cloudflare.com/email-service/api/route-emails/).
 
 <!-- page: https://developers.cloudflare.com/email-service/examples/email-sending/sync-recipient-records/ -->
 ## Review the event flow
