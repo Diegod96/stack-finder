@@ -44,6 +44,13 @@ test("the file holds the inputs, pick, reasons, table and dated quotes", () => {
   }
 });
 
+test("the file speaks of a likely range only when an amount has one", () => {
+  const decision = { ...structuredClone(report.decision), flip: null };
+  assert.match(decisionMarkdown(report, decision), /no number in its likely range does/);
+  for (const amount of Object.values(decision.inputs.size.usage)) amount.low = amount.high = amount.value;
+  assert.doesNotMatch(decisionMarkdown(report, decision), /likely range/);
+});
+
 test("every table row has the same number of cells", () => {
   const rows = decisionMarkdown(report, launch).split("\n\n").filter((b) => b.startsWith("|"));
   assert.equal(rows.length, 3);
