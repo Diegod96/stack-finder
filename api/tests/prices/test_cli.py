@@ -2,6 +2,8 @@ import argparse
 import asyncio
 import os
 import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
 
@@ -91,6 +93,33 @@ async def test_a_reader_that_cannot_run_javascript_stops_the_job(
         async with cli.page_reader(db):
             pytest.fail("the job must not start")
     assert not is_running(reader)
+
+
+async def test_the_daily_job_deletes_old_stories_also_without_a_page_reader(
+    db: Conn, db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    for id, days in (("old", -1), ("new", 1)):
+        await db.execute(
+            "insert into stories_cache (product_id, source, stories, fetched_at, expires_at) "
+            "values (%s, 'youtube', '[]', now() - interval '29 days', now() + %s * interval '1d')",
+            [id, days],
+        )
+    await db.commit()
+
+    @asynccontextmanager
+    async def broken(_: Conn) -> AsyncIterator[None]:
+        raise cli.CommandError("no page reader")
+        yield
+
+    monkeypatch.setattr(cli, "page_reader", broken)
+    parser = argparse.ArgumentParser()
+    add_commands(parser)
+    monkeypatch.setattr(asyncio.SelectorEventLoop, "add_signal_handler", lambda *_: None)
+    args = parser.parse_args(["run"])
+    assert await asyncio.to_thread(args.run, args) == 1
+    rows = await db.execute("select product_id from stories_cache")
+    assert await rows.fetchall() == [("new",)]
 
 
 async def test_the_commands(

@@ -17,6 +17,7 @@ from pathlib import Path
 from ..db import Conn, connect, database_url
 from ..reader import check_quote, read_pages
 from ..shapes import AnyFact, Evidence, MoneyFact, PageRequest
+from ..stories import cleanup_expired_stories
 from . import store
 from .job import name_of, refresh_rates, run
 from .logos import save_logos
@@ -88,6 +89,9 @@ def _main(work: Awaitable[None]) -> int:
 async def _run(args: argparse.Namespace) -> None:
     if unknown := set(args.product) - set(listings()):
         raise CommandError(f"Not on the price list: {', '.join(sorted(unknown))}")
+    async with connect(database_url()) as conn:
+        # First, so it happens on days when the page reader does not start.
+        await cleanup_expired_stories(conn)
     async with connect(database_url()) as conn, page_reader(conn):
         for line in await run(conn, args.product or None):
             print(line)
