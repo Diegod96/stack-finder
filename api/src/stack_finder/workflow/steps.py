@@ -26,7 +26,7 @@ from ..shapes import (
 )
 from ..sizes import for_category, sizes_for
 from .events import add_event
-from .missing import Found, Missing, with_found
+from .missing import Found, Missing, recall, remember, with_found
 
 FRESH_FOR = timedelta(hours=24)
 STOPPED = "Stopped: the spending limit was reached"  # also tells a restart not to go on
@@ -144,8 +144,10 @@ class Steps:
             await conn.commit()
             if self._stopped:  # by another tool, while the pages were read
                 return {"stopped": True}
+            known = await recall(conn, product, pages, missing.asks)
+            asks = [ask for ask in missing.asks if ask.id not in known]
             try:
-                answers = await ai.find_facts(conn, self.run_id, product, pages, missing.asks)
+                answers = await ai.find_facts(conn, self.run_id, product, pages, asks)
             except SpendLimitReached:
                 self._stopped = True
                 await self._say(conn, step, STOPPED)
@@ -155,6 +157,8 @@ class Steps:
                 why = f"{product.name}: the AI could not be used, so {_facts(count)} stay unknown"
                 await self._say(conn, step, why, product.id)
                 return {}
+            await remember(conn, product, pages, asks, answers)
+            answers |= known
             proven = sum(fact.status == "verified" for fact in answers.values())
             done = f"{product.name}: found proof for {proven} of {_facts(count)}"
             await self._say(conn, step, done, product.id)
