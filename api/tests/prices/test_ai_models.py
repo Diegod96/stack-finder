@@ -5,11 +5,19 @@ from decimal import Decimal
 import pytest
 
 from stack_finder.prices.vendors import facts, listings
+from stack_finder.projects.needs import build_needs
 from stack_finder.rules import decide
-from stack_finder.shapes import Decision, DecisionInputs, Estimate, SizeName
+from stack_finder.shapes import (
+    Decision,
+    DecisionInputs,
+    Estimate,
+    Feature,
+    FeatureTest,
+    SizeName,
+)
 from stack_finder.sizes import SIZES, for_category, sizes_for
 
-from .proof import check_fact, saved_pages
+from .proof import check_fact, check_note, saved_pages
 
 PAGES = saved_pages("ai_models_pages.md")
 PRODUCTS = [x.product for x in listings().values() if x.product.category == "ai_models"]
@@ -31,8 +39,10 @@ PRODUCTS = [x.product for x in listings().values() if x.product.category == "ai_
         ("gemini", "gemini-3-5-flash-lite", "0.3", "2.5", "1048.576"),
         ("gemini", "gemini-4-hydrogen", "1.5", "7.5", "1048.576"),
         ("gemini", "gemini-helium", "1.5", "7.5", "1048.576"),
+        ("mistral", "ministral-3-3b", "0.1", "0.1", "256"),
         ("mistral", "mistral-5-nano", "0.105", "0.3", "1000"),
         ("mistral", "mistral-5-flash", "0.21", "0.6", "1000"),
+        ("mistral", "glm-5-3-flash", "0.15", "0.5", "1000"),
         ("mistral", "mistral-large-4", "0.7", "2.1", "1000"),
         # The busy-hour prices.
         ("deepseek", "deepseek-flash", "0.3", "1.2", "1000"),
@@ -66,10 +76,12 @@ def test_prices_and_limits_are_on_the_page(
         ("mistral", "", "tool_use", True, "Function Calling"),
         ("mistral", "", "structured_output", True, "Structured Outputs"),
         ("mistral", "mistral-5-nano mistral-5-flash", "no_training", False, "Preview Models"),
+        ("mistral", "ministral-3-3b glm-5-3-flash", "no_training", True, "opt out"),
         ("mistral", "mistral-large-4", "no_training", True, "opt out"),
         ("deepseek", "deepseek-flash", "image_input", True, "accepts images"),
         ("deepseek", "deepseek-v4-pro", "image_input", False, "Not supported"),
         ("deepseek", "", "tool_use", True, "Tool Calls"),
+        ("deepseek", "", "structured_output", True, "conforming to the given JSON Schema"),
     ],
 )
 def test_features_are_on_the_page(
@@ -87,13 +99,65 @@ def test_what_deepseek_does_not_say_stays_unknown() -> None:
         if fact.status == "unknown"
     }
     assert unknown == {
-        (f"deepseek/{plan}", feature)
-        for plan in ("deepseek-flash", "deepseek-v4-pro")
-        for feature in ("structured_output", "no_training")
+        ("deepseek/deepseek-flash", "no_training"),
+        ("deepseek/deepseek-v4-pro", "no_training"),
     }
 
 
-def at(name: SizeName, prompt_ktok: int | None = None) -> Decision:
+# product, plans, part of the plan, what its note must say, words its proof must hold
+NOTES = [
+    (
+        "openai",
+        "gpt-6-2-sol gpt-6-2-sol-long",
+        "feature tool_use",
+        "Only in the Responses API",
+        "GPT-6.2 Sol support Chat Completions, but tool calling requires Responses",
+    ),
+    ("deepseek", "", "feature structured_output", "Only in the Responses API", "deepseek-v4-pro"),
+    ("gemini", "", "feature no_training", "except in the European Economic Area", "free of charge"),
+    ("gemini", "", "price input", "may use only the paid tier", "Paid Tier"),
+    ("gemini", "gemini-4-hydrogen gemini-helium", "price input", "extra from 12 January 2027", ""),
+    ("mistral", "mistral-5-nano mistral-5-flash", "good_to_know 0", "for testing", "for testing"),
+    (
+        "mistral",
+        "mistral-5-nano mistral-5-flash",
+        "good_to_know 0",
+        "professional use only",
+        "restricted to professional use only",
+    ),
+    (
+        "mistral",
+        "mistral-5-nano mistral-5-flash",
+        "good_to_know 0",
+        "train its models",
+        "to train its artificial intelligence models",
+    ),
+    (
+        "mistral",
+        "mistral-5-nano mistral-5-flash",
+        "good_to_know 0",
+        "one month's notice",
+        "Public Preview | 1 month",
+    ),
+    (
+        "mistral",
+        "ministral-3-3b glm-5-3-flash mistral-large-4",
+        "good_to_know 0",
+        "until you turn that off",
+        "your input and output data",
+    ),
+    ("mistral", "glm-5-3-flash", "good_to_know 1", "one month's notice", "Third-party models"),
+]
+
+
+@pytest.mark.parametrize(("product", "plans", "where", "note", "words"), NOTES)
+def test_what_a_note_must_not_leave_out(
+    product: str, plans: str, where: str, note: str, words: str
+) -> None:
+    check_note(PAGES, product, plans, where, note, words)
+
+
+def at(name: SizeName, prompt_ktok: int | None = None, *must: Feature) -> Decision:
     size = for_category(next(s for s in SIZES if s.name == name), "ai_models")
     if prompt_ktok:
         n = Decimal(prompt_ktok)
@@ -101,7 +165,12 @@ def at(name: SizeName, prompt_ktok: int | None = None) -> Decision:
         size = size.model_copy(update={"usage": usage})
     checked = PRODUCTS[0].plans[0].prices_checked_at
     assert checked
-    inputs = DecisionInputs(category="ai_models", needs=[], size=size)
+    needs = [
+        need.model_copy(update={"level": "must"})
+        for need in build_needs({})[0]
+        if isinstance(need.test, FeatureTest) and need.test.feature in must
+    ]
+    inputs = DecisionInputs(category="ai_models", needs=needs, size=size)
     return decide(PRODUCTS, inputs, sizes_for("ai_models"), checked)
 
 
@@ -115,6 +184,8 @@ def at(name: SizeName, prompt_ktok: int | None = None) -> Decision:
         ("claude/haiku-5-5-long", "1.00", "10.00", "200.00"),  # 0.50 + 0.50, 5 + 5, 100 + 100
         ("claude/sonnet-5-6", "4.00", "40.00", "800.00"),  # 2 + 2, 20 + 20, 400 + 400
         ("gemini/gemini-3-5-flash-lite", "0.80", "8.00", "160.00"),  # 0.30 + 0.50, 3 + 5, 60 + 100
+        ("mistral/ministral-3-3b", "0.12", "1.20", "24.00"),  # 0.10 + 0.02, 1 + 0.20, 20 + 4
+        ("mistral/glm-5-3-flash", "0.25", "2.50", "50.00"),  # 0.15 + 0.10, 1.50 + 1, 30 + 20
         ("mistral/mistral-5-nano", "0.165", "1.65", "33.00"),  # 0.105 + 0.06, 1.05 + 0.60, 21 + 12
         ("mistral/mistral-large-4", "1.12", "11.20", "224.00"),  # 0.70 + 0.42, 7 + 4.20, 140 + 84
         ("deepseek/deepseek-flash", "0.54", "5.40", "108.00"),  # 0.30 + 0.24, 3 + 2.40, 60 + 48
@@ -138,3 +209,26 @@ def test_a_longer_prompt_moves_to_the_dearer_plan(short: str, limit: int) -> Non
     assert {short, f"{short}-long"} <= fits(limit)
     assert short not in fits(limit + 1)
     assert f"{short}-long" in fits(limit + 1)
+
+
+@pytest.mark.parametrize(
+    ("prompt_ktok", "must", "pick"),
+    [
+        (32, ("tool_use", "structured_output", "image_input"), "mistral/ministral-3-3b"),
+        (32, ("no_training",), "mistral/ministral-3-3b"),
+        (256, ("no_training",), "mistral/ministral-3-3b"),
+        (257, ("no_training",), "openai/gpt-6-luna"),  # 40, and GLM 5.3 Flash is 50
+        (273, ("no_training",), "mistral/glm-5-3-flash"),  # GPT-6 Luna is 70 for long prompts
+        (273, ("tool_use",), "mistral/mistral-5-nano"),
+    ],
+)
+def test_the_cheapest_model_that_fits_is_the_pick(
+    prompt_ktok: int, must: tuple[Feature, ...], pick: str
+) -> None:
+    decision = at("launch", prompt_ktok, *must)
+    assert decision.pick == pick
+    # A preview model may be the pick, and then the answer says what that means.
+    assert ("preview model" in decision.summary) == (pick == "mistral/mistral-5-nano")
+    # So does one that may train on what you send until you turn off a switch.
+    switch = pick in ("mistral/ministral-3-3b", "mistral/glm-5-3-flash")
+    assert ("until you turn that off" in decision.summary) == switch

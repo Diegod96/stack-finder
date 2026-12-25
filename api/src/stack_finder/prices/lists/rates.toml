@@ -18,7 +18,7 @@
 #           it into GB (1 GiB = 1.073741824 GB). Memory needs none: there a GiB counts as a GB.
 # `free_up_to` on a plan is a fact: the bill is $0 up to this much, and past it all of it is charged.
 # `good_to_know` on a plan lists what a person must read before they buy it. The `note` is what they
-#           read, and the quote proves it.
+#           read, and the quote proves it. On a product it is true of every plan, and comes first.
 # `eu_copy_of` on a plan names the plan it is the European price of. Only one of the two is compared.
 # Features under [product.features] are true of every plan; a plan's own come first.
 # `under` is the name the page puts the quote under, when it is not the plan's own name.

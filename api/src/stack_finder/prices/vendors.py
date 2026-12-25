@@ -241,6 +241,7 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
             for i, x in enumerate(entry["limits"])
         ]
         shared, own = raw.get("features", {}), entry.get("features", {})
+        known = [{"under": ""} | x for x in raw.get("good_to_know", [])]
         first, free = entry.get("first_paid_price"), entry.get("free_up_to")
         return Plan(
             id=plan_id,
@@ -267,7 +268,7 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
                 YesNoFact.model_validate(
                     fact({"value": True} | x, plan_id, Slot("good_to_know", str(i)), name)
                 )
-                for i, x in enumerate(entry.get("good_to_know", []))
+                for i, x in enumerate([*known, *entry.get("good_to_know", [])])
             ],
             eu_copy_of=f"{raw['id']}/{entry['eu_copy_of']}" if "eu_copy_of" in entry else None,
             prices_checked_at=checked,
