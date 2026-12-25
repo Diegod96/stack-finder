@@ -26,13 +26,17 @@ from .fit import (
     Rules,
     breaks_first,
     check,
+    could_win,
     counts_on_sleep,
     in_order,
     judge,
+    unproven,
     winners,
 )
 from .flip import nearest_flip, open_needs
-from .words import NOT_COMPARED, dollars, full, plan_name, to_decimal
+from .words import NOT_COMPARED, PROVEN, dollars, full, plan_name, to_decimal
+
+__all__ = ["PROVEN", "decide", "full"]
 
 
 def decide(
@@ -171,17 +175,31 @@ def _summary(ordered: list[Judged], best: list[Judged], decided_by: str | None) 
         listed = ", ".join(f"{what} ({_plans(count)})" for what, count in most)
         return f"No verified fit among {_plans(len(ordered))}. What blocked them: {listed}."
     names = [plan_name(j.product, j.plan) for j in best]
+    rivals = could_win(ordered, best)
     bill = f"{dollars(best[0].cost.total or Fraction(0))} a month"
     if len(names) > 1:
-        return f"{', '.join(names[:-1])} and {names[-1]} are level at {bill}. Which do you prefer?"
+        level = f"{', '.join(names[:-1])} and {names[-1]} are level at {bill}."
+        return f"{level}{_left_out(rivals)} Which do you prefer?"
+    fit = PROVEN if rivals else "that fit"
+    among = f" of the plans {PROVEN}" if rivals else ""
     reasons = {
-        "only_fit": f"is the only plan that fits: {bill}",
-        "cost": f"costs the least of the plans that fit: {bill}",
-        "already_used": f"ties for the lowest cost and the project already uses it: {bill}",
-        "room_to_grow": f"ties for the lowest cost and has the most room to grow: {bill}",
+        "only_fit": f"is the only plan {PROVEN if unproven(ordered) else 'that fits'}: {bill}",
+        "cost": f"costs the least of the plans {fit}: {bill}",
+        "already_used": f"ties for the lowest cost{among} and the project already uses it: {bill}",
+        "room_to_grow": f"ties for the lowest cost{among} and has the most room to grow: {bill}",
         "person": f"was level with another plan and is the one you prefer: {bill}",
     }
-    return f"{names[0]} {reasons[decided_by or 'cost']}."
+    return f"{names[0]} {reasons[decided_by or 'cost']}.{_left_out(rivals)}"
+
+
+def _left_out(rivals: list[Judged]) -> str:
+    """The best plan that may beat the pick, its price and what is not known about it."""
+    priced = [j for j in rivals if j.cost.total is not None]
+    if not priced:
+        return ""
+    first = min(priced, key=lambda j: j.level_with)
+    price, why = dollars(first.cost.total or Fraction(0)), " and ".join(first.blockers)
+    return f" {plan_name(first.product, first.plan)} costs {price}, but was left out: {why}."
 
 
 def _plans(count: int) -> str:

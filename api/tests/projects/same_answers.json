@@ -155,16 +155,16 @@
    "runner_up": "supabase/free",
    "bills": "880.92885721445083617562",
    "flip": null,
-   "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself.",
-   "all of it": "26723af7e08f49fc"
+   "summary": "Neon Free ties for the lowest cost of the plans proven to fit and has the most room to grow: $0.00 a month. Aiven for PostgreSQL Free costs $0.00, but was left out: no proof for “Locks held for a whole session”. This plan does not stay on all the time: it can sleep or stop by itself.",
+   "all of it": "325a15fcb844d871"
   },
   "demo, database, A booking app for dentists. It, side_project": {
    "pick": "neon/launch-0.25cu",
    "runner_up": "planetscale-postgres/ps-10",
    "bills": "925.41626326560974116696",
-   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
-   "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "2c66a3ff56bd4f69"
+   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10, of the plans proven to fit.",
+   "summary": "Neon Launch costs the least of the plans proven to fit: $7.86 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Locks held for a whole session”. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
+   "all of it": "8b13dbdee5067c73"
   },
   "demo, database, A booking app for dentists. It, launch": {
    "pick": [],
@@ -195,24 +195,24 @@
    "runner_up": "planetscale-postgres/ps-40-eu",
    "bills": "1236.553929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40 in Dublin.",
-   "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "e0b73e71a7329bbc"
+   "summary": "Supabase Pro costs the least of the plans proven to fit: $31.50 a month. DigitalOcean Managed PostgreSQL 2 GiB costs $30.45, but was left out: no proof for “Stays on all the time”. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
+   "all of it": "105941419805634f"
   },
   "demo, database, Moving from MySQL to Postgres , demo": {
    "pick": "neon/launch-0.25cu",
    "runner_up": "planetscale-postgres/ps-5",
    "bills": "880.92885721445083617562",
-   "flip": "At 184.72 hours of busy time instead of 90 hours, the pick becomes PlanetScale Postgres PS-5.",
-   "summary": "Neon Launch costs the least of the plans that fit: $2.49 a month. This price is for only 90 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "ee43488a56b723a5"
+   "flip": "At 184.72 hours of busy time instead of 90 hours, the pick becomes PlanetScale Postgres PS-5, of the plans proven to fit.",
+   "summary": "Neon Launch costs the least of the plans proven to fit: $2.49 a month. Aiven for PostgreSQL Free costs $0.00, but was left out: no proof for “Live messages from the database (LISTEN/NOTIFY)”. This price is for only 90 hours of busy time a month, so the plan must sleep when quiet.",
+   "all of it": "97ef06111a9944f6"
   },
   "demo, database, Moving from MySQL to Postgres , side_project": {
    "pick": "neon/launch-0.25cu",
    "runner_up": "planetscale-postgres/ps-10",
    "bills": "925.41626326560974116696",
-   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
-   "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "82d0b5d6fa92c5aa"
+   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10, of the plans proven to fit.",
+   "summary": "Neon Launch costs the least of the plans proven to fit: $7.86 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Live messages from the database (LISTEN/NOTIFY)”. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
+   "all of it": "3526936e28dc5f5b"
   },
   "demo, database, Moving from MySQL to Postgres , launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -227,16 +227,16 @@
    "runner_up": "supabase/free",
    "bills": "880.92885721445083617562",
    "flip": null,
-   "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself.",
-   "all of it": "732566eb5e506208"
+   "summary": "Neon Free ties for the lowest cost of the plans proven to fit and has the most room to grow: $0.00 a month. Aiven for PostgreSQL Free costs $0.00, but was left out: no proof for “Locks held for a whole session”. This plan does not stay on all the time: it can sleep or stop by itself.",
+   "all of it": "461bbaf7d20af317"
   },
   "demo, database, invoice-bell, side_project": {
    "pick": "neon/launch-0.25cu",
    "runner_up": "planetscale-postgres/ps-10",
    "bills": "925.41626326560974116696",
-   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
-   "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "6571f0d47f156c53"
+   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10, of the plans proven to fit.",
+   "summary": "Neon Launch costs the least of the plans proven to fit: $7.86 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Locks held for a whole session”. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
+   "all of it": "9a46a7c662680470"
   },
   "demo, database, invoice-bell, launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -291,8 +291,8 @@
    "runner_up": "planetscale-postgres/ps-40",
    "bills": "1236.423929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
-   "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "91b1b8ba106db9cb"
+   "summary": "Supabase Pro costs the least of the plans proven to fit: $31.50 a month. DigitalOcean Managed PostgreSQL 2 GiB costs $30.45, but was left out: no proof for “Stays on all the time”. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
+   "all of it": "5e90a737f78ad2c7"
   },
   "demo, database, vaultwarden, demo": {
    "pick": "aiven-postgres/free",
@@ -322,41 +322,41 @@
    "pick": "planetscale-postgres/ps-5",
    "runner_up": "render-postgres/0.1c-256mb",
    "bills": "999.64885721445083617562",
-   "flip": "At 0.07 processors instead of 0.05 processors, the pick becomes Render Postgres 0.1c-256mb.",
-   "summary": "PlanetScale Postgres PS-5 costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "9a42880ed03737fe"
+   "flip": "At 0.07 processors instead of 0.05 processors, the pick becomes Render Postgres 0.1c-256mb, of the plans proven to fit.",
+   "summary": "PlanetScale Postgres PS-5 costs the least of the plans proven to fit: $5.00 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Locks held for a whole session” and no proof for “Live messages from the database (LISTEN/NOTIFY)”.",
+   "all of it": "5c04f8e272d29a17"
   },
   "demo, database, the demo, side_project": {
    "pick": "planetscale-postgres/ps-10",
    "runner_up": "neon/launch-0.25cu",
    "bills": "1010.74626326560974116696",
-   "flip": "At 0.13 processors instead of 0.1 processors, the pick becomes PlanetScale Postgres PS-20.",
-   "summary": "PlanetScale Postgres PS-10 costs the least of the plans that fit: $10.00 a month.",
-   "all of it": "6db4d2165348a1ac"
+   "flip": "At 0.13 processors instead of 0.1 processors, the pick becomes PlanetScale Postgres PS-20, of the plans proven to fit.",
+   "summary": "PlanetScale Postgres PS-10 costs the least of the plans proven to fit: $10.00 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Locks held for a whole session” and no proof for “Live messages from the database (LISTEN/NOTIFY)”.",
+   "all of it": "9ef370a7041795e9"
   },
   "demo, database, the demo, launch": {
    "pick": "supabase/pro-small",
    "runner_up": "planetscale-postgres/ps-40",
    "bills": "1236.423929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
-   "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "86b0d621fe7937e0"
+   "summary": "Supabase Pro costs the least of the plans proven to fit: $31.50 a month. DigitalOcean Managed PostgreSQL 2 GiB costs $30.45, but was left out: no proof for “Stays on all the time”. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
+   "all of it": "fa9521de2dfa7982"
   },
   "demo, database, the sample, demo": {
    "pick": "neon/free",
    "runner_up": "supabase/free",
    "bills": "880.92885721445083617562",
    "flip": null,
-   "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month.",
-   "all of it": "f07c8b85407d75ca"
+   "summary": "Neon Free ties for the lowest cost of the plans proven to fit and has the most room to grow: $0.00 a month. Aiven for PostgreSQL Free costs $0.00, but was left out: no proof for “Locks held for a whole session”.",
+   "all of it": "c33a59c06f30072a"
   },
   "demo, database, the sample, side_project": {
    "pick": "neon/launch-0.25cu",
    "runner_up": "planetscale-postgres/ps-10",
    "bills": "925.41626326560974116696",
-   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
-   "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month.",
-   "all of it": "04f6bbac4164e6ec"
+   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10, of the plans proven to fit.",
+   "summary": "Neon Launch costs the least of the plans proven to fit: $7.86 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Locks held for a whole session”.",
+   "all of it": "9110716f70a531e7"
   },
   "demo, database, the sample, launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -370,17 +370,17 @@
    "pick": "juniper-postgres/free",
    "runner_up": "quarry-db/starter",
    "bills": "213.27",
-   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Quarry DB Starter.",
-   "summary": "Juniper Postgres Free costs the least of the plans that fit: $0.00 a month.",
-   "all of it": "4e132de0ce072aa4"
+   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Quarry DB Starter, of the plans proven to fit.",
+   "summary": "Juniper Postgres Free costs the least of the plans proven to fit: $0.00 a month.",
+   "all of it": "10b51824fd2a9507"
   },
   "sample, database, An app., side_project": {
    "pick": "quarry-db/starter",
    "runner_up": "harbor-postgres/1gb",
    "bills": "217.05",
    "flip": null,
-   "summary": "Quarry DB Starter costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "e6dfbc83e53fba43"
+   "summary": "Quarry DB Starter costs the least of the plans proven to fit: $5.00 a month.",
+   "all of it": "9586865b043c5aad"
   },
   "sample, database, An app., launch": {
    "pick": "juniper-postgres/pro-2gb",
@@ -394,17 +394,17 @@
    "pick": "juniper-postgres/free",
    "runner_up": "harbor-postgres/1gb",
    "bills": "213.27",
-   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Harbor 1 GB.",
-   "summary": "Juniper Postgres Free costs the least of the plans that fit: $0.00 a month.",
-   "all of it": "2dfdf8434bc8644a"
+   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Harbor 1 GB, of the plans proven to fit.",
+   "summary": "Juniper Postgres Free costs the least of the plans proven to fit: $0.00 a month.",
+   "all of it": "3df3f0a94022bbdc"
   },
   "sample, database, A booking app for dentists. It, side_project": {
    "pick": "harbor-postgres/1gb",
    "runner_up": "juniper-postgres/pro-1gb",
    "bills": "217.05",
-   "flip": "At 26.6 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB.",
-   "summary": "Harbor 1 GB costs the least of the plans that fit: $20.35 a month.",
-   "all of it": "8a1affad1084a404"
+   "flip": "At 26.6 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB, of the plans proven to fit.",
+   "summary": "Harbor 1 GB costs the least of the plans proven to fit: $20.35 a month. Tidepool Basic costs $9.00, but was left out: prices too old to trust.",
+   "all of it": "f5f6bc7d0b8e6bda"
   },
   "sample, database, A booking app for dentists. It, launch": {
    "pick": [],
@@ -466,17 +466,17 @@
    "pick": "juniper-postgres/free",
    "runner_up": "harbor-postgres/1gb",
    "bills": "213.27",
-   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Harbor 1 GB.",
-   "summary": "Juniper Postgres Free costs the least of the plans that fit: $0.00 a month.",
-   "all of it": "4620a4b8626fd009"
+   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Harbor 1 GB, of the plans proven to fit.",
+   "summary": "Juniper Postgres Free costs the least of the plans proven to fit: $0.00 a month.",
+   "all of it": "deeb951727e92027"
   },
   "sample, database, invoice-bell, side_project": {
    "pick": "harbor-postgres/1gb",
    "runner_up": "juniper-postgres/pro-1gb",
    "bills": "217.05",
-   "flip": "At 26.6 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB.",
-   "summary": "Harbor 1 GB costs the least of the plans that fit: $20.35 a month.",
-   "all of it": "eb87770d661069f9"
+   "flip": "At 26.6 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB, of the plans proven to fit.",
+   "summary": "Harbor 1 GB costs the least of the plans proven to fit: $20.35 a month. Tidepool Basic costs $9.00, but was left out: prices too old to trust.",
+   "all of it": "7eda610dad3f1e3e"
   },
   "sample, database, invoice-bell, launch": {
    "pick": "juniper-postgres/pro-2gb",
@@ -490,17 +490,17 @@
    "pick": "juniper-postgres/free",
    "runner_up": "quarry-db/starter",
    "bills": "213.27",
-   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Quarry DB Starter.",
-   "summary": "Juniper Postgres Free costs the least of the plans that fit: $0.00 a month.",
-   "all of it": "87823b7b41ec9c7c"
+   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Quarry DB Starter, of the plans proven to fit.",
+   "summary": "Juniper Postgres Free costs the least of the plans proven to fit: $0.00 a month.",
+   "all of it": "a1dcdd7429af0299"
   },
   "sample, database, room, side_project": {
    "pick": "quarry-db/starter",
    "runner_up": "harbor-postgres/1gb",
    "bills": "217.05",
    "flip": null,
-   "summary": "Quarry DB Starter costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "2d806d4e4a1bf171"
+   "summary": "Quarry DB Starter costs the least of the plans proven to fit: $5.00 a month.",
+   "all of it": "4019b82faef21a2c"
   },
   "sample, database, room, launch": {
    "pick": "juniper-postgres/pro-2gb",
@@ -538,17 +538,17 @@
    "pick": "juniper-postgres/free",
    "runner_up": "quarry-db/starter",
    "bills": "213.27",
-   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Quarry DB Starter.",
-   "summary": "Juniper Postgres Free costs the least of the plans that fit: $0.00 a month.",
-   "all of it": "bb93156aca952c3f"
+   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Quarry DB Starter, of the plans proven to fit.",
+   "summary": "Juniper Postgres Free costs the least of the plans proven to fit: $0.00 a month.",
+   "all of it": "2232a5b172a24265"
   },
   "sample, database, vaultwarden, side_project": {
    "pick": "quarry-db/starter",
    "runner_up": "harbor-postgres/1gb",
    "bills": "217.05",
    "flip": null,
-   "summary": "Quarry DB Starter costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "ffb0eba88c37f9bd"
+   "summary": "Quarry DB Starter costs the least of the plans proven to fit: $5.00 a month.",
+   "all of it": "e477af7b61d89403"
   },
   "sample, database, vaultwarden, launch": {
    "pick": "juniper-postgres/pro-2gb",
@@ -586,17 +586,17 @@
    "pick": "juniper-postgres/free",
    "runner_up": "harbor-postgres/1gb",
    "bills": "213.27",
-   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Harbor 1 GB.",
-   "summary": "Juniper Postgres Free costs the least of the plans that fit: $0.00 a month.",
-   "all of it": "87359305a3593147"
+   "flip": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Harbor 1 GB, of the plans proven to fit.",
+   "summary": "Juniper Postgres Free costs the least of the plans proven to fit: $0.00 a month.",
+   "all of it": "4eaff104c5c7216b"
   },
   "sample, database, the sample, side_project": {
    "pick": "harbor-postgres/1gb",
    "runner_up": "juniper-postgres/pro-1gb",
    "bills": "217.05",
-   "flip": "At 26.6 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB.",
-   "summary": "Harbor 1 GB costs the least of the plans that fit: $20.35 a month.",
-   "all of it": "caeaf4f1bc02a76e"
+   "flip": "At 26.6 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB, of the plans proven to fit.",
+   "summary": "Harbor 1 GB costs the least of the plans proven to fit: $20.35 a month. Tidepool Basic costs $9.00, but was left out: prices too old to trust.",
+   "all of it": "f334c16c68aa1a94"
   },
   "sample, database, the sample, launch": {
    "pick": "juniper-postgres/pro-2gb",
@@ -635,16 +635,16 @@
    "runner_up": "supabase/free",
    "bills": "880.928857214450836181640625",
    "flip": null,
-   "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself.",
-   "all of it": "7b243c8a101d98b6"
+   "summary": "Neon Free ties for the lowest cost of the plans proven to fit and has the most room to grow: $0.00 a month. Aiven for PostgreSQL Free costs $0.00, but was left out: no proof for “Locks held for a whole session”. This plan does not stay on all the time: it can sleep or stop by itself.",
+   "all of it": "be45109d66d80125"
   },
   "vendors, database, A booking app for dentists. It, side_project": {
    "pick": "neon/launch-0.25cu",
    "runner_up": "planetscale-postgres/ps-10",
    "bills": "925.4162632656097412109375",
-   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
-   "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "66deb799129eb05f"
+   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10, of the plans proven to fit.",
+   "summary": "Neon Launch costs the least of the plans proven to fit: $7.86 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Locks held for a whole session”. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
+   "all of it": "c2fdc543e2183f06"
   },
   "vendors, database, A booking app for dentists. It, launch": {
    "pick": [],
@@ -675,24 +675,24 @@
    "runner_up": "planetscale-postgres/ps-40-eu",
    "bills": "1236.553929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40 in Dublin.",
-   "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "9f8f6d5d59fc32a9"
+   "summary": "Supabase Pro costs the least of the plans proven to fit: $31.50 a month. DigitalOcean Managed PostgreSQL 2 GiB costs $30.45, but was left out: no proof for “Stays on all the time”. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
+   "all of it": "46e078b532d1c88c"
   },
   "vendors, database, Moving from MySQL to Postgres , demo": {
    "pick": "neon/launch-0.25cu",
    "runner_up": "planetscale-postgres/ps-5",
    "bills": "880.928857214450836181640625",
-   "flip": "At 184.72 hours of busy time instead of 90 hours, the pick becomes PlanetScale Postgres PS-5.",
-   "summary": "Neon Launch costs the least of the plans that fit: $2.49 a month. This price is for only 90 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "503e9c65d0340717"
+   "flip": "At 184.72 hours of busy time instead of 90 hours, the pick becomes PlanetScale Postgres PS-5, of the plans proven to fit.",
+   "summary": "Neon Launch costs the least of the plans proven to fit: $2.49 a month. Aiven for PostgreSQL Free costs $0.00, but was left out: no proof for “Live messages from the database (LISTEN/NOTIFY)”. This price is for only 90 hours of busy time a month, so the plan must sleep when quiet.",
+   "all of it": "08ff3457ac7ae576"
   },
   "vendors, database, Moving from MySQL to Postgres , side_project": {
    "pick": "neon/launch-0.25cu",
    "runner_up": "planetscale-postgres/ps-10",
    "bills": "925.4162632656097412109375",
-   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
-   "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "d2f4b50053095b11"
+   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10, of the plans proven to fit.",
+   "summary": "Neon Launch costs the least of the plans proven to fit: $7.86 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Live messages from the database (LISTEN/NOTIFY)”. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
+   "all of it": "65788e1c125caefb"
   },
   "vendors, database, Moving from MySQL to Postgres , launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -707,16 +707,16 @@
    "runner_up": "supabase/free",
    "bills": "880.928857214450836181640625",
    "flip": null,
-   "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself.",
-   "all of it": "87b66d30b55aee6c"
+   "summary": "Neon Free ties for the lowest cost of the plans proven to fit and has the most room to grow: $0.00 a month. Aiven for PostgreSQL Free costs $0.00, but was left out: no proof for “Locks held for a whole session”. This plan does not stay on all the time: it can sleep or stop by itself.",
+   "all of it": "639f0d451b2a415c"
   },
   "vendors, database, invoice-bell, side_project": {
    "pick": "neon/launch-0.25cu",
    "runner_up": "planetscale-postgres/ps-10",
    "bills": "925.4162632656097412109375",
-   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
-   "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "05f24399459c27b2"
+   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10, of the plans proven to fit.",
+   "summary": "Neon Launch costs the least of the plans proven to fit: $7.86 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Locks held for a whole session”. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
+   "all of it": "47254e157fcdb461"
   },
   "vendors, database, invoice-bell, launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -771,8 +771,8 @@
    "runner_up": "planetscale-postgres/ps-40",
    "bills": "1236.423929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
-   "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "64a44bd12dcdfcc4"
+   "summary": "Supabase Pro costs the least of the plans proven to fit: $31.50 a month. DigitalOcean Managed PostgreSQL 2 GiB costs $30.45, but was left out: no proof for “Stays on all the time”. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
+   "all of it": "1f54bc9f03521283"
   },
   "vendors, database, vaultwarden, demo": {
    "pick": "aiven-postgres/free",
@@ -802,41 +802,41 @@
    "pick": "planetscale-postgres/ps-5",
    "runner_up": "render-postgres/0.1c-256mb",
    "bills": "999.648857214450836181640625",
-   "flip": "At 0.07 processors instead of 0.05 processors, the pick becomes Render Postgres 0.1c-256mb.",
-   "summary": "PlanetScale Postgres PS-5 costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "b2321564796468fb"
+   "flip": "At 0.07 processors instead of 0.05 processors, the pick becomes Render Postgres 0.1c-256mb, of the plans proven to fit.",
+   "summary": "PlanetScale Postgres PS-5 costs the least of the plans proven to fit: $5.00 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Locks held for a whole session” and no proof for “Live messages from the database (LISTEN/NOTIFY)”.",
+   "all of it": "8e509df106718be5"
   },
   "vendors, database, the demo, side_project": {
    "pick": "planetscale-postgres/ps-10",
    "runner_up": "neon/launch-0.25cu",
    "bills": "1010.7462632656097412109375",
-   "flip": "At 0.13 processors instead of 0.1 processors, the pick becomes PlanetScale Postgres PS-20.",
-   "summary": "PlanetScale Postgres PS-10 costs the least of the plans that fit: $10.00 a month.",
-   "all of it": "63a4e70b2a7fb0c5"
+   "flip": "At 0.13 processors instead of 0.1 processors, the pick becomes PlanetScale Postgres PS-20, of the plans proven to fit.",
+   "summary": "PlanetScale Postgres PS-10 costs the least of the plans proven to fit: $10.00 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Locks held for a whole session” and no proof for “Live messages from the database (LISTEN/NOTIFY)”.",
+   "all of it": "660dae1266e5dcde"
   },
   "vendors, database, the demo, launch": {
    "pick": "supabase/pro-small",
    "runner_up": "planetscale-postgres/ps-40",
    "bills": "1236.423929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
-   "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "7106e1c82a7cad25"
+   "summary": "Supabase Pro costs the least of the plans proven to fit: $31.50 a month. DigitalOcean Managed PostgreSQL 2 GiB costs $30.45, but was left out: no proof for “Stays on all the time”. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
+   "all of it": "90b93cc083cdeaea"
   },
   "vendors, database, the sample, demo": {
    "pick": "neon/free",
    "runner_up": "supabase/free",
    "bills": "880.928857214450836181640625",
    "flip": null,
-   "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month.",
-   "all of it": "eebb9455f8020c69"
+   "summary": "Neon Free ties for the lowest cost of the plans proven to fit and has the most room to grow: $0.00 a month. Aiven for PostgreSQL Free costs $0.00, but was left out: no proof for “Locks held for a whole session”.",
+   "all of it": "b6d3719108bbb357"
   },
   "vendors, database, the sample, side_project": {
    "pick": "neon/launch-0.25cu",
    "runner_up": "planetscale-postgres/ps-10",
    "bills": "925.4162632656097412109375",
-   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
-   "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month.",
-   "all of it": "3865a26c6eda6888"
+   "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10, of the plans proven to fit.",
+   "summary": "Neon Launch costs the least of the plans proven to fit: $7.86 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Locks held for a whole session”.",
+   "all of it": "3aa088af1d75dc5b"
   },
   "vendors, database, the sample, launch": {
    "pick": "digitalocean-postgres/basic-2gb",

@@ -294,3 +294,17 @@ def winners(rules: Rules, ordered: list[Judged]) -> list[Judged]:
     """The pick alone, every plan in a tie, or nothing."""
     level = [j for j in ordered if j.status == "fits" and j.level_with == ordered[0].level_with]
     return level[:1] if level and level[0].plan.id == rules.preferred else level
+
+
+def unproven(ordered: list[Judged]) -> list[Judged]:
+    """Plans left out only for something we do not know, not for something they fail."""
+    return [j for j in ordered if j.status in ("missing_proof", "price_too_old")]
+
+
+def could_win(ordered: list[Judged], best: list[Judged]) -> list[Judged]:
+    """The unproven plans that may beat the winners. A bill that is not known may be $0."""
+    return [
+        j
+        for j in unproven(ordered)
+        if best and (j.cost.total or 0, *j.level_with[1:]) < best[0].level_with
+    ]

@@ -576,7 +576,7 @@ async def test_explains_the_pick_and_cannot_change_it(conn: Conn, ai: Claude) ->
     first = next(x for x in product.plans if x.id == decision.pick).prices[0].price
     assert first
     url = first.evidence[0].url
-    good = {"why": f"{product.name} costs least.", "setup_tip": "Use a pool.", "setup_tip_url": url}
+    good = {"why": f"{product.name} was picked.", "setup_tip": "Use a pool.", "setup_tip_url": url}
 
     async def run():
         return await explain(conn, "run", report.project, report.products, decision)
@@ -617,7 +617,7 @@ async def test_the_words_never_say_a_plan_that_sleeps_stays_on(conn: Conn, ai: C
     report = sample_report()
     decision = report.decision
     product = next(p for p in report.products for x in p.plans if x.id == decision.pick)
-    honest = {"why": f"{product.name} costs least.", "setup_tip": "x", "setup_tip_url": None}
+    honest = {"why": f"{product.name} was picked.", "setup_tip": "x", "setup_tip_url": None}
 
     async def models_for(words: str, field: str) -> list[str]:
         ai.asked.clear()
@@ -656,7 +656,7 @@ async def test_the_words_never_call_a_nice_need_a_must(conn: Conn, ai: Claude) -
     decision = report.decision
     name = next(p.name for p in report.products for x in p.plans if x.id == decision.pick)
     backups = next(n for n in decision.inputs.needs if n.label == "Automatic backups")
-    honest = {"why": f"{name} costs least.", "setup_tip": "x", "setup_tip_url": None}
+    honest = {"why": f"{name} was picked.", "setup_tip": "x", "setup_tip_url": None}
     wrong = (
         "meets every must need, including Postgres and automatic backups.",
         "has the backups this project must have.",
@@ -699,7 +699,7 @@ async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai
         _need("other", "docker", "must", ["server"]),
         _need("off", "mysql", "not_needed"),
     ]
-    good = {"why": f"{product.name} costs least.", "setup_tip": "x", "setup_tip_url": None}
+    good = {"why": f"{product.name} was picked.", "setup_tip": "x", "setup_tip_url": None}
     ai.replies = [message(good)]
     await explain(conn, "run", report.project, report.products, decision)
     sent = _sent(ai)
@@ -712,7 +712,7 @@ async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai
     assert decision.flip and decision.open_needs
     changes = [decision.open_needs[0].sentence, decision.flip.sentence]
     assert sent["what_would_change_it"] == changes
-    needs = [need["need"] for need in sent["project"]["needs"]]
+    needs = [need["need"] for need in sent["project"]["needs_from_this_tool"]]
     assert "The open need" in needs
     assert not {"The other need", "The off need"} & {*needs}
     assert set(sent["runner_up"]) == {"tool", "plan", "usd_per_month"}
@@ -771,7 +771,7 @@ async def test_the_ai_reads_amounts_as_people_do_and_only_about_this_kind_of_too
     assert sent["kind_of_tool"] == "login service"
     assert sent["project"]["summary"] == "Notes for teams."
     assert "Postgres" not in json.dumps(sent) and "Docker" not in json.dumps(sent)
-    assert sent["project"]["already_uses"] == [{"tool": "Ash", "plan": "not known"}]
+    assert sent["project"]["already_uses"] == ["Ash"]
     facts = {fact["about"]: fact for fact in sent["pick"]["facts"]}
     assert len(facts) == len(sent["pick"]["facts"])  # a note is sent once, whatever its quotes
     assert facts["monthly_users limit"]["plan_gives"] == "50,000 users a month"
@@ -814,7 +814,7 @@ async def test_a_tiny_bill_is_not_sent_as_free(conn: Conn, ai: Claude) -> None:
     result = next(r for r in report.decision.results if r.plan_id == report.decision.pick)
     result.bill.usd = Decimal("0.001")
     name = next(p.name for p in report.products for x in p.plans if x.id == report.decision.pick)
-    ai.replies = [message({"why": f"{name} costs least.", "setup_tip": "x", "setup_tip_url": None})]
+    ai.replies = [message({"why": f"{name} was picked.", "setup_tip": "x", "setup_tip_url": None})]
     await explain(conn, "run", report.project, report.products, report.decision)
     assert _sent(ai)["pick"]["usd_per_month"] == "under 0.01"
 

@@ -243,6 +243,54 @@ def test_missing_proof_never_wins_and_never_reads_as_no() -> None:
         assert result(decision, "ash").checks[0].status == "unknown"
 
 
+def test_a_cheaper_plan_with_something_unknown_is_named() -> None:
+    # As for openship: Aiven Developer at $5 was left out for one unknown, and nobody was told.
+    ash = tool("ash", price("5"), postgres=None, docker=True)
+    birch, cedar = (tool(id, price("8"), postgres=True, docker=True) for id in ("birch", "cedar"))
+    needs = [must("postgres"), must("docker", "unknown")]
+    said = "Ash Plan costs $5.00, but was left out: no proof for “postgres”."
+    lone = run(ash, birch, needs=needs)
+    assert lone.summary == f"Birch Plan is the only plan proven to fit: $8.00 a month. {said}"
+    dear = tool("cedar", price("9"), postgres=True, docker=False)
+    assert run(ash, birch, dear, needs=needs).summary == (
+        f"Birch Plan costs the least of the plans proven to fit: $8.00 a month. {said}"
+    )
+    assert run(ash, birch, cedar, needs=needs).summary == (
+        f"Birch Plan and Cedar Plan are level at $8.00 a month. {said} Which do you prefer?"
+    )
+    old = tool("ash", price("5"), postgres=True, checked=NOW - timedelta(days=31))
+    assert run(old, birch, dear, needs=needs).summary.endswith(
+        "Ash Plan costs $5.00, but was left out: prices too old to trust."
+    )
+    # A bill that is not known may be lower, but there is no price to name.
+    assert run(tool("ash", price(None), postgres=True), birch, dear, needs=needs).summary == (
+        "Birch Plan costs the least of the plans proven to fit: $8.00 a month."
+    )
+    # A plan that also fails, or that costs more, casts no doubt.
+    fails = tool("ash", price("5"), limits=[limit("storage_gb", "1")], postgres=None)
+    more = tool("ash", price("10"), postgres=None)
+    for other in (fails, more):
+        assert run(other, birch, dear, needs=needs).summary == (
+            "Birch Plan costs the least of the plans that fit: $8.00 a month."
+        )
+
+
+def test_what_would_change_the_pick_has_the_same_doubt() -> None:
+    ash = tool("ash", price("5"), postgres=None, docker=True)
+    birch = tool("birch", use("active_hours", "0.08"), postgres=True, docker=False)
+    cedar = tool("cedar", price("10"), postgres=True, docker=True)
+    needs = [must("postgres"), must("docker", "unknown"), must("mysql", "unknown")]
+    decision = run(ash, birch, cedar, needs=needs, at=size(active_hours=(50, 100, 200)))
+    assert decision.flip and decision.flip.sentence.endswith(
+        "the pick becomes Cedar Plan, of the plans proven to fit."
+    )
+    assert [n.sentence for n in decision.open_needs] == [
+        "If you need “docker”, the pick becomes Cedar Plan at $10.00 a month, "
+        "of the plans proven to fit.",
+        "If you need “mysql”, no plan is proven to fit any more.",
+    ]
+
+
 @pytest.mark.parametrize(
     "unproven",
     [
@@ -880,9 +928,10 @@ def test_open_questions_that_change_the_pick() -> None:
         (
             "websockets",
             "birch/plan",
-            "If you need “websockets”, the pick becomes Birch Plan at $2.00 a month.",
+            "If you need “websockets”, the pick becomes Birch Plan at $2.00 a month, "
+            "of the plans proven to fit.",
         ),
-        ("pgvector", None, "If you need “pgvector”, nothing fits any more."),
+        ("pgvector", None, "If you need “pgvector”, no plan is proven to fit any more."),
     ]
     # Said once, not in the summary too.
     assert decision.summary == "Ash Plan costs the least of the plans that fit: $1.00 a month."
