@@ -379,8 +379,8 @@
    "runner_up": "harbor-postgres/1gb",
    "bills": "217.05",
    "flip": null,
-   "summary": "Quarry DB Starter costs the least of the plans that fit: $5.00 a month. “Locks held for a whole session” is not offered by this plan.",
-   "all of it": "148223ac8ca5f41e"
+   "summary": "Quarry DB Starter costs the least of the plans that fit: $5.00 a month.",
+   "all of it": "e6dfbc83e53fba43"
   },
   "sample, database, An app., launch": {
    "pick": "juniper-postgres/pro-2gb",
@@ -547,8 +547,8 @@
    "runner_up": "harbor-postgres/1gb",
    "bills": "217.05",
    "flip": null,
-   "summary": "Quarry DB Starter costs the least of the plans that fit: $5.00 a month. “Locks held for a whole session” is not offered by this plan.",
-   "all of it": "559dc7bd5a484047"
+   "summary": "Quarry DB Starter costs the least of the plans that fit: $5.00 a month.",
+   "all of it": "ffb0eba88c37f9bd"
   },
   "sample, database, vaultwarden, launch": {
    "pick": "juniper-postgres/pro-2gb",

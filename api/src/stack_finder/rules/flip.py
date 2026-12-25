@@ -1,4 +1,4 @@
-"""Finds the smallest change to one amount that changes the pick.
+"""Finds what would change the pick: the smallest change to one amount, and each open question.
 
 As one amount moves, the answer can only change at a few exact points: a limit, a place where
 two bills cross, a place where a bill crosses the budget or what is free, a place where a bill
@@ -8,12 +8,22 @@ exactly, then ask the real ranking at each one.
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from fractions import Fraction
 from functools import reduce
 from itertools import combinations, pairwise
 from math import ceil, floor, gcd, lcm
 
-from ..shapes import Flip, Metric, Plan, Product, Size
+from ..shapes import (
+    DecisionInputs,
+    FeatureTest,
+    Flip,
+    Metric,
+    OpenNeed,
+    Plan,
+    Product,
+    Size,
+)
 from .bill import (
     Cost,
     Usage,
@@ -27,7 +37,7 @@ from .bill import (
     step_of,
 )
 from .fit import Judged, Rules, in_order, judge, room_to_grow, winners
-from .words import COUNTED, full, plan_name, short, to_decimal
+from .words import COUNTED, dollars, full, plan_name, short, to_decimal
 
 # A straight stretch of a bill: from, to, dollars at zero, dollars for each unit.
 Stretch = tuple[Fraction, Fraction, Fraction, Fraction]
@@ -57,6 +67,45 @@ def nearest_flip(
         if _changed(now, after):
             return _flip(metric, usage[metric], value, after)
     return None
+
+
+def open_needs(
+    products: list[Product], inputs: DecisionInputs, now: datetime, best: list[Judged]
+) -> list[OpenNeed]:
+    """Ranks the plans again with each open question as a must, one at a time. `best` is who wins
+    while they are open. A budget is not a yes or no, so it is left out."""
+    found: list[OpenNeed] = []
+    for need in inputs.needs:
+        still_open = need.level == "unknown" or (need.level == "nice" and need.question)
+        if (
+            not still_open
+            or inputs.category not in need.categories
+            or not isinstance(need.test, FeatureTest)
+        ):
+            continue
+        yes = need.model_copy(update={"level": "must"})
+        needs = [yes if n is need else n for n in inputs.needs]
+        # All of it again: a must can also change the amounts and which plans take part.
+        rules = Rules(inputs.model_copy(update={"needs": needs}), now)
+        usage = rules.usage_of(inputs.size)
+        judged = [
+            judge(rules, product, plan, usage)
+            for product in products
+            if product.category == inputs.category
+            for plan in rules.plans_of(product)
+        ]
+        after = winners(rules, in_order(rules, judged))
+        if [j.plan.id for j in after] == [j.plan.id for j in best]:
+            continue
+        price = f" at {dollars(after[0].cost.total or Fraction(0))} a month" if after else ""
+        found.append(
+            OpenNeed(
+                need_id=need.id,
+                new_pick=after[0].plan.id if len(after) == 1 else None,
+                sentence=f"If you need “{need.label}”, {_result(after)}{price}.",
+            )
+        )
+    return found
 
 
 def _at(usage: Usage, metric: Metric, value: Fraction) -> Usage:
@@ -92,21 +141,23 @@ def _changed(now: list[Judged], after: list[Judged]) -> bool:
     return before != later
 
 
-def _flip(metric: Metric, start: Fraction, value: Fraction, after: list[Judged]) -> Flip:
+def _result(after: list[Judged]) -> str:
     names = [plan_name(j.product, j.plan) for j in after]
     if not names:
-        result = "nothing fits any more"
-    elif len(names) == 1:
-        result = f"the pick becomes {names[0]}"
-    else:
-        result = f"{' and '.join(names)} tie for first place"
+        return "nothing fits any more"
+    if len(names) == 1:
+        return f"the pick becomes {names[0]}"
+    return f"{' and '.join(names)} tie for first place"
+
+
+def _flip(metric: Metric, start: Fraction, value: Fraction, after: list[Judged]) -> Flip:
     return Flip(
         metric=metric,
         from_value=to_decimal(start),
         to_value=to_decimal(value),
         new_pick=after[0].plan.id if len(after) == 1 else None,
         tied=[j.plan.id for j in after] if len(after) > 1 else [],
-        sentence=f"At {full(metric, value)} instead of {short(metric, start)}, {result}.",
+        sentence=f"At {full(metric, value)} instead of {short(metric, start)}, {_result(after)}.",
     )
 
 

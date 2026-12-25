@@ -3588,6 +3588,13 @@
    "new_pick": "juniper-postgres/pro-1gb",
    "sentence": "At 26.6 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB."
   },
+  "open_needs": [
+   {
+    "need_id": "backups",
+    "new_pick": "juniper-postgres/pro-1gb",
+    "sentence": "If you need “Automatic backups”, the pick becomes Juniper Postgres Pro 1 GB at $25.00 a month."
+   }
+  ],
   "summary": "Harbor 1 GB costs the least of the plans that fit: $20.35 a month."
  },
  "explanation": {

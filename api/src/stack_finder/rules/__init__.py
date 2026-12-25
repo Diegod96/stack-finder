@@ -31,7 +31,7 @@ from .fit import (
     judge,
     winners,
 )
-from .flip import nearest_flip
+from .flip import nearest_flip, open_needs
 from .words import NOT_COMPARED, dollars, full, plan_name, to_decimal
 
 
@@ -96,6 +96,7 @@ def decide(
         decided_by=decided_by,
         results=results,
         flip=nearest_flip(rules, plans, inputs.size, usage, best),
+        open_needs=open_needs(products, inputs, now, best),
         summary=" ".join(
             [
                 _summary(ordered, best, decided_by),
@@ -199,20 +200,17 @@ def _counted_anyway(plan: Plan, size: Size, usage: Usage) -> list[str]:
 
 
 def _good_to_know(rules: Rules, pick: Judged, usage: Usage, sleeps: bool) -> list[str]:
-    """What a person must know before they buy the pick, that no need has settled."""
+    """What a person must know before they buy the pick, that no need has settled. What it does not
+    offer is in `Decision.open_needs`, with what to pick instead."""
     said: list[str] = []
-    for need in rules.needs:
-        if need.level != "unknown" or not isinstance(need.test, FeatureTest):
-            continue
-        fact = pick.plan.features.get(need.test.feature)
-        always_on = need.test.feature == "always_on"
-        if fact and fact.value is False:
-            said.append(
-                "This plan does not stay on all the time: it can sleep or stop by itself."
-                if always_on
-                else f"“{need.label}” is not offered by this plan."
-            )
-        elif always_on and sleeps:
+    always_on = pick.plan.features.get("always_on")
+    if any(
+        n.level == "unknown" and isinstance(n.test, FeatureTest) and n.test.feature == "always_on"
+        for n in rules.needs
+    ):
+        if always_on and always_on.value is False:
+            said.append("This plan does not stay on all the time: it can sleep or stop by itself.")
+        elif sleeps:
             busy = full("active_hours", usage["active_hours"])
             said.append(
                 f"This price is for only {busy} a month, so the plan must sleep when quiet."
