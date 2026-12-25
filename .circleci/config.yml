@@ -4,6 +4,7 @@ version: 2.1
 jobs:
   check:
     parameters:
+      cache: { type: string }
       setup: { type: string }
       parts: { type: string }
     machine:
@@ -20,7 +21,7 @@ jobs:
     steps:
       - checkout
       - restore_cache:
-          key: &tools v2-{{ .Environment.CIRCLE_JOB }}-{{ checksum ".circleci/config.yml" }}-{{ checksum "api/uv.lock" }}-{{ checksum "web/pnpm-lock.yaml" }}
+          key: &tools v3-<< parameters.cache >>-{{ checksum ".circleci/config.yml" }}-{{ checksum "api/.python-version" }}-{{ checksum "api/uv.lock" }}-{{ checksum "web/package.json" }}-{{ checksum "web/pnpm-lock.yaml" }}
       - run:
           name: Install uv, Node and pnpm
           command: |
@@ -57,9 +58,11 @@ workflows:
     jobs:
       - check:
           name: tests
+          cache: tests
           setup: migrate
-          parts: check-tests
+          parts: check-tests TESTS=--ignore=tests/rules
       - check:
-          name: check
+          name: other-checks # and the tests in tests/rules, which are slow and need no database
+          cache: other-checks
           setup: setup-api setup-web
-          parts: check-lint check-types check-rules check-web
+          parts: check-lint check-types check-web check-tests TESTS=tests/rules
