@@ -1,10 +1,19 @@
-"""Works out which facts a project needs that the price list does not have, and fills them in."""
+"""Works out which facts a project needs that the price list does not have, and fills them in.
+Remembers which of them the vendor's pages do not state.
+"""
 
+import json
+import logging
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Any
 
-from .. import rules
+import psycopg
+from psycopg.types.json import Jsonb
+
+from .. import ai, rules
 from ..categories import SUPPORTS, WANTED
+from ..db import Conn
 from ..shapes import (
     AnyFact,
     DecisionInputs,
@@ -15,6 +24,7 @@ from ..shapes import (
     Metric,
     MoneyFact,
     NumberFact,
+    Page,
     PastLimitFact,
     Plan,
     Price,
@@ -26,6 +36,8 @@ from ..sizes import sizes_for
 
 # By plan id, then "feature/docker", "price/base", "limit/0" or "past/0". Plain JSON.
 type Found = dict[str, dict[str, Any]]
+
+log = logging.getLogger(__name__)
 
 _NOT_STATED = "The page does not say"  # the price list's own words for it
 
@@ -122,6 +134,69 @@ class Missing:
             for plan_id, place in places:
                 found.setdefault(plan_id, {})[place] = answers[id].model_dump(mode="json")
         return found
+
+
+async def recall(
+    conn: Conn, product: Product, pages: list[Page], asks: list[FactAsk]
+) -> dict[str, AnyFact]:
+    """By ask id, what these same pages did not say in the last 7 days."""
+    if (read := _fingerprint(pages)) is None:
+        return {}
+    try:
+        async with conn.transaction():
+            rows = await conn.execute(
+                "select question, note from not_stated where product_id = %s and pages = %s "
+                "and said_at > now() - interval '7 days'",
+                [product.id, read],
+            )
+            silent = await rows.fetchall()
+    except psycopg.Error:  # then it is asked again
+        log.exception("could not look up what the pages of %s do not say", product.id)
+        return {}
+    # Unknown looks the same for every kind of answer.
+    return {
+        ask.id: YesNoFact(status="unknown", note=note)
+        for ask in asks
+        for question, note in silent
+        if question == ask.model_dump(exclude={"id"})
+    }
+
+
+async def remember(
+    conn: Conn,
+    product: Product,
+    pages: list[Page],
+    asks: list[FactAsk],
+    answers: dict[str, AnyFact],
+) -> None:
+    """Save which of these questions the pages do not answer. The run goes on if that fails."""
+    if (read := _fingerprint(pages)) is None:
+        return
+    silent = [
+        [product.id, Jsonb(ask.model_dump(exclude={"id"})), read, fact.note]
+        for ask in asks
+        if (fact := answers[ask.id]).status == "unknown" and fact.note in ai.ABOUT_THE_PAGES
+    ]
+    if not silent:
+        return
+    try:
+        async with conn.transaction():
+            await conn.execute("delete from not_stated where said_at <= now() - interval '7 days'")
+            await conn.cursor().executemany(
+                "insert into not_stated (product_id, question, pages, note) "
+                "values (%s, %s, %s, %s) on conflict do nothing",  # another run was first
+                silent,
+            )
+    except psycopg.Error:
+        log.exception("could not remember what the pages of %s do not say", product.id)
+
+
+def _fingerprint(pages: list[Page]) -> str | None:
+    """None when a page did not load: what the others leave out may be on that one."""
+    if not pages or any(page.status != "ok" for page in pages):
+        return None
+    read = [[page.url, "".join(section.text for section in page.sections)] for page in pages]
+    return sha256(json.dumps(read).encode()).hexdigest()
 
 
 def with_found(product: Product, found: Found) -> Product:

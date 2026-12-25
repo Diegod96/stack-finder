@@ -22,6 +22,10 @@ from .claude import CHEAP, STRONG, WARM, ask
 from .proof import names_another_plan, proves
 
 ASKS_PER_CALL = 20
+_NOT_STATED = "The pages do not say"
+_NOT_PROVEN = "No answer could be proven with a quote"
+# The notes of an unknown fact that say something about the pages, and not about a call that broke.
+ABOUT_THE_PAGES = (_NOT_STATED, _NOT_PROVEN)
 
 SYSTEM = """\
 You find facts about software plans on vendor web pages. Each fact you return is checked by a \
@@ -150,6 +154,7 @@ async def find_facts(
     for start in range(0, len(asks), ASKS_PER_CALL):
         left = asks[start : start + ASKS_PER_CALL]
         proven: dict[str, list[_Proven]] = {a.id: [] for a in left}
+        reply = None
         for model in (CHEAP, STRONG):
             if not left:
                 break
@@ -163,7 +168,7 @@ async def find_facts(
                 if new and len(new) == len(answers):
                     facts[a.id] = _fact(a, proven[a.id])
                 elif reply and not answers and a.id in reply.not_stated and not proven[a.id]:
-                    facts[a.id] = _no_answer(a, missed, "The pages do not say")
+                    facts[a.id] = _no_answer(a, missed, _NOT_STATED)
                 else:
                     unsure.append(a)
             left = unsure
@@ -171,7 +176,7 @@ async def find_facts(
             facts[a.id] = (
                 _fact(a, proven[a.id])
                 if proven[a.id]
-                else _no_answer(a, missed, "No answer could be proven with a quote")
+                else _no_answer(a, missed, _NOT_PROVEN if reply else "The AI gave no usable reply")
             )
     return facts
 
