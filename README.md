@@ -57,3 +57,7 @@ The page is on Vercel, the API and page reader are on Cloudflare Containers, and
 - `cloud/src/index.js` allows 20 runs a day. Each run also has its own AI spending limit.
 - Cloudflare's secrets are `DATABASE_URL` (Neon's direct address, not the pooled one), `API_TOKEN` and `READER_TOKEN`. `ANTHROPIC_API_KEY` is optional. Vercel's are `API_URL` and the same `API_TOKEN`.
 - A deploy reaches the containers once they have gone to sleep, so it can take a few minutes.
+
+## License
+
+The code is under the [MIT license](LICENSE). Vendor logos and quoted text belong to their owners.
