@@ -33,9 +33,9 @@ FREE_GB = "https://raw.githubusercontent.com/vultr/govultr/master/account_test.g
 PAGES = {
     "https://api.vultr.com/v2/plans": """{"plans":[
 {"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5,"hourly_cost":0.005,"monthly_cost_preemptible":3.5,"hourly_cost_preemptible":0.005,"invoice_type":"monthly","type":"vc2","locations":["ewr"]},
-{"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5,"hourly_cost":0.007},
-{"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048,"monthly_cost":10,"hourly_cost":0.014},
-{"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027}]}""",
+{"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5,"hourly_cost":0.007,"monthly_cost_preemptible":5,"hourly_cost_preemptible":0.007,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord","dfw","sea","lax","atl","ams","lhr","fra"]},
+{"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048,"monthly_cost":10,"hourly_cost":0.014,"monthly_cost_preemptible":10,"hourly_cost_preemptible":0.014,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord","dfw","sea","lax","atl","ams","lhr","fra"]},
+{"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20,"hourly_cost":0.027,"monthly_cost_preemptible":20,"hourly_cost_preemptible":0.027,"invoice_type":"monthly","type":"vc2","locations":["ewr","ord","dfw","sea","lax","atl","ams","lhr","fra"]}]}""",
     FAQ: "The $3.50 plan is similar to the $2.50 plan but it also includes an IPv4 address by "
     "default. The limit on the $3.50 plan is 5 instances per account. Their primary purpose is for "
     "early development and testing of ideas before upgrading or snapshot re-deployment to a larger "
@@ -48,7 +48,10 @@ PAGES = {
     CAPS: """Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any \
 purchased bandwidth.
 
-* **Free Bandwidth**: Each month you receive a **2 TB** allotment of free bandwidth.""",
+* **Free Bandwidth**: Each month you receive a **2 TB** allotment of free bandwidth.
+
+* **Instance Bandwidth**: Each instance plan has a different monthly cap, so each hour the \
+instance runs, you accrue one hour's worth of that instance's monthly cap.""",
     FREE_GB: '"free_bandwidth_credits": 2048,',
     BACKUPS: """# How Much Does It Cost to Enable Automatic Backups?
 

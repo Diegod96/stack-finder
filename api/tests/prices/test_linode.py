@@ -36,6 +36,12 @@ PAGES = {
 {"id": "g6-standard-2", "label": "Linode 4GB", "price": {"hourly": 0.036, "monthly": 24.0}, "region_prices": [{"id": "id-cgk", "hourly": 0.043, "monthly": 28.8}], "memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2}]}""",  # noqa: E501
     f"{API}/regions": """{"data": [{"id": "us-east", "label": "Newark, NJ", "country": "us"},
 {"id": "eu-central", "label": "Frankfurt, DE", "country": "de"}]}""",
+    f"{API}/regions/us-east/availability": """[{"region": "us-east", "plan": "g6-nanode-1", "available": true},
+{"region": "us-east", "plan": "g6-standard-1", "available": true},
+{"region": "us-east", "plan": "g6-standard-2", "available": true}]""",
+    f"{API}/regions/eu-central/availability": """[{"region": "eu-central", "plan": "g6-nanode-1", "available": true},
+{"region": "eu-central", "plan": "g6-standard-1", "available": true},
+{"region": "eu-central", "plan": "g6-standard-2", "available": true}]""",
     TRANSFER: """{"data": [
 {"id": "distributed_network_transfer", "label": "Distributed Network Transfer", "price": {"hourly": 0.01, "monthly": null}, "region_prices": [], "transfer": 0},
 {"id": "network_transfer", "label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}, "region_prices": [{"id": "id-cgk", "hourly": 0.015, "monthly": null}, {"id": "br-gru", "hourly": 0.007, "monthly": null}], "transfer": 0}]}""",  # noqa: E501
@@ -55,7 +61,7 @@ PAGES = {
     "entire system, including files and commands.\n\nEach has an address, which is a public IPv4 "
     "address automatically assigned to your Linode. This address is included at no additional cost",
     f"{DOCS}/backup-service": "Backups is a managed service that automatically backs up your disks "
-    "at regular intervals.",
+    "at regular intervals.\n\nThe Backups service is available as a paid add-on for Linodes.",
     "https://techdocs.akamai.com/quick-deploy-apps/docs/docker": "Deploy Docker, a tool that "
     "enables you to create, deploy, and manage containers.\n\n**Recommended plans:** All plan "
     "types and sizes can be used.",
