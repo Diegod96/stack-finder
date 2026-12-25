@@ -93,7 +93,8 @@ def test_the_list_keeps_the_vendors_numbers_and_turns_gib_into_gb() -> None:
     plan = vendors.parse(LIST)["acme-db"].product.plans[0]
     transfer, storage = plan.prices
     assert [x.value.value for x in plan.limits] == [1, 10 * GIB]  # memory is the same in both
-    assert transfer.price.value and transfer.price.value.amount == Decimal("0.02")
+    assert transfer.price and transfer.price.value
+    assert transfer.price.value.amount == Decimal("0.02")
     assert transfer.units == Decimal("0.931322574615478515625")  # GiB in one GB
     assert storage.sold_in and storage.sold_in.value == 10 * GIB
     assert (storage.units, storage.smallest_step) == (10, 1)
@@ -269,7 +270,7 @@ def test_a_plan_that_charges_from_the_first_gib_has_a_bill() -> None:
 
 def test_hetzner_charges_one_euro_for_each_1000_gb_in_blocks_of_100_mb() -> None:
     for plan in listings()["hetzner-cloud"].product.plans:
-        transfer = next(p for p in plan.prices if p.id == "transfer").price.value
+        transfer = next(p.price and p.price.value for p in plan.prices if p.id == "transfer")
         assert transfer and transfer.usd and (transfer.amount, transfer.currency) == (1, "EUR")
         usage: Usage = dict.fromkeys(METRIC_NAMES, Fraction(0))
         usage["transfer_gb"] = Fraction(20000)

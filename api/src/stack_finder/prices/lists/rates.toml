@@ -1,0 +1,33 @@
+# How the hand-kept price lists in this folder are written, and the exchange rates they share.
+# There is one list for each category. Every fact was read on the vendor's own page on the `checked`
+# date.
+#
+# To fix a fact by hand, edit it and set `checked` to now: the newer of this file and the
+# database wins. Prices set with `prices correct` stay. Quotes are copied exactly, without link and bold formatting.
+#
+# A fact:   value, from (a source name), quote, section. `also` adds more quotes.
+#           No value means unknown, and `note` says why.
+# A price:  a fact plus id, label, kind, metric, per, units, offsets, per_process, currency.
+#           `sold_in` is a fact about the steps it is sold in, and `smallest_step` a smaller first one.
+#           `percent` is a fact about the share of each payment: 2.9 for 2.9%. Without a `value`,
+#           the share is the whole price.
+#           `above` and `up_to` are facts about the total use a month where a price starts and ends.
+#           A price that drops with use is one entry for each band, each with its own label.
+# A limit:  a fact plus metric. `past` is a fact about what happens beyond it.
+# `unit = "GiB"` (or TB, TiB) on a price, limit, step or band: `value` stays as the vendor writes it, and code turns
+#           it into GB (1 GiB = 1.073741824 GB). Memory needs none: there a GiB counts as a GB.
+# `free_up_to` on a plan is a fact: the bill is $0 up to this much, and past it all of it is charged.
+# Features under [product.features] are true of every plan; a plan's own come first.
+# `under` is the name the page puts the quote under, when it is not the plan's own name.
+# `under = ""` means the quote is not under a plan: it is true of all, or names the plan itself.
+# Features under [product.features] have `under = ""` already.
+#
+# A logo: the file in web/public/logos, and the official image it came from. Products of one vendor
+#   can share it. PNG or ICO, never SVG. No logo is fine: the page then shows its own mark.
+#   herokucdn.com and awsstatic.com are Heroku's and Amazon's own, linked from their pages.
+#   After an edit here, run `make cli ARGS="prices logos"`, look at the image and commit it.
+
+# Dollars for one unit, from the European Central Bank's daily list.
+[rates.EUR]
+usd = 1.0690
+date = 2026-12-22

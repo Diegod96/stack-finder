@@ -1,0 +1,658 @@
+# ===== App hosting ===========================================================
+
+[[product]]
+id = "render"
+name = "Render"
+vendor = "Render"
+category = "app_hosting"
+url = "https://render.com"
+logo = { file = "render.png", from = "https://dashboard.render.com/favicon-light.png" }
+checked = 2026-12-24T21:29:00Z
+
+[product.sources]
+pricing = { url = "https://render.com/pricing.md", kind = "data", covers = "prices" }
+bandwidth = { url = "https://render.com/docs/outbound-bandwidth", covers = "prices" }
+free = { url = "https://render.com/docs/free", covers = "docs" }
+docker = { url = "https://render.com/docs/docker", covers = "docs" }
+websockets = { url = "https://render.com/docs/websocket", covers = "docs" }
+disks = { url = "https://render.com/docs/disks", covers = "docs" }
+workers = { url = "https://render.com/docs/background-workers", covers = "docs" }
+regions = { url = "https://render.com/docs/regions", covers = "docs" }
+sleep = { url = "https://render.com/articles/do-render-apps-sleep-or-have-cold-starts", covers = "docs" }
+compute = { url = "https://render.com/docs/compute-plans", covers = "docs" }
+
+[product.features]
+docker = { value = true, from = "docker", quote = "Render fully supports Docker-based deploys.", section = "Build from a Dockerfile or pull from a container registry." }
+websockets = { value = true, from = "websockets", quote = "Render web services can accept inbound WebSocket connections from the public internet.", section = "Send and receive data in real time." }
+us_region = { value = true, from = "regions", quote = "Oregon, USA", section = "Deploy your apps and datastores close to your users." }
+eu_region = { value = true, from = "regions", quote = "Frankfurt, Germany", section = "Deploy your apps and datastores close to your users." }
+
+[[product.plans]]
+id = "free"
+name = "Free"
+is_free = true
+prices = [
+  { id = "base", label = "Free web service", value = 0, from = "pricing", quote = "| $0/month | 512 MB RAM | free |", section = "Services & Workers" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "| 512 MB RAM | free |", section = "Services & Workers" },
+  { metric = "vcpu", value = 0.1, from = "compute", quote = "| 0.1 CPU | 512 MB | `free` |", under = "", section = "Web service plans" },
+  { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", note = "Shared by everything in the workspace. A Pro workspace gets 25 GB", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?", note = "Without a card, everything stops until next month" } },
+  { metric = "active_hours", value = 750, from = "free", quote = "Render grants 750 Free instance hours to each workspace per calendar month", under = "", section = "Free instance hours", past = { value = "pause", from = "free", quote = "Render suspends all of your Free web services until the start of the next month", under = "", section = "Free instance hours" } },
+]
+[product.plans.features]
+always_on = { value = false, from = "free", quote = "Render spins down a Free web service that goes 15 minutes without receiving any inbound traffic.", under = "", section = "Spinning down on idle" }
+persistent_disk = { value = false, from = "free", quote = "Paid services can preserve local filesystem changes by attaching a persistent disk, but Free web services cannot.", under = "", section = "Local files lost on redeploy" }
+background_workers = { value = false, from = "sleep", quote = "| Background workers | Run continuously and receive no incoming network traffic | No |", under = "", section = "Background workers, cron jobs, and Postgres", also = [{ from = "free", quote = "Other service types don't support Free instances.", section = "Create a Free instance" }] }
+[product.plans.first_paid_price]
+value = 7
+from = "pricing"
+quote = "| $7/month | 512 MB RAM | 0.5c-512mb |"
+under = "0.5c-512mb"
+section = "Services & Workers"
+
+[[product.plans]]
+id = "0.5c-512mb"
+name = "0.5c-512mb"
+prices = [
+  { id = "base", label = "0.5c-512mb service", per_process = true, value = 7, from = "pricing", quote = "| $7/month | 512 MB RAM | 0.5c-512mb |", section = "Services & Workers" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "| 512 MB RAM | 0.5c-512mb |", section = "Services & Workers" },
+  { metric = "vcpu", value = 0.5, from = "compute", quote = "| 0.5 CPU | 512 MB | `0.5c-512mb` |", under = "", section = "Web service plans" },
+  { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", note = "Shared by everything in the workspace. A Pro workspace gets 25 GB", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?" } },
+]
+[product.plans.features]
+always_on = { value = true, from = "sleep", quote = "Paid compute plans do not spin down.", under = "", section = "Short answer" }
+persistent_disk = { value = true, from = "disks", quote = "You can attach a persistent disk to a paid Render web service, private service, or background worker.", under = "", section = "Preserve your service's filesystem changes across deploys." }
+background_workers = { value = true, from = "workers", quote = "Background workers are services that run continuously (like a web service or a private service)", under = "", section = "Offload asynchronous tasks to a separate service listening on a queue." }
+
+[[product.plans]]
+id = "1c-2g"
+name = "1c-2g"
+prices = [
+  { id = "base", label = "1c-2g service", per_process = true, value = 25, from = "pricing", quote = "| $25/month | 2 GB RAM | 1c-2g |", section = "Services & Workers" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
+]
+limits = [
+  { metric = "memory_gb", value = 2, from = "pricing", quote = "| 2 GB RAM | 1c-2g |", section = "Services & Workers" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "| 1 CPU | $25/month | 2 GB RAM | 1c-2g |", section = "Services & Workers" },
+  { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", note = "Shared by everything in the workspace. A Pro workspace gets 25 GB", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?" } },
+]
+[product.plans.features]
+always_on = { value = true, from = "sleep", quote = "Paid compute plans do not spin down.", under = "", section = "Short answer" }
+persistent_disk = { value = true, from = "disks", quote = "You can attach a persistent disk to a paid Render web service, private service, or background worker.", under = "", section = "Preserve your service's filesystem changes across deploys." }
+background_workers = { value = true, from = "workers", quote = "Background workers are services that run continuously (like a web service or a private service)", under = "", section = "Offload asynchronous tasks to a separate service listening on a queue." }
+
+[[product.plans]]
+id = "2c-4g"
+name = "2c-4g"
+prices = [
+  { id = "base", label = "2c-4g service", per_process = true, value = 85, from = "pricing", quote = "| $85/month | 4 GB RAM | 2c-4g |", section = "Services & Workers" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.15, from = "bandwidth", quote = "$0.15 per GB for traffic sent over the public internet", under = "", section = "Understand how egress traffic is measured and priced on Render." },
+]
+limits = [
+  { metric = "memory_gb", value = 4, from = "pricing", quote = "| 4 GB RAM | 2c-4g |", section = "Services & Workers" },
+  { metric = "vcpu", value = 2, from = "pricing", quote = "| 2 CPU | $85/month | 4 GB RAM | 2c-4g |", section = "Services & Workers" },
+  { metric = "transfer_gb", value = 5, from = "bandwidth", quote = "| Hobby | 5 GB |", under = "", section = "Monthly included bandwidth", note = "Shared by everything in the workspace. A Pro workspace gets 25 GB", past = { value = "pay_as_you_go", from = "bandwidth", quote = "If you've linked a payment method, Render bills you for each additional GB of bandwidth", under = "", section = "What happens if I exceed my monthly included amount of outbound bandwidth?" } },
+]
+[product.plans.features]
+always_on = { value = true, from = "sleep", quote = "Paid compute plans do not spin down.", under = "", section = "Short answer" }
+persistent_disk = { value = true, from = "disks", quote = "You can attach a persistent disk to a paid Render web service, private service, or background worker.", under = "", section = "Preserve your service's filesystem changes across deploys." }
+background_workers = { value = true, from = "workers", quote = "Background workers are services that run continuously (like a web service or a private service)", under = "", section = "Offload asynchronous tasks to a separate service listening on a queue." }
+
+# -----------------------------------------------------------------------------
+# Railway's Free plan is left out: "$5 of usage, then your services stop" is a limit in
+# dollars, and a Limit can only be an amount of memory, storage, transfer or hours.
+# `free_up_to` does not fit either: past it, the services stop and nothing is charged.
+
+[[product]]
+id = "railway"
+name = "Railway"
+vendor = "Railway"
+category = "app_hosting"
+url = "https://railway.com"
+logo = { file = "railway.png", from = "https://railway.com/apple-touch-icon.png" }
+checked = 2026-12-23T12:35:00Z
+
+[product.sources]
+pricing = { url = "https://docs.railway.com/pricing/plans", covers = "prices" }
+site = { url = "https://railway.com/pricing", covers = "prices" }
+docker = { url = "https://docs.railway.com/builds/dockerfiles", covers = "docs" }
+network = { url = "https://docs.railway.com/networking/public-networking/specs-and-limits", covers = "docs" }
+volumes = { url = "https://docs.railway.com/volumes", covers = "docs" }
+services = { url = "https://docs.railway.com/services", covers = "docs" }
+regions = { url = "https://docs.railway.com/deployments/regions", covers = "docs" }
+
+[product.features]
+docker = { value = true, from = "docker", quote = "Use a Dockerfile to instruct Railway how to build a service.", section = "Dockerfiles" }
+websockets = { value = true, from = "network", quote = "Support for websockets over HTTP/1.1.", section = "Technical specifications" }
+persistent_disk = { value = true, from = "volumes", quote = "Volumes allow you to store persistent data for services on Railway.", section = "Using Volumes" }
+background_workers = { value = true, from = "services", quote = "Services that are always running. Examples include web applications, backend APIs, message queues, database services, etc.", section = "Persistent services" }
+always_on = { value = true, from = "site", quote = "Hobby and above run always-on.", section = "Commonly Asked Questions" }
+us_region = { value = true, from = "regions", quote = "| US East Metal | Virginia, USA |", section = "Region options" }
+eu_region = { value = true, from = "regions", quote = "| EU West Metal | Amsterdam, Netherlands |", section = "Region options" }
+
+[[product.plans]]
+id = "hobby"
+name = "Hobby"
+prices = [
+  { id = "subscription", label = "Hobby plan, counts toward usage", kind = "minimum", value = 5, from = "pricing", quote = "| Hobby | $5 / month |", section = "Subscription pricing" },
+  { id = "memory", label = "Memory, per GB", kind = "usage", metric = "memory_gb", per_process = true, value = 10, from = "pricing", quote = "| RAM | $10 / GB / month ($0.000231 / GB / minute) |", under = "", section = "Resource usage pricing" },
+  { id = "cpu", label = "CPU, per vCPU", kind = "usage", metric = "vcpu", per_process = true, value = 20, from = "pricing", quote = "| CPU | $20 / vCPU / month ($0.000463 / vCPU / minute) |", under = "", section = "Resource usage pricing" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.05, from = "pricing", quote = "| Network Egress | $0.05 / GB ($0.000000047683716 / KB) |", under = "", section = "Resource usage pricing" },
+]
+limits = [
+  { metric = "memory_gb", value = 8, from = "site", quote = "Up to 48 vCPU / 48 GB RAM per service Up to 5 replicas, at 8 vCPU / 8 GB RAM per replica", under = "", section = "Say goodbye to overprovisioning and optimizing box sizes. Railway only charges you for what your app uses.", note = "For one copy of the app" },
+  { metric = "vcpu", value = 8, from = "site", quote = "Up to 48 vCPU / 48 GB RAM per service Up to 5 replicas, at 8 vCPU / 8 GB RAM per replica", under = "", section = "Say goodbye to overprovisioning and optimizing box sizes. Railway only charges you for what your app uses.", note = "For one copy of the app" },
+]
+
+[[product.plans]]
+id = "pro"
+name = "Pro"
+prices = [
+  { id = "subscription", label = "Pro plan, counts toward usage", kind = "minimum", value = 20, from = "pricing", quote = "| Pro | $20 / month |", section = "Subscription pricing" },
+  { id = "memory", label = "Memory, per GB", kind = "usage", metric = "memory_gb", per_process = true, value = 10, from = "pricing", quote = "| RAM | $10 / GB / month ($0.000231 / GB / minute) |", under = "", section = "Resource usage pricing" },
+  { id = "cpu", label = "CPU, per vCPU", kind = "usage", metric = "vcpu", per_process = true, value = 20, from = "pricing", quote = "| CPU | $20 / vCPU / month ($0.000463 / vCPU / minute) |", under = "", section = "Resource usage pricing" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.05, from = "pricing", quote = "| Network Egress | $0.05 / GB ($0.000000047683716 / KB) |", under = "", section = "Resource usage pricing" },
+]
+limits = [
+  { metric = "memory_gb", value = 24, from = "site", quote = "Up to 1,000 vCPU / 1 TB RAM per service Up to 42 replicas, at 24 vCPU / 24 GB RAM per replica", under = "", section = "Say goodbye to overprovisioning and optimizing box sizes. Railway only charges you for what your app uses.", note = "For one copy of the app" },
+  { metric = "vcpu", value = 24, from = "site", quote = "Up to 1,000 vCPU / 1 TB RAM per service Up to 42 replicas, at 24 vCPU / 24 GB RAM per replica", under = "", section = "Say goodbye to overprovisioning and optimizing box sizes. Railway only charges you for what your app uses.", note = "For one copy of the app" },
+]
+
+# -----------------------------------------------------------------------------
+# Fly.io's Free plan is listed at two sizes that fit in its $5 when they are always on. The third,
+# shared-cpu-2x with 512MB, is left out: it would tie with the second for almost every project,
+# and only helps one that needs a second vCPU.
+
+[[product]]
+id = "fly-io"
+name = "Fly.io"
+vendor = "Fly.io"
+category = "app_hosting"
+url = "https://fly.io"
+logo = { file = "fly-io.ico", from = "https://fly.io/favicon.ico" }
+checked = 2026-12-24T21:29:00Z
+
+[product.sources]
+pricing = { url = "https://fly.io/docs/about/pricing/", covers = "prices" }
+rates = { url = "https://fly.io/pricing.md", kind = "data", covers = "prices" }
+docker = { url = "https://docs.fly.io/languages-and-frameworks/dockerfile", covers = "docs" }
+processes = { url = "https://docs.fly.io/apps/processes", covers = "docs" }
+volumes = { url = "https://docs.fly.io/volumes/overview", covers = "docs" }
+regions = { url = "https://docs.fly.io/reference/regions", covers = "docs" }
+free = { url = "https://docs.fly.io/about/free-plan", covers = "prices" }
+websockets = { url = "https://docs.fly.io/networking/websockets", covers = "docs" }
+sleep = { url = "https://docs.fly.io/launch/autostop-autostart", covers = "docs" }
+scale = { url = "https://docs.fly.io/launch/scale-machine", covers = "docs" }
+
+[product.features]
+docker = { value = true, from = "docker", quote = "Deploy an app from your own Dockerfile on Fly.io with fly launch", section = "Deploy with a Dockerfile" }
+persistent_disk = { value = true, from = "volumes", quote = "Fly Volumes are local persistent storage for Fly Machines.", section = "Fly Volumes overview" }
+background_workers = { value = true, from = "processes", quote = "Every defined process runs in its own Fly Machine(s) within the app", section = "Run multiple process groups in an app" }
+always_on = { value = true, from = "pricing", quote = "an always-on Machine costs slightly more in a 31-day month", section = "Everything we bill for", also = [{ from = "sleep", quote = "If \"off\", Fly Proxy will never stop Machines.", section = "Configure autostop/autostart" }, { from = "sleep", quote = "Fly Proxy stops all of your app’s Machines when there’s no traffic and starts one again when a request arrives. They’re what `fly launch` writes by default.", section = "Scale to zero" }], note = "Set auto_stop_machines to \"off\" in fly.toml. The settings fly launch writes stop the app when nobody visits" }
+us_region = { value = true, from = "regions", quote = "| iad | Ashburn, Virginia (US) |", section = "Fly.io Regions" }
+eu_region = { value = false, from = "regions", quote = "| iad | Ashburn, Virginia (US) |", section = "Fly.io Regions", note = "This is the US price. Frankfurt costs more and has its own plan" }
+websockets = { value = true, from = "websockets", quote = "WebSockets work on Fly.io without extra configuration.", section = "WebSockets" }
+
+[[product.plans]]
+id = "free-256mb"
+under = 'Started Machine, `shared-cpu-1x` with 256MB RAM'
+name = "Free"
+region = "Ashburn, Virginia (iad)"
+prices = [
+  { id = "machine", label = "shared-cpu-1x, 256MB, always on", per_process = true, value = 2.19, from = "pricing", quote = "| Started Machine, `shared-cpu-1x` with 256MB RAM | $2.19/month |", section = "Everything we bill for" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.25, from = "pricing", quote = "`shared-cpu-1x` with 256MB RAM | $2.19/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
+]
+[product.plans.features]
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions", note = "This machine costs $2.53 in Frankfurt, so the $5 is used up sooner. Past it, the whole month is billed" }
+[product.plans.free_up_to]
+value = 5
+from = "free"
+quote = "With a credit card: you get $5 of usage every month"
+section = "How the Free plan works"
+also = [{ from = "free", quote = "When you use up the $5, your organization moves to Developer automatically, so nothing stops. The month's $5 is removed, and the whole month's usage is billed at standard rates from the first cent, not just the usage above $5.", section = "When the $5 runs out" }]
+note = "For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false"
+
+[[product.plans]]
+id = "free-512mb"
+under = 'Started Machine, `shared-cpu-1x` with 512MB RAM'
+name = "Free"
+region = "Ashburn, Virginia (iad)"
+prices = [
+  { id = "machine", label = "shared-cpu-1x, 512MB, always on", per_process = true, value = 3.69, from = "pricing", quote = "| Started Machine, `shared-cpu-1x` with 512MB RAM | $3.69/month |", section = "Everything we bill for" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "`shared-cpu-1x` with 512MB RAM | $3.69/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
+]
+[product.plans.features]
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions", note = "This machine costs $4.26 in Frankfurt, so the $5 is used up sooner. Past it, the whole month is billed" }
+[product.plans.free_up_to]
+value = 5
+from = "free"
+quote = "With a credit card: you get $5 of usage every month"
+section = "How the Free plan works"
+also = [{ from = "free", quote = "When you use up the $5, your organization moves to Developer automatically, so nothing stops. The month's $5 is removed, and the whole month's usage is billed at standard rates from the first cent, not just the usage above $5.", section = "When the $5 runs out" }]
+note = "For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false"
+
+[[product.plans]]
+id = "shared-1x-256mb"
+under = 'Started Machine, `shared-cpu-1x` with 256MB RAM'
+name = "shared-cpu-1x with 256MB RAM"
+region = "Ashburn, Virginia (iad)"
+prices = [
+  { id = "machine", label = "shared-cpu-1x, 256MB, always on", per_process = true, value = 2.19, from = "pricing", quote = "| Started Machine, `shared-cpu-1x` with 256MB RAM | $2.19/month |", section = "Everything we bill for" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.25, from = "pricing", quote = "`shared-cpu-1x` with 256MB RAM | $2.19/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
+]
+
+[[product.plans]]
+id = "shared-1x-512mb"
+under = 'Started Machine, `shared-cpu-1x` with 512MB RAM'
+name = "shared-cpu-1x with 512MB RAM"
+region = "Ashburn, Virginia (iad)"
+prices = [
+  { id = "machine", label = "shared-cpu-1x, 512MB, always on", per_process = true, value = 3.69, from = "pricing", quote = "| Started Machine, `shared-cpu-1x` with 512MB RAM | $3.69/month |", section = "Everything we bill for" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "`shared-cpu-1x` with 512MB RAM | $3.69/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
+]
+
+[[product.plans]]
+id = "shared-2x-512mb"
+under = 'shared-cpu-2x · 512MB'
+name = "shared-cpu-2x with 512MB RAM"
+region = "Ashburn, Virginia (iad)"
+prices = [
+  { id = "machine", label = "shared-cpu-2x, 512MB, always on", per_process = true, value = 4.39, from = "rates", quote = "| shared-cpu-2x · 512MB | $0.0061 | $4.39 |", section = "Machines — compute" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "rates", quote = "| shared-cpu-2x · 512MB | $0.0061 | $4.39 |", section = "Machines — compute" },
+  { metric = "vcpu", value = 2, from = "scale", quote = "Scaled VM Type to 'shared-cpu-2x' CPU Cores: 2", under = "", section = "Select a preset CPU/RAM combination" },
+]
+
+[[product.plans]]
+id = "shared-1x-1gb"
+under = 'Started Machine, `shared-cpu-1x` with 1GB RAM'
+name = "shared-cpu-1x with 1GB RAM"
+region = "Ashburn, Virginia (iad)"
+prices = [
+  { id = "machine", label = "shared-cpu-1x, 1GB, always on", per_process = true, value = 6.70, from = "pricing", quote = "| Started Machine, `shared-cpu-1x` with 1GB RAM | $6.70/month |", section = "Everything we bill for" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 1, from = "pricing", quote = "with 1GB RAM | $6.70/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
+]
+
+[[product.plans]]
+id = "shared-2x-2gb"
+under = 'Started Machine, `shared-cpu-2x` with 2GB RAM'
+name = "shared-cpu-2x with 2GB RAM"
+region = "Ashburn, Virginia (iad)"
+prices = [
+  { id = "machine", label = "shared-cpu-2x, 2GB, always on", per_process = true, value = 13.39, from = "pricing", quote = "| Started Machine, `shared-cpu-2x` with 2GB RAM | $13.39/month |", section = "Everything we bill for" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 2, from = "pricing", quote = "with 2GB RAM | $13.39/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 2, from = "scale", quote = "Scaled VM Type to 'shared-cpu-2x' CPU Cores: 2", under = "", section = "Select a preset CPU/RAM combination" },
+]
+
+[[product.plans]]
+id = "shared-1x-256mb-eu"
+under = 'Started Machine, `shared-cpu-1x` with 256MB RAM'
+name = "shared-cpu-1x with 256MB RAM in Frankfurt"
+region = "Frankfurt, Germany (fra)"
+prices = [
+  { id = "machine", label = "shared-cpu-1x, 256MB, always on", per_process = true, value = 2.53, from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 | $2.53 |", under = "Frankfurt, Germany", section = "Machines — compute by region", note = "The $2.53 is for shared-cpu-1x with 256MB" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.25, from = "pricing", quote = "`shared-cpu-1x` with 256MB RAM | $2.19/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
+]
+[product.plans.features]
+us_region = { value = false, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+
+[[product.plans]]
+id = "shared-1x-512mb-eu"
+under = 'Started Machine, `shared-cpu-1x` with 512MB RAM'
+name = "shared-cpu-1x with 512MB RAM in Frankfurt"
+region = "Frankfurt, Germany (fra)"
+prices = [
+  { id = "machine", label = "shared-cpu-1x, 512MB, always on", per_process = true, units = 1.154, value = 3.69, from = "pricing", quote = "| Started Machine, `shared-cpu-1x` with 512MB RAM | $3.69/month |", section = "Everything we bill for", under = "", also = [{ from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 |", section = "Machines — compute by region" }], note = "Fly.io sells Frankfurt at 1.154 times this price" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "`shared-cpu-1x` with 512MB RAM | $3.69/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
+]
+[product.plans.features]
+us_region = { value = false, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+
+[[product.plans]]
+id = "shared-2x-512mb-eu"
+under = 'shared-cpu-2x · 512MB'
+name = "shared-cpu-2x with 512MB RAM in Frankfurt"
+region = "Frankfurt, Germany (fra)"
+prices = [
+  { id = "machine", label = "shared-cpu-2x, 512MB, always on", per_process = true, units = 1.154, value = 4.39, from = "rates", quote = "| shared-cpu-2x · 512MB | $0.0061 | $4.39 |", section = "Machines — compute", under = "", also = [{ from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 |", section = "Machines — compute by region" }], note = "Fly.io sells Frankfurt at 1.154 times this price" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "rates", quote = "| shared-cpu-2x · 512MB | $0.0061 | $4.39 |", section = "Machines — compute" },
+  { metric = "vcpu", value = 2, from = "scale", quote = "Scaled VM Type to 'shared-cpu-2x' CPU Cores: 2", under = "", section = "Select a preset CPU/RAM combination" },
+]
+[product.plans.features]
+us_region = { value = false, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+
+[[product.plans]]
+id = "shared-1x-1gb-eu"
+under = 'Started Machine, `shared-cpu-1x` with 1GB RAM'
+name = "shared-cpu-1x with 1GB RAM in Frankfurt"
+region = "Frankfurt, Germany (fra)"
+prices = [
+  { id = "machine", label = "shared-cpu-1x, 1GB, always on", per_process = true, value = 7.73, from = "pricing", quote = "| One `shared-cpu-1x` 1GB Machine in Frankfurt (`fra`) | $7.73 |", under = "One shared-cpu-1x 1GB Machine in Frankfurt (fra)", section = "An app running in three regions" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 1, from = "pricing", quote = "with 1GB RAM | $6.70/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
+]
+[product.plans.features]
+us_region = { value = false, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+
+[[product.plans]]
+id = "shared-2x-2gb-eu"
+under = 'Started Machine, `shared-cpu-2x` with 2GB RAM'
+name = "shared-cpu-2x with 2GB RAM in Frankfurt"
+region = "Frankfurt, Germany (fra)"
+prices = [
+  { id = "machine", label = "shared-cpu-2x, 2GB, always on", per_process = true, units = 1.154, value = 13.39, from = "pricing", quote = "| Started Machine, `shared-cpu-2x` with 2GB RAM | $13.39/month |", section = "Everything we bill for", under = "", also = [{ from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 |", section = "Machines — compute by region" }], note = "Fly.io sells Frankfurt at 1.154 times this price" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
+]
+limits = [
+  { metric = "memory_gb", value = 2, from = "pricing", quote = "with 2GB RAM | $13.39/month |", section = "Everything we bill for" },
+  { metric = "vcpu", value = 2, from = "scale", quote = "Scaled VM Type to 'shared-cpu-2x' CPU Cores: 2", under = "", section = "Select a preset CPU/RAM combination" },
+]
+[product.plans.features]
+us_region = { value = false, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions" }
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "digitalocean-app-platform"
+name = "DigitalOcean App Platform"
+vendor = "DigitalOcean"
+category = "app_hosting"
+url = "https://www.digitalocean.com/products/app-platform"
+logo = { file = "digitalocean.png", from = "https://cloud.digitalocean.com/apple-touch-icon.png" }
+checked = 2026-12-24T21:29:00Z
+
+[product.sources]
+pricing = { url = "https://docs.digitalocean.com/products/app-platform/details/pricing/", covers = "prices" }
+features = { url = "https://docs.digitalocean.com/products/app-platform/details/features/", covers = "docs" }
+limits = { url = "https://docs.digitalocean.com/products/app-platform/details/limits/", covers = "docs" }
+workers = { url = "https://docs.digitalocean.com/products/app-platform/how-to/manage-workers/", covers = "docs" }
+sleep = { url = "https://docs.digitalocean.com/products/app-platform/how-to/scale-to-zero/", covers = "docs" }
+websockets = { url = "https://docs.digitalocean.com/developer-center/deploy-an-app-using-websockets-to-app-platform/", covers = "docs" }
+regions = { url = "https://docs.digitalocean.com/products/app-platform/details/availability/", covers = "docs" }
+
+[product.features]
+docker = { value = true, from = "features", quote = "You can provide a Dockerfile for DigitalOcean to use in the build process", section = "App Platform Features" }
+persistent_disk = { value = false, from = "limits", quote = "The host instances running App Platform containers do not provide persistent data storage.", section = "Storage Limits" }
+background_workers = { value = true, from = "workers", quote = "Create and configure background workers in App Platform." }
+always_on = { value = true, from = "sleep", quote = "You can configure inactivity sleep (Scale to Zero) in a service's app spec", section = "How to Configure Scale to Zero", also = [{ from = "sleep", quote = "To request access, contact Support, your account team, or your Customer Success team.", section = "How to Configure Scale to Zero in App Platform (private)" }], note = "It sleeps only if you ask for that preview and switch it on" }
+us_region = { value = true, from = "regions", quote = "| App Type | NYC | AMS | SFO |", section = "App Platform Availability", also = [{ from = "regions", quote = "| Dynamic | ✓ | ✓ | ✓ |", section = "App Platform Availability" }] }
+eu_region = { value = true, from = "regions", quote = "| App Type | NYC | AMS | SFO |", section = "App Platform Availability", also = [{ from = "regions", quote = "| Dynamic | ✓ | ✓ | ✓ |", section = "App Platform Availability" }] }
+websockets = { value = true, from = "websockets", quote = "Now that you have deployed a websocket based app, you'll want to validate not only that the app is running but also that it accepts and handles websocket connections.", section = "Step 8: Validate the App's Deployment", note = "From an older DigitalOcean tutorial, now archived" }
+
+[[product.plans]]
+id = "s-1vcpu-0.5gb"
+name = "apps-s-1vcpu-0.5gb"
+prices = [
+  { id = "base", label = "apps-s-1vcpu-0.5gb container", per_process = true, value = 5, from = "pricing", quote = "| `apps-s-1vcpu-0.5gb` | 1 shared | 512 MiB | 50 GiB per month | $5.00 per month |", section = "Current Plans" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.02, from = "pricing", quote = "Additional outbound transfer is billed at $0.02 per GiB.", under = "", section = "Bandwidth" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "| `apps-s-1vcpu-0.5gb` | 1 shared | 512 MiB |", section = "Current Plans" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "| `apps-s-1vcpu-0.5gb` | 1 shared |", section = "Current Plans" },
+  { metric = "transfer_gb", value = 50, unit = "GiB", from = "pricing", quote = "| `apps-s-1vcpu-0.5gb` | 1 shared | 512 MiB | 50 GiB per month |", section = "Current Plans", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional outbound transfer is billed at $0.02 per GiB.", under = "", section = "Bandwidth" } },
+]
+
+[[product.plans]]
+id = "s-1vcpu-1gb-fixed"
+name = "apps-s-1vcpu-1gb-fixed"
+prices = [
+  { id = "base", label = "apps-s-1vcpu-1gb-fixed container", per_process = true, value = 10, from = "pricing", quote = "| `apps-s-1vcpu-1gb-fixed` | 1 shared | 1 GiB | 100 GiB per month | $10.00 per month |", section = "Current Plans" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.02, from = "pricing", quote = "Additional outbound transfer is billed at $0.02 per GiB.", under = "", section = "Bandwidth" },
+]
+limits = [
+  { metric = "memory_gb", value = 1, from = "pricing", quote = "| `apps-s-1vcpu-1gb-fixed` | 1 shared | 1 GiB |", section = "Current Plans" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "| `apps-s-1vcpu-1gb-fixed` | 1 shared |", section = "Current Plans" },
+  { metric = "transfer_gb", value = 100, unit = "GiB", from = "pricing", quote = "| `apps-s-1vcpu-1gb-fixed` | 1 shared | 1 GiB | 100 GiB per month |", section = "Current Plans", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional outbound transfer is billed at $0.02 per GiB.", under = "", section = "Bandwidth" } },
+]
+
+[[product.plans]]
+id = "s-1vcpu-2gb"
+name = "apps-s-1vcpu-2gb"
+prices = [
+  { id = "base", label = "apps-s-1vcpu-2gb container", per_process = true, value = 25, from = "pricing", quote = "| `apps-s-1vcpu-2gb` | 1 shared | 2 GiB | 200 GiB per month | $25.00 per month |", section = "Current Plans" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.02, from = "pricing", quote = "Additional outbound transfer is billed at $0.02 per GiB.", under = "", section = "Bandwidth" },
+]
+limits = [
+  { metric = "memory_gb", value = 2, from = "pricing", quote = "| `apps-s-1vcpu-2gb` | 1 shared | 2 GiB |", section = "Current Plans" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "| `apps-s-1vcpu-2gb` | 1 shared |", section = "Current Plans" },
+  { metric = "transfer_gb", value = 200, unit = "GiB", from = "pricing", quote = "| `apps-s-1vcpu-2gb` | 1 shared | 2 GiB | 200 GiB per month |", section = "Current Plans", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional outbound transfer is billed at $0.02 per GiB.", under = "", section = "Bandwidth" } },
+]
+
+[[product.plans]]
+id = "s-2vcpu-4gb"
+name = "apps-s-2vcpu-4gb"
+prices = [
+  { id = "base", label = "apps-s-2vcpu-4gb container", per_process = true, value = 50, from = "pricing", quote = "| `apps-s-2vcpu-4gb` | 2 shared | 4 GiB | 250 GiB per month | $50.00 per month |", section = "Current Plans" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.02, from = "pricing", quote = "Additional outbound transfer is billed at $0.02 per GiB.", under = "", section = "Bandwidth" },
+]
+limits = [
+  { metric = "memory_gb", value = 4, from = "pricing", quote = "| `apps-s-2vcpu-4gb` | 2 shared | 4 GiB |", section = "Current Plans" },
+  { metric = "vcpu", value = 2, from = "pricing", quote = "| `apps-s-2vcpu-4gb` | 2 shared |", section = "Current Plans" },
+  { metric = "transfer_gb", value = 250, unit = "GiB", from = "pricing", quote = "| `apps-s-2vcpu-4gb` | 2 shared | 4 GiB | 250 GiB per month |", section = "Current Plans", past = { value = "pay_as_you_go", from = "pricing", quote = "Additional outbound transfer is billed at $0.02 per GiB.", under = "", section = "Bandwidth" } },
+]
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "heroku"
+name = "Heroku"
+vendor = "Salesforce"
+category = "app_hosting"
+url = "https://www.heroku.com"
+logo = { file = "heroku.png", from = "https://www.herokucdn.com/favicons/apple-touch-icon-180x180.png" }
+checked = 2026-12-24T21:29:00Z
+
+[product.sources]
+pricing = { url = "https://www.heroku.com/pricing/", covers = "prices" }
+eco = { url = "https://devcenter.heroku.com/articles/eco-dyno-hours", covers = "docs" }
+limits = { url = "https://devcenter.heroku.com/articles/limits", covers = "docs" }
+docker = { url = "https://devcenter.heroku.com/articles/container-registry-and-runtime", covers = "docs" }
+websockets = { url = "https://devcenter.heroku.com/articles/websockets", covers = "docs" }
+regions = { url = "https://devcenter.heroku.com/articles/regions", covers = "docs" }
+
+[product.features]
+docker = { value = true, from = "docker", quote = "Heroku Container Registry allows you to deploy your Docker images to Heroku.", section = "Table of Contents [expand]" }
+websockets = { value = true, from = "websockets", quote = "For more details on the WebSocket protocol refer to RFC 6455, which is the version supported on Heroku.", section = "Table of Contents [expand]" }
+us_region = { value = true, from = "regions", quote = "us United States Common Runtime", section = "Viewing available regions" }
+persistent_disk = { value = false, from = "docker", quote = "Volume mounting is not supported. The filesystem of the dyno is ephemeral.", section = "Unsupported Dockerfile Commands" }
+eu_region = { value = true, from = "regions", quote = "eu Europe Common Runtime", section = "Viewing available regions" }
+
+[[product.plans]]
+id = "eco"
+name = "Eco"
+prices = [
+  { id = "base", label = "Eco plan, shared by all your apps", value = 5, from = "pricing", quote = "| Eco | $5 | 0.5 GB |", section = "Containers Heroku Dynos" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "| Eco | $5 | 0.5 GB |", section = "Containers Heroku Dynos" },
+  { metric = "transfer_gb", value = 2000, from = "limits", quote = "Network bandwidth is soft limited at 2TB per app per month.", under = "", section = "Network Bandwidth" },
+  { metric = "active_hours", value = 1000, from = "eco", quote = "The Eco dynos plan provides 1000 dyno hours for $5 per month.", under = "", section = "Plan Info", past = { value = "pause", from = "eco", quote = "all Eco dynos on your account are forced to sleep for the rest of the month", under = "", section = "Remaining Eco Dyno Hours" } },
+]
+[product.plans.features]
+always_on = { value = false, from = "pricing", quote = "Sleeps after 30 minutes of inactivity", section = "Containers Heroku Dynos" }
+background_workers = { value = false, from = "eco", quote = "In addition to the web dyno sleeping, if you have a worker Eco dyno, it also sleeps.", under = "", section = "Dyno Sleeping", note = "An app with only a worker does not sleep, but uses the same 1,000 hours" }
+
+[[product.plans]]
+id = "basic"
+name = "Basic"
+prices = [
+  { id = "base", label = "Basic dyno", per_process = true, value = 7, from = "pricing", quote = "| Basic | $7 | 0.5 GB |", section = "Containers Heroku Dynos" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "| Basic | $7 | 0.5 GB |", section = "Containers Heroku Dynos" },
+  { metric = "transfer_gb", value = 2000, from = "limits", quote = "Network bandwidth is soft limited at 2TB per app per month.", under = "", section = "Network Bandwidth" },
+]
+[product.plans.features]
+always_on = { value = true, from = "pricing", quote = "| Basic | $7 | 0.5 GB | 1x-4x | No | Includes all Eco features; Free SSL; 10 process types; Always on;", section = "Containers Heroku Dynos" }
+background_workers = { value = true, from = "pricing", quote = "| Basic | $7 | 0.5 GB | 1x-4x | No | Includes all Eco features; Free SSL; 10 process types;", section = "Containers Heroku Dynos" }
+
+[[product.plans]]
+id = "standard-2x"
+name = "Standard-2X"
+prices = [
+  { id = "base", label = "Standard-2X dyno", per_process = true, value = 50, from = "pricing", quote = "| Standard-2X | $50 | 1 GB |", section = "Containers Heroku Dynos" },
+]
+limits = [
+  { metric = "memory_gb", value = 1, from = "pricing", quote = "| Standard-2X | $50 | 1 GB |", section = "Containers Heroku Dynos" },
+  { metric = "transfer_gb", value = 2000, from = "limits", quote = "Network bandwidth is soft limited at 2TB per app per month.", under = "", section = "Network Bandwidth" },
+]
+[product.plans.features]
+always_on = { value = true, from = "pricing", quote = "| Standard-2X | $50 | 1 GB | 2x-8x | No | Includes all Basic features;", section = "Containers Heroku Dynos", note = "Basic is listed as always on" }
+background_workers = { value = true, from = "pricing", quote = "| Standard-2X | $50 | 1 GB | 2x-8x | No | Includes all Basic features; Simple horizontal scalability; App metrics and threshold alerts; Preboot and zero-downtime deploys; Unlimited process types; Unlimited background workers;", section = "Containers Heroku Dynos" }
+
+[[product.plans]]
+id = "performance-m"
+name = "Performance-M"
+prices = [
+  { id = "base", label = "Performance-M dyno", per_process = true, value = 250, from = "pricing", quote = "| Performance-M | $250 | 2.5 GB |", section = "Containers Heroku Dynos", note = "Only for customers with an established payment history" },
+]
+limits = [
+  { metric = "memory_gb", value = 2.5, from = "pricing", quote = "| Performance-M | $250 | 2.5 GB |", section = "Containers Heroku Dynos" },
+  { metric = "transfer_gb", value = 2000, from = "limits", quote = "Network bandwidth is soft limited at 2TB per app per month.", under = "", section = "Network Bandwidth" },
+]
+[product.plans.features]
+always_on = { value = true, from = "pricing", quote = "| Performance-M | $250 | 2.5 GB | 12x | No | Includes all Standard features;", under = "", section = "Containers Heroku Dynos", also = [{ from = "pricing", quote = "| Standard-2X | $50 | 1 GB | 2x-8x | No | Includes all Basic features;", section = "Containers Heroku Dynos" }, { from = "pricing", quote = "| Basic | $7 | 0.5 GB | 1x-4x | No | Includes all Eco features; Free SSL; 10 process types; Always on;", section = "Containers Heroku Dynos" }], note = "Standard has all of Basic, and Basic is always on" }
+background_workers = { value = true, from = "pricing", quote = "| Performance-M | $250 | 2.5 GB | 12x | No | Includes all Standard features;", section = "Containers Heroku Dynos", note = "Standard is listed with unlimited background workers" }
+
+# -----------------------------------------------------------------------------
+# Northflank's free Sandbox is left out too: it is "up to $20/mo of resources", and its page
+# does not say which container sizes that covers.
+
+[[product]]
+id = "northflank"
+name = "Northflank"
+vendor = "Northflank"
+category = "app_hosting"
+url = "https://northflank.com"
+logo = { file = "northflank.ico", from = "https://northflank.com/favicon.ico" }
+checked = 2026-12-24T21:29:00Z
+
+[product.sources]
+pricing = { url = "https://northflank.com/pricing", covers = "prices" }
+plans = { url = "https://api.northflank.com/v1/plans", kind = "data", covers = "prices" }
+workers = { url = "https://northflank.com/docs/v1/application/use-cases/run-background-tasks", covers = "docs" }
+ports = { url = "https://northflank.com/docs/v1/application/network/configure-ports", covers = "docs" }
+volumes = { url = "https://northflank.com/docs/v1/application/databases-and-persistence/add-a-volume", covers = "docs" }
+containers = { url = "https://northflank.com/blog/vercel-backend-limitations", covers = "docs" }
+regions = { url = "https://northflank.com/docs/v1/application/run/deploy-to-a-region", covers = "docs" }
+
+[product.features]
+docker = { value = true, from = "pricing", quote = "ServicesBuild and deploy your code and custom Docker images", section = "Compare plans" }
+websockets = { value = true, from = "ports", quote = "| HTTP(S)/1.1 | Common web servers, websockets | Yes |", section = "Configure ports" }
+persistent_disk = { value = true, from = "volumes", quote = "Volumes can be added to your deployment services to persist data across restarts.", section = "Add a persistent volume" }
+background_workers = { value = true, from = "workers", quote = "Choose a service for a continuous worker or a job for a task that ends.", section = "Run background tasks" }
+always_on = { value = true, from = "containers", quote = "Now, with Northflank, your code runs in a container that stays up. It's already running when a request comes in", section = "1. Cold starts and function timeouts" }
+us_region = { value = true, from = "regions", quote = "| US East1 | `us-east1` |", section = "Deploy to a region" }
+eu_region = { value = true, from = "regions", quote = "| Europe West | `europe-west` |", section = "Deploy to a region" }
+
+[[product.plans]]
+id = "compute-10"
+name = "nf-compute-10"
+prices = [
+  { id = "base", label = "nf-compute-10 container", per_process = true, value = 2.7, from = "plans", quote = '"id":"nf-compute-10","name":"nf-compute-10","type":["deployment"],"currency":"usd","cpuResource":0.1,"ramResource":256,"configuration":{"type":"northflank","resources":{"cpu":{"resources":{"limit":0.1}},"memory":{"resources":{"limit":256}}}},"amountPerHour":0.004,"amountPerMonth":2.7' },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "pricing", quote = "Network egressIngress is free | $0.06/ GB |", under = "", section = "Usage rates" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.25, from = "plans", quote = '"id":"nf-compute-10","name":"nf-compute-10","type":["deployment"],"currency":"usd","cpuResource":0.1,"ramResource":256' },
+  { metric = "vcpu", value = 0.1, from = "plans", quote = '"id":"nf-compute-10","name":"nf-compute-10","type":["deployment"],"currency":"usd","cpuResource":0.1' },
+]
+
+[[product.plans]]
+id = "compute-20"
+name = "nf-compute-20"
+prices = [
+  { id = "base", label = "nf-compute-20 container", per_process = true, value = 5.4, from = "plans", quote = '"id":"nf-compute-20","name":"nf-compute-20","type":["deployment"],"currency":"usd","cpuResource":0.2,"ramResource":512,"configuration":{"type":"northflank","resources":{"cpu":{"resources":{"limit":0.2}},"memory":{"resources":{"limit":512}}}},"amountPerHour":0.008,"amountPerMonth":5.4' },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "pricing", quote = "Network egressIngress is free | $0.06/ GB |", under = "", section = "Usage rates" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "plans", quote = '"id":"nf-compute-20","name":"nf-compute-20","type":["deployment"],"currency":"usd","cpuResource":0.2,"ramResource":512' },
+  { metric = "vcpu", value = 0.2, from = "plans", quote = '"id":"nf-compute-20","name":"nf-compute-20","type":["deployment"],"currency":"usd","cpuResource":0.2' },
+]
+
+[[product.plans]]
+id = "compute-50"
+under = 'nf-compute-50Recommended for dev0.5 vCPU · 1 GB'
+name = "nf-compute-50"
+prices = [
+  { id = "base", label = "nf-compute-50 container", per_process = true, value = 12, from = "pricing", quote = "0.5 vCPU · 1 GB | 0.5 vCPU | 1 GB | $0.01667 | $12.00 |", section = "Compute plans" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "pricing", quote = "Network egressIngress is free | $0.06/ GB |", under = "", section = "Usage rates" },
+]
+limits = [
+  { metric = "memory_gb", value = 1, from = "pricing", quote = "| 1 GB | $0.01667 | $12.00 |", section = "Compute plans" },
+  { metric = "vcpu", value = 0.5, from = "pricing", quote = "| 0.5 vCPU | 1 GB | $0.01667 | $12.00 |", section = "Compute plans" },
+]
+
+[[product.plans]]
+id = "compute-100-2"
+under = 'nf-compute-100-2Most popular1 vCPU · 2 GB'
+name = "nf-compute-100-2"
+prices = [
+  { id = "base", label = "nf-compute-100-2 container", per_process = true, value = 24, from = "pricing", quote = "1 vCPU · 2 GB | 1 vCPU | 2 GB | $0.03333 | $24.00 |", section = "Compute plans" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "pricing", quote = "Network egressIngress is free | $0.06/ GB |", under = "", section = "Usage rates" },
+]
+limits = [
+  { metric = "memory_gb", value = 2, from = "pricing", quote = "| 2 GB | $0.03333 | $24.00 |", section = "Compute plans" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "| 1 vCPU | 2 GB | $0.03333 | $24.00 |", section = "Compute plans" },
+]
+
+[[product.plans]]
+id = "compute-200"
+under = 'nf-compute-200Production2 vCPU · 4 GB'
+name = "nf-compute-200"
+prices = [
+  { id = "base", label = "nf-compute-200 container", per_process = true, value = 48, from = "pricing", quote = "2 vCPU · 4 GB | 2 vCPU | 4 GB | $0.06667 | $48.00 |", section = "Compute plans" },
+  { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.06, from = "pricing", quote = "Network egressIngress is free | $0.06/ GB |", under = "", section = "Usage rates" },
+]
+limits = [
+  { metric = "memory_gb", value = 4, from = "pricing", quote = "| 4 GB | $0.06667 | $48.00 |", section = "Compute plans" },
+  { metric = "vcpu", value = 2, from = "pricing", quote = "| 2 vCPU | 4 GB | $0.06667 | $48.00 |", section = "Compute plans" },
+]

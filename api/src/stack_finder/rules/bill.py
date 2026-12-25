@@ -2,16 +2,20 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
-from math import ceil
+from math import ceil, inf
 
 from ..shapes import (
     HOURS_PER_MONTH,
     KEY_METRICS,
+    MONTHLY_TOTALS,
+    ONLY_WHEN_USED,
+    SIZE_METRICS,
     Bill,
     BillLine,
     Category,
     Limit,
     Metric,
+    NumberFact,
     PastLimit,
     Plan,
     Price,
@@ -64,24 +68,64 @@ def past(limit: Limit) -> PastLimit:
     return limit.past_limit.value or "unknown"
 
 
-def included(plan: Plan, metric: Metric) -> Fraction | None:
+def included(plan: Plan, metric: Metric | None) -> Fraction | None:
     """What the plan gives before it charges for more. None when nothing is included."""
+    if metric is None:
+        return None
     values = [amount(x) for x in limits_on(plan, metric) if past(x) == "pay_as_you_go"]
     return min((v for v in values if v is not None), default=None)
 
 
-def monthly(price: Price, processes: int) -> Fraction | None:
-    """Dollars a month, for each unit of `metric`, or each whole step, when it is a usage price."""
+def monthly(price: Price, processes: int, payment: Fraction = Fraction(0)) -> Fraction | None:
+    """Dollars a month, for each unit of `metric`, or each whole step, when it is a usage price.
+    `payment` is the average payment, for a price that takes a share of it."""
+    share = Fraction(0)
+    if price.percent:
+        if price.percent.value is None:
+            return None
+        share = Fraction(price.percent.value) / 100 * payment
+    if price.price is None:
+        return share
     if price.price.value is None or price.price.value.usd is None:
         return None
     months = {"hour": Fraction(HOURS_PER_MONTH), "month": Fraction(1), "year": Fraction(1, 12)}
-    already_monthly = price.metric in ("transfer_gb", "active_hours")
-    return (
+    return share + (
         Fraction(price.price.value.usd)
         * Fraction(price.units)
-        * (1 if already_monthly else months[price.per])
+        * (1 if price.metric in MONTHLY_TOTALS else months[price.per])
         * (processes if price.per_process else 1)
     )
+
+
+def _edge(fact: NumberFact | None) -> Fraction | None:
+    return None if fact is None or fact.value is None else Fraction(fact.value)
+
+
+def band_ends(price: Price) -> list[Fraction]:
+    return [edge for fact in (price.above, price.up_to) if (edge := _edge(fact)) is not None]
+
+
+def starts_at(plan: Plan, price: Price) -> Fraction:
+    """The use past which this price is charged."""
+    return max(included(plan, price.metric) or Fraction(0), _edge(price.above) or Fraction(0))
+
+
+def _charged_for(plan: Plan, price: Price, use: Fraction) -> Fraction:
+    end = _edge(price.up_to)
+    return max(Fraction(0), (use if end is None else min(use, end)) - starts_at(plan, price))
+
+
+def _not_covered(prices: list[Price], start: Fraction, use: Fraction) -> Fraction | None:
+    """Where the first use begins that is in no band. An end that is not known is reported on its
+    own, so it counts as far away here."""
+    covered = start
+    bands = [(_edge(p.above) or Fraction(0), _edge(p.up_to) or inf) for p in prices]
+    for low, high in sorted(bands):
+        if low <= covered < high:
+            if high == inf:
+                return None
+            covered = Fraction(high)
+    return covered if covered < use else None
 
 
 def step_of(price: Price) -> Fraction:
@@ -100,23 +144,27 @@ def _steps(price: Price, used: Fraction, smooth: Metric | None) -> Fraction:
 
 
 def _missing_price(price: Price) -> str:
-    if price.price.value is not None:
-        return f'The exchange rate for "{price.label}" is not known'
-    return not_proven(f'The price of "{price.label}"', price.price)
+    if price.price and price.price.value is None:
+        return not_proven(f'The price of "{price.label}"', price.price)
+    if price.percent and price.percent.value is None:
+        return not_proven(f'The percentage of "{price.label}"', price.percent)
+    return f'The exchange rate for "{price.label}" is not known'
 
 
 def _missing_limits(
     plan: Plan, usage: Usage, category: Category, processes: int
 ) -> dict[Metric, list[str]]:
     found: dict[Metric, list[str]] = {}
-    for metric, name in METRIC_NAMES.items():
-        if metric in ("memory_gb", "vcpu"):
+    for metric, use in usage.items():
+        if metric in SIZE_METRICS:
             continue  # They decide what fits, not what it costs
+        name = METRIC_NAMES[metric]
         missing: list[str] = []
-        limits, use = limits_on(plan, metric), usage[metric]
+        limits = limits_on(plan, metric)
+        needed = metric in KEY_METRICS[category] and (use > 0 or metric not in ONLY_WHEN_USED)
         prices = [p for p in plan.prices if p.metric == metric]
         priced = any(monthly(p, processes) is not None for p in prices)
-        if not limits and not priced and metric in KEY_METRICS[category]:
+        if not limits and not priced and needed:
             missing += [_missing_price(p) for p in prices] or [f"{name} limit is not stated"]
         for limit in limits:
             value = amount(limit)
@@ -129,6 +177,9 @@ def _missing_limits(
                     missing.append(f"Whether {full(metric, value)} is included is not stated")
             elif past(limit) == "pay_as_you_go" and use > value and not prices:
                 missing.append(f"The price past {full(metric, value)} is not stated")
+        start = included(plan, metric) or Fraction(0)
+        if prices and not missing and (gap := _not_covered(prices, start, use)) is not None:
+            missing.append(f"The price past {full(metric, gap)} is not stated")
         if missing:
             found[metric] = missing
     return found
@@ -151,13 +202,17 @@ def cost(
         if price.metric is not None:
             if price.metric in missing_limits:
                 continue  # How much is charged for is not known
-            used = max(Fraction(0), usage[price.metric] - (included(plan, price.metric) or 0))
+            used = _charged_for(plan, price, usage[price.metric])
             if used == 0:
                 continue
             used = _steps(price, used, smooth)
-        each = monthly(price, processes)
+        each = monthly(price, processes, usage.get("payment_usd", Fraction(0)))
         if each is None:
             missing.append(_missing_price(price))
+        elif price.above and price.above.value is None:
+            missing.append(not_proven(f'Where "{price.label}" starts', price.above))
+        elif price.up_to and price.up_to.value is None:
+            missing.append(not_proven(f'Where "{price.label}" ends', price.up_to))
         elif each and price.sold_in and price.sold_in.value is None:
             missing.append(not_proven(f'The step "{price.label}" is sold in', price.sold_in))
         elif price.kind == "minimum":

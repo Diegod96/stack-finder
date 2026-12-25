@@ -28,8 +28,14 @@ async def plan(db: Conn, name: str) -> Plan:
     return next(p for p in product.plans if p.name == name)
 
 
+def first_price(plan: Plan) -> MoneyFact:
+    price = plan.prices[0].price
+    assert price
+    return price
+
+
 async def price(db: Conn, name: str = "Small") -> Money:
-    value = (await plan(db, name)).prices[0].price.value
+    value = first_price(await plan(db, name)).value
     assert value
     return value
 
@@ -58,7 +64,7 @@ async def test_unchanged_pages_cost_nothing(db: Conn, web: Web) -> None:
     assert await states(db) == ["published"]
     small = await plan(db, "Small")
     assert small.prices_checked_at == web.now
-    assert small.prices[0].price.evidence[0].checked_at == web.now
+    assert first_price(small).evidence[0].checked_at == web.now
 
 
 async def test_other_changes_on_the_page_cost_nothing(db: Conn, web: Web) -> None:
@@ -75,7 +81,7 @@ async def test_a_small_move_is_published_without_ai(db: Conn, web: Web) -> None:
     assert await run(db) == ["acme-db/small: published, base 20 USD -> 24.5 USD"]
     assert web.asked == []
     assert await price(db) == Money(amount=Decimal("24.50"), currency="USD", usd=Decimal("24.50"))
-    assert (await plan(db, "Small")).prices[0].price.evidence[0].quote == "$24.50 / month"
+    assert first_price(await plan(db, "Small")).evidence[0].quote == "$24.50 / month"
     assert await states(db) == ["replaced", "published"]  # the old price is history
     assert await states(db, "acme-db/big") == ["published"]
 
@@ -220,7 +226,7 @@ async def test_a_price_approved_as_unknown_can_come_back(db: Conn, web: Web) -> 
     web.edit("$20 / month", "Contact us")
     await refresh(db)
     assert await store.approve(db, "acme-db/small")
-    assert (await plan(db, "Small")).prices[0].price.status == "unknown"
+    assert first_price(await plan(db, "Small")).status == "unknown"
     web.edit("Contact us", "Call us")
     assert await run(db) == []  # still unknown, so nothing to decide
     web.edit("Call us", "$20 / month")
@@ -279,7 +285,8 @@ async def test_a_held_price_survives_a_failed_page(db: Conn, web: Web) -> None:
     web.failing[PRICES] = "blocked"
     web.pages[DOCS] = "# Connecting\nSession locks are gone."
     await refresh(db)
-    assert (await store.held(db))["acme-db/small"].plan.prices[0].price.value != await price(db)
+    held = (await store.held(db))["acme-db/small"].plan
+    assert first_price(held).value != await price(db)
 
     web.failing.clear()
     await refresh(db)  # now both changes wait for one decision

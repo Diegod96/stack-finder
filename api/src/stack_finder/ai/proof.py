@@ -287,13 +287,14 @@ def _past_limit(text: str) -> set[str]:
 _POWER = {f"{letter}{i}b": n for n, letter in enumerate("kmgtp", 1) for i in ("", "i")}
 _NAMES = {"kilobyte": "kb", "megabyte": "mb", "gigabyte": "gb", "terabyte": "tb", "petabyte": "pb"}
 _NAMES |= {"sec": "second", "min": "minute", "hr": "hour"}
+_NAMES |= {"percent": "%", "percentage": "%"}
 _NAMES |= dict.fromkeys(["vcpu", "cpu", "core", "vcore", "processor"], "cpu")
 _TIMES = "second|minute|hour|day|week|month|year"
-_MEASURES = {*_POWER, *_TIMES.split("|"), "cpu", "bit"}
+_MEASURES = {*_POWER, *_TIMES.split("|"), "cpu", "bit", "%"}
 # "GB-hours", "CU-hours" and "GB/s" are units of their own, not GB or hours.
 _UNIT = (
     r"(?:(?:[KMGT]i?B|CU|v?CPU|core|compute units?)[\s-]?(?:hours?|hrs?)\b"
-    r"|[KMGT]i?[Bb]/s|[A-Za-z]+)"
+    r"|[KMGT]i?[Bb]/s|[A-Za-z]+|%)"
 )
 _QUANTITY = re.compile(
     rf"(?<![\d.,/])(?:(\d+)\s*/\s*(\d+)|({_NUMBER})(?:\s*([kKmMB]|thousand|million|billion)\b)?)"
@@ -409,6 +410,7 @@ _CHARGE = re.compile(
     rf"(?P<before>(?:{_CODE}\s*)?(?:{_SYMBOL})|{_CODE})\s*(?P<a>{_NUMBER})"
     rf"(?P<big>\s*(?:[kKmMB]|thousand|million|billion)\b)?(?P<after>\s*{_CODE}(?!\s*\d))?"
     rf"|(?P<b>{_NUMBER})\s*(?P<only>{_CODE}|[\u20ac\u00a3](?!\s*\d))"
+    rf"|(?P<cents>{_NUMBER})\s?\u00a2"
 )
 _FREE = re.compile(r"\b(?:free|included|unlimited)\b", re.I)
 _JUST_FREE = _PRICE_WORDS | _stems("free forever always plan tier is the per for no")
@@ -423,13 +425,15 @@ def _currency(marks: str) -> str | None:
 
 def _charges(text: str) -> list[tuple[Decimal | None, str | None]]:
     """Each amount with the currency written beside it."""
-    return [
-        (
-            None if m["big"] else _read(m["a"] or m["b"]),
-            _currency(" ".join(filter(None, (m["before"], m["after"], m["only"])))),
-        )
-        for m in _CHARGE.finditer(text)
-    ]
+    found: list[tuple[Decimal | None, str | None]] = []
+    for m in _CHARGE.finditer(text):
+        if m["cents"]:
+            cents = _read(m["cents"])
+            found.append((None if cents is None else cents / 100, "USD"))
+            continue
+        marks = " ".join(filter(None, (m["before"], m["after"], m["only"])))
+        found.append((None if m["big"] else _read(m["a"] or m["b"]), _currency(marks)))
+    return found
 
 
 _PERIOD = re.compile(

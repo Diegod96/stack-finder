@@ -23,7 +23,7 @@ from . import store
 from .job import name_of, refresh_rates, run
 from .logos import save_logos
 from .read import says, where_it_was
-from .vendors import Listing, Slot, facts, listings, money, shown, with_facts
+from .vendors import PRICE_PARTS, Listing, Slot, facts, listings, money, shown, with_facts
 
 # Its text is only there after JavaScript has run. The site exists for tests like this one.
 JS_PAGE = PageRequest(url="https://quotes.toscrape.com/js/")
@@ -55,8 +55,8 @@ def add_commands(parser: argparse.ArgumentParser) -> None:
     fix.add_argument("amount", type=_decimal)
     fix.add_argument("currency", type=str.upper, help="such as USD")
     fix.add_argument("--quote", required=True, help="copied from the page")
-    fix.add_argument("--url", required=True, help="one of the tool's pages in vendors.toml")
-    add("logos", "download the logos in vendors.toml again", _logos)
+    fix.add_argument("--url", required=True, help="one of the tool's pages in lists/")
+    add("logos", "download the logos in lists/ again", _logos)
 
 
 def _decimal(text: str) -> Decimal:
@@ -108,7 +108,7 @@ async def _held(args: argparse.Namespace) -> None:
         for plan_id, version in waiting.items():
             print(f"{plan_id}, since {version.since:%Y-%m-%d}: {version.because}")
             for slot, fact in facts(version.plan):
-                if isinstance(fact, MoneyFact) or slot.part == "sold_in":
+                if isinstance(fact, MoneyFact) or slot.part in PRICE_PARTS:
                     print(f"    {name_of(version.plan, slot)}: {shown(fact)}")
                     for e in fact.evidence:
                         print(f'        "{e.quote}" {e.url}')
@@ -121,7 +121,11 @@ async def _approve(args: argparse.Namespace) -> None:
         plan = await store.approve(conn, args.plan)
         if not plan:
             raise CommandError(f"{args.plan} is not held")
-    prices = ", ".join(f"{p.id} {shown(p.price)}" for p in plan.prices)
+    prices = ", ".join(
+        f"{slot.key if slot.part == 'price' else name_of(plan, slot)} {shown(fact)}"
+        for slot, fact in facts(plan)
+        if slot.part in ("price", "percent")
+    )
     print(f"{args.plan}: published with {prices}")
 
 
@@ -138,7 +142,7 @@ async def _correct(args: argparse.Namespace) -> None:
         next((s for s in listing.product.sources if s.url == args.url), None) if listing else None
     )
     if not listing or not source:
-        raise CommandError("The plan and the page must both be in vendors.toml")
+        raise CommandError("The plan and the page must both be in lists/")
     async with _database() as conn, page_reader(conn):
         await store.adopt_file(conn, listing)
         version = (await store.published(conn, listing.product.id)).get(args.plan)

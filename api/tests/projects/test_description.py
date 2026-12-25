@@ -5,11 +5,14 @@ import pytest
 from stack_finder.projects import read_project
 from stack_finder.shapes import BudgetTest, Need, ProjectSource
 
+from .conftest import shared_needs
+
 
 async def needs(text: str) -> dict[str, Need]:
     project = await read_project(ProjectSource(kind="description", text=text))
-    assert 5 <= len(project.needs) <= 8
-    return {need.id: need for need in project.needs}
+    shared = shared_needs(project)
+    assert 5 <= len(shared) <= 8
+    return {need.id: need for need in shared}
 
 
 async def test_what_is_said_is_kept_and_the_rest_is_unknown() -> None:

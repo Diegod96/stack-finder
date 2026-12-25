@@ -366,7 +366,8 @@ def test_only_missing_facts_are_asked_and_filled() -> None:
     failed = MoneyFact(status="failed", failure="blocked")
     filled = with_found(p, missing.found({"q0": failed, "q1": storage}))
     assert filled.plans[0].limits[0].value == storage
-    assert filled.plans[0].prices[0].price.status == "unknown"
+    price = filled.plans[0].prices[0].price
+    assert price and price.status == "unknown"
     assert plan.limits[0].value.status == "unknown"  # the original is untouched
 
 

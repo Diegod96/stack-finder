@@ -27,7 +27,7 @@ from ..shapes import (
     RunStep,
     SpendLimitReached,
 )
-from ..sizes import SIZES
+from ..sizes import for_category, sizes_for
 from .events import add_event
 from .missing import Found, Missing, with_found
 
@@ -176,10 +176,10 @@ class Steps:
         inputs = DecisionInputs(
             category=request.category,
             needs=request.project.needs,
-            size=request.size,
+            size=for_category(request.size, request.category),
             uses=[used.product_id for used in request.project.uses],
         )
-        return rules.decide(products, inputs, SIZES, now)
+        return rules.decide(products, inputs, sizes_for(request.category), now)
 
     async def recheck(self, state: State) -> State:
         """Read the prices of the likely winner and the runner-up again if they are a day old."""

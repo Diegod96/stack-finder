@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 from .. import ai, stories
 from ..db import Conn, database_url
 from ..shapes import Report, Run, RunEvent, RunRequest
-from ..sizes import SIZES
+from ..sizes import sizes_for
 from .steps import STOPPED, CannotRun, State, Steps, connect, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
@@ -205,7 +205,7 @@ async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> 
                 "created_at": state.get("decided_at"),
                 "project": request.project,
                 "products": products,
-                "sizes": SIZES,
+                "sizes": sizes_for(request.category),
                 "decision": state.get("decision"),
                 "explanation": state.get("explanation"),
                 "stories": found_stories,

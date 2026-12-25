@@ -11,15 +11,18 @@ from uuid import uuid4
 
 import httpx
 
+from ..categories import ABOUT, FEATURES
 from ..shapes import Project, ProjectSource
 from .code import Repo, analyse, could_be_code, kind_of, reading_order
-from .needs import FEATURES, build_needs
+from .needs import build_needs
 from .net import ProjectNotReadable, read_limited
 
 API = "https://api.github.com"
 # Public files at a commit. Needs no login, and does not use up the 60 free API calls an hour.
 RAW = "https://raw.githubusercontent.com"
 MAX_FILES = {"manifest": 20, "config": 20, "readme": 3, "database": 40, "source": 150}
+# More source files for each category with its own needs, when the ones above are not all of them.
+MORE_FILES = 10
 MAX_FILE_BYTES = 200_000
 AT_ONCE = 16
 TIMEOUT_S = 60
@@ -53,7 +56,7 @@ async def read_github(source: ProjectSource) -> Project:
             tree = (await _api(client, f"/repos/{full_name}/git/trees/{commit}?recursive=1")).json()
             if tree["truncated"]:
                 unknowns.append("The project is too big for GitHub to list, so files were missed")
-            files, left_out, partial, linked = await _read_files(
+            files, more, left_out, partial, linked = await _read_files(
                 client, full_name, commit, tree["tree"]
             )
     except TimeoutError as error:
@@ -64,7 +67,7 @@ async def read_github(source: ProjectSource) -> Project:
     if tree["truncated"]:
         partial |= MAX_FILES.keys()
     partial.discard("readme")  # It says how to run the app, not what the app needs.
-    repo = Repo(full_name, commit, files, partial, linked)
+    repo = Repo(full_name, commit, files, partial, linked, more)
     findings = await asyncio.to_thread(analyse, repo)
     needs, notes = build_needs(findings.clues, sqlite=findings.sqlite)
     unknowns += [*left_out, *findings.unknowns, *notes]
@@ -116,9 +119,9 @@ async def _api(
 
 async def _read_files(
     client: httpx.AsyncClient, full_name: str, commit: str, tree: list[dict[str, Any]]
-) -> tuple[dict[str, str], list[str], set[str], str]:
-    """The chosen files, a note for everything left out, the kinds not all read, and the linked
-    Dockerfile."""
+) -> tuple[dict[str, str], dict[str, str], list[str], set[str], str]:
+    """The chosen files, more files for the categories with their own needs, a note for everything
+    left out, the kinds not all read, and the linked Dockerfile."""
     groups: dict[str, list[str]] = {kind: [] for kind in MAX_FILES}
     too_big: list[str] = []
     partial: set[str] = set()
@@ -172,12 +175,22 @@ async def _read_files(
     if too_big:
         notes.append(f"Too big to read: {_some(too_big)}")
 
-    texts = await asyncio.gather(*(read(path) for path in chosen))
-    files = {path: text for path, text in zip(chosen, texts, strict=True) if text is not None}
+    rest = groups["source"][MAX_FILES["source"] :]
+    more = [
+        path
+        for about in ABOUT.values()
+        for path in [p for p in rest if about.read_first.search(p)][:MORE_FILES]
+    ]
+    more = list(dict.fromkeys(more))
+
+    paths = [*chosen, *more]
+    texts = dict(zip(paths, await asyncio.gather(*map(read, paths)), strict=True))
+    files = {path: text for path in chosen if (text := texts[path]) is not None}
+    extra = {path: text for path in more if (text := texts[path]) is not None}
     if failed := [path for path in chosen if path not in files]:
         notes.append(f"Could not be read: {_some(failed)}")
         partial |= {kind for path in failed if (kind := kind_of(path))}
-    return files, notes, partial, linked
+    return files, extra, notes, partial, linked
 
 
 def _some(paths: list[str]) -> str:

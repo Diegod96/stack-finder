@@ -1,4 +1,4 @@
-"""Reads the hand-kept list in vendors.toml into the shared shapes."""
+"""Reads the hand-kept lists in lists/ into the shared shapes."""
 
 import tomllib
 from collections.abc import Iterator
@@ -9,7 +9,10 @@ from importlib.resources import files
 from typing import Any, NamedTuple
 
 from ..shapes import (
+    METRICS,
+    SIZE_METRICS,
     AnyFact,
+    Category,
     Limit,
     Money,
     MoneyFact,
@@ -27,7 +30,15 @@ type Rates = dict[str, tuple[Decimal, date]]
 
 NOT_STATED = "The page does not say"
 
-_GB = {"GB": Decimal(1), "GiB": Decimal("1.073741824")}
+# In lists/, without .toml, in the order the tools are shown.
+_LISTS = ("databases", "app_hosting", "servers", "logins", "payments", "email", "ai_models")
+
+_GB = {
+    "GB": Decimal(1),
+    "GiB": Decimal("1.073741824"),
+    "TB": Decimal(1000),
+    "TiB": Decimal("1099.511627776"),
+}
 """How many GB each `unit` in the list is."""
 
 
@@ -72,11 +83,17 @@ def shown(fact: AnyFact) -> str:
     )
 
 
+PRICE_PARTS = ("percent", "above", "up_to", "sold_in")
+"""The facts of a price beside its amount."""
+
+
 def facts(plan: Plan) -> Iterator[tuple[Slot, AnyFact]]:
     for price in plan.prices:
-        yield Slot("price", price.id), price.price
-        if price.sold_in:
-            yield Slot("sold_in", price.id), price.sold_in
+        if price.price:
+            yield Slot("price", price.id), price.price
+        for part in PRICE_PARTS:
+            if fact := getattr(price, part):
+                yield Slot(part, price.id), fact
     for i, limit in enumerate(plan.limits):
         yield Slot("limit", str(i)), limit.value
         if limit.past_limit:
@@ -94,8 +111,8 @@ def with_facts(plan: Plan, new: dict[Slot, AnyFact]) -> Plan:
     data = plan.model_dump()
     for (part, key), fact in new.items():
         value = fact.model_dump()
-        if part == "price":
-            next(p for p in data["prices"] if p["id"] == key)["price"] = value
+        if part in ("price", "percent", "above", "up_to"):
+            next(p for p in data["prices"] if p["id"] == key)[part] = value
         elif part == "sold_in":
             _new_step(next(p for p in data["prices"] if p["id"] == key), value)
         elif part == "limit":
@@ -120,13 +137,28 @@ def _new_step(price: dict[str, Any], new: dict[str, Any]) -> None:
 
 @cache
 def listings() -> dict[str, Listing]:
-    return parse((files(__package__) / "vendors.toml").read_text())
+    folder = files(__package__) / "lists"
+    rates = (folder / "rates.toml").read_text()
+    found: dict[str, Listing] = {}
+    for name in _LISTS:
+        # The shared part goes last, so that a mistake is reported on its line in the list.
+        more = parse(f"{(folder / f'{name}.toml').read_text()}\n{rates}")
+        if twice := found.keys() & more.keys():
+            raise ValueError(f"listed twice: {sorted(twice)}")
+        found |= more
+    return found
+
+
+def offered() -> list[Category]:
+    """The categories with at least one tool."""
+    have = {x.product.category for x in listings().values()}
+    return [category for category in METRICS if category in have]
 
 
 def parse(text: str) -> dict[str, Listing]:
     data = tomllib.loads(text, parse_float=Decimal)
     rates: Rates = {name: (rate["usd"], rate["date"]) for name, rate in data["rates"].items()}
-    return {raw["id"]: _listing(raw, rates) for raw in data["product"]}
+    return {raw["id"]: _listing(raw, rates) for raw in data.get("product", [])}
 
 
 def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
@@ -143,7 +175,7 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
         value = entry.get("value")
         if slot.part in ("price", "first_paid", "free_up_to") and value is not None:
             value = money(Decimal(value), entry.get("currency", "USD"), rates)
-        elif slot.part in ("limit", "sold_in") and value is not None:
+        elif slot.part in ("limit", "sold_in", "above", "up_to") and value is not None:
             value *= _GB[entry.get("unit", "GB")]
         status = entry.get("status") or ("unknown" if value is None else "verified")
         return {
@@ -162,11 +194,13 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
         }
 
     def price(p: dict[str, Any], plan_id: str, name: str) -> Price:
-        sold_in = (
-            NumberFact.model_validate(fact(p["sold_in"], plan_id, Slot("sold_in", p["id"]), name))
-            if "sold_in" in p
-            else None
-        )
+        parts = {
+            part: NumberFact.model_validate(fact(p[part], plan_id, Slot(part, p["id"]), name))
+            for part in PRICE_PARTS
+            if part in p
+        }
+        sold_in = parts.get("sold_in")
+        only_a_share = "percent" in p and not p.keys() & {"value", "quote", "status", "note"}
         step = sold_in.value if sold_in and sold_in.value else Decimal(1)
         return Price(
             **{k: p[k] for k in ("id", "label")},
@@ -176,7 +210,12 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
             units=p.get("units", 1) * step / _GB[p.get("unit", "GB")],
             offsets=p.get("offsets"),
             per_process=p.get("per_process", False),
-            price=MoneyFact.model_validate(fact(p, plan_id, Slot("price", p["id"]), name)),
+            price=None
+            if only_a_share
+            else MoneyFact.model_validate(fact(p, plan_id, Slot("price", p["id"]), name)),
+            percent=parts.get("percent"),
+            above=parts.get("above"),
+            up_to=parts.get("up_to"),
             sold_in=sold_in,
             smallest_step=p.get("smallest_step"),
         )
@@ -190,7 +229,7 @@ def _listing(raw: dict[str, Any], rates: Rates) -> Listing:
                 metric=x["metric"],
                 value=NumberFact.model_validate(fact(x, plan_id, Slot("limit", str(i)), name)),
                 past_limit=None
-                if x["metric"] in ("memory_gb", "vcpu")
+                if x["metric"] in SIZE_METRICS
                 else PastLimitFact.model_validate(
                     fact(x.get("past", {}), plan_id, Slot("past", str(i)), name)
                 ),

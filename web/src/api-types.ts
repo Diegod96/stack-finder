@@ -11,8 +11,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Sizes */
+        /**
+         * Get Sizes
+         * @description With the amounts of every category. A run or a decision needs only those of its own.
+         */
         get: operations["get_sizes_api_sizes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Categories
+         * @description The kinds of tool there is something to choose from.
+         */
+        get: operations["get_categories_api_categories_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -179,7 +202,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours";
+            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
             /** Limit */
             limit: number;
             /** Usage */
@@ -311,7 +334,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "database" | "app_hosting" | "server";
+            category: "database" | "app_hosting" | "server" | "logins" | "payments" | "email" | "ai_models";
             /** Needs */
             needs: components["schemas"]["Need"][];
             size: components["schemas"]["Size"];
@@ -382,20 +405,21 @@ export interface components {
              * Feature
              * @enum {string}
              */
-            feature: "postgres" | "mysql" | "session_locks" | "listen_notify" | "pgvector" | "backups" | "always_on" | "docker" | "websockets" | "background_workers" | "persistent_disk" | "root_access" | "public_ipv4" | "us_region" | "eu_region";
+            feature: "postgres" | "mysql" | "session_locks" | "listen_notify" | "pgvector" | "backups" | "always_on" | "docker" | "websockets" | "background_workers" | "persistent_disk" | "root_access" | "public_ipv4" | "us_region" | "eu_region" | "social_login" | "passkeys" | "mfa" | "organizations" | "enterprise_sso" | "subscriptions" | "usage_billing" | "merchant_of_record" | "marketplace_payouts" | "smtp" | "email_webhooks" | "inbound_email" | "marketing_email" | "image_input" | "tool_use" | "structured_output" | "no_training";
         };
         /**
          * Flip
          * @description The number that changes the pick with the smallest relative move, all else held still.
          *
-         *     `to_value` is rounded to 2 decimals, away from `from_value`, so the pick really changes there.
+         *     `to_value` is rounded to 2 decimals, or to a whole number for things that are counted, such as
+         *     emails. It is rounded away from `from_value`, so the pick really changes there.
          */
         Flip: {
             /**
              * Metric
              * @enum {string}
              */
-            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours";
+            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
             /** From Value */
             from_value: number;
             /** To Value */
@@ -443,8 +467,8 @@ export interface components {
          * @description How much of `metric` a plan gives.
          *
          *     A plan can have two limits on one metric: an included amount that is `pay_as_you_go`,
-         *     and a ceiling that is `cutoff` or `pause`. memory_gb and vcpu are the size of the
-         *     machine, so `past_limit` is None for them. An amount above a ceiling does not fit.
+         *     and a ceiling that is `cutoff` or `pause`. SIZE_METRICS are how big one thing is, such as
+         *     the machine, so `past_limit` is None for them. An amount above a ceiling does not fit.
          *     An amount above a limit whose `past_limit` is unknown means the bill is unknown.
          *
          *     active_hours is always the project's busy hours. An allowance in vendor units is divided
@@ -456,7 +480,7 @@ export interface components {
              * Metric
              * @enum {string}
              */
-            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours";
+            metric: "memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok";
             value: components["schemas"]["NumberFact"];
             past_limit: components["schemas"]["PastLimitFact"] | null;
         };
@@ -509,7 +533,7 @@ export interface components {
             /** Label */
             label: string;
             /** Categories */
-            categories: ("database" | "app_hosting" | "server")[];
+            categories: ("database" | "app_hosting" | "server" | "logins" | "payments" | "email" | "ai_models")[];
             /** Test */
             test: components["schemas"]["FeatureTest"] | components["schemas"]["BudgetTest"];
             /**
@@ -681,6 +705,9 @@ export interface components {
          *     usage: `price` x `units` x how much of `metric` is used past the plan's
          *     `pay_as_you_go` limit for that metric, or all of it if there is no such limit.
          *     With `sold_in`: `price` x `units` x how many whole steps that takes.
+         *     With `percent`: each payment costs `price` x `units`, plus that share of `payment_usd`.
+         *     With `above` or `up_to`: only the use between the two is charged at this price. A price
+         *     that changes with use is one Price for each band. Use that no band covers has no known price.
          */
         Price: {
             /** Id */
@@ -696,17 +723,17 @@ export interface components {
              * Metric
              * @description Set for usage only
              */
-            metric?: ("memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours") | null;
+            metric?: ("memory_gb" | "vcpu" | "storage_gb" | "transfer_gb" | "active_hours" | "monthly_users" | "sso_connections" | "payments" | "payment_usd" | "emails" | "emails_per_day" | "input_mtok" | "output_mtok" | "prompt_ktok") | null;
             /**
              * Per
-             * @description Turned into months: hour x 730, year / 12. Ignored for transfer_gb and active_hours, which are already monthly totals
+             * @description Turned into months: hour x 730, year / 12. Ignored for MONTHLY_TOTALS, such as transfer_gb and emails
              * @default month
              * @enum {string}
              */
             per: "hour" | "month" | "year";
             /**
              * Units
-             * @description Vendor units this plan uses, e.g. 0.25 when a price is per compute unit and this plan is a quarter of one. Keeps `price` equal to the quote. With `sold_in`, the vendor units in one whole step
+             * @description Vendor units this plan uses, e.g. 0.25 when a price is per compute unit and this plan is a quarter of one, or 0.001 when it is per 1,000 emails. Keeps `price` equal to the quote. With `sold_in`, the vendor units in one whole step
              * @default 1
              */
             units: number;
@@ -721,7 +748,14 @@ export interface components {
              * @default false
              */
             per_process: boolean;
-            price: components["schemas"]["MoneyFact"];
+            /** @description None only when `percent` is the whole price */
+            price: components["schemas"]["MoneyFact"] | null;
+            /** @description Usage of `payments` only: the share of each payment, 2.9 for 2.9% */
+            percent?: components["schemas"]["NumberFact"] | null;
+            /** @description Usage only: this price starts past this much total use a month, counted from 0 and with what is included. If not verified, the bill is unknown */
+            above?: components["schemas"]["NumberFact"] | null;
+            /** @description Usage only: this price ends at this much total use a month */
+            up_to?: components["schemas"]["NumberFact"] | null;
             /** @description Usage only: sold in whole steps of this many, so what is charged for rounds up. 10 for storage added 10 GB at a time. If not verified, the bill is unknown */
             sold_in?: components["schemas"]["NumberFact"] | null;
             /**
@@ -745,7 +779,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "database" | "app_hosting" | "server";
+            category: "database" | "app_hosting" | "server" | "logins" | "payments" | "email" | "ai_models";
             /** Url */
             url: string;
             /** Logo Url */
@@ -905,7 +939,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "database" | "app_hosting" | "server";
+            category: "database" | "app_hosting" | "server" | "logins" | "payments" | "email" | "ai_models";
             size: components["schemas"]["Size"];
             /**
              * Product Ids
@@ -927,7 +961,7 @@ export interface components {
             label: string;
             /**
              * Usage
-             * @description All five metrics, every time
+             * @description Every amount in METRICS for at least one category
              */
             usage: {
                 [key: string]: components["schemas"]["Estimate"];
@@ -1052,10 +1086,30 @@ export interface operations {
             };
         };
     };
+    get_categories_api_categories_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": ("database" | "app_hosting" | "server" | "logins" | "payments" | "email" | "ai_models")[];
+                };
+            };
+        };
+    };
     get_products_api_products_get: {
         parameters: {
             query?: {
-                category?: ("database" | "app_hosting" | "server") | null;
+                category?: ("database" | "app_hosting" | "server" | "logins" | "payments" | "email" | "ai_models") | null;
             };
             header?: never;
             path?: never;

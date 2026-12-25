@@ -6,12 +6,13 @@ import logging
 import re
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
-from typing import Any, NamedTuple
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 from psycopg.types.json import Jsonb
 
+from ..categories import ABOUT, GENERIC
 from ..db import Conn
 from ..shapes import Product, Story
 from .referrals import has_referral_link
@@ -23,26 +24,7 @@ KEEP_FOR = timedelta(hours=24)
 TIMEOUT_S = 10
 AT_ONCE = 5
 
-
-class Generic(NamedTuple):
-    """A name that is also an everyday word. The name alone proves nothing."""
-
-    query: str
-    sites: tuple[str, ...]
-    context: re.Pattern[str]
-    """One of these beside the name in a title means the product."""
-
-
-_HOSTING = re.compile(r"\b(?:heroku|hosting|paas|vercel|netlify|fly\.io)\b", re.I)
-_GENERIC = {
-    "neon": Generic(
-        "Neon Postgres",
-        ("neon.com", "neon.tech"),
-        re.compile(r"\b(?:postgres(?:ql)?|databases?)\b", re.I),
-    ),
-    "render": Generic("render.com", ("render.com",), _HOSTING),
-    "railway": Generic("railway.com", ("railway.com",), _HOSTING),
-}
+_GENERIC = GENERIC | {k: v for about in ABOUT.values() for k, v in about.generic.items()}
 
 
 async def fetch_hn(

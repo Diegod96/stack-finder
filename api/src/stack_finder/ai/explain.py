@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from ..categories import ABOUT
 from ..db import Conn
 from ..shapes import (
     HOURS_PER_MONTH,
@@ -84,13 +85,14 @@ async def explain(
     text = json.dumps(facts, ensure_ascii=False)
     picked = next((p.name for p in products for plan in p.plans if plan.id == decision.pick), None)
     urls = {fact["url"] for fact in facts["pick"]["facts"]} if facts["pick"] else set[str]()
+    about = ABOUT.get(decision.inputs.category)
     for model in (CHEAP, STRONG):
         reply = await ask(
             conn,
             scope,
             purpose="explain",
             model=model,
-            system=SYSTEM,
+            system=SYSTEM + (about.explain if about else ""),
             content=[{"type": "text", "text": text}],
             schema=SCHEMA,
         )
@@ -101,10 +103,12 @@ async def explain(
         words = f"{result.why} {result.setup_tip}"
         names_pick = picked is None or picked.casefold() in result.why.casefold()
         contradicts = "sleep" in decision.summary and _STAYS_ON.search(words)
+        forbidden = about and about.never_say and about.never_say.search(words)
         if (
             result.why.strip()
             and names_pick
             and not contradicts
+            and not forbidden
             and _numbers(words) <= _numbers(text)
         ):
             if result.setup_tip_url not in urls:
@@ -203,6 +207,9 @@ def _proof(decision: Decision, plan: Plan, result: PlanResult, needs: list[Need]
 
     for price in plan.prices:
         add(price.label, price.price)
+        add(f"{price.label}, share of each payment", price.percent)
+        add(f"{price.label}, starts past", price.above)
+        add(f"{price.label}, ends at", price.up_to)
         add(f"{price.label}, sold in steps", price.sold_in)
     add("free up to", plan.free_up_to)
     for limit in plan.limits:

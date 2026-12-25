@@ -1,3 +1,4 @@
+import asyncio
 import socket
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -12,11 +13,16 @@ from pydantic import ValidationError
 from stack_finder import workflow
 from stack_finder.app import app
 from stack_finder.db import Conn, migrate
+from stack_finder.prices import store, vendors
 from stack_finder.sample import demo_report, sample_decisions, sample_report
 from stack_finder.shapes import (
+    METRICS,
+    DecisionInputs,
+    Estimate,
     Evidence,
     Fact,
     Flip,
+    Metric,
     Money,
     MoneyFact,
     NumberFact,
@@ -27,6 +33,7 @@ from stack_finder.shapes import (
     ReaderSettings,
     Report,
     Section,
+    Size,
 )
 
 SAMPLE_PROJECT = Path(__file__).parent / "fixtures" / "sample-project"
@@ -250,6 +257,54 @@ async def test_api_serves_the_sample(db_url: str, monkeypatch: pytest.MonkeyPatc
             assert (await client.post("/api/runs", json=run_req)).status_code == 202
         finally:
             await workflow.stop_background_runs()
+
+
+async def test_a_category_with_no_tools_is_not_offered_and_breaks_nothing(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    listed = {i: x for i, x in vendors.listings().items() if x.product.category == "database"}
+    for module in (vendors, store):
+        monkeypatch.setattr(module, "listings", lambda: listed)
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        assert (await client.get("/api/categories")).json() == ["database"]
+        report = (await client.get("/api/reports/sample")).json()
+        for category in METRICS:
+            products = await client.get("/api/products", params={"category": category})
+            assert products.status_code == 200
+            assert bool(products.json()) == (category == "database")
+        size = (await client.get("/api/sizes")).json()[0]
+        # The saved report has no amounts for payments, so there is nothing to decide with.
+        body = {
+            "report_id": "sample",
+            "inputs": {"category": "payments", "needs": [], "size": size},
+        }
+        assert (await client.post("/api/decide", json=body)).status_code == 422
+        run = {"project": report["project"], "category": "payments", "size": size}
+        got: dict[str, Any] = {}
+        try:
+            created = await client.post("/api/runs", json=run)
+            assert created.status_code == 202
+            for _ in range(200):
+                got = (await client.get(f"/api/runs/{created.json()['id']}")).json()
+                if got["status"] != "running":
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            await workflow.stop_background_runs()
+        assert got["status"] == "failed" and "no" in got["error"].lower() and got["cost_usd"] == 0
+
+
+def test_a_size_needs_the_amounts_of_one_category() -> None:
+    old: dict[Metric, Estimate] = {
+        m: Estimate(low=Decimal(1), value=Decimal(1), high=Decimal(1)) for m in METRICS["database"]
+    }
+    size = Size(name="demo", label="Demo", usage=old)
+    assert [c for c in METRICS if size.covers(c)] == ["database", "app_hosting", "server"]
+    with pytest.raises(ValidationError):
+        Size(name="demo", label="Demo", usage={"memory_gb": size.usage["memory_gb"]})
+    with pytest.raises(ValidationError):
+        DecisionInputs(category="email", needs=[], size=size)
 
 
 def test_tests_are_offline() -> None:

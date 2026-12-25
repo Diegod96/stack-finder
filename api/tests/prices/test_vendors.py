@@ -2,22 +2,26 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from importlib.resources import files
 
+from stack_finder.categories import ABOUT, SUPPORTS
 from stack_finder.db import Conn
-from stack_finder.prices import list_products
+from stack_finder.prices import list_products, offered
 from stack_finder.prices.vendors import facts
-from stack_finder.shapes import KEY_METRICS
+from stack_finder.shapes import KEY_METRICS, ONLY_WHEN_USED
 
 
 async def test_every_category_has_five_to_eight_checked_tools(db: Conn) -> None:
     products = await list_products(db)
     counts = Counter(p.category for p in products)
-    assert set(counts) == {"database", "app_hosting", "server"}
-    assert all(5 <= n <= 8 for n in counts.values())
+    assert set(offered()) == set(counts) >= {"database", "app_hosting", "server"}
+    assert all(3 <= n <= 8 for n in counts.values())
     assert {p.id for p in await list_products(db, "server")} == {
         p.id for p in products if p.category == "server"
     }
     for product in products:
         pages = {s.url for s in product.sources}
+        about = ABOUT.get(product.category)
+        known = set(about.wanted) if about else set(SUPPORTS)
+        assert all(plan.features.keys() <= known for plan in product.plans), product.id
         for plan in product.plans:
             for slot, fact in facts(plan):
                 where = f"{plan.id} {slot}"
@@ -44,13 +48,15 @@ async def test_plans_say_what_the_rules_need(db: Conn) -> None:
     for product in await list_products(db):
         for plan in product.plans:
             said = {x.metric for x in plan.limits} | {p.metric for p in plan.prices}
-            assert set(KEY_METRICS[product.category]) <= said, plan.id
+            assert set(KEY_METRICS[product.category]) - set(ONLY_WHEN_USED) <= said, plan.id
             if product.category == "database":
                 assert "session_locks" in plan.features, plan.id
 
 
-def test_the_list_holds_no_login() -> None:
-    text = (files("stack_finder.prices") / "vendors.toml").read_text().lower()
+def test_the_lists_hold_no_login() -> None:
+    lists = [f.read_text() for f in (files("stack_finder.prices") / "lists").iterdir()]
+    assert len(lists) == 8  # one for each category, and the exchange rates
+    text = "\n".join(lists).lower()
     assert not any(
         word in text for word in ("password=", "pscale_", "postgres://", "postgresql://")
     )

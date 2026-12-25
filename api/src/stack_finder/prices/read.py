@@ -18,6 +18,7 @@ _SIGNS = {"$": "USD", "€": "EUR", "£": "GBP"}
 _CODE = re.compile(r"\b(?:USD|EUR|GBP)\b")
 _CODE_FIRST = re.compile(rf"\b(USD|EUR|GBP)\s*({_NUMBER})")
 _CODE_LAST = re.compile(rf"({_NUMBER})\s*(USD|EUR|GBP)\b")
+_CENTS = re.compile(rf"({_NUMBER})\s?¢")
 _WORD = re.compile(r"\w+|[^\w\s]")
 _NOT_TEXT = re.compile(r"[*`|#~\\]|^\s*[-+•]\s+|^[\s|:-]+$", re.MULTILINE)
 _LINK = re.compile(r"!?\[([^\[\]]*)\]\([^()\s]*\)")
@@ -110,6 +111,7 @@ def says(quote: str, amount: Decimal, currency: str) -> bool:
     codes = set(_CODE.findall(quote))
     found = {(_amount(n), code) for code, n in _CODE_FIRST.findall(quote)}
     found |= {(_amount(n), code) for n, code in _CODE_LAST.findall(quote)}
+    found |= {(_amount(n) / 100, "USD") for n in _CENTS.findall(quote)}
     for price in _PRICE.finditer(quote):
         # A price field in JSON has no sign. It is in dollars unless the quote names a currency.
         sign = _SIGNS.get(price["mark"][0])

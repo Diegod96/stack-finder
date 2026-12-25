@@ -1,5 +1,6 @@
 // Turns the API's facts into words. Nothing here ranks or prices a plan.
 import type {
+  Category,
   CellStatus,
   Decision,
   DecisionInputs,
@@ -15,18 +16,32 @@ import type {
   Report,
   Story,
 } from "./api";
+import { ABOUT } from "./categories/index.ts";
 
-export const METRICS: Record<Metric, { name: string; unit: string }> = {
-  memory_gb: { name: "Memory", unit: "GB" },
-  storage_gb: { name: "Storage", unit: "GB" },
-  transfer_gb: { name: "Data transfer", unit: "GB a month" },
-  active_hours: { name: "Busy hours", unit: "hours a month" },
-  vcpu: { name: "Processors", unit: "in use on average" },
+/** `many` and `one` follow the number, `box` is beside the box to type in, `per` is in a price. */
+export const METRICS: Record<Metric, { name: string; many: string; one?: string; box: string; per: string }> = {
+  memory_gb: { name: "Memory", many: "GB", box: "GB", per: "GB of memory" },
+  storage_gb: { name: "Storage", many: "GB", box: "GB", per: "GB" },
+  transfer_gb: { name: "Data transfer", many: "GB", box: "GB / mo", per: "GB" },
+  active_hours: { name: "Busy hours", many: "hours", box: "hours / mo", per: "busy hour" },
+  vcpu: { name: "Processors", many: "processors", one: "processor", box: "", per: "processor" },
+  monthly_users: { name: "Monthly users", many: "users", one: "user", box: "users / mo", per: "user" },
+  sso_connections: { name: "Company sign-in", many: "companies", one: "company", box: "companies", per: "company" },
+  payments: { name: "Payments", many: "payments", one: "payment", box: "a month", per: "payment" },
+  payment_usd: { name: "Average payment", many: "dollars", box: "", per: "dollar" },
+  emails: { name: "Emails", many: "emails", one: "email", box: "a month", per: "email" },
+  emails_per_day: { name: "Daily emails", many: "emails", one: "email", box: "a day", per: "email a day" },
+  input_mtok: { name: "Input tokens", many: "million input tokens", box: "million / mo", per: "million input tokens" },
+  output_mtok: { name: "Output tokens", many: "million output tokens", box: "million / mo", per: "million output tokens" },
+  prompt_ktok: { name: "Longest prompt", many: "thousand tokens", box: "thousand tokens", per: "thousand tokens" },
 };
-export const METRIC_NAMES = Object.keys(METRICS) as Metric[];
+/** How big one thing is. Nothing happens "past" these: a bigger one does not fit. */
+export const SIZE_METRICS: Metric[] = ["memory_gb", "vcpu", "prompt_ktok"];
+/** Things nobody has half of. */
+export const COUNTED: Metric[] = ["monthly_users", "sso_connections", "payments", "emails", "emails_per_day"];
+/** Totals for a month already, so a price's `per` means nothing for them. */
+const MONTHLY_TOTALS: Metric[] = ["transfer_gb", "active_hours", "payments", "emails", "input_mtok", "output_mtok"];
 
-export const CATEGORIES = { database: "database", app_hosting: "app host", server: "server" };
-export const CATEGORY_TITLES = { database: "Database", app_hosting: "App hosting", server: "Server" };
 export const LEVELS: Record<Need["level"], string> = {
   must: "Must have",
   nice: "Nice to have",
@@ -95,8 +110,10 @@ export function amount(metric: Metric, value: number): string {
   if ((metric === "storage_gb" || metric === "transfer_gb") && gib > 0 && same(value / GIB, gib)) {
     return `${number(value, 2)} GB (${number(gib)} GiB)`;
   }
-  if (metric === "vcpu") return `${number(value)} ${value === 1 ? "processor" : "processors"}`;
-  return `${number(value)} ${metric === "active_hours" ? "hours" : "GB"}`;
+  if (metric === "payment_usd") return money(value);
+  if (metric === "prompt_ktok" && value >= 1000) return `${number(value / 1000)} million tokens`;
+  const { many, one } = METRICS[metric];
+  return `${number(value)} ${value === 1 && one ? one : many}`;
 }
 
 /** The busy hours are not used when the project must never sleep: the bill is for all month. */
@@ -219,14 +236,6 @@ export function vendorPrice(value: Money, per: string): string {
   return `${own}, about ${money(value.usd)} at ${value.usd_rate} on ${day(value.usd_rate_date)}`;
 }
 
-const PER = {
-  memory_gb: "GB of memory",
-  storage_gb: "GB",
-  transfer_gb: "GB",
-  active_hours: "busy hour",
-  vcpu: "processor",
-};
-
 /** What the vendor counts in: "GB", "GiB", "TB". Undefined when it is something else. */
 function vendorUnit(price: Price): { name: string; holds: number } | undefined {
   if (price.metric !== "storage_gb" && price.metric !== "transfer_gb") return undefined;
@@ -247,38 +256,56 @@ function stepWords(price: Price, unit?: { name: string; holds: number }): string
 
 const PERIOD = { hour: "an hour", month: "a month", year: "a year" };
 
+/** ", past 50,000 users", ", up to 50,000 users" or both. */
+function bandWords({ metric, above, up_to }: Price): string {
+  const end = (fact: Price["above"]) => (fact?.value == null ? "an unknown amount" : amount(metric!, fact.value));
+  return (above ? `, past ${end(above)}` : "") + (up_to ? `, up to ${end(up_to)}` : "");
+}
+
 /** What the price is for: "per GB a month", "a month, for each process". */
 function perWords(price: Price): string {
-  // Transfer and busy hours are monthly totals already, so `per` means nothing for them.
-  const total = price.metric === "transfer_gb" || price.metric === "active_hours";
+  const total = !!price.metric && MONTHLY_TOTALS.includes(price.metric);
   const unit = vendorUnit(price);
   // Without a unit we know the name of, say how much one vendor unit buys.
-  const buys = price.sold_in?.value ? price.sold_in.value / price.units : null;
+  const many = !!price.metric && COUNTED.includes(price.metric) && price.units < 1;
+  const buys = price.sold_in?.value ? price.sold_in.value / price.units : many ? Math.round(1 / price.units) : null;
   const block = !unit && buys && !same(buys, 1) ? amount(price.metric!, buys) : null;
-  const per = price.metric ? `per ${unit?.name ?? block ?? PER[price.metric]}` : "";
+  const per = price.metric ? `per ${unit?.name ?? block ?? METRICS[price.metric].per}` : "";
   return (
     [per, total ? "" : PERIOD[price.per]].filter(Boolean).join(" ") +
     (unit || buys || price.units === 1 ? "" : `, times ${number(price.units, 20)} vendor units`) +
     stepWords(price, unit) +
+    bandWords(price) +
     (price.per_process ? ", for each process" : "")
   );
 }
 
+/** "2.9% + ", or nothing for a price without a percentage. */
+const shareWords = (price: Price) => (price.percent?.value == null ? "" : `${number(price.percent.value)}% + `);
+const justShare = (price: Price) =>
+  price.percent?.value == null ? undefined : `${number(price.percent.value)}% of each payment${bandWords(price)}`;
+
 /** "€6.00 a month, about $7.02 at ...", or nothing when the price is not verified. */
 export function priceWords(price: Price): string | undefined {
-  return price.price.value ? vendorPrice(price.price.value, perWords(price)) : undefined;
+  if (!price.price) return justShare(price);
+  if (!price.price.value || (price.percent && price.percent.value == null)) return undefined;
+  return shareWords(price) + vendorPrice(price.price.value, perWords(price));
 }
 
 function priceQuotes(price: Price): Quote[] {
   const words = priceWords(price);
   return [
-    ...price.price.evidence.map((evidence) => ({ about: price.label, evidence, price: words })),
+    ...[price.price, price.percent].flatMap((fact) =>
+      (fact?.evidence ?? []).map((evidence) => ({ about: price.label, evidence, price: words })),
+    ),
+    ...(price.above?.evidence ?? []).map((evidence) => ({ about: `${price.label}, where it starts`, evidence })),
+    ...(price.up_to?.evidence ?? []).map((evidence) => ({ about: `${price.label}, where it ends`, evidence })),
     ...(price.sold_in?.evidence ?? []).map((evidence) => ({ about: `${price.label}, sold in steps`, evidence })),
   ];
 }
 
 function priceFacts(price: Price): AnyFact[] {
-  return price.sold_in ? [price.price, price.sold_in] : [price.price];
+  return [price.price, price.percent, price.above, price.up_to, price.sold_in].filter((fact) => !!fact);
 }
 
 /** "The whole bill is $0 up to $5.00 a month. Past that, all of it is charged." */
@@ -334,7 +361,11 @@ export function amountCell(plan: Plan, metric: Metric): Cell {
   }
   const status = worst(facts.map((f) => f.status));
   const known = limits.filter((l) => l.value.status === "verified" && l.value.value != null);
-  const usage = prices.flatMap((p) => (p.price.value ? [{ price: p, value: p.price.value }] : []));
+  const usage = prices.flatMap((p) => {
+    if (!p.price) return justShare(p) ?? [];
+    const { value } = p.price;
+    return value ? `${shareWords(p)}${money(value.amount, value.currency, 20)} ${perWords(p)}` : [];
+  });
   let text = STATUSES[status];
   if (known.length) {
     text = known
@@ -344,9 +375,7 @@ export function amountCell(plan: Plan, metric: Metric): Cell {
       })
       .join("; ");
   } else if (!limits.length && usage.length) {
-    text = usage
-      .map(({ price, value }) => `${money(value.amount, value.currency, 20)} ${perWords(price)}`)
-      .join(" + ");
+    text = usage.join(" + ");
   }
   const quotes = [
     ...limits.flatMap((l) => [
@@ -390,12 +419,13 @@ function uniqueQuotes(quotes: Quote[]): Quote[] {
   });
 }
 
-/** The amounts worth a column: the main three, and any other that a plan limits or charges for. */
-export function tableMetrics(products: Product[]): Metric[] {
+/** The amounts worth a column: the main ones, and any other that a plan limits or charges for. */
+export function tableMetrics(products: Product[], category: Category): Metric[] {
   const plans = products.flatMap((p) => p.plans);
-  return METRIC_NAMES.filter(
+  const { amounts, columns } = ABOUT[category];
+  return amounts.filter(
     (m) =>
-      m.endsWith("_gb") ||
+      columns.includes(m) ||
       plans.some((p) => p.limits.some((l) => l.metric === m) || p.prices.some((x) => x.metric === m)),
   );
 }
@@ -408,7 +438,7 @@ export function oldPrice(row: PlanResult): string | null {
 }
 
 export function vendorCurrencies(plan: Plan): string[] {
-  const all = plan.prices.flatMap((p) => p.price.value?.currency ?? []);
+  const all = plan.prices.flatMap((p) => p.price?.value?.currency ?? []);
   return unique(all).filter((c) => c !== "USD");
 }
 

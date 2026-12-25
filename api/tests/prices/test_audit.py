@@ -4,35 +4,16 @@ Each fact is checked again on `audit_pages.md`: the few lines we need of the ven
 saved that day.
 """
 
-from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path
 from unittest.mock import ANY
 
 import pytest
 
-from stack_finder.prices import read
-from stack_finder.prices.vendors import Slot, facts, listings
-from stack_finder.reader.text import split_sections
-from stack_finder.shapes import AnyFact, Money, Page, Plan, ReaderSettings
+from stack_finder.prices.vendors import listings
 
+from .proof import check_fact, saved_pages
 
-def _pages() -> dict[str, Page]:
-    pages: dict[str, Page] = {}
-    text = (Path(__file__).parent / "audit_pages.md").read_text()
-    for part in text.split("<!-- page: ")[1:]:
-        url, body = part.split(" -->\n", 1)
-        pages[url] = Page(
-            url=url,
-            settings=ReaderSettings(),
-            status="ok",
-            sections=split_sections(body),
-            fetched_at=datetime(2026, 12, 24, tzinfo=UTC),
-        )
-    return pages
-
-
-PAGES = _pages()
+PAGES = saved_pages("audit_pages.md")
 GIB = Decimal("1.073741824")  # GB
 PER_GIB = 1 / GIB
 GIB_PRICE = "per GiB"
@@ -177,38 +158,11 @@ CASES: list[tuple[str, str, str, object, str]] = [
 ]
 
 
-def fact_at(plan: Plan, where: str) -> tuple[Slot, AnyFact]:
-    """ "limit storage_gb" is the first limit on storage, what is included. "ceiling" is last."""
-    part, _, key = where.partition(" ")
-    if part in ("limit", "past", "ceiling"):
-        found = [str(i) for i, x in enumerate(plan.limits) if x.metric == key]
-        part, key = ("limit", found[-1]) if part == "ceiling" else (part, found[0])
-    return Slot(part, key), dict(facts(plan))[Slot(part, key)]
-
-
 @pytest.mark.parametrize(("product", "plans", "where", "value", "words"), CASES)
 def test_audited_facts_are_right_and_proven(
     product: str, plans: str, where: str, value: object, words: str
 ) -> None:
-    listing = listings()[product]
-    chosen = [f"{product}/{p}" for p in plans.split()] or [p.id for p in listing.product.plans]
-    by_id = {p.id: p for p in listing.product.plans}
-    for plan_id in chosen:
-        plan = by_id[plan_id]
-        slot, fact = fact_at(plan, where)
-        ours: object = fact.value
-        if isinstance(ours, Money):
-            assert ours.currency == "USD"
-            ours = ours.amount
-        if isinstance(value, tuple):
-            amount, units = value
-            assert ours == Decimal(amount)
-            assert next(p.units for p in plan.prices if p.id == slot.key) == units
-        else:
-            assert ours == value
-        assert any(words in e.quote for e in fact.evidence)
-        assert {e.url for e in fact.evidence} <= PAGES.keys()
-        assert read.still_there(fact, PAGES, listing.under[plan_id, slot])
+    check_fact(PAGES, product, plans, where, value, words)
 
 
 def test_a_smaller_first_step_is_kept() -> None:

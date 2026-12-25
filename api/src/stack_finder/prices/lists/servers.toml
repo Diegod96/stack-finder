@@ -1,0 +1,423 @@
+# ===== Servers ===============================================================
+
+# Left out: Hetzner's CX and CAX servers, sold out in every location on the `checked` date.
+
+[[product]]
+id = "hetzner-cloud"
+name = "Hetzner Cloud"
+vendor = "Hetzner"
+category = "server"
+url = "https://www.hetzner.com/cloud"
+logo = { file = "hetzner.ico", from = "https://www.hetzner.com/favicon.ico" }
+checked = 2026-12-24T21:44:00Z
+
+[product.sources]
+pricing = { url = "https://www.hetzner.com/cloud/regular-performance", covers = "prices" }
+faq = { url = "https://docs.hetzner.com/cloud/servers/faq/", covers = "docs" }
+backups = { url = "https://docs.hetzner.com/cloud/servers/backups-snapshots/overview/", covers = "docs" }
+locations = { url = "https://docs.hetzner.com/cloud/general/locations/", covers = "docs" }
+traffic = { url = "https://docs.hetzner.com/robot/general/traffic/", covers = "prices" }
+docker = { url = "https://docs.hetzner.com/cloud/apps/list/docker-ce", covers = "docs" }
+
+[product.features]
+root_access = { value = true, from = "faq", quote = "At the bottom of the page you will find a button called \"Reset Root Password\".", section = "How can I reset my root password ?" }
+public_ipv4 = { value = true, from = "pricing", quote = "Price incl. IPv4", section = "CPX51", note = "The prices include one IPv4 address" }
+backups = { value = true, from = "backups", quote = "Backups are copies of a server's disk that are created automatically on a daily basis.", section = "Backups/Snapshots", note = "An extra you switch on. Not in the price" }
+eu_region = { value = true, from = "locations", quote = "FI Helsinki `hel1`", section = "What locations are there?" }
+docker = { value = true, from = "docker", quote = "This app contains a ready to use Docker installation.", section = "Docker CE" }
+
+[[product.plans]]
+id = "cpx02"
+name = "CPX02"
+region = "Helsinki (hel1)"
+prices = [
+  { id = "base", label = "CPX02, excl. VAT", currency = "EUR", value = 5.49, from = "pricing", quote = "1 AMD 1 GB 20 GB NVMe from /month € 5.49 per month, excl. VAT", section = "CPX02" },
+  { id = "transfer", label = "Extra data transfer, per TB", kind = "usage", metric = "transfer_gb", units = 0.001, currency = "EUR", value = 1, from = "traffic", quote = "We will charge € 1 ($1.20)/TB for overusage.", under = "", section = "Traffic", also = [{ from = "traffic", quote = "| CPX Cloud Server | 20 TB for EU", section = "Traffic" }, { from = "traffic", quote = "For some cloud products and colocation products, there are different amounts of included traffic.", section = "Traffic" }], sold_in = { value = 0.1, under = "", from = "traffic", quote = "we charge them for the additional traffic in blocks of 100 MB. That is equal to 0.0001 TB.", section = "Exceeding traffic for cloud servers, cloud load balancers, dedicated root servers with a 10 Gbit uplink, and colocation racks" }, note = "A TB is 1000 GB here. The server's own page says € 1.00 per hour for each extra TB, which cannot be right as written" },
+]
+limits = [
+  { metric = "memory_gb", value = 1, from = "pricing", quote = "1 AMD 1 GB 20 GB NVMe", section = "CPX02" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "1 AMD 1 GB 20 GB NVMe", section = "CPX02" },
+  { metric = "storage_gb", value = 20, from = "pricing", quote = "1 AMD 1 GB 20 GB NVMe", section = "CPX02", past = { value = "cutoff", from = "faq", quote = "Cloud servers primary disks are bound to their respective plan. In order to increase the primary disk, you have to `Rescale` the server.", under = "", section = "How can I increase the primary disk of my cloud server?" } },
+  { metric = "transfer_gb", value = 20000, from = "pricing", quote = "Cloud servers located in the EU include at least 20 TB of included traffic.", section = "CPX02", past = { value = "pay_as_you_go", from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", section = "CPX02" } },
+]
+[product.plans.features]
+us_region = { value = false, from = "pricing", quote = "eu-central FSN1 NBG1", section = "CPX02", also = [{ from = "pricing", quote = "eu-central HEL1", section = "CPX02" }, { from = "pricing", quote = "ap-southeast SIN", section = "CPX02" }], note = "These are all the locations its page lists" }
+
+[[product.plans]]
+id = "cpx12"
+name = "CPX12"
+region = "Helsinki (hel1)"
+prices = [
+  { id = "base", label = "CPX12, excl. VAT", currency = "EUR", value = 9.99, from = "pricing", quote = "1 AMD 2 GB 40 GB NVMe from /month € 9.99 per month, excl. VAT", section = "CPX12" },
+  { id = "transfer", label = "Extra data transfer, per TB", kind = "usage", metric = "transfer_gb", units = 0.001, currency = "EUR", value = 1, from = "traffic", quote = "We will charge € 1 ($1.20)/TB for overusage.", under = "", section = "Traffic", also = [{ from = "traffic", quote = "| CPX Cloud Server | 20 TB for EU", section = "Traffic" }, { from = "traffic", quote = "For some cloud products and colocation products, there are different amounts of included traffic.", section = "Traffic" }], sold_in = { value = 0.1, under = "", from = "traffic", quote = "we charge them for the additional traffic in blocks of 100 MB. That is equal to 0.0001 TB.", section = "Exceeding traffic for cloud servers, cloud load balancers, dedicated root servers with a 10 Gbit uplink, and colocation racks" }, note = "A TB is 1000 GB here. The server's own page says € 1.00 per hour for each extra TB, which cannot be right as written" },
+]
+limits = [
+  { metric = "memory_gb", value = 2, from = "pricing", quote = "1 AMD 2 GB 40 GB NVMe", section = "CPX12" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "1 AMD 2 GB 40 GB NVMe", section = "CPX12" },
+  { metric = "storage_gb", value = 40, from = "pricing", quote = "1 AMD 2 GB 40 GB NVMe", section = "CPX12", past = { value = "cutoff", from = "faq", quote = "Cloud servers primary disks are bound to their respective plan. In order to increase the primary disk, you have to `Rescale` the server.", under = "", section = "How can I increase the primary disk of my cloud server?" } },
+  { metric = "transfer_gb", value = 20000, from = "pricing", quote = "Cloud servers located in the EU include at least 20 TB of included traffic.", section = "CPX12", past = { value = "pay_as_you_go", from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", section = "CPX12" } },
+]
+[product.plans.features]
+us_region = { value = false, from = "pricing", quote = "eu-central FSN1 NBG1", section = "CPX12", also = [{ from = "pricing", quote = "eu-central HEL1", section = "CPX12" }, { from = "pricing", quote = "ap-southeast SIN", section = "CPX12" }], note = "These are all the locations its page lists" }
+
+[[product.plans]]
+id = "cpx22"
+name = "CPX22"
+region = "Helsinki (hel1)"
+prices = [
+  { id = "base", label = "CPX22, excl. VAT", currency = "EUR", value = 16.99, from = "pricing", quote = "2 AMD 4 GB 80 GB NVMe from /month € 16.99 per month, excl. VAT", section = "CPX22" },
+  { id = "transfer", label = "Extra data transfer, per TB", kind = "usage", metric = "transfer_gb", units = 0.001, currency = "EUR", value = 1, from = "traffic", quote = "We will charge € 1 ($1.20)/TB for overusage.", under = "", section = "Traffic", also = [{ from = "traffic", quote = "| CPX Cloud Server | 20 TB for EU", section = "Traffic" }, { from = "traffic", quote = "For some cloud products and colocation products, there are different amounts of included traffic.", section = "Traffic" }], sold_in = { value = 0.1, under = "", from = "traffic", quote = "we charge them for the additional traffic in blocks of 100 MB. That is equal to 0.0001 TB.", section = "Exceeding traffic for cloud servers, cloud load balancers, dedicated root servers with a 10 Gbit uplink, and colocation racks" }, note = "A TB is 1000 GB here. The server's own page says € 1.00 per hour for each extra TB, which cannot be right as written" },
+]
+limits = [
+  { metric = "memory_gb", value = 4, from = "pricing", quote = "2 AMD 4 GB 80 GB NVMe", section = "CPX22" },
+  { metric = "vcpu", value = 2, from = "pricing", quote = "2 AMD 4 GB 80 GB NVMe", section = "CPX22" },
+  { metric = "storage_gb", value = 80, from = "pricing", quote = "2 AMD 4 GB 80 GB NVMe", section = "CPX22", past = { value = "cutoff", from = "faq", quote = "Cloud servers primary disks are bound to their respective plan. In order to increase the primary disk, you have to `Rescale` the server.", under = "", section = "How can I increase the primary disk of my cloud server?" } },
+  { metric = "transfer_gb", value = 20000, from = "pricing", quote = "Cloud servers located in the EU include at least 20 TB of included traffic.", section = "CPX22", past = { value = "pay_as_you_go", from = "pricing", quote = "For each additional TB at EU-Central locations we charge € 1.00 per hour, excl. VAT.", section = "CPX22" } },
+]
+[product.plans.features]
+us_region = { value = false, from = "pricing", quote = "eu-central NBG1", section = "CPX22", also = [{ from = "pricing", quote = "eu-central HEL1", section = "CPX22" }, { from = "pricing", quote = "ap-southeast SIN", section = "CPX22" }], note = "These are all the locations its page lists" }
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "digitalocean-droplets"
+name = "DigitalOcean Droplets"
+vendor = "DigitalOcean"
+category = "server"
+url = "https://www.digitalocean.com/products/droplets"
+logo = { file = "digitalocean.png", from = "https://cloud.digitalocean.com/apple-touch-icon.png" }
+checked = 2026-12-24T20:08:00Z
+
+[product.sources]
+pricing = { url = "https://www.digitalocean.com/pricing/droplets", covers = "prices" }
+details = { url = "https://docs.digitalocean.com/products/droplets/details/pricing/", covers = "prices" }
+ssh = { url = "https://docs.digitalocean.com/products/droplets/how-to/connect-with-ssh/", covers = "docs" }
+backups = { url = "https://docs.digitalocean.com/products/backups/details/pricing/", covers = "docs" }
+regions = { url = "https://docs.digitalocean.com/platform/regional-availability/", covers = "docs" }
+overview = { url = "https://www.digitalocean.com/compute", covers = "docs" }
+docker = { url = "https://docs.digitalocean.com/products/marketplace/catalog/docker/", covers = "docs" }
+full_disk = { url = "https://docs.digitalocean.com/support/how-do-i-fix-disk-space-issues-on-my-droplet/", covers = "docs" }
+
+[product.features]
+root_access = { value = true, from = "ssh", quote = "The default username on initial creation is `root` on most operating systems", section = "How to Connect to Droplets with SSH" }
+public_ipv4 = { value = true, from = "pricing", quote = "For Bundled Plans, a public IPv4 is included at no extra cost.", section = "Droplets specific questions" }
+backups = { value = true, from = "backups", quote = "| Weekly | 20.0% of the Droplet's cost per month |", section = "Basic Plans", note = "An extra you switch on. Not in the price" }
+us_region = { value = true, from = "regions", quote = "| Droplet Plans | NYC1 | NYC2 | NYC3 | AMS3 |", section = "Droplets", also = [{ from = "regions", quote = "| Basic | ✓ | ✓ | ✓ | ✓ |", section = "Droplets" }] }
+eu_region = { value = true, from = "regions", quote = "| Droplet Plans | NYC1 | NYC2 | NYC3 | AMS3 |", section = "Droplets", also = [{ from = "regions", quote = "| Basic | ✓ | ✓ | ✓ | ✓ |", section = "Droplets" }] }
+always_on = { value = true, from = "overview", quote = "Choose Droplets for always-on workloads.", section = "Frequently asked questions" }
+docker = { value = true, from = "docker", quote = "This 1-click enables you to create a DigitalOcean droplet pre-installed with recommended Docker tools (docker-engine, docker-compose).", section = "Docker" }
+
+[[product.plans]]
+id = "basic-512mb"
+name = "512 MiB"
+prices = [
+  { id = "base", label = "Basic Droplet, 512 MiB", value = 4, from = "pricing", quote = "| 512 MiB | 1 vCPU | 500 GiB | 10 GiB | $0.00595 | $4.00 |", section = "Basic Droplets" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.01, from = "details", quote = "Additional outbound transfer is billed at $0.01 per GiB.", under = "", section = "Bandwidth Billing" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "pricing", quote = "| 512 MiB | 1 vCPU | 500 GiB | 10 GiB | $0.00595 |", section = "Basic Droplets" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "| 512 MiB | 1 vCPU | 500 GiB | 10 GiB | $0.00595 |", section = "Basic Droplets" },
+  { metric = "storage_gb", value = 10, unit = "GiB", from = "pricing", quote = "| 512 MiB | 1 vCPU | 500 GiB | 10 GiB | $0.00595 |", section = "Basic Droplets", past = { value = "cutoff", from = "full_disk", quote = "When the space on the Droplet's disk is full, it can interfere with the Droplet's functionality, such as causing database write issues", under = "", section = "How do I fix disk space issues on my Droplet?" } },
+  { metric = "transfer_gb", value = 500, unit = "GiB", from = "pricing", quote = "| 512 MiB | 1 vCPU | 500 GiB | 10 GiB | $0.00595 |", section = "Basic Droplets", past = { value = "pay_as_you_go", from = "details", quote = "Additional outbound transfer is billed at $0.01 per GiB.", under = "", section = "Bandwidth Billing" } },
+]
+
+[[product.plans]]
+id = "basic-1gb"
+name = "1 GiB"
+prices = [
+  { id = "base", label = "Basic Droplet, 1 GiB", value = 6, from = "pricing", quote = "| 1 GiB | 1 vCPU | 1,000 GiB | 25 GiB | $0.00893 | $6.00 |", section = "Basic Droplets" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.01, from = "details", quote = "Additional outbound transfer is billed at $0.01 per GiB.", under = "", section = "Bandwidth Billing" },
+]
+limits = [
+  { metric = "memory_gb", value = 1, from = "pricing", quote = "| 1 GiB | 1 vCPU | 1,000 GiB | 25 GiB | $0.00893 |", section = "Basic Droplets" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "| 1 GiB | 1 vCPU | 1,000 GiB | 25 GiB | $0.00893 |", section = "Basic Droplets" },
+  { metric = "storage_gb", value = 25, unit = "GiB", from = "pricing", quote = "| 1 GiB | 1 vCPU | 1,000 GiB | 25 GiB | $0.00893 |", section = "Basic Droplets", past = { value = "cutoff", from = "full_disk", quote = "When the space on the Droplet's disk is full, it can interfere with the Droplet's functionality, such as causing database write issues", under = "", section = "How do I fix disk space issues on my Droplet?" } },
+  { metric = "transfer_gb", value = 1000, unit = "GiB", from = "pricing", quote = "| 1 GiB | 1 vCPU | 1,000 GiB | 25 GiB | $0.00893 |", section = "Basic Droplets", past = { value = "pay_as_you_go", from = "details", quote = "Additional outbound transfer is billed at $0.01 per GiB.", under = "", section = "Bandwidth Billing" } },
+]
+
+[[product.plans]]
+id = "basic-2gb"
+name = "2 GiB"
+prices = [
+  { id = "base", label = "Basic Droplet, 2 GiB", value = 12, from = "pricing", quote = "| 2 GiB | 1 vCPU | 2,000 GiB | 50 GiB | $0.01786 | $12.00 |", section = "Basic Droplets" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.01, from = "details", quote = "Additional outbound transfer is billed at $0.01 per GiB.", under = "", section = "Bandwidth Billing" },
+]
+limits = [
+  { metric = "memory_gb", value = 2, from = "pricing", quote = "| 2 GiB | 1 vCPU | 2,000 GiB | 50 GiB | $0.01786 |", section = "Basic Droplets" },
+  { metric = "vcpu", value = 1, from = "pricing", quote = "| 2 GiB | 1 vCPU | 2,000 GiB | 50 GiB | $0.01786 |", section = "Basic Droplets" },
+  { metric = "storage_gb", value = 50, unit = "GiB", from = "pricing", quote = "| 2 GiB | 1 vCPU | 2,000 GiB | 50 GiB | $0.01786 |", section = "Basic Droplets", past = { value = "cutoff", from = "full_disk", quote = "When the space on the Droplet's disk is full, it can interfere with the Droplet's functionality, such as causing database write issues", under = "", section = "How do I fix disk space issues on my Droplet?" } },
+  { metric = "transfer_gb", value = 2000, unit = "GiB", from = "pricing", quote = "| 2 GiB | 1 vCPU | 2,000 GiB | 50 GiB | $0.01786 |", section = "Basic Droplets", past = { value = "pay_as_you_go", from = "details", quote = "Additional outbound transfer is billed at $0.01 per GiB.", under = "", section = "Bandwidth Billing" } },
+]
+
+[[product.plans]]
+id = "basic-4gb"
+name = "4 GiB"
+prices = [
+  { id = "base", label = "Basic Droplet, 4 GiB", value = 24, from = "pricing", quote = "| 4 GiB | 2 vCPUs | 4,000 GiB | 80 GiB | $0.03571 | $24.00 |", section = "Basic Droplets" },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.01, from = "details", quote = "Additional outbound transfer is billed at $0.01 per GiB.", under = "", section = "Bandwidth Billing" },
+]
+limits = [
+  { metric = "memory_gb", value = 4, from = "pricing", quote = "| 4 GiB | 2 vCPUs | 4,000 GiB | 80 GiB | $0.03571 |", section = "Basic Droplets" },
+  { metric = "vcpu", value = 2, from = "pricing", quote = "| 4 GiB | 2 vCPUs | 4,000 GiB | 80 GiB | $0.03571 |", section = "Basic Droplets" },
+  { metric = "storage_gb", value = 80, unit = "GiB", from = "pricing", quote = "| 4 GiB | 2 vCPUs | 4,000 GiB | 80 GiB | $0.03571 |", section = "Basic Droplets", past = { value = "cutoff", from = "full_disk", quote = "When the space on the Droplet's disk is full, it can interfere with the Droplet's functionality, such as causing database write issues", under = "", section = "How do I fix disk space issues on my Droplet?" } },
+  { metric = "transfer_gb", value = 4000, unit = "GiB", from = "pricing", quote = "| 4 GiB | 2 vCPUs | 4,000 GiB | 80 GiB | $0.03571 |", section = "Basic Droplets", past = { value = "pay_as_you_go", from = "details", quote = "Additional outbound transfer is billed at $0.01 per GiB.", under = "", section = "Bandwidth Billing" } },
+]
+
+# -----------------------------------------------------------------------------
+
+[[product]]
+id = "linode"
+name = "Linode"
+vendor = "Akamai"
+category = "server"
+url = "https://www.linode.com"
+logo = { file = "linode.png", from = "https://assets.linode.com/icons/apple-touch-icon.png" }
+checked = 2026-12-24T20:46:00Z
+
+[product.sources]
+types = { url = "https://api.linode.com/v4/linode/types", kind = "data", covers = "prices" }
+network = { url = "https://api.linode.com/v4/network-transfer/prices", kind = "data", covers = "prices" }
+regions = { url = "https://api.linode.com/v4/regions", kind = "data", covers = "docs" }
+transfer = { url = "https://techdocs.akamai.com/cloud-computing/docs/network-transfer-usage-and-costs", covers = "docs" }
+usage = { url = "https://techdocs.akamai.com/linode-api/reference/get-linode-transfer.md", covers = "docs" }
+billing = { url = "https://techdocs.akamai.com/cloud-computing/docs/understanding-how-billing-works", covers = "docs" }
+disks = { url = "https://techdocs.akamai.com/cloud-computing/docs/manage-disks-on-a-compute-instance", covers = "docs" }
+create = { url = "https://techdocs.akamai.com/cloud-computing/docs/create-a-compute-instance", covers = "docs" }
+backups = { url = "https://techdocs.akamai.com/cloud-computing/docs/backup-service", covers = "docs" }
+docker = { url = "https://techdocs.akamai.com/quick-deploy-apps/docs/docker", covers = "docs" }
+
+[product.features]
+root_access = { value = true, from = "create", quote = "The root user is the main account and has access to the entire system, including files and commands.", section = "Create a password" }
+public_ipv4 = { value = true, from = "create", quote = "which is a public IPv4 address automatically assigned to your Linode. This address is included at no additional cost", section = "Assign to a Public Internet interface" }
+backups = { value = true, from = "backups", quote = "Backups is a managed service that automatically backs up your disks at regular intervals.", section = "Fully managed", note = "An extra you switch on. Not in the price" }
+us_region = { value = true, from = "regions", quote = '"id": "us-east", "label": "Newark, NJ"' }
+eu_region = { value = true, from = "regions", quote = '"id": "eu-central", "label": "Frankfurt, DE"' }
+docker = { value = true, from = "docker", quote = "Deploy Docker, a tool that enables you to create, deploy, and manage containers.", section = "Docker", also = [{ from = "docker", quote = "All plan types and sizes can be used.", section = "Base distribution and plan" }] }
+
+[[product.plans]]
+id = "nanode-1gb"
+name = "Nanode 1GB"
+prices = [
+  { id = "base", label = "Nanode 1GB", value = 5, from = "types", quote = '"label": "Nanode 1GB", "price": {"hourly": 0.0075, "monthly": 5.0}' },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Jakarta and São Paulo have their own price. That it is per GiB is quoted under what happens past the included transfer" },
+]
+limits = [
+  { metric = "memory_gb", value = 1, from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1' },
+  { metric = "vcpu", value = 1, from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1' },
+  { metric = "storage_gb", value = 25, from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1', past = { value = "cutoff", from = "disks", quote = "The local storage capacity of a Linode can only be increased by upgrading to a larger plan.", under = "", section = "Add additional storage" } },
+  { metric = "transfer_gb", value = 1000, unit = "GiB", from = "types", quote = '"memory": 1024, "disk": 25600, "transfer": 1000, "vcpus": 1', note = "In GiB, as quoted under what happens past it", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs", also = [{ from = "usage", quote = "The amount of network transfer this Linode adds to your transfer pool, in GB, for the current month's billing cycle.", section = "OpenAPI definition" }, { from = "usage", quote = "The amount of network transfer this Linode has used, in GB, past your monthly quota.", section = "OpenAPI definition" }, { from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }] } },
+]
+
+[[product.plans]]
+id = "linode-2gb"
+name = "Linode 2GB"
+prices = [
+  { id = "base", label = "Linode 2GB", value = 12, from = "types", quote = '"label": "Linode 2GB", "price": {"hourly": 0.018, "monthly": 12.0}' },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Jakarta and São Paulo have their own price. That it is per GiB is quoted under what happens past the included transfer" },
+]
+limits = [
+  { metric = "memory_gb", value = 2, from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1' },
+  { metric = "vcpu", value = 1, from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1' },
+  { metric = "storage_gb", value = 50, from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1', past = { value = "cutoff", from = "disks", quote = "The local storage capacity of a Linode can only be increased by upgrading to a larger plan.", under = "", section = "Add additional storage" } },
+  { metric = "transfer_gb", value = 2000, unit = "GiB", from = "types", quote = '"memory": 2048, "disk": 51200, "transfer": 2000, "vcpus": 1', note = "In GiB, as quoted under what happens past it", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs", also = [{ from = "usage", quote = "The amount of network transfer this Linode adds to your transfer pool, in GB, for the current month's billing cycle.", section = "OpenAPI definition" }, { from = "usage", quote = "The amount of network transfer this Linode has used, in GB, past your monthly quota.", section = "OpenAPI definition" }, { from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }] } },
+]
+
+[[product.plans]]
+id = "linode-4gb"
+name = "Linode 4GB"
+prices = [
+  { id = "base", label = "Linode 4GB", value = 24, from = "types", quote = '"label": "Linode 4GB", "price": {"hourly": 0.036, "monthly": 24.0}' },
+  { id = "transfer", label = "Extra data transfer, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.005, from = "network", quote = '"label": "Network Transfer", "price": {"hourly": 0.005, "monthly": null}', under = "Network Transfer", note = "Jakarta and São Paulo have their own price. That it is per GiB is quoted under what happens past the included transfer" },
+]
+limits = [
+  { metric = "memory_gb", value = 4, from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2' },
+  { metric = "vcpu", value = 2, from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2' },
+  { metric = "storage_gb", value = 80, from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2', past = { value = "cutoff", from = "disks", quote = "The local storage capacity of a Linode can only be increased by upgrading to a larger plan.", under = "", section = "Add additional storage" } },
+  { metric = "transfer_gb", value = 4000, unit = "GiB", from = "types", quote = '"memory": 4096, "disk": 81920, "transfer": 4000, "vcpus": 2', note = "In GiB, as quoted under what happens past it", past = { value = "pay_as_you_go", from = "transfer", quote = "Any transfer usage that exceeds your monthly allotment is billed based on the service region", under = "", section = "Usage costs", also = [{ from = "usage", quote = "The amount of network transfer this Linode adds to your transfer pool, in GB, for the current month's billing cycle.", section = "OpenAPI definition" }, { from = "usage", quote = "The amount of network transfer this Linode has used, in GB, past your monthly quota.", section = "OpenAPI definition" }, { from = "billing", quote = "Certain compute services (Object Storage, Block Storage, and compute network transfer) use the base-2 (binary) conversion", section = "GB vs GiB conversion of bytes" }, { from = "billing", quote = "While often referred to colloquially as gigabytes, these are technically gibibytes (GiB)", section = "GB vs GiB conversion of bytes" }] } },
+]
+
+# -----------------------------------------------------------------------------
+
+# Left out, though cheaper: vc2-1c-0.5gb-v6 has no IPv4 address, and vc2-1c-0.5gb-free is given
+# at random to people who apply (vultr.com/free-tier-program). The limit of 5 for vc2-1c-0.5gb is
+# from vultr.com/resources/faq, which our page reader cannot open.
+
+[[product]]
+id = "vultr"
+name = "Vultr Cloud Compute"
+vendor = "Vultr"
+category = "server"
+url = "https://www.vultr.com/products/cloud-compute/"
+logo = { file = "vultr.png", from = "https://www.vultr.com/apple-touch-icon.png" }
+checked = 2026-12-24T21:44:00Z
+
+[product.sources]
+plans = { url = "https://api.vultr.com/v2/plans", kind = "data", covers = "prices" }
+caps = { url = "https://docs.vultr.com/support/platform/billing/how-are-bandwidth-caps-calculated", covers = "prices" }
+# An example reply in Vultr's own API client. The one on www.vultr.com/api also says 2048, but that
+# site blocks our reader.
+free_gb = { url = "https://raw.githubusercontent.com/vultr/govultr/master/account_test.go", covers = "docs" }
+overage = { url = "https://docs.vultr.com/support/platform/billing/what-is-the-bandwidth-overage-rate", covers = "prices" }
+backups = { url = "https://docs.vultr.com/support/platform/billing/how-much-does-it-cost-to-enable-automatic-backups", covers = "prices" }
+root = { url = "https://docs.vultr.com/support/products/compute/instances/why-did-i-not-receive-an-email-with-my-vultr-instance-root-password", covers = "docs" }
+regions = { url = "https://api.vultr.com/v2/regions", kind = "data", covers = "docs" }
+docker = { url = "https://docs.vultr.com/how-to-use-vultrs-docker-marketplace-application", covers = "docs" }
+full_disk = { url = "https://docs.vultr.com/support/products/compute/instances/how-do-i-recover-access-to-a-vultr-instance-that-is-at-100-disk-usage", covers = "docs" }
+
+[product.features]
+root_access = { value = true, from = "root", quote = "When you deploy a new instance, Vultr automatically generates a random root password. You can view this password securely from the Vultr Console" }
+backups = { value = true, from = "backups", quote = "Enabling Automatic Backups on a Vultr instance incurs an additional 20% charge based on the instance's base hourly or monthly price.", section = "How Much Does It Cost to Enable Automatic Backups?", note = "An extra you switch on. Not in the price" }
+us_region = { value = true, from = "regions", quote = '"id":"ewr","city":"New Jersey","country":"US"' }
+eu_region = { value = true, from = "regions", quote = '"id":"fra","city":"Frankfurt","country":"DE"' }
+docker = { value = true, from = "docker", quote = "The Vultr Docker Marketplace Application deploys Docker Community Edition (CE) with a pre-configured environment" }
+
+[[product.plans]]
+id = "vc2-1c-0.5gb"
+name = "vc2-1c-0.5gb"
+region = "New Jersey (ewr)"
+prices = [
+  { id = "base", label = "vc2-1c-0.5gb", value = 3.5, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512,"monthly_cost":3.5', note = "Vultr means this one for early development and testing. It cannot be ordered through the API, and an account can have at most 5" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512' },
+  { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1' },
+  { metric = "storage_gb", value = 10, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
+  { metric = "transfer_gb", value = 2560, from = "plans", quote = '"id":"vc2-1c-0.5gb","vcpu_count":1,"ram":512,"disk":10,"disk_type":"SSD","disk_count":1,"bandwidth":512', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "512 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+]
+[product.plans.features]
+eu_region = { value = false, from = "plans", quote = '"locations":["ewr"]', note = "Sold in New Jersey only" }
+
+[[product.plans]]
+id = "vc2-1c-1gb"
+name = "vc2-1c-1gb"
+prices = [
+  { id = "base", label = "vc2-1c-1gb", value = 5, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024,"monthly_cost":5' },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" },
+]
+limits = [
+  { metric = "memory_gb", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024' },
+  { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1' },
+  { metric = "storage_gb", value = 25, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
+  { metric = "transfer_gb", value = 3072, from = "plans", quote = '"id":"vc2-1c-1gb","vcpu_count":1,"ram":1024,"disk":25,"disk_type":"SSD","disk_count":1,"bandwidth":1024', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "1024 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+]
+
+[[product.plans]]
+id = "vc2-1c-2gb"
+name = "vc2-1c-2gb"
+prices = [
+  { id = "base", label = "vc2-1c-2gb", value = 10, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048,"monthly_cost":10' },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" },
+]
+limits = [
+  { metric = "memory_gb", value = 2, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048' },
+  { metric = "vcpu", value = 1, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1' },
+  { metric = "storage_gb", value = 55, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
+  { metric = "transfer_gb", value = 4096, from = "plans", quote = '"id":"vc2-1c-2gb","vcpu_count":1,"ram":2048,"disk":55,"disk_type":"SSD","disk_count":1,"bandwidth":2048', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "2048 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+]
+
+[[product.plans]]
+id = "vc2-2c-4gb"
+name = "vc2-2c-4gb"
+prices = [
+  { id = "base", label = "vc2-2c-4gb", value = 20, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072,"monthly_cost":20' },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.01, from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" },
+]
+limits = [
+  { metric = "memory_gb", value = 4, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096' },
+  { metric = "vcpu", value = 2, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2' },
+  { metric = "storage_gb", value = 80, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80', past = { value = "cutoff", from = "full_disk", quote = "When disk space is full, services may fail to start, login sessions can be blocked, and even plan resizing may not succeed until space is freed.", under = "" } },
+  { metric = "transfer_gb", value = 5120, from = "plans", quote = '"id":"vc2-2c-4gb","vcpu_count":2,"ram":4096,"disk":80,"disk_type":"SSD","disk_count":1,"bandwidth":3072', under = "", also = [{ from = "caps", quote = "Your bandwidth cap is the total of your free bandwidth, instance bandwidth, and any purchased bandwidth." }, { from = "caps", quote = "Each month you receive a 2 TB allotment of free bandwidth." }, { from = "free_gb", quote = '"free_bandwidth_credits": 2048' }], note = "3072 GB with the server, and 2 TB (2048 GB) a month that all your servers share. The server's part grows by the hour", past = { value = "pay_as_you_go", from = "overage", quote = "Bandwidth usage exceeding your plan's allocated quota is billed at an overage rate of $0.01 per GB.", under = "" } },
+]
+
+# -----------------------------------------------------------------------------
+
+# Left out: the $3.50 bundle, which has no IPv4 address.
+
+[[product]]
+id = "lightsail"
+name = "Amazon Lightsail"
+vendor = "Amazon"
+category = "server"
+url = "https://aws.amazon.com/lightsail/"
+logo = { file = "aws.png", from = "https://a0.awsstatic.com/libra-css/images/site/touch-icon-ipad-144-smile.png" }
+checked = 2026-12-24T20:08:00Z
+
+[product.sources]
+bundles = { url = "https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-bundles.html", covers = "prices" }
+transfer = { url = "https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-faq-data-transfer-allowance.html", covers = "prices" }
+snapshots = { url = "https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-snapshots-in-amazon-lightsail.html", covers = "docs" }
+regions = { url = "https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-regions-and-availability-zones-in-amazon-lightsail.html", covers = "docs" }
+docker = { url = "https://aws.amazon.com/blogs/compute/building-a-pocket-platform-as-a-service-with-amazon-lightsail/", covers = "docs" }
+full_disk = { url = "https://repost.aws/knowledge-center/lightsail-instance-failed-status-check", covers = "docs" }
+
+[product.features]
+public_ipv4 = { value = true, from = "bundles", quote = "Linux with public IPv4", section = "Linux/Unix bundles (with public IPv4 addressing)" }
+backups = { value = true, from = "snapshots", quote = "use automatic snapshots to have Lightsail create daily backups of your instance or block storage disk on your behalf", section = "Automatic snapshots", note = "Snapshots are charged for. Not in the price" }
+us_region = { value = true, from = "regions", quote = "US East (N. Virginia) (us-east-1)", section = "Regions and Availability Zones for Lightsail" }
+eu_region = { value = true, from = "regions", quote = "EU (Frankfurt) (eu-central-1)", section = "Regions for Lightsail" }
+docker = { value = true, from = "docker", quote = "After you connect to the instance, install Docker to help manage deployment and configuration", section = "Setting up your Lightsail instance", note = "You install it yourself. The proof is an older post on the AWS blog" }
+
+[[product.plans]]
+id = "nano-0.5gb"
+under = 'Nano-0.5GB Linux with public IPv4'
+name = "Nano-0.5GB"
+region = "US East (N. Virginia)"
+prices = [
+  { id = "base", label = "Nano, Linux", value = 5, from = "bundles", quote = "| Nano-0.5GB Linux with public IPv4 | $5.00 |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.09, from = "transfer", quote = "US East (N. Virginia) (us-east-1): $0.09 USD/GB", under = "", section = "What types of data transfer do I get charged for with instances?" },
+]
+limits = [
+  { metric = "memory_gb", value = 0.5, from = "bundles", quote = "Linux with public IPv4 | $5.00 | 2 | 0.5 GB |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { metric = "vcpu", value = 2, from = "bundles", quote = "Linux with public IPv4 | $5.00 | 2 |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { metric = "storage_gb", value = 20, from = "bundles", quote = "Linux with public IPv4 | $5.00 | 2 | 0.5 GB | 20 GB |", section = "Linux/Unix bundles (with public IPv4 addressing)", past = { value = "cutoff", from = "full_disk", quote = "If the root device is full and the file system reached capacity, then the instance might enter into emergency mode. To resolve this issue, increase your Lightsail plan", under = "", section = "Instance status check failure" } },
+  { metric = "transfer_gb", value = 1000, from = "bundles", quote = "Linux with public IPv4 | $5.00 | 2 | 0.5 GB | 20 GB | 1 TB |", section = "Linux/Unix bundles (with public IPv4 addressing)", past = { value = "pay_as_you_go", from = "transfer", quote = "If your instance exceeds its plan data transfer allowance, you will be charged an overage fee per GB", under = "", section = "What if I exceed my data transfer plan allowance for instances?" } },
+]
+
+[[product.plans]]
+id = "micro-1gb"
+under = 'Micro-1GB Linux with public IPv4'
+name = "Micro-1GB"
+region = "US East (N. Virginia)"
+prices = [
+  { id = "base", label = "Micro, Linux", value = 7, from = "bundles", quote = "| Micro-1GB Linux with public IPv4 | $7.00 |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.09, from = "transfer", quote = "US East (N. Virginia) (us-east-1): $0.09 USD/GB", under = "", section = "What types of data transfer do I get charged for with instances?" },
+]
+limits = [
+  { metric = "memory_gb", value = 1, from = "bundles", quote = "Linux with public IPv4 | $7.00 | 2 | 1 GB |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { metric = "vcpu", value = 2, from = "bundles", quote = "Linux with public IPv4 | $7.00 | 2 |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { metric = "storage_gb", value = 40, from = "bundles", quote = "Linux with public IPv4 | $7.00 | 2 | 1 GB | 40 GB |", section = "Linux/Unix bundles (with public IPv4 addressing)", past = { value = "cutoff", from = "full_disk", quote = "If the root device is full and the file system reached capacity, then the instance might enter into emergency mode. To resolve this issue, increase your Lightsail plan", under = "", section = "Instance status check failure" } },
+  { metric = "transfer_gb", value = 2000, from = "bundles", quote = "Linux with public IPv4 | $7.00 | 2 | 1 GB | 40 GB | 2 TB |", section = "Linux/Unix bundles (with public IPv4 addressing)", past = { value = "pay_as_you_go", from = "transfer", quote = "If your instance exceeds its plan data transfer allowance, you will be charged an overage fee per GB", under = "", section = "What if I exceed my data transfer plan allowance for instances?" } },
+]
+
+[[product.plans]]
+id = "small-2gb"
+under = 'Small-2GB Linux with public IPv4'
+name = "Small-2GB"
+region = "US East (N. Virginia)"
+prices = [
+  { id = "base", label = "Small, Linux", value = 12, from = "bundles", quote = "| Small-2GB Linux with public IPv4 | $12.00 |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.09, from = "transfer", quote = "US East (N. Virginia) (us-east-1): $0.09 USD/GB", under = "", section = "What types of data transfer do I get charged for with instances?" },
+]
+limits = [
+  { metric = "memory_gb", value = 2, from = "bundles", quote = "Linux with public IPv4 | $12.00 | 2 | 2 GB |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { metric = "vcpu", value = 2, from = "bundles", quote = "Linux with public IPv4 | $12.00 | 2 |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { metric = "storage_gb", value = 60, from = "bundles", quote = "Linux with public IPv4 | $12.00 | 2 | 2 GB | 60 GB |", section = "Linux/Unix bundles (with public IPv4 addressing)", past = { value = "cutoff", from = "full_disk", quote = "If the root device is full and the file system reached capacity, then the instance might enter into emergency mode. To resolve this issue, increase your Lightsail plan", under = "", section = "Instance status check failure" } },
+  { metric = "transfer_gb", value = 3000, from = "bundles", quote = "Linux with public IPv4 | $12.00 | 2 | 2 GB | 60 GB | 3 TB |", section = "Linux/Unix bundles (with public IPv4 addressing)", past = { value = "pay_as_you_go", from = "transfer", quote = "If your instance exceeds its plan data transfer allowance, you will be charged an overage fee per GB", under = "", section = "What if I exceed my data transfer plan allowance for instances?" } },
+]
+
+[[product.plans]]
+id = "medium-4gb"
+under = 'Medium-4GB Linux with public IPv4'
+name = "Medium-4GB"
+region = "US East (N. Virginia)"
+prices = [
+  { id = "base", label = "Medium, Linux", value = 24, from = "bundles", quote = "| Medium-4GB Linux with public IPv4 | $24.00 |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { id = "transfer", label = "Extra data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.09, from = "transfer", quote = "US East (N. Virginia) (us-east-1): $0.09 USD/GB", under = "", section = "What types of data transfer do I get charged for with instances?" },
+]
+limits = [
+  { metric = "memory_gb", value = 4, from = "bundles", quote = "Linux with public IPv4 | $24.00 | 2 | 4 GB |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { metric = "vcpu", value = 2, from = "bundles", quote = "Linux with public IPv4 | $24.00 | 2 |", section = "Linux/Unix bundles (with public IPv4 addressing)" },
+  { metric = "storage_gb", value = 80, from = "bundles", quote = "Linux with public IPv4 | $24.00 | 2 | 4 GB | 80 GB |", section = "Linux/Unix bundles (with public IPv4 addressing)", past = { value = "cutoff", from = "full_disk", quote = "If the root device is full and the file system reached capacity, then the instance might enter into emergency mode. To resolve this issue, increase your Lightsail plan", under = "", section = "Instance status check failure" } },
+  { metric = "transfer_gb", value = 4000, from = "bundles", quote = "Linux with public IPv4 | $24.00 | 2 | 4 GB | 80 GB | 4 TB |", section = "Linux/Unix bundles (with public IPv4 addressing)", past = { value = "pay_as_you_go", from = "transfer", quote = "If your instance exceeds its plan data transfer allowance, you will be charged an overage fee per GB", under = "", section = "What if I exceed my data transfer plan allowance for instances?" } },
+]

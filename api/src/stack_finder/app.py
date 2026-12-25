@@ -61,7 +61,14 @@ async def not_built_yet(*_: object) -> JSONResponse:
 
 @app.get("/api/sizes")
 async def get_sizes() -> list[Size]:
+    """With the amounts of every category. A run or a decision needs only those of its own."""
     return SIZES
+
+
+@app.get("/api/categories")
+async def get_categories() -> list[Category]:
+    """The kinds of tool there is something to choose from."""
+    return prices.offered()
 
 
 @app.get("/api/products")
@@ -134,5 +141,7 @@ async def get_report(report_id: str) -> Report:
 async def decide(request: DecideRequest) -> Decision:
     """Recalculate a report with edited needs or size. No AI calls."""
     report = await get_report(request.report_id)
+    if not all(size.covers(request.inputs.category) for size in report.sizes):
+        raise HTTPException(422, "This report is about another kind of tool")
     now = report.created_at if report.recorded else datetime.now(UTC)
     return rules.decide(report.products, request.inputs, report.sizes, now)

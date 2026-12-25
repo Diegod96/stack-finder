@@ -7,7 +7,6 @@ import {
   explanationFor,
   findPlan,
   LEVELS,
-  METRIC_NAMES,
   METRICS,
   money,
   needCell,
@@ -22,9 +21,9 @@ import {
   STORY_SOURCES,
   tableMetrics,
   webLink,
-  CATEGORIES,
   type Cell,
 } from "./facts.ts";
+import { ABOUT } from "./categories/index.ts";
 
 /** Quotes and code are untrusted text, so nothing in them may act as Markdown or HTML. */
 export function plain(text: string): string {
@@ -50,13 +49,14 @@ export function decisionMarkdown(report: Report, decision: Decision): string {
   const { inputs } = decision;
   const { products, project } = report;
   const needs = inputs.needs.filter((n) => n.categories.includes(inputs.category));
-  const metrics = tableMetrics(products);
+  const metrics = tableMetrics(products, inputs.category);
+  const about = ABOUT[inputs.category];
   const name = (id: string) => plain(planName(products, id));
   const explanation = explanationFor(report, decision);
   const out: string[] = [];
   const add = (...blocks: string[]) => out.push(...blocks);
 
-  add(`# Choosing a ${CATEGORIES[inputs.category]} for ${plain(project.name)}`);
+  add(`# Choosing ${about.article} ${about.noun} for ${plain(project.name)}`);
   if (report.recorded) add(`**From a recorded run of a real project, ${day(report.created_at)}.**`);
   add(`Facts as of ${day(report.created_at)}. ${plain(project.summary)}`);
 
@@ -86,7 +86,7 @@ export function decisionMarkdown(report: Report, decision: Decision): string {
   add(
     table(
       ["Amount", "Used", "Likely range"],
-      METRIC_NAMES.map((m) => {
+      about.amounts.map((m) => {
         const { value, low, high } = inputs.size.usage[m];
         if (m === "active_hours" && neverSleeps(inputs)) {
           return [METRICS[m].name, amount(m, 730), "All month, as it must never sleep"];

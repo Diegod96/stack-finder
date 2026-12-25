@@ -11,7 +11,7 @@ from stack_finder.projects import ProjectNotReadable, code, read_project
 from stack_finder.projects import github as reader
 from stack_finder.shapes import Feature, FeatureTest, Need, Project, ProjectSource
 
-from .conftest import COMMIT, SAMPLE, Web, github
+from .conftest import COMMIT, SAMPLE, Web, github, shared_needs
 
 LINK = "https://github.com/example/invoice-bell"
 
@@ -55,7 +55,7 @@ async def test_sample_project_lock_is_found_with_its_line(
     assert project.name == "invoice-bell"
     assert project.commit == COMMIT
     assert project.summary.startswith("Sends a reminder when an invoice is late.")
-    assert 5 <= len(project.needs) <= 8
+    assert 5 <= len(shared_needs(project)) <= 8
     guesses = [n for n in project.needs if n.source == "guess"]
     assert guesses and all(not n.evidence and n.level != "must" for n in guesses)
 
@@ -327,7 +327,7 @@ async def test_broken_files_and_too_many_needs(web: Web) -> None:
             "app.py": f'{LOCK}\ndb.execute("LISTEN jobs")',
         },
     )
-    assert len(project.needs) == 8
+    assert len(shared_needs(project)) == 8
     said = "\n".join(project.unknowns)
     assert "package.json is not valid" in said
     assert "Lines too long to check in build.gradle, long.sql" in said

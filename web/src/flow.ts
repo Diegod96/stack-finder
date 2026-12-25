@@ -11,13 +11,16 @@ import type {
   RunRequest,
   Size,
 } from "./api";
+import { ABOUT } from "./categories/index.ts";
 
 export type Setup = {
   project: Project;
   /** The person's edits. `project.needs` keeps what was found. */
   needs: Need[];
+  /** The kinds of tool there is something to choose from. */
+  categories: Category[];
   category: Category;
-  /** One for each size, with the person's edits. `startSizes` keeps the starting amounts. */
+  /** One for each size, with the amounts of every category and the person's edits. `startSizes` keeps the starting amounts. */
   sizes: Size[];
   startSizes: Size[];
   size: Size["name"];
@@ -52,6 +55,7 @@ export type Flow =
 export type FlowApi = {
   createProject(source: ProjectSource, signal: AbortSignal): Promise<Project>;
   getSizes(signal: AbortSignal): Promise<Size[]>;
+  getCategories(signal: AbortSignal): Promise<Category[]>;
   getProducts(category: Category, signal: AbortSignal): Promise<Product[]>;
   startRun(request: RunRequest, signal: AbortSignal): Promise<Run>;
   getRun(id: string, signal: AbortSignal): Promise<Run>;
@@ -82,11 +86,19 @@ export function chosen(setup: Setup): Product[] {
   return setup.products.list.filter((p) => !setup.skipped.includes(p.id));
 }
 
+/** Every size with only the amounts of the chosen category, as a run and its report hold them. */
+export function sizesFor({ sizes, category }: Setup): Size[] {
+  return sizes.map((size) => ({
+    ...size,
+    usage: Object.fromEntries(ABOUT[category].amounts.map((m) => [m, size.usage[m]])) as Size["usage"],
+  }));
+}
+
 export function toRequest(setup: Setup): RunRequest {
   return {
     project: { ...setup.project, needs: setup.needs },
     category: setup.category,
-    size: setup.sizes.find((s) => s.name === setup.size)!,
+    size: sizesFor(setup).find((s) => s.name === setup.size)!,
     product_ids: chosen(setup).map((p) => p.id),
   };
 }
@@ -189,15 +201,17 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       const signal = begin();
       set({ step: "reading", what: "project" });
       try {
-        const [project, sizes] = await Promise.all([
+        const [project, sizes, categories] = await Promise.all([
           api.createProject(toSource(text), signal),
           api.getSizes(signal),
+          api.getCategories(signal),
         ]);
         if (signal.aborted) return;
         const setup: Setup = {
           project,
           needs: project.needs,
-          category: "database",
+          categories,
+          category: categories[0],
           sizes,
           startSizes: sizes,
           size: sizes.find((s) => s.name === "side_project")?.name ?? sizes[0].name,
@@ -268,7 +282,13 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     /** Back to the needs and tools, with every edit kept, also those made in the report. */
     back(edits?: Pick<Setup, "needs" | "sizes" | "size">) {
       if ((flow.step !== "running" && flow.step !== "report") || !flow.setup) return;
-      const setup = { ...flow.setup, ...edits };
+      const before = flow.setup;
+      const setup = { ...before, ...edits };
+      // A report has the amounts of its own category only. The others stay as they were.
+      setup.sizes = setup.sizes.map((size) => {
+        const all = before.sizes.find((s) => s.name === size.name);
+        return { ...size, usage: { ...all?.usage, ...size.usage } };
+      });
       begin();
       set({ step: "setup", setup, starting: false });
     },

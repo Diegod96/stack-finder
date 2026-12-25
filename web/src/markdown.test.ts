@@ -100,7 +100,7 @@ test("a price keeps its period, its units and its small amounts", () => {
   const storage = plan.prices.find((p) => p.metric === "storage_gb")!;
   storage.per = "hour";
   assert.equal(amountCell(plan, "storage_gb").text, "$0.30 per GB an hour");
-  storage.price.value!.amount = 0.0000001;
+  storage.price!.value!.amount = 0.0000001;
   assert.equal(priceWords(storage), "$0.0000001 per GB an hour");
   storage.metric = "active_hours";
   storage.units = 0.25;
@@ -112,7 +112,7 @@ test("a price keeps its period, its units and its small amounts", () => {
 test("prices are shown in the vendor's own unit and steps", () => {
   const { plan } = findPlan(structuredClone(report).products, "harbor-postgres/1gb");
   const storage = plan.prices.find((p) => p.metric === "storage_gb")!;
-  const evidence = [{ ...storage.price.evidence[0], quote: "in increments of 10 GiB" }];
+  const evidence = [{ ...storage.price!.evidence[0], quote: "in increments of 10 GiB" }];
   const steps = (value: number) => ({ status: "verified" as const, value, evidence });
   const cases: [Partial<Price>, string | RegExp][] = [
     [{ units: 1 }, "$0.30 per GB a month"],
@@ -141,7 +141,7 @@ test("prices are shown in the vendor's own unit and steps", () => {
 test("a plan that is free up to an amount says so, with its quote", () => {
   const copy = structuredClone(report);
   const { plan } = findPlan(copy.products, "harbor-postgres/1gb");
-  const evidence = [{ ...plan.prices[0].price.evidence[0], quote: "$5 of usage every month" }];
+  const evidence = [{ ...plan.prices[0].price!.evidence[0], quote: "$5 of usage every month" }];
   plan.free_up_to = { status: "verified", value: { amount: 5, currency: "USD", usd: 5 }, evidence };
   const words = "The whole bill is $0 up to $5.00 a month. Past that, all of it is charged.";
   const free = costCell(result(copy.decision, plan.id), plan).quotes[0];
@@ -213,4 +213,33 @@ test("typed numbers are read, and junk is refused instead of becoming 0", () => 
     assert.equal(parseNumber(text), value);
   }
   for (const text of ["", "$", ",", ".", "1,2", "-3", "5 GB", "NaN", "9".repeat(309)]) assert.equal(parseNumber(text), null);
+});
+
+test("percentages, bands and prices for many at once read as on the vendor's page", () => {
+  const { plan } = findPlan(structuredClone(report).products, "harbor-postgres/1gb");
+  const storage = plan.prices.find((p) => p.metric === "storage_gb")!;
+  const at = (value: number) => ({ status: "verified" as const, value, evidence: storage.price!.evidence });
+  const unknown = { status: "unknown" as const, evidence: [] };
+  const cases: [Partial<Price>, string | undefined][] = [
+    [{ metric: "payments", percent: at(2.9) }, "2.9% + $0.30 per payment"],
+    [{ metric: "payments", percent: at(0.5), price: null }, "0.5% of each payment"],
+    [{ metric: "payments", percent: unknown }, undefined],
+    [{ metric: "payments", percent: unknown, price: null }, undefined],
+    [{ metric: "monthly_users", above: at(50000), up_to: at(100000) }, "$0.30 per user a month, past 50,000 users, up to 100,000 users"],
+    [{ metric: "monthly_users", above: unknown }, "$0.30 per user a month, past an unknown amount"],
+    [{ metric: "transfer_gb", above: at(10995.11627776) }, "$0.30 per GB, past 10,995.12 GB (10,240 GiB)"],
+    [{ metric: "emails", units: 0.001 }, "$0.30 per 1,000 emails"],
+    [{ metric: "input_mtok" }, "$0.30 per million input tokens"],
+  ];
+  for (const [change, words] of cases) {
+    const price = { ...storage, ...change };
+    assert.equal(priceWords(price), words);
+    const cell = amountCell({ ...plan, limits: [], prices: [price] }, price.metric!);
+    assert.equal(cell.status, words && !words.includes("unknown") ? "verified" : "unknown");
+    if (words) assert.equal(cell.text, words);
+  }
+  assert.equal(amount("payment_usd", 30), "$30.00");
+  assert.equal(amount("sso_connections", 1), "1 company");
+  assert.equal(amount("prompt_ktok", 200), "200 thousand tokens");
+  assert.equal(amount("prompt_ktok", 1000), "1 million tokens");
 });

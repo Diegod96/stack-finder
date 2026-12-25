@@ -13,6 +13,7 @@ from typing import Any, cast
 import httpx
 from psycopg.types.json import Jsonb
 
+from ..categories import noun
 from ..db import Conn
 from ..shapes import Product, Story
 from .referrals import has_referral_link
@@ -118,7 +119,7 @@ async def _search(
                 "type": "video",
                 "maxResults": limit,
                 # The category keeps "Render" and "Neon" from finding unrelated videos.
-                "q": f"{product.name} {product.category.replace('_', ' ')} review",
+                "q": f"{product.name} {noun(product.category)} review",
                 "key": key,
             },
             follow_redirects=False,  # The key goes to Google only.

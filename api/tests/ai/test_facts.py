@@ -13,6 +13,7 @@ from stack_finder.rules import decide
 from stack_finder.sample import sample_report
 from stack_finder.shapes import (
     AnyFact,
+    DecisionInputs,
     FactAsk,
     FailureReason,
     FeatureTest,
@@ -24,7 +25,9 @@ from stack_finder.shapes import (
     Section,
     YesNoFact,
 )
+from stack_finder.sizes import sizes_for
 
+NOW = datetime(2026, 12, 24, tzinfo=UTC)
 PRODUCT = Product(
     id="acme",
     name="Acme",
@@ -181,6 +184,7 @@ PROOF = """# Pricing
 | SSO | Not included | Included |
 | Branching | - | Included |
 | Support | Email | Email |
+| Card fee | 2.9 | 2.7 |
 
 ## Pro
 
@@ -188,7 +192,7 @@ Pro costs $25 in the US and \u20ac23,50 in Europe. Pro costs $30 CAD in Canada.
 Pro costs $25/month, metrics included. Log drains are not included. 14-day free trial.
 Your project is paused at the limit. Extra storage is billed at $0.10 per GB over the limit.
 Projects are paused after 7 days when idle. You get 750 free instance hours a month.
-Pro costs $25, Team costs $50.
+Pro costs $25, Team costs $50. 2.9% + 30\u00a2 per card payment.
 When a project uses up its 100 CU-hours, that project's compute is suspended until next month.
 
 Pro does not include:
@@ -252,6 +256,13 @@ async def _judge(
         ("Requests per month?", "Requests | 5 million", "5000000", True),
         ("Requests per month?", "Requests | 5 million", "5", False),
         ("Requests per month?", "Requests | 5", "5", False),
+        # A percentage is a unit of its own, and cents are a hundredth of a dollar
+        ("Card fee in %?", "2.9% + 30\u00a2 per card payment", "2.9", True),
+        ("Card fee in %?", "2.9% + 30\u00a2 per card payment", "30", False),
+        ("Card fee in %?", "Card fee | 2.9", "2.9", False),
+        ("Card fee per payment?", "2.9% + 30\u00a2 per card payment", "0.3 USD", True),
+        ("Card fee per payment?", "2.9% + 30\u00a2 per card payment", "30 USD", False),
+        ("Card fee per payment?", "2.9% + 30\u00a2 per card payment", "2.9 USD", False),
         # Yes or no: the feature asked about, with nothing cut off
         ("Are backups included?", "Daily backups | Included", "yes", True),
         ("Are backups included?", "Daily backups | Included", "no", False),
@@ -558,7 +569,9 @@ async def test_explains_the_pick_and_cannot_change_it(conn: Conn, ai: Claude) ->
     decision = report.decision
     before = decision.model_dump_json()
     product = next(p for p in report.products for x in p.plans if x.id == decision.pick)
-    url = next(x for x in product.plans if x.id == decision.pick).prices[0].price.evidence[0].url
+    first = next(x for x in product.plans if x.id == decision.pick).prices[0].price
+    assert first
+    url = first.evidence[0].url
     good = {"why": f"{product.name} costs least.", "setup_tip": "Use a pool.", "setup_tip_url": url}
 
     async def run():
@@ -637,6 +650,7 @@ async def test_the_tip_gets_notes_and_only_what_the_project_needs(conn: Conn, ai
     report = sample_report()
     decision = report.decision
     product, plan = next((p, x) for p in report.products for x in p.plans if x.id == decision.pick)
+    assert plan.prices[0].price
     quote = plan.prices[0].price.evidence[0]
     plan.features["persistent_disk"] = YesNoFact(status="verified", value=False, evidence=[quote])
     plan.features["session_locks"].note = "Direct connections only"
@@ -669,6 +683,30 @@ async def test_a_tiny_bill_is_not_sent_as_free(conn: Conn, ai: Claude) -> None:
     ai.replies = [message({"why": f"{name} costs least.", "setup_tip": "x", "setup_tip_url": None})]
     await explain(conn, "run", report.project, report.products, report.decision)
     assert _sent(ai)["pick"]["usd_per_month"] == "under 0.01"
+
+
+async def test_no_ai_model_is_called_better(conn: Conn, ai: Claude) -> None:
+    evidence = [{"quote": "$3", "url": "https://a.example.com", "section": None, "checked_at": NOW}]
+    fact = {"status": "verified", "value": {"amount": 3, "currency": "USD", "usd": 3}}
+    prices = [
+        {"id": m, "label": m, "kind": "usage", "metric": m, "price": fact | {"evidence": evidence}}
+        for m in ("input_mtok", "output_mtok")
+    ]
+    plan = {"id": "ash/api", "name": "API", "prices": prices, "limits": [], "features": {}}
+    plan |= {"prices_checked_at": NOW}
+    about = {"id": "ash", "name": "ash", "category": "ai_models", "plans": [plan]}
+    ash = Product.model_validate(PRODUCT.model_dump() | about)
+    sizes = sizes_for("ai_models")
+    decision = decide(
+        [ash], DecisionInputs(category="ai_models", needs=[], size=sizes[0]), sizes, NOW
+    )
+    assert decision.pick == "ash/api"
+    good = {"why": "ash costs least.", "setup_tip": "Set a limit.", "setup_tip_url": None}
+    for words in ("ash is the smarter model.", "ash gives better answers.", "ash is best at code."):
+        ai.asked.clear()
+        ai.replies = [message(good | {"why": words}), message(good)]
+        said = await explain(conn, "run", sample_report().project, [ash], decision)
+        assert said.why == good["why"] and ai.models == [CHEAP, STRONG], words
 
 
 async def test_with_no_fit_the_tip_is_about_what_blocked_it(conn: Conn, ai: Claude) -> None:

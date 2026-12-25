@@ -1,76 +1,12 @@
-"""Turns clues about a project into 5 to 8 needs a person can edit."""
+"""Turns clues about a project into needs a person can edit: 5 to 8 for databases, app hosting
+and servers together, and all the needs of each other category."""
 
-from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Literal
 
+from ..categories import ABOUT, DEFAULTS, FEATURES, Clue
 from ..shapes import BudgetTest, Category, CodeRef, Feature, FeatureTest, Need
 
 MAX_NEEDS = 8
-
-
-@dataclass
-class Clue:
-    """What was worked out about one feature, and how."""
-
-    level: Literal["must", "nice", "not_needed", "unknown"]
-    source: Literal["code", "guess", "person"]
-    why: str
-    evidence: list[CodeRef] = field(default_factory=list[CodeRef])
-    question: str | None = None
-
-
-# In the order they are shown. When there are too many, a must is kept before anything else.
-FEATURES: dict[Feature, tuple[str, list[Category]]] = {
-    "postgres": ("Postgres", ["database"]),
-    "mysql": ("MySQL", ["database"]),
-    "session_locks": ("Locks held for a whole session", ["database"]),
-    "listen_notify": ("Live messages from the database (LISTEN/NOTIFY)", ["database"]),
-    "pgvector": ("Vector search (pgvector)", ["database"]),
-    "background_workers": ("A second process that is always running", ["app_hosting"]),
-    "persistent_disk": ("A disk that survives restarts", ["app_hosting"]),
-    "websockets": ("Live connections (WebSockets)", ["app_hosting"]),
-    "eu_region": ("Hosted in Europe", ["database", "app_hosting", "server"]),
-    "us_region": ("Hosted in the United States", ["database", "app_hosting", "server"]),
-    "docker": ("Runs a Dockerfile", ["app_hosting", "server"]),
-    "backups": ("Automatic backups", ["database"]),
-    "always_on": ("Stays on all the time", ["database", "app_hosting"]),
-}
-
-# Asked about when nothing was found. The most useful question comes first.
-DEFAULTS: dict[Feature, Clue] = {
-    "postgres": Clue(
-        "unknown", "guess", "It is not known which database it uses.", [], "Does it need Postgres?"
-    ),
-    "session_locks": Clue(
-        "unknown",
-        "guess",
-        "No such lock was seen, but that does not prove there is none.",
-        [],
-        "Does it use a database lock so that only one copy of a job runs at a time?",
-    ),
-    "always_on": Clue(
-        "unknown",
-        "guess",
-        "Some cheap plans sleep when nobody is using them, or expire.",
-        [],
-        "Must it stay on all the time, even when nobody is using it?",
-    ),
-    "backups": Clue(
-        "nice",
-        "guess",
-        "Lost data is hard to replace, but nothing asks for backups.",
-        [],
-        "Would losing a day of data be a serious problem?",
-    ),
-    "background_workers": Clue(
-        "unknown",
-        "guess",
-        "No separate worker was seen.",
-        [],
-        "Does it run jobs in the background, apart from the web app?",
-    ),
-}
 
 
 def _either(names: list[str]) -> str:
@@ -81,7 +17,8 @@ def build_needs(
     clues: dict[Feature, Clue], budget: Decimal | None = None, sqlite: list[CodeRef] | None = None
 ) -> tuple[list[Need], list[str]]:
     """The needs, and a note for each thing that was found but did not fit on the list."""
-    clues = dict(clues)
+    separate = [need for category in ABOUT for need in _needs_of(category, clues)]
+    clues = {name: clue for name, clue in clues.items() if name in FEATURES}
     names: dict[Feature, str] = {"postgres": "Postgres", "mysql": "MySQL/MariaDB"}
     servers: list[Feature] = [
         n for n in names if n in clues and (clues[n].level == "must" or clues[n].evidence)
@@ -118,17 +55,7 @@ def build_needs(
             shown[name] = clue
 
     needs = [
-        Need(
-            id=name.replace("_", "-"),
-            label=label,
-            categories=categories,
-            test=FeatureTest(feature=name),
-            level=shown[name].level,
-            source=shown[name].source,
-            evidence=shown[name].evidence,
-            why=shown[name].why,
-            question=shown[name].question,
-        )
+        _need(name, label, categories, shown[name])
         for name, (label, categories) in FEATURES.items()
         if name in shown
     ]
@@ -145,4 +72,39 @@ def build_needs(
             question="What is the most you would pay each month?" if budget is None else None,
         )
     )
-    return needs, notes
+    return [*needs, *separate], notes
+
+
+def _need(name: Feature, label: str, categories: list[Category], clue: Clue) -> Need:
+    return Need(
+        id=name.replace("_", "-"),
+        label=label,
+        categories=categories,
+        test=FeatureTest(feature=name),
+        level=clue.level,
+        source=clue.source,
+        evidence=clue.evidence,
+        why=clue.why,
+        question=clue.question,
+    )
+
+
+def _needs_of(category: Category, clues: dict[Feature, Clue]) -> list[Need]:
+    """Every need of a category that has its own list. These take no room from the others."""
+    about = ABOUT[category]
+    needs = [
+        _need(name, wanted.label, [category], clues.get(name, wanted.default))
+        for name, wanted in about.wanted.items()
+    ]
+    # A budget in the description is for hosting, or for everything together. Do not guess a share.
+    budget = Need(
+        id=f"budget-{category.replace('_', '-')}",
+        label="Monthly budget",
+        categories=[category],
+        test=BudgetTest(max_usd_per_month=Decimal(50)),
+        level="unknown",
+        source="guess",
+        why=f"No budget was given for the {about.noun} alone.",
+        question=f"What is the most you would pay for the {about.noun} each month?",
+    )
+    return [*needs, budget]

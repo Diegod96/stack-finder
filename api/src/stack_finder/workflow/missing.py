@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .. import rules
+from ..categories import SUPPORTS, WANTED
 from ..shapes import (
     AnyFact,
     DecisionInputs,
@@ -21,38 +22,33 @@ from ..shapes import (
     RunRequest,
     YesNoFact,
 )
-from ..sizes import SIZES
+from ..sizes import sizes_for
 
 # By plan id, then "feature/docker", "price/base", "limit/0" or "past/0". Plain JSON.
 type Found = dict[str, dict[str, Any]]
 
 _NOT_STATED = "The page does not say"  # the price list's own words for it
 
-# A quote only counts as proof when it holds these words, so they are the vendors' usual ones.
-_FEATURES: dict[Feature, str] = {
-    "postgres": "support Postgres",
-    "mysql": "support MySQL",
-    "session_locks": "support session-level advisory locks",
-    "listen_notify": "support LISTEN/NOTIFY",
-    "pgvector": "support pgvector",
-    "backups": "support backups",
-    "always_on": "run continuously",
-    "docker": "support Docker",
-    "websockets": "support WebSockets",
-    "background_workers": "support background workers",
-    "persistent_disk": "support a persistent disk",
-    "root_access": "support root access",
-    "public_ipv4": "support a public IPv4 address",
-    "us_region": "support a US region",
-    "eu_region": "support an EU region",
-}
 _METRICS: dict[Metric, str] = {
     "memory_gb": "Memory in GB",
     "vcpu": "vCPU",
     "storage_gb": "Storage in GB",
     "transfer_gb": "Outbound transfer in GB per month",
     "active_hours": "Running hours per month",
+    "monthly_users": "Monthly active users",
+    "sso_connections": "SSO connections",
+    "payments": "Payments per month",
+    "payment_usd": "Payment amount",
+    "emails": "Emails per month",
+    "emails_per_day": "Emails per day",
+    "input_mtok": "Millions of input tokens per month",
+    "output_mtok": "Millions of output tokens per month",
+    "prompt_ktok": "Context window in thousands of tokens",
 }
+
+
+def _support(feature: Feature) -> str:
+    return SUPPORTS.get(feature) or f"support {WANTED[feature].offers}"
 
 
 class Missing:
@@ -75,7 +71,7 @@ class Missing:
         for plan in product.plans:
             for feature in features:
                 if _open(plan.features.get(feature)):
-                    question = f"Does the {plan.name} plan {_FEATURES[feature]}?"
+                    question = f"Does the {plan.name} plan {_support(feature)}?"
                     self._add(plan, f"feature/{feature}", question, "yes_no")
             # "Pro" in three sizes: a page's answer for "Pro" could be about another size.
             if names.count(plan.name) == 1:
@@ -89,7 +85,9 @@ class Missing:
         for price in plan.prices:
             if price.metric is not None and price.metric == ignored:
                 continue
-            if no_bill and _not_stated(price.price):
+            # An amount beside a percentage, or for one band, needs a person to tell them apart.
+            only_price = not (price.percent or price.above or price.up_to)
+            if no_bill and only_price and price.price and _not_stated(price.price):
                 asks.append((f"price/{price.id}", _price_question(price) + where, "money"))
         for i, limit in enumerate(plan.limits):
             words = _METRICS[limit.metric]
@@ -139,7 +137,7 @@ def with_found(product: Product, found: Found) -> Product:
                     plan.features[feature] = new
             elif part == "price" and key in prices:
                 new = MoneyFact.model_validate(fact)
-                if _better(new, prices[key].price):
+                if prices[key].price and _better(new, prices[key].price):
                     prices[key].price = new
             elif part == "limit" and key in limits:
                 new = NumberFact.model_validate(fact)
@@ -170,12 +168,12 @@ def _better(new: AnyFact, old: AnyFact | None) -> bool:
 
 def _without_a_bill(product: Product, request: RunRequest) -> set[str]:
     """Plans whose bill is unknown at any size, since changing the size later asks nothing."""
-    now = datetime.now(UTC)
+    now, sizes = datetime.now(UTC), sizes_for(request.category)
     return {
         result.plan_id
-        for size in [request.size, *SIZES]
+        for size in [request.size, *sizes]
         for result in rules.decide(
-            [product], DecisionInputs(category=request.category, needs=[], size=size), SIZES, now
+            [product], DecisionInputs(category=request.category, needs=[], size=size), sizes, now
         ).results
         if result.bill.missing
     }

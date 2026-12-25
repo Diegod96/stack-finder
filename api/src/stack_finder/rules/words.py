@@ -4,7 +4,7 @@ from decimal import ROUND_HALF_UP, Context, Decimal
 from fractions import Fraction
 from typing import Any
 
-from ..shapes import Fact, Metric, Plan, Product
+from ..shapes import Category, Fact, Metric, Plan, Product
 
 METRIC_NAMES: dict[Metric, str] = {
     "memory_gb": "Memory",
@@ -12,6 +12,15 @@ METRIC_NAMES: dict[Metric, str] = {
     "storage_gb": "Storage",
     "transfer_gb": "Data transfer",
     "active_hours": "Busy hours",
+    "monthly_users": "Monthly users",
+    "sso_connections": "Company sign-in",
+    "payments": "Payments",
+    "payment_usd": "Average payment",
+    "emails": "Emails",
+    "emails_per_day": "Daily emails",
+    "input_mtok": "Input tokens",
+    "output_mtok": "Output tokens",
+    "prompt_ktok": "Longest prompt",
 }
 _UNITS: dict[Metric, tuple[str, str]] = {
     "memory_gb": (" GB", " of memory"),
@@ -19,6 +28,29 @@ _UNITS: dict[Metric, tuple[str, str]] = {
     "storage_gb": (" GB", " of storage"),
     "transfer_gb": (" GB", " of data transfer"),
     "active_hours": (" hours", " of busy time"),
+    "monthly_users": (" users", " a month"),
+    "sso_connections": (" companies", " with their own sign-in"),
+    "payments": (" payments", " a month"),
+    "payment_usd": ("", " for an average payment"),
+    "emails": (" emails", " a month"),
+    "emails_per_day": (" emails", " in one day"),
+    "input_mtok": (" million input tokens", " a month"),
+    "output_mtok": (" million output tokens", " a month"),
+    "prompt_ktok": (" thousand tokens", " in one prompt"),
+}
+_ONE: dict[Metric, str] = {
+    "monthly_users": " user",
+    "sso_connections": " company",
+    "payments": " payment",
+    "emails": " email",
+    "emails_per_day": " email",
+}
+# Things nobody has half of. The rest is given with two decimals.
+COUNTED = tuple(_ONE)
+
+# Said with every answer, so nobody reads more into it than was compared.
+NOT_COMPARED: dict[Category, str] = {
+    "ai_models": "This compares price, limits and stated features, not how good the answers are."
 }
 
 
@@ -49,7 +81,12 @@ def short(metric: Metric, value: Fraction) -> str:
     gib = value / _GIB
     if metric in ("storage_gb", "transfer_gb") and value and gib.denominator in (1, 2, 4):
         return f"{to_decimal(value):,.2f} GB ({_number(gib)} GiB)"
-    return _number(value) + _UNITS[metric][0]
+    if metric == "payment_usd":
+        return dollars(value)
+    if metric == "prompt_ktok" and value >= 1000:
+        return f"{_number(value / 1000)} million tokens"
+    unit = _ONE[metric] if value == 1 and metric in _ONE else _UNITS[metric][0]
+    return _number(value) + unit
 
 
 def full(metric: Metric, value: Fraction) -> str:

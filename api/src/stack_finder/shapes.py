@@ -34,7 +34,7 @@ class Shape(BaseModel):
 
 # --- Words used everywhere ---------------------------------------------------
 
-Category = Literal["database", "app_hosting", "server"]
+Category = Literal["database", "app_hosting", "server", "logins", "payments", "email", "ai_models"]
 CellStatus = Literal["verified", "unknown", "conflict", "failed"]
 FailureReason = Literal["blocked", "timed_out", "empty", "error"]
 PastLimit = Literal["cutoff", "pause", "pay_as_you_go", "unknown"]
@@ -42,7 +42,49 @@ SizeName = Literal["demo", "side_project", "launch"]
 
 # What a project uses and what a plan limits or charges for.
 # active_hours: hours a month the project is busy, 0 to 730. vcpu: average processors in use.
-Metric = Literal["memory_gb", "vcpu", "storage_gb", "transfer_gb", "active_hours"]
+# monthly_users: people who sign in at least once a month. sso_connections: companies whose
+# people sign in with their own system. payments: a month. payment_usd: the average payment.
+# emails: a month. emails_per_day: on the busiest day. input_mtok and output_mtok: millions of
+# tokens a month. prompt_ktok: the longest prompt, in thousands of tokens.
+Metric = Literal[
+    "memory_gb",
+    "vcpu",
+    "storage_gb",
+    "transfer_gb",
+    "active_hours",
+    "monthly_users",
+    "sso_connections",
+    "payments",
+    "payment_usd",
+    "emails",
+    "emails_per_day",
+    "input_mtok",
+    "output_mtok",
+    "prompt_ktok",
+]
+
+# The amounts each category uses. A size holds all of them. The order settles equal moves.
+_MACHINE: tuple[Metric, ...] = ("memory_gb", "vcpu", "storage_gb", "transfer_gb", "active_hours")
+METRICS: dict[Category, tuple[Metric, ...]] = {
+    "database": _MACHINE,
+    "app_hosting": _MACHINE,
+    "server": _MACHINE,
+    "logins": ("monthly_users", "sso_connections"),
+    "payments": ("payments", "payment_usd"),
+    "email": ("emails", "emails_per_day"),
+    "ai_models": ("input_mtok", "output_mtok", "prompt_ktok"),
+}
+# How big one thing is, not how much is used. They decide what fits, never what it costs.
+SIZE_METRICS: tuple[Metric, ...] = ("memory_gb", "vcpu", "prompt_ktok")
+# Totals for a month already, so a price's `per` means nothing for them.
+MONTHLY_TOTALS: tuple[Metric, ...] = (
+    "transfer_gb",
+    "active_hours",
+    "payments",
+    "emails",
+    "input_mtok",
+    "output_mtok",
+)
 
 # A plan must state these, as a limit or a usage price, or its bill is unknown.
 # Free and unlimited use is a usage price of $0 with its quote.
@@ -51,7 +93,13 @@ KEY_METRICS: dict[Category, tuple[Metric, ...]] = {
     "database": ("storage_gb", "transfer_gb"),
     "app_hosting": ("transfer_gb",),
     "server": ("storage_gb", "transfer_gb"),
+    "logins": ("monthly_users", "sso_connections"),
+    "payments": ("payments",),
+    "email": ("emails",),
+    "ai_models": ("input_mtok", "output_mtok"),
 }
+# Most projects use none of these, and then a plan need not state them.
+ONLY_WHEN_USED: tuple[Metric, ...] = ("sso_connections",)
 
 Feature = Literal[
     "postgres",
@@ -69,6 +117,27 @@ Feature = Literal[
     "public_ipv4",
     "us_region",
     "eu_region",
+    # Logins
+    "social_login",
+    "passkeys",
+    "mfa",
+    "organizations",
+    "enterprise_sso",
+    # Payments
+    "subscriptions",
+    "usage_billing",
+    "merchant_of_record",
+    "marketplace_payouts",
+    # Email
+    "smtp",
+    "email_webhooks",
+    "inbound_email",
+    "marketing_email",
+    # AI models
+    "image_input",
+    "tool_use",
+    "structured_output",
+    "no_training",
 ]
 
 
@@ -168,6 +237,9 @@ class Price(Shape):
     usage: `price` x `units` x how much of `metric` is used past the plan's
     `pay_as_you_go` limit for that metric, or all of it if there is no such limit.
     With `sold_in`: `price` x `units` x how many whole steps that takes.
+    With `percent`: each payment costs `price` x `units`, plus that share of `payment_usd`.
+    With `above` or `up_to`: only the use between the two is charged at this price. A price
+    that changes with use is one Price for each band. Use that no band covers has no known price.
     """
 
     id: str
@@ -177,12 +249,13 @@ class Price(Shape):
     per: Literal["hour", "month", "year"] = Field(
         default="month",
         description="Turned into months: hour x 730, year / 12. "
-        "Ignored for transfer_gb and active_hours, which are already monthly totals",
+        "Ignored for MONTHLY_TOTALS, such as transfer_gb and emails",
     )
     units: Amount = Field(
         default=Decimal(1),
         description="Vendor units this plan uses, e.g. 0.25 when a price is per compute unit "
-        "and this plan is a quarter of one. Keeps `price` equal to the quote. "
+        "and this plan is a quarter of one, or 0.001 when it is per 1,000 emails. Keeps `price` "
+        "equal to the quote. "
         "With `sold_in`, the vendor units in one whole step",
     )
     offsets: str | None = Field(
@@ -195,7 +268,21 @@ class Price(Shape):
         description="App hosting: charged for each running process. Counted twice "
         "when `background_workers` is a must, for the web app and one worker",
     )
-    price: MoneyFact
+    price: MoneyFact | None = Field(
+        description="None only when `percent` is the whole price",
+    )
+    percent: NumberFact | None = Field(
+        default=None,
+        description="Usage of `payments` only: the share of each payment, 2.9 for 2.9%",
+    )
+    above: NumberFact | None = Field(
+        default=None,
+        description="Usage only: this price starts past this much total use a month, counted "
+        "from 0 and with what is included. If not verified, the bill is unknown",
+    )
+    up_to: NumberFact | None = Field(
+        default=None, description="Usage only: this price ends at this much total use a month"
+    )
     sold_in: NumberFact | None = Field(
         default=None,
         description="Usage only: sold in whole steps of this many, so what is charged for "
@@ -213,6 +300,17 @@ class Price(Shape):
             raise ValueError("usage prices, and only usage prices, name a metric")
         if self.sold_in is not None and self.kind != "usage":
             raise ValueError("only a usage price is sold in steps")
+        if self.price is None and self.percent is None:
+            raise ValueError("a price has an amount, a percentage or both")
+        if self.percent is not None and self.metric != "payments":
+            raise ValueError("only a price for payments has a percentage")
+        if (self.above or self.up_to) and self.kind != "usage":
+            raise ValueError("only a usage price has a band")
+        if self.sold_in and (self.percent or self.above or self.up_to):
+            raise ValueError("a price sold in steps has no percentage and no band")
+        start, end = (x.value if x else None for x in (self.above, self.up_to))
+        if end is not None and end <= (start or 0):
+            raise ValueError("a band ends after it starts")
         if self.smallest_step is not None and self.sold_in is None:
             raise ValueError("a smallest step needs `sold_in`")
         step = self.sold_in.value if self.sold_in else None
@@ -227,8 +325,8 @@ class Limit(Shape):
     """How much of `metric` a plan gives.
 
     A plan can have two limits on one metric: an included amount that is `pay_as_you_go`,
-    and a ceiling that is `cutoff` or `pause`. memory_gb and vcpu are the size of the
-    machine, so `past_limit` is None for them. An amount above a ceiling does not fit.
+    and a ceiling that is `cutoff` or `pause`. SIZE_METRICS are how big one thing is, such as
+    the machine, so `past_limit` is None for them. An amount above a ceiling does not fit.
     An amount above a limit whose `past_limit` is unknown means the bill is unknown.
 
     active_hours is always the project's busy hours. An allowance in vendor units is divided
@@ -242,8 +340,8 @@ class Limit(Shape):
 
     @model_validator(mode="after")
     def _machine_size_has_no_past_limit(self) -> Self:
-        if (self.past_limit is None) != (self.metric in ("memory_gb", "vcpu")):
-            raise ValueError("past_limit is None for memory_gb and vcpu, and only for them")
+        if (self.past_limit is None) != (self.metric in SIZE_METRICS):
+            raise ValueError(f"past_limit is None for {SIZE_METRICS}, and only for them")
         return self
 
 
@@ -284,6 +382,9 @@ class Plan(Shape):
             raise ValueError("price ids are unique within a plan")
         if any(p.offsets is not None and p.offsets not in charges for p in self.prices):
             raise ValueError("a credit offsets a price on the same plan")
+        shares = {p.id for p in self.prices if p.percent}
+        if any(p.offsets in shares for p in self.prices):
+            raise ValueError("a credit cannot offset a percentage")
         return self
 
 
@@ -313,6 +414,14 @@ class Product(Shape):
     logo_url: str | None = Field(default=None, pattern=r"^/logos/[a-z0-9-]+\.(png|svg|webp|ico)$")
     sources: list[Source]
     plans: list[Plan]
+
+    @model_validator(mode="after")
+    def _metrics_of_its_category(self) -> Self:
+        for plan in self.plans:
+            named = {x.metric for x in plan.limits} | {p.metric for p in plan.prices if p.metric}
+            if wrong := named - set(METRICS[self.category]):
+                raise ValueError(f"{plan.id}: {sorted(wrong)} is not used for {self.category}")
+        return self
 
 
 # --- The project and its needs ----------------------------------------------
@@ -400,15 +509,21 @@ class Size(Shape):
 
     name: SizeName
     label: str
-    usage: dict[Metric, Estimate] = Field(description="All five metrics, every time")
+    usage: dict[Metric, Estimate] = Field(
+        description="Every amount in METRICS for at least one category"
+    )
 
     @model_validator(mode="after")
     def _complete(self) -> Self:
-        if len(self.usage) != 5:
-            raise ValueError("a size sets all five metrics")
-        if self.usage["active_hours"].high > HOURS_PER_MONTH:
+        if not any(self.covers(category) for category in METRICS):
+            raise ValueError("a size sets every amount of a category")
+        hours = self.usage.get("active_hours")
+        if hours and hours.high > HOURS_PER_MONTH:
             raise ValueError("a month has 730 hours")
         return self
+
+    def covers(self, category: Category) -> bool:
+        return set(METRICS[category]) <= self.usage.keys()
 
 
 # --- The decision (made by rules, never by AI) -------------------------------
@@ -422,6 +537,12 @@ class DecisionInputs(Shape):
     preferred_plan_id: str | None = Field(
         default=None, description="The person's answer to a tie. Only ever breaks a tie"
     )
+
+    @model_validator(mode="after")
+    def _size_is_for_the_category(self) -> Self:
+        if not self.size.covers(self.category):
+            raise ValueError(f"the size does not set every amount for {self.category}")
+        return self
 
 
 class Check(Shape):
@@ -468,7 +589,15 @@ class GrowthStep(Shape):
     )
 
 
-ChartMetric = Literal["memory_gb", "storage_gb", "transfer_gb", "needs_met"]
+ChartMetric = Literal[
+    "memory_gb",
+    "storage_gb",
+    "transfer_gb",
+    "monthly_users",
+    "emails",
+    "prompt_ktok",
+    "needs_met",
+]
 
 
 class ChartPoint(Shape):
@@ -501,7 +630,8 @@ class PlanResult(Shape):
 class Flip(Shape):
     """The number that changes the pick with the smallest relative move, all else held still.
 
-    `to_value` is rounded to 2 decimals, away from `from_value`, so the pick really changes there.
+    `to_value` is rounded to 2 decimals, or to a whole number for things that are counted, such as
+    emails. It is rounded away from `from_value`, so the pick really changes there.
     """
 
     metric: Metric
@@ -609,6 +739,12 @@ class RunRequest(Shape):
     category: Category
     size: Size
     product_ids: list[str] | None = Field(default=None, description="None for the whole list")
+
+    @model_validator(mode="after")
+    def _size_is_for_the_category(self) -> Self:
+        if not self.size.covers(self.category):
+            raise ValueError(f"the size does not set every amount for {self.category}")
+        return self
 
 
 class Run(Shape):

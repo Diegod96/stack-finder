@@ -1,4 +1,4 @@
-"""Downloads the logos named in vendors.toml into web/public/logos, where the page serves them.
+"""Downloads the logos named in lists/ into web/public/logos, where the page serves them.
 
 Run by hand with `prices logos`. A logo that cannot be fetched keeps its last good file.
 """

@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import NamedTuple
 
 from .. import ai
+from ..categories import OFFERS, WANTED
 from ..db import Conn
 from ..reader import check_quote, read_pages
 from ..shapes import (
@@ -27,7 +28,7 @@ from ..shapes import (
     YesNoFact,
 )
 from . import read, store
-from .vendors import Listing, Rates, Slot, facts, listings, money, shown, with_facts
+from .vendors import PRICE_PARTS, Listing, Rates, Slot, facts, listings, money, shown, with_facts
 
 AI_LIMIT_USD = Decimal("0.25")  # for a whole day, so about $8 a month at most
 DOCS_EVERY = timedelta(days=7)
@@ -43,13 +44,17 @@ _METRIC_WORDS: dict[Metric, str] = {
     "storage_gb": "storage in GB",
     "transfer_gb": "outbound transfer in GB per month",
     "active_hours": "running hours per month",
+    "monthly_users": "monthly active users",
+    "sso_connections": "SSO connections",
+    "payments": "payments per month",
+    "payment_usd": "payment amount",
+    "emails": "emails per month",
+    "emails_per_day": "emails per day",
+    "input_mtok": "millions of input tokens per month",
+    "output_mtok": "millions of output tokens per month",
+    "prompt_ktok": "context window in thousands of tokens",
 }
-_FEATURE_WORDS = {
-    "session_locks": "session-level advisory locks",
-    "listen_notify": "LISTEN/NOTIFY",
-    "us_region": "a region in the United States",
-    "eu_region": "a region in the European Union",
-}
+_OFFERS = OFFERS | {feature: wanted.offers for feature, wanted in WANTED.items()}
 
 
 async def refresh(conn: Conn, product_ids: list[str] | None = None) -> None:
@@ -364,15 +369,21 @@ def _question(plan: Plan, slot: Slot) -> str:
             return f"What is the price per {price.per}?{where}"
         per = f" Per {price.per}." if price.kind != "usage" else ""
         return f"What is the price of: {price.label}?{where}{per}"
-    if slot.part == "sold_in":
-        words = next(_METRIC_WORDS[p.metric] for p in plan.prices if p.id == slot.key and p.metric)
-        return f"What increments of {words} can you buy?"
+    if slot.part in PRICE_PARTS:
+        price = next(p for p in plan.prices if p.id == slot.key)
+        words = _METRIC_WORDS[price.metric] if price.metric else ""
+        return {
+            "percent": f"What percentage is the price of: {price.label}?",
+            "above": f"How many {words} does this price start above: {price.label}?",
+            "up_to": f"Up to how many {words} does this price apply: {price.label}?",
+            "sold_in": f"What increments of {words} can you buy?",
+        }[slot.part]
     if slot.part == "first_paid":
         return "What is the monthly price of the cheapest paid plan?"
     if slot.part == "free_up_to":
         return "How much usage is free each month?"
     if slot.part == "feature":
-        return f"Does it offer {_FEATURE_WORDS.get(slot.key, slot.key.replace('_', ' '))}?"
+        return f"Does it offer {_OFFERS.get(slot.key, slot.key.replace('_', ' '))}?"
     limit = plan.limits[int(slot.key)]
     words = _METRIC_WORDS[limit.metric]
     if slot.part == "past":
@@ -392,8 +403,13 @@ def name_of(plan: Plan, slot: Slot) -> str:
         return plan.limits[int(slot.key)].metric
     if slot.part == "past":
         return f"what happens past {plan.limits[int(slot.key)].metric}"
-    if slot.part == "sold_in":
-        return f"the steps {slot.key} is sold in"
+    if slot.part in PRICE_PARTS:
+        return {
+            "percent": f"the percentage of {slot.key}",
+            "above": f"where {slot.key} starts",
+            "up_to": f"where {slot.key} ends",
+            "sold_in": f"the steps {slot.key} is sold in",
+        }[slot.part]
     whole_plan = {"first_paid": "the first paid price", "free_up_to": "how much is free"}
     return whole_plan.get(slot.part, slot.key)
 
@@ -434,7 +450,8 @@ def _quotes(fact: AnyFact) -> list[str]:
 
 
 def _odd_prices(old: Plan, new: Plan) -> list[str]:
-    """Prices that moved a lot, and any change to the steps one is sold in or to what is free."""
+    """Prices that moved a lot, and any change to the steps one is sold in, to where it starts or
+    ends, or to what is free."""
     before = dict(facts(old))
     why = [
         f"{name_of(new, Slot('sold_in', b.id))} changed"
@@ -447,6 +464,15 @@ def _odd_prices(old: Plan, new: Plan) -> list[str]:
         if slot.part == "free_up_to" and _quotes(fact) != _quotes(was):
             # Its quotes also say that past it everything is charged. New ones may not.
             why.append(f"the quote for {name_of(new, slot)} changed")
+        if slot.part in ("above", "up_to") and _amount(fact) != _amount(was):
+            why.append(f"{name_of(new, slot)} changed")
+        if (
+            slot.part == "percent"
+            and isinstance(fact.value, Decimal)
+            and isinstance(was.value, Decimal)
+            and abs(fact.value - was.value) > was.value * BIG_MOVE
+        ):
+            why.append(f"{name_of(new, slot)} moved more than 25%, {shown(was)} to {shown(fact)}")
         if not (isinstance(fact, MoneyFact) and isinstance(was, MoneyFact)):
             continue
         if fact.value is None or was.value is None:
