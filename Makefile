@@ -14,13 +14,16 @@ TEST_WORKERS ?= 4
 
 APP := docker compose -f compose.yaml -f compose.app.yaml
 
-.PHONY: check setup db api web cli types ports up down clean setup-api setup-web check-lint check-types check-tests check-web bench
+.PHONY: check setup migrate db api web cli types ports up down clean setup-api setup-web check-lint check-types check-tests check-web bench
 
+# CircleCI runs the same parts in two jobs. A new part must also go in .circleci/config.yml.
 check: setup ## Set up and run every check. Start here
 	@$(MAKE) -j4 check-lint check-types check-tests check-web
 
 setup: ## Everything except the checks
-	@$(MAKE) -j3 db setup-api setup-web
+	@$(MAKE) -j3 migrate setup-web
+
+migrate: db setup-api
 	@cd api && uv run stack-finder migrate
 
 db:

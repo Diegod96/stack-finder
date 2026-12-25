@@ -1,7 +1,11 @@
 version: 2.1
 
+# `make check` in two jobs that run side by side. The parts of `check` in the Makefile must all be here.
 jobs:
   check:
+    parameters:
+      setup: { type: string }
+      parts: { type: string }
     machine:
       image: ubuntu-2404:2026.11.1
     resource_class: medium
@@ -14,12 +18,8 @@ jobs:
       NODE_SHA256: 041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463
     steps:
       - checkout
-      - run:
-          name: Fetch the Postgres image
-          command: DB_PORT=0 docker compose pull --quiet
-          background: true
       - restore_cache:
-          key: &tools v1-tools-{{ checksum ".circleci/config.yml" }}-{{ checksum "api/uv.lock" }}-{{ checksum "web/pnpm-lock.yaml" }}
+          key: &tools v2-{{ .Environment.CIRCLE_JOB }}-{{ checksum ".circleci/config.yml" }}-{{ checksum "api/uv.lock" }}-{{ checksum "web/pnpm-lock.yaml" }}
       - run:
           name: Install uv, Node and pnpm
           command: |
@@ -40,17 +40,25 @@ jobs:
             uv --version
             node --version
             pnpm --version
-      - run: make check
-      - save_cache: # nothing happens when this key is already saved
+      - run: make -j3 << parameters.setup >>
+      - run: make -j3 << parameters.parts >>
+      - save_cache: # does nothing when this key is already saved
           key: *tools
           paths:
             - ~/tools
             - ~/.cache/node/corepack
-            - ~/.cache/uv
             - ~/.local/share/uv
-            - ~/.local/share/pnpm/store
+            - ~/project/api/.venv
+            - ~/project/web/node_modules
 
 workflows:
   check:
     jobs:
-      - check
+      - check:
+          name: tests
+          setup: migrate
+          parts: check-tests
+      - check:
+          name: check
+          setup: setup-api setup-web
+          parts: check-lint check-types check-web
