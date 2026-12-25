@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { Category, Decision, Flip, Metric, Need, Product, Size } from "@/api";
+import { useState, type ReactNode } from "react";
+import type { Category, Decision, Flip, Metric, Need, Product, Project, Size } from "@/api";
 import {
   amount,
   COUNTED,
@@ -215,11 +215,19 @@ function afterAnswers(answers: { yes: Decision; no: Decision }, { decision, prod
     .join(" ");
 }
 
+/** How several processes count, where the app's own memory matters. */
+const MANY_ASK: Partial<Record<Category, string>> = {
+  server: ", added up as its processes share one server",
+  app_hosting: ". The largest counts, as each process gets its own machine",
+};
+
 export function Amounts(props: {
   sizes: Size[];
   /** The size in use, with the person's edits. */
   size: Size;
   start: Size;
+  /** What the project's own files ask for. The starting memory already counts it. */
+  memory: Project["memory"];
   category: Category;
   known?: Known;
   onSize: (name: Size["name"]) => void;
@@ -230,6 +238,7 @@ export function Amounts(props: {
   const { size, start, known } = props;
   const { amounts, sliders, more } = ABOUT[props.category];
   const edited = !sameAmounts(size, start);
+  const memory = MANY_ASK[props.category] ? (props.memory ?? []) : [];
   return (
     <section className="card pad" aria-labelledby="amounts">
       <div className="size-head">
@@ -243,7 +252,8 @@ export function Amounts(props: {
             )}
           </div>
           <p className="sub">
-            These amounts are guesses. Drag or type to change one, and it counts as exact.
+            These amounts are guesses{memory.length > 0 && ", except memory the project asks for"}. Drag or
+            type to change one, and it counts as exact.
             {known && " The blue stretch is where today’s answer holds."}
           </p>
         </div>
@@ -265,7 +275,24 @@ export function Amounts(props: {
             start={start}
             known={known}
             onChange={(v, dragging) => props.onChange(metric, v, dragging)}
-          />
+          >
+            {metric === "memory_gb" && memory.length > 0 && (
+              <>
+                <p className="why">
+                  We start with at least what the project’s own files ask for
+                  {memory.length > 1 && MANY_ASK[props.category]}.
+                </p>
+                {memory.map(({ evidence: e }) => (
+                  <p key={e.url} className="ref">
+                    <Out href={e.url} className="file">
+                      {e.path}:{e.line}
+                    </Out>
+                    <code>{e.snippet}</code>
+                  </p>
+                ))}
+              </>
+            )}
+          </Slider>
         ))}
       </ul>
       {more && (
@@ -317,6 +344,7 @@ function Slider(props: {
   start: Size;
   known?: Known;
   onChange: (value: number, dragging?: boolean) => void;
+  children?: ReactNode;
 }) {
   const { metric, size, start, known, onChange } = props;
   const { value } = size.usage[metric];
@@ -366,6 +394,7 @@ function Slider(props: {
           ? "Not used now. Teams count only when they are a must-have."
           : `${likely(metric, size)} ${zone && known ? changes(zone, known.products) : ""}`}
       </p>
+      {props.children}
     </li>
   );
 }

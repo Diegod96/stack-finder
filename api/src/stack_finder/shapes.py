@@ -509,6 +509,13 @@ class UsedTool(Shape):
     evidence: list[CodeRef]
 
 
+class MemoryAsk(Shape):
+    """Memory that one of the project's own processes asks for: a request, not a limit."""
+
+    gb: Amount
+    evidence: CodeRef
+
+
 class Project(Shape):
     id: str
     source: ProjectSource
@@ -517,6 +524,9 @@ class Project(Shape):
     summary: str
     needs: list[Need]
     uses: list[UsedTool] = []
+    memory: list[MemoryAsk] = Field(
+        default=[], description="Raises the starting memory in GET /api/sizes"
+    )
     unknowns: list[str] = Field(default=[], description="What could not be worked out, plainly")
     read_at: AwareDatetime
 

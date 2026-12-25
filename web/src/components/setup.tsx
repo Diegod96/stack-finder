@@ -55,6 +55,7 @@ export function SetupView(props: {
           sizes={setup.sizes}
           size={size}
           start={start}
+          memory={project.memory}
           category={category}
           onSize={(name) => onEdit({ size: name })}
           onChange={(metric, value) =>

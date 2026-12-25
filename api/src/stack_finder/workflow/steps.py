@@ -174,7 +174,8 @@ class Steps:
             size=for_category(request.size, request.category),
             uses=[used.product_id for used in request.project.uses],
         )
-        return rules.decide(products, inputs, sizes_for(request.category), now)
+        sizes = sizes_for(request.category, request.project)
+        return rules.decide(products, inputs, sizes, now)
 
     async def recheck(self, state: State) -> State:
         """Read the prices of the likely winner and the runner-up again if they are a day old."""

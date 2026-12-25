@@ -205,6 +205,28 @@ test("a late answer never replaces a newer choice", async () => {
   at(slow.flow, "start");
 });
 
+test("each kind of tool has its own starting memory, and an edit stays", async () => {
+  const exact = (value: number) => ({ low: value, value, high: value });
+  const asked: string[] = [];
+  const { flow } = world({
+    getSizes: async (project, category) => {
+      asked.push(`${project} ${category}`);
+      const memory_gb = exact(category === "server" ? 0.75 : 0.5);
+      return report.sizes.map((s) => ({ ...s, usage: { ...s.usage, memory_gb } }));
+    },
+  });
+  const memory = () => at(flow, "setup").setup.sizes.map((s) => s.usage.memory_gb.value);
+  await flow.readProject("words");
+  assert.deepEqual(memory(), [0.5, 0.5, 0.5]);
+  await flow.setCategory("server");
+  assert.equal(asked.at(-1), `${report.project.id} server`);
+  assert.deepEqual(memory(), [0.75, 0.75, 0.75]);
+  const [first, ...rest] = at(flow, "setup").setup.sizes;
+  flow.edit({ sizes: [{ ...first, usage: { ...first.usage, memory_gb: exact(0.3) } }, ...rest] });
+  await flow.setCategory("app_hosting");
+  assert.deepEqual(memory(), [0.3, 0.5, 0.5]);
+});
+
 test("a list that does not load can be asked for again", async () => {
   let broken = true;
   const { flow } = world({

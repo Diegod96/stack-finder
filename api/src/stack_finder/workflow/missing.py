@@ -247,7 +247,7 @@ def _better(new: AnyFact, old: AnyFact | None) -> bool:
 
 def _without_a_bill(product: Product, request: RunRequest) -> set[str]:
     """Plans whose bill is unknown at any size, since changing the size later asks nothing."""
-    now, sizes = datetime.now(UTC), sizes_for(request.category)
+    now, sizes = datetime.now(UTC), sizes_for(request.category, request.project)
     return {
         result.plan_id
         for size in [request.size, *sizes]
