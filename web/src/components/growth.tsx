@@ -72,7 +72,10 @@ export function Growth(props: {
             return (
               <li key={step.size}>
                 <h3>{size.label}</h3>
-                <p className="sub">Not worked out yet for the amounts you set.</p>
+                <p className="sub">
+                  {best ? "This plan is not compared at the amounts you set." : "Not worked out yet for the amounts you set."}
+                </p>
+                {best && <p className="step-best">Answer at this size: {headline(best, products)}.</p>}
               </li>
             );
           }

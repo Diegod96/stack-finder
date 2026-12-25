@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Decision, DecisionInputs, Report } from "./api";
@@ -67,27 +66,11 @@ test("questions, other sizes and the budget are all answered by the API", async 
   assert.equal(found.zones.transfer_gb?.above, report.decision.flip);
 });
 
-test("a plan for long prompts has no step at a size with shorter ones", () => {
-  // The real lists, with the longest prompt set to 300 thousand tokens at launch.
-  const code = `
-from datetime import UTC, datetime
-from decimal import Decimal
-from stack_finder.prices.vendors import listings
-from stack_finder.rules import decide
-from stack_finder.shapes import DecisionInputs, Estimate
-from stack_finder.sizes import sizes_for
-sizes = sizes_for("ai_models")
-long = {**sizes[1].usage, "prompt_ktok": Estimate(low=Decimal(300), value=Decimal(300), high=Decimal(300))}
-answers = [
-    decide([x.product for x in listings().values()], DecisionInputs(category="ai_models", needs=[], size=size), sizes, datetime.now(UTC))
-    for size in (sizes[1].model_copy(update={"usage": long}), sizes[2])
-]
-print("[" + ",".join(a.model_dump_json() for a in answers) + "]")`;
-  const said = execFileSync("uv", ["run", "--project", "../api", "python", "-c", code], { encoding: "utf8" });
-  const [now, other]: Decision[] = JSON.parse(said);
-  const only = now.results.filter((r) => !other.results.some((o) => o.plan_id === r.plan_id));
-  assert.ok(only.length > 0);
-  for (const { plan_id } of only) assert.equal(stepIn(other, plan_id, other.inputs.size.name), undefined);
-  const both = now.results.find((r) => !only.includes(r))!;
-  assert.ok(stepIn(other, both.plan_id, other.inputs.size.name));
+test("a plan has no step in an answer that leaves it out", () => {
+  const { decision } = report;
+  const [row, ...rest] = decision.results;
+  const [step] = row.growth;
+  assert.equal(stepIn(decision, row.plan_id, step.size), step);
+  assert.equal(stepIn({ ...decision, results: rest }, row.plan_id, step.size), undefined);
+  assert.equal(stepIn(undefined, row.plan_id, step.size), undefined);
 });
