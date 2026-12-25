@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from .shapes import METRICS, Category, Estimate, Metric, Size, SizeName
+from .shapes import METRICS, Category, Estimate, Metric, Project, Size, SizeName
 
 
 def _about(low: str, value: str, high: str) -> Estimate:
@@ -76,5 +76,28 @@ def for_category(size: Size, category: Category) -> Size:
     return size.model_copy(update={"usage": {m: size.usage[m] for m in METRICS[category]}})
 
 
-def sizes_for(category: Category) -> list[Size]:
-    return [for_category(size, category) for size in SIZES]
+def starting_sizes(category: Category, project: Project) -> list[Size]:
+    """With every amount. The memory is never less than the project's own files ask for."""
+    asks = [ask.gb for ask in project.memory]
+    least = Decimal(0)  # The app's memory says nothing about its database.
+    if category == "server":
+        least = sum(asks, least)  # Everything shares one machine.
+    elif category == "app_hosting":
+        least = max(asks, default=least)  # Each process gets its own.
+
+    def raised(size: Size) -> Size:
+        guess = size.usage["memory_gb"]
+        memory = Estimate(
+            low=max(guess.low, least),
+            value=max(guess.value, least),
+            # Up to twice as much, as in our own guesses.
+            high=guess.high if guess.value >= least else 2 * least,
+        )
+        return size.model_copy(update={"usage": {**size.usage, "memory_gb": memory}})
+
+    return [raised(size) for size in SIZES]
+
+
+def sizes_for(category: Category, project: Project | None = None) -> list[Size]:
+    sizes = starting_sizes(category, project) if project else SIZES
+    return [for_category(size, category) for size in sizes]

@@ -23,7 +23,7 @@ from .shapes import (
     RunRequest,
     Size,
 )
-from .sizes import SIZES
+from .sizes import SIZES, starting_sizes
 
 
 @asynccontextmanager
@@ -41,9 +41,23 @@ app = FastAPI(title="Stack Finder", separate_input_output_schemas=False, lifespa
 
 
 @app.get("/api/sizes")
-async def get_sizes() -> list[Size]:
-    """With the amounts of every category. A run or a decision needs only those of its own."""
-    return SIZES
+async def get_sizes(project_id: str | None = None, category: Category | None = None) -> list[Size]:
+    """With the amounts of every category. A run or a decision needs only those of its own.
+
+    Give the id from POST /api/projects and the category of the run to start from the memory that
+    the project's own files ask for. Send one of these sizes to POST /api/runs.
+    """
+    if project_id is None and category is None:
+        return SIZES
+    if project_id is None or category is None:
+        raise HTTPException(422, "Give both project_id and category, or neither")
+    async with connect(database_url()) as conn:
+        row = await (
+            await conn.execute("select project from projects where id = %s", [project_id])
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "No such project")
+    return starting_sizes(category, Project.model_validate(row[0]))
 
 
 @app.get("/api/categories")
