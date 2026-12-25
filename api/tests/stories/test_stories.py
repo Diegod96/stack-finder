@@ -23,32 +23,34 @@ def _story(product_id: str, source: str) -> Story:
 async def test_fetch_stories_combines_sources_and_isolates_failures(
     db: Conn, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    products = sample_report().products[:1]
-    pid = products[0].id
+    products = sample_report().products[:2]
+    pid, other = (p.id for p in products)
 
     async def ok_hn(
         conn: Conn, prods: list[Product], *, now: datetime | None = None
-    ) -> list[Story]:
-        return [_story(pid, "hacker_news")]
+    ) -> tuple[list[Story], set[str]]:
+        return [_story(pid, "hacker_news")], set()
 
     async def ok_yt(
         conn: Conn, prods: list[Product], *, now: datetime | None = None
-    ) -> list[Story]:
-        return [_story(pid, "youtube")]
+    ) -> tuple[list[Story], set[str]]:
+        return [_story(pid, "youtube")], {other}
 
     async def broken_hn(
         conn: Conn, prods: list[Product], *, now: datetime | None = None
-    ) -> list[Story]:
+    ) -> tuple[list[Story], set[str]]:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(stories, "fetch_hn", ok_hn)
     monkeypatch.setattr(stories, "fetch_youtube", ok_yt)
     combined = await stories.fetch_stories(db, products)
-    assert [s.source for s in combined] == ["hacker_news", "youtube"]
+    assert [s.source for s in combined.stories] == ["hacker_news", "youtube"]
+    assert combined.failed == [other]
 
     monkeypatch.setattr(stories, "fetch_hn", broken_hn)
     partial = await stories.fetch_stories(db, products)
-    assert [s.source for s in partial] == ["youtube"]
+    assert [s.source for s in partial.stories] == ["youtube"]
+    assert partial.failed == [pid, other]
 
 
 async def test_cleanup_expired_stories_deletes_only_expired(db: Conn) -> None:

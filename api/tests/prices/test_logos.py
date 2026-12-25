@@ -277,9 +277,12 @@ async def test_logos_reach_a_saved_report(
     async def no_ai(*args: object, **kwargs: object) -> None:
         raise ai.AIError("offline")
 
+    async def no_stories(*_: object, **__: object) -> stories.FoundStories:
+        return stories.FoundStories([], [])
+
     monkeypatch.setattr(prices, "refresh", nothing)
     monkeypatch.setattr(reader, "read_pages", nothing)
-    monkeypatch.setattr(stories, "fetch_stories", nothing)
+    monkeypatch.setattr(stories, "fetch_stories", no_stories)
     monkeypatch.setattr(ai, "find_facts", no_ai)
     monkeypatch.setattr(ai, "explain", no_ai)
     project = Project(

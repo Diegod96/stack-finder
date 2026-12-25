@@ -906,6 +906,11 @@ export interface components {
              * @default []
              */
             stories: components["schemas"]["Story"][];
+            /**
+             * Stories Failed
+             * @description Products whose story search failed. None when it was not written down
+             */
+            stories_failed?: string[] | null;
             /** Research Cost Usd */
             research_cost_usd: number;
         };
