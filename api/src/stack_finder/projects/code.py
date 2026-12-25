@@ -22,14 +22,16 @@ from ..categories import (
     Packages,
     Sign,
 )
-from ..shapes import CodeRef, Feature, UsedTool
+from ..shapes import CodeRef, Feature, MemoryAsk, UsedTool
 from .containers import COMPOSE as _COMPOSE
 from .containers import DOCKERFILE as _DOCKERFILE
+from .containers import KUBERNETES as _KUBERNETES
 from .containers import (
     Service,
     app_dockerfile,
     data_folder,
     kept_folder,
+    memory_asks,
     own_services,
     services,
     workers,
@@ -91,7 +93,7 @@ _USED = re.compile(rf"(^|/)({'|'.join(re.escape(name) for name in USED_FILES)})$
 
 
 def kind_of(path: str) -> str | None:
-    """manifest, config, readme, database or source. None when the file is not worth reading."""
+    """One of the kinds in github.MAX_FILES. None when the file is not worth reading."""
     if _SKIP_DIR.search(path) or _SKIP_FILE.search(path):
         return None
     if _MANIFEST.search(path):
@@ -102,6 +104,8 @@ def kind_of(path: str) -> str | None:
         return "config"
     if _README.search(path):
         return "readme"
+    if _KUBERNETES.search(path):
+        return "kubernetes"
     if path.endswith(".sql") or (_SOURCE.search(path) and _MIGRATION.search(path)):
         return "database"
     return "source" if _SOURCE.search(path) else None
@@ -731,6 +735,7 @@ class Findings:
     clues: dict[Feature, Clue] = field(default_factory=dict[Feature, Clue])
     sqlite: list[CodeRef] = field(default_factory=list[CodeRef])
     uses: list[UsedTool] = field(default_factory=list[UsedTool])
+    memory: list[MemoryAsk] = field(default_factory=list[MemoryAsk])
     unknowns: list[str] = field(default_factory=list[str])
 
 
@@ -993,6 +998,11 @@ def analyse(repo: Repo) -> Findings:
             clue.level = "nice"
             clue.why = "The project ships with a Dockerfile. It is also set up to run without one."
             clue.evidence = [*clue.evidence[: MAX_EVIDENCE - 1], ref(path, other_way)]
+
+    result.memory = [
+        MemoryAsk(gb=gb, evidence=ref(path, index))
+        for path, index, gb in memory_asks(lines, repo.full_name)
+    ]
 
     _rule_out(repo, result, lines, compose, ref)
 

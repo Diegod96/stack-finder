@@ -2,6 +2,7 @@
 // walk through every step. Each new action cancels the one before it.
 import type {
   Category,
+  Metric,
   Need,
   Product,
   Project,
@@ -54,7 +55,7 @@ export type Flow =
 
 export type FlowApi = {
   createProject(source: ProjectSource, signal: AbortSignal): Promise<Project>;
-  getSizes(signal: AbortSignal): Promise<Size[]>;
+  getSizes(projectId: string, category: Category, signal: AbortSignal): Promise<Size[]>;
   getCategories(signal: AbortSignal): Promise<Category[]>;
   getProducts(category: Category, signal: AbortSignal): Promise<Product[]>;
   startRun(request: RunRequest, signal: AbortSignal): Promise<Run>;
@@ -92,6 +93,21 @@ export function sizesFor({ sizes, category }: Setup): Size[] {
     ...size,
     usage: Object.fromEntries(ABOUT[category].amounts.map((m) => [m, size.usage[m]])) as Size["usage"],
   }));
+}
+
+/** Other starting amounts, as each kind of tool has its own. What the person changed stays. */
+function startFrom({ sizes, startSizes }: Setup, start: Size[]): Pick<Setup, "sizes" | "startSizes"> {
+  const named = (list: Size[], size: Size) => list.find((s) => s.name === size.name)!.usage;
+  return {
+    startSizes: start,
+    sizes: start.map((size) => {
+      const [mine, before] = [named(sizes, size), named(startSizes, size)];
+      const kept = (Object.keys(size.usage) as Metric[]).filter(
+        (m) => mine[m].value !== before[m].value || mine[m].low !== before[m].low || mine[m].high !== before[m].high,
+      );
+      return { ...size, usage: { ...size.usage, ...Object.fromEntries(kept.map((m) => [m, mine[m]])) } };
+    }),
+  };
 }
 
 function toRequest(setup: Setup): RunRequest {
@@ -142,11 +158,16 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     list.abort();
     list = new AbortController();
     const { signal } = list;
-    const { category } = flow.setup;
+    const { category, project } = flow.setup;
     edit({ products: { state: "loading" } });
     let products: Setup["products"];
     try {
-      products = { state: "ready", list: await api.getProducts(category, signal) };
+      const [list, start] = await Promise.all([
+        api.getProducts(category, signal),
+        api.getSizes(project.id, category, signal),
+      ]);
+      if (!signal.aborted && flow.step === "setup") edit(startFrom(flow.setup, start));
+      products = { state: "ready", list };
     } catch (error) {
       products = { state: "failed", why: words(error) };
     }
@@ -201,11 +222,11 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       const signal = begin();
       set({ step: "reading", what: "project" });
       try {
-        const [project, sizes, categories] = await Promise.all([
+        const [project, categories] = await Promise.all([
           api.createProject(toSource(text), signal),
-          api.getSizes(signal),
           api.getCategories(signal),
         ]);
+        const sizes = await api.getSizes(project.id, categories[0], signal);
         if (signal.aborted) return;
         const setup: Setup = {
           project,

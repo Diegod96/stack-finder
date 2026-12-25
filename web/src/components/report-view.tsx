@@ -244,6 +244,7 @@ export function ReportView(props: {
         sizes={sizes}
         size={inputs.size}
         start={start}
+        memory={project.memory}
         category={inputs.category}
         known={known}
         onSize={switchSize}

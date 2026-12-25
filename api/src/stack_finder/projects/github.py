@@ -27,7 +27,14 @@ RAW = "https://raw.githubusercontent.com"
 # Every file of a commit in one packed file. Also needs no login.
 ARCHIVE = "https://codeload.github.com"
 # Read one by one. The rest comes from the archive, when the project is not too big for that.
-MAX_FILES = {"manifest": 20, "config": 20, "readme": 3, "database": 40, "source": 150}
+MAX_FILES = {
+    "manifest": 20,
+    "config": 20,
+    "readme": 3,
+    "database": 40,
+    "source": 150,
+    "kubernetes": 20,
+}
 # More files for each category with its own needs: source files, when the ones above are not all of
 # them, and then web pages.
 MORE_FILES = 10
@@ -82,7 +89,7 @@ async def read_github(source: ProjectSource) -> Project:
         partial |= MAX_FILES.keys()
     partial.discard("readme")  # It says how to run the app, not what the app needs.
     repo = Repo(full_name, commit, files, partial, linked, more)
-    all_read = not partial - {"other"}  # The rest are kinds of file that seldom show a need.
+    all_read = not partial - {"other", "kubernetes"}  # Those two show no need.
     findings = await asyncio.to_thread(analyse, repo)
     needs, notes = build_needs(findings.clues, sqlite=findings.sqlite, all_read=all_read)
     unknowns += [*left_out, *findings.unknowns, *notes]
@@ -102,6 +109,7 @@ async def read_github(source: ProjectSource) -> Project:
         or "The project does not say what it does.",
         needs=needs,
         uses=findings.uses,
+        memory=findings.memory,
         unknowns=unknowns,
         read_at=datetime.now(UTC),
     )
@@ -157,6 +165,8 @@ async def _read_files(
             partial.add(kind)
         elif kind:
             groups[kind].append(path)
+            if kind == "kubernetes":  # Read for its memory only.
+                partial.add("other")
         elif is_page(path) and entry["type"] == "blob" and entry["size"] <= MAX_FILE_BYTES:
             pages.append(path)
         elif entry["type"] != "tree" and could_be_code(path):
@@ -186,7 +196,7 @@ async def _read_files(
             groups["config"].append(linked)
     notes: list[str] = []
     for kind, paths in groups.items():
-        by_depth = kind in ("manifest", "config")
+        by_depth = kind in ("manifest", "config", "kubernetes")
         paths.sort(key=lambda p: (p != linked, p.count("/"), p) if by_depth else reading_order(p))
     if too_big:
         notes.append(f"Too big to read: {_some(too_big)}")

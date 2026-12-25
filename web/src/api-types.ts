@@ -14,6 +14,9 @@ export interface paths {
         /**
          * Get Sizes
          * @description With the amounts of every category. A run or a decision needs only those of its own.
+         *
+         *     Give the id from POST /api/projects and the category of the run to start from the memory that
+         *     the project's own files ask for. Send one of these sizes to POST /api/runs.
          */
         get: operations["get_sizes_api_sizes_get"];
         put?: never;
@@ -491,6 +494,15 @@ export interface components {
             past_limit: components["schemas"]["PastLimitFact"] | null;
         };
         /**
+         * MemoryAsk
+         * @description Memory that one of the project's own processes asks for: a request, not a limit.
+         */
+        MemoryAsk: {
+            /** Gb */
+            gb: number;
+            evidence: components["schemas"]["CodeRef"];
+        };
+        /**
          * Money
          * @description The vendor's own price. `usd` is what the rules compare, never rounded.
          *
@@ -854,6 +866,12 @@ export interface components {
              */
             uses: components["schemas"]["UsedTool"][];
             /**
+             * Memory
+             * @description Raises the starting memory in GET /api/sizes
+             * @default []
+             */
+            memory: components["schemas"]["MemoryAsk"][];
+            /**
              * Unknowns
              * @description What could not be worked out, plainly
              * @default []
@@ -1116,7 +1134,10 @@ export type $defs = Record<string, never>;
 export interface operations {
     get_sizes_api_sizes_get: {
         parameters: {
-            query?: never;
+            query?: {
+                project_id?: string | null;
+                category?: ("database" | "app_hosting" | "server" | "logins" | "payments" | "email" | "ai_models") | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1130,6 +1151,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Size"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -39,8 +39,9 @@ export async function getReport(id: string, signal?: AbortSignal): Promise<Repor
   return get(`/api/reports/${encodeURIComponent(id)}`, signal);
 }
 
-export async function getSizes(signal?: AbortSignal): Promise<Size[]> {
-  return get("/api/sizes", signal);
+/** The starting amounts, with at least the memory that the project's own files ask for. */
+export async function getSizes(projectId: string, category: Category, signal?: AbortSignal): Promise<Size[]> {
+  return get(`/api/sizes?project_id=${encodeURIComponent(projectId)}&category=${category}`, signal);
 }
 
 /** The kinds of tool there is something to choose from. */

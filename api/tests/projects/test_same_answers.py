@@ -55,7 +55,7 @@ async def test_same_answers(web: Web, sample_files: dict[str, str]) -> None:
     needs: dict[str, Any] = {}
     for name, project in projects.items():
         kept = shared_needs(project)
-        rest = project.model_dump(mode="json", exclude={"id", "read_at", "needs"})
+        rest = project.model_dump(mode="json", exclude={"id", "read_at", "needs", "memory"})
         rest["uses"] = [u for u in rest["uses"] if u["product_id"] not in others]
         needs[name] = {
             "needs": [f"{n.id}: {n.level}, {n.source}" for n in kept],
