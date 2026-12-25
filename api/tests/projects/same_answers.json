@@ -612,7 +612,7 @@
    "bills": "880.928857214450836181640625",
    "flip": null,
    "summary": "Aiven for PostgreSQL Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself. It allows 20 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
-   "all of it": "8131954aad436b98"
+   "all of it": "8ee5c1463e695094"
   },
   "vendors, database, An app., side_project": {
    "pick": "aiven-postgres/developer",
@@ -620,7 +620,7 @@
    "bills": "925.4162632656097412109375",
    "flip": "At 162.26 hours of busy time instead of 270 hours, the pick becomes Neon Launch.",
    "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
-   "all of it": "aa013af665f69465"
+   "all of it": "e5d31ec82dc35f45"
   },
   "vendors, database, An app., launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -628,7 +628,7 @@
    "bills": "1236.423929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "2394f960f31cd52b"
+   "all of it": "9de54c2d7efe50fe"
   },
   "vendors, database, A booking app for dentists. It, demo": {
    "pick": "neon/free",
@@ -636,7 +636,7 @@
    "bills": "880.928857214450836181640625",
    "flip": null,
    "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself.",
-   "all of it": "765dfb82daa06f9e"
+   "all of it": "7b243c8a101d98b6"
   },
   "vendors, database, A booking app for dentists. It, side_project": {
    "pick": "neon/launch-0.25cu",
@@ -644,7 +644,7 @@
    "bills": "925.4162632656097412109375",
    "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
    "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "cf1f1d789ce8b6ce"
+   "all of it": "66deb799129eb05f"
   },
   "vendors, database, A booking app for dentists. It, launch": {
    "pick": [],
@@ -652,7 +652,7 @@
    "bills": "1236.423929042816162109375",
    "flip": "At 1 GB of memory instead of 2 GB, the pick becomes DigitalOcean Managed PostgreSQL 1 GiB.",
    "summary": "No verified fit among 30 plans. What blocked them: over the $25.00 budget (17 plans), less than 2 GB of memory (15 plans), less than 0.5 processors (8 plans).",
-   "all of it": "42b322ae16506997"
+   "all of it": "5871ef46f9e4517f"
   },
   "vendors, database, Celery background workers, web, demo": {
    "pick": "aiven-postgres/developer",
@@ -660,7 +660,7 @@
    "bills": "999.648857214450836181640625",
    "flip": null,
    "summary": "Aiven for PostgreSQL Developer ties for the lowest cost and has the most room to grow: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
-   "all of it": "23e76bd5aa02d95c"
+   "all of it": "fa1432777602b2c1"
   },
   "vendors, database, Celery background workers, web, side_project": {
    "pick": "aiven-postgres/developer",
@@ -668,7 +668,7 @@
    "bills": "1010.7462632656097412109375",
    "flip": null,
    "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
-   "all of it": "39fa635d6d06d2a2"
+   "all of it": "66a1b807a7cdc7a9"
   },
   "vendors, database, Celery background workers, web, launch": {
    "pick": "supabase/pro-small",
@@ -676,7 +676,7 @@
    "bills": "1236.553929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40 in Dublin.",
    "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "061ddd1adcbba2ad"
+   "all of it": "9f8f6d5d59fc32a9"
   },
   "vendors, database, Moving from MySQL to Postgres , demo": {
    "pick": "neon/launch-0.25cu",
@@ -684,7 +684,7 @@
    "bills": "880.928857214450836181640625",
    "flip": "At 184.72 hours of busy time instead of 90 hours, the pick becomes PlanetScale Postgres PS-5.",
    "summary": "Neon Launch costs the least of the plans that fit: $2.49 a month. This price is for only 90 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "0d49da81f3ec66a2"
+   "all of it": "503e9c65d0340717"
   },
   "vendors, database, Moving from MySQL to Postgres , side_project": {
    "pick": "neon/launch-0.25cu",
@@ -692,7 +692,7 @@
    "bills": "925.4162632656097412109375",
    "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
    "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "c3249abc700822c9"
+   "all of it": "d2f4b50053095b11"
   },
   "vendors, database, Moving from MySQL to Postgres , launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -700,7 +700,7 @@
    "bills": "1236.423929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "34a29308e114c6d5"
+   "all of it": "f8ef40912592508c"
   },
   "vendors, database, invoice-bell, demo": {
    "pick": "neon/free",
@@ -708,7 +708,7 @@
    "bills": "880.928857214450836181640625",
    "flip": null,
    "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself.",
-   "all of it": "9e13c30e60d0eba4"
+   "all of it": "87b66d30b55aee6c"
   },
   "vendors, database, invoice-bell, side_project": {
    "pick": "neon/launch-0.25cu",
@@ -716,7 +716,7 @@
    "bills": "925.4162632656097412109375",
    "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
    "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "6360e2b580b0cd96"
+   "all of it": "05f24399459c27b2"
   },
   "vendors, database, invoice-bell, launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -724,7 +724,7 @@
    "bills": "1236.423929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "24729731de4653cf"
+   "all of it": "55533d8e176a8784"
   },
   "vendors, database, room, demo": {
    "pick": "aiven-postgres/free",
@@ -732,7 +732,7 @@
    "bills": "880.928857214450836181640625",
    "flip": null,
    "summary": "Aiven for PostgreSQL Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself. It allows 20 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
-   "all of it": "eb5100db25075e6a"
+   "all of it": "6d59671916a4ee9d"
   },
   "vendors, database, room, side_project": {
    "pick": "aiven-postgres/developer",
@@ -740,7 +740,7 @@
    "bills": "925.4162632656097412109375",
    "flip": "At 162.26 hours of busy time instead of 270 hours, the pick becomes Neon Launch.",
    "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
-   "all of it": "f3fe7d0e7c65d642"
+   "all of it": "c8006a05d2241f08"
   },
   "vendors, database, room, launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -748,7 +748,7 @@
    "bills": "1236.423929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "0d4d0e4d43bdd6ce"
+   "all of it": "76128f33fad9cc40"
   },
   "vendors, database, kuma, demo": {
    "pick": "aiven-postgres/developer",
@@ -756,7 +756,7 @@
    "bills": "999.648857214450836181640625",
    "flip": null,
    "summary": "Aiven for PostgreSQL Developer ties for the lowest cost and has the most room to grow: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
-   "all of it": "a8d99539bbc44bdc"
+   "all of it": "461bda6d515e382e"
   },
   "vendors, database, kuma, side_project": {
    "pick": "aiven-postgres/developer",
@@ -764,7 +764,7 @@
    "bills": "1010.7462632656097412109375",
    "flip": null,
    "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
-   "all of it": "439178c4065451ee"
+   "all of it": "7c54fff3c904d2ef"
   },
   "vendors, database, kuma, launch": {
    "pick": "supabase/pro-small",
@@ -772,7 +772,7 @@
    "bills": "1236.423929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "a2b0a8752030a8f7"
+   "all of it": "64a44bd12dcdfcc4"
   },
   "vendors, database, vaultwarden, demo": {
    "pick": "aiven-postgres/free",
@@ -780,7 +780,7 @@
    "bills": "880.928857214450836181640625",
    "flip": null,
    "summary": "Aiven for PostgreSQL Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself. It allows 20 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
-   "all of it": "2632011dc55c1c9c"
+   "all of it": "c708dbd558940788"
   },
   "vendors, database, vaultwarden, side_project": {
    "pick": "aiven-postgres/developer",
@@ -788,7 +788,7 @@
    "bills": "925.4162632656097412109375",
    "flip": "At 162.26 hours of busy time instead of 270 hours, the pick becomes Neon Launch.",
    "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
-   "all of it": "fddd5865c014453c"
+   "all of it": "7cafcea8825236ed"
   },
   "vendors, database, vaultwarden, launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -796,7 +796,7 @@
    "bills": "1236.423929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "3caf5c1e54f280e8"
+   "all of it": "46d900dff3139454"
   },
   "vendors, database, the demo, demo": {
    "pick": "planetscale-postgres/ps-5",
@@ -804,7 +804,7 @@
    "bills": "999.648857214450836181640625",
    "flip": "At 0.07 processors instead of 0.05 processors, the pick becomes Render Postgres 0.1c-256mb.",
    "summary": "PlanetScale Postgres PS-5 costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "9e7a931cf598093c"
+   "all of it": "b2321564796468fb"
   },
   "vendors, database, the demo, side_project": {
    "pick": "planetscale-postgres/ps-10",
@@ -812,7 +812,7 @@
    "bills": "1010.7462632656097412109375",
    "flip": "At 0.13 processors instead of 0.1 processors, the pick becomes PlanetScale Postgres PS-20.",
    "summary": "PlanetScale Postgres PS-10 costs the least of the plans that fit: $10.00 a month.",
-   "all of it": "454b613bd0e4dfc9"
+   "all of it": "63a4e70b2a7fb0c5"
   },
   "vendors, database, the demo, launch": {
    "pick": "supabase/pro-small",
@@ -820,7 +820,7 @@
    "bills": "1236.423929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "a90b433d9e25850a"
+   "all of it": "7106e1c82a7cad25"
   },
   "vendors, database, the sample, demo": {
    "pick": "neon/free",
@@ -828,7 +828,7 @@
    "bills": "880.928857214450836181640625",
    "flip": null,
    "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month.",
-   "all of it": "941955fced212db1"
+   "all of it": "eebb9455f8020c69"
   },
   "vendors, database, the sample, side_project": {
    "pick": "neon/launch-0.25cu",
@@ -836,7 +836,7 @@
    "bills": "925.4162632656097412109375",
    "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
    "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month.",
-   "all of it": "b731b5dcdd5adc12"
+   "all of it": "3865a26c6eda6888"
   },
   "vendors, database, the sample, launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -844,7 +844,7 @@
    "bills": "1236.423929042816162109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "f74d5391ecaba450"
+   "all of it": "8b31c7ebf11d8501"
   },
   "vendors, app_hosting, An app., demo": {
    "pick": [
@@ -855,7 +855,7 @@
    "bills": "701.99638",
    "flip": "At 0.06 processors instead of 0.05 processors, the pick becomes Fly.io Free.",
    "summary": "Fly.io Free and Render Free are level at $0.00 a month. Which do you prefer?",
-   "all of it": "2e7517d406ef6649"
+   "all of it": "6a95bac7a8b58129"
   },
   "vendors, app_hosting, An app., side_project": {
    "pick": "fly-io/free-512mb",
@@ -863,7 +863,7 @@
    "bills": "709.69638",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "d246b17bc984c58d"
+   "all of it": "3d548c988e9a4684"
   },
   "vendors, app_hosting, An app., launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -871,7 +871,7 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "4f828ac31775e7c2"
+   "all of it": "226f1b0eb460f719"
   },
   "vendors, app_hosting, A booking app for dentists. It, demo": {
    "pick": [
@@ -882,7 +882,7 @@
    "bills": "701.99638",
    "flip": "At 0.06 processors instead of 0.05 processors, the pick becomes Fly.io Free.",
    "summary": "Fly.io Free and Render Free are level at $0.00 a month. Which do you prefer?",
-   "all of it": "5b5940be7c5bf9ce"
+   "all of it": "ed978fdec9124647"
   },
   "vendors, app_hosting, A booking app for dentists. It, side_project": {
    "pick": "fly-io/free-512mb",
@@ -890,7 +890,7 @@
    "bills": "709.69638",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "b25125cee5d47e8c"
+   "all of it": "bed34a3b37a36aa8"
   },
   "vendors, app_hosting, A booking app for dentists. It, launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -898,7 +898,7 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, nothing fits any more.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "f361cf3117c473ca"
+   "all of it": "536bda7f724a7faa"
   },
   "vendors, app_hosting, Celery background workers, web, demo": {
    "pick": "fly-io/shared-1x-256mb-eu",
@@ -906,7 +906,7 @@
    "bills": "1389.15928",
    "flip": "At 0.26 GB of memory instead of 0.25 GB, the pick becomes Railway Hobby.",
    "summary": "Fly.io shared-cpu-1x with 256MB RAM in Frankfurt costs the least of the plans that fit: $5.08 a month.",
-   "all of it": "d0ab32013db8f72c"
+   "all of it": "39dea091f5d2a9a3"
   },
   "vendors, app_hosting, Celery background workers, web, side_project": {
    "pick": "fly-io/shared-1x-512mb-eu",
@@ -914,7 +914,7 @@
    "bills": "1402.08928",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Railway Hobby.",
    "summary": "Fly.io shared-cpu-1x with 512MB RAM in Frankfurt costs the least of the plans that fit: $8.68 a month.",
-   "all of it": "bd915e1bab579810"
+   "all of it": "b42e0a43a15aab8b"
   },
   "vendors, app_hosting, Celery background workers, web, launch": {
    "pick": "fly-io/shared-2x-2gb-eu",
@@ -922,7 +922,7 @@
    "bills": "1667.15721544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, nothing fits any more.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM in Frankfurt is the only plan that fits: $33.90 a month.",
-   "all of it": "2dbf8406bced4f16"
+   "all of it": "061cefe5d762c4d3"
   },
   "vendors, app_hosting, Moving from MySQL to Postgres , demo": {
    "pick": [
@@ -933,7 +933,7 @@
    "bills": "701.99638",
    "flip": "At 0.06 processors instead of 0.05 processors, the pick becomes Fly.io Free.",
    "summary": "Fly.io Free and Render Free are level at $0.00 a month. Which do you prefer?",
-   "all of it": "9de759a7d0733f69"
+   "all of it": "965390a2e651d07c"
   },
   "vendors, app_hosting, Moving from MySQL to Postgres , side_project": {
    "pick": "fly-io/free-512mb",
@@ -941,7 +941,7 @@
    "bills": "709.69638",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "660f4e9c8164baaa"
+   "all of it": "28158aa83179f68b"
   },
   "vendors, app_hosting, Moving from MySQL to Postgres , launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -949,7 +949,7 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "92d865f0e85b75c0"
+   "all of it": "3ea7860aa06046e3"
   },
   "vendors, app_hosting, invoice-bell, demo": {
    "pick": "fly-io/free-256mb",
@@ -957,7 +957,7 @@
    "bills": "1382.94276",
    "flip": "At 0.26 GB of memory instead of 0.25 GB, the pick becomes Railway Hobby.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "273c47dbb538a640"
+   "all of it": "dd383bec51dbc894"
   },
   "vendors, app_hosting, invoice-bell, side_project": {
    "pick": "fly-io/shared-1x-512mb",
@@ -965,7 +965,7 @@
    "bills": "1395.73276",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
    "summary": "Fly.io shared-cpu-1x with 512MB RAM costs the least of the plans that fit: $7.54 a month.",
-   "all of it": "c189877cbe31e124"
+   "all of it": "1baf5c97c3395b74"
   },
   "vendors, app_hosting, invoice-bell, launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -973,7 +973,7 @@
    "bills": "1665.34069544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $29.78 a month.",
-   "all of it": "53bad3ce12f84bf5"
+   "all of it": "cbed2fb7b0a43fe8"
   },
   "vendors, app_hosting, room, demo": {
    "pick": [
@@ -984,7 +984,7 @@
    "bills": "701.99638",
    "flip": "At 0.06 processors instead of 0.05 processors, the pick becomes Fly.io Free.",
    "summary": "Fly.io Free and Render Free are level at $0.00 a month. Which do you prefer?",
-   "all of it": "7d0b556d4d8ca7ca"
+   "all of it": "afc08f9c9cc7145b"
   },
   "vendors, app_hosting, room, side_project": {
    "pick": "fly-io/free-512mb",
@@ -992,7 +992,7 @@
    "bills": "709.69638",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "a4102359f5af5fe8"
+   "all of it": "ae16ed78ca38799c"
   },
   "vendors, app_hosting, room, launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -1000,7 +1000,7 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "bcbaea726d93275d"
+   "all of it": "a3373823dd82a443"
   },
   "vendors, app_hosting, kuma, demo": {
    "pick": "fly-io/free-512mb",
@@ -1008,7 +1008,7 @@
    "bills": "701.99638",
    "flip": null,
    "summary": "Fly.io Free ties for the lowest cost and has the most room to grow: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "2e95800373ca9bdc"
+   "all of it": "c9cf0c011f7b7ef0"
   },
   "vendors, app_hosting, kuma, side_project": {
    "pick": "fly-io/free-512mb",
@@ -1016,7 +1016,7 @@
    "bills": "709.69638",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "eb4de379f895fbdf"
+   "all of it": "3de7574a97a6207b"
   },
   "vendors, app_hosting, kuma, launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -1024,7 +1024,7 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "4d276c9682e936e8"
+   "all of it": "e1feff7a3c94a5f8"
   },
   "vendors, app_hosting, vaultwarden, demo": {
    "pick": "fly-io/free-512mb",
@@ -1032,7 +1032,7 @@
    "bills": "701.99638",
    "flip": null,
    "summary": "Fly.io Free ties for the lowest cost and has the most room to grow: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "95aa336cf4d624b9"
+   "all of it": "0666d08f60d07e4d"
   },
   "vendors, app_hosting, vaultwarden, side_project": {
    "pick": "fly-io/free-512mb",
@@ -1040,7 +1040,7 @@
    "bills": "709.69638",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "bbfdb58503cbfe4a"
+   "all of it": "0dfb1a7c8b3ad344"
   },
   "vendors, app_hosting, vaultwarden, launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -1048,7 +1048,7 @@
    "bills": "927.96431544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $16.39 a month.",
-   "all of it": "195a0aa7c26529ae"
+   "all of it": "920ff809f5b2151a"
   },
   "vendors, app_hosting, the demo, demo": {
    "pick": "fly-io/free-256mb",
@@ -1056,7 +1056,7 @@
    "bills": "1382.94276",
    "flip": "At 0.26 GB of memory instead of 0.25 GB, the pick becomes Railway Hobby.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "86005c2a63824c5a"
+   "all of it": "2f37277dc53b5775"
   },
   "vendors, app_hosting, the demo, side_project": {
    "pick": "fly-io/shared-1x-512mb",
@@ -1064,7 +1064,7 @@
    "bills": "1395.73276",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
    "summary": "Fly.io shared-cpu-1x with 512MB RAM costs the least of the plans that fit: $7.54 a month.",
-   "all of it": "c764c7231af69471"
+   "all of it": "adb47ffcd9b17ddf"
   },
   "vendors, app_hosting, the demo, launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -1072,7 +1072,7 @@
    "bills": "1665.34069544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $29.78 a month.",
-   "all of it": "2649672936f114e8"
+   "all of it": "78c6e1272c47fcb5"
   },
   "vendors, app_hosting, the sample, demo": {
    "pick": "fly-io/free-256mb",
@@ -1080,7 +1080,7 @@
    "bills": "1382.94276",
    "flip": "At 0.26 GB of memory instead of 0.25 GB, the pick becomes Railway Hobby.",
    "summary": "Fly.io Free costs the least of the plans that fit: $0.00 a month. Past $5.00 a month, all of it is charged. For a personal account with a card on file, and at most 3 machines. A deploy starts 2 unless you ask for one with --ha=false.",
-   "all of it": "d8f047a4aed007cc"
+   "all of it": "9a96767ea546b3d2"
   },
   "vendors, app_hosting, the sample, side_project": {
    "pick": "fly-io/shared-1x-512mb",
@@ -1088,7 +1088,7 @@
    "bills": "1395.73276",
    "flip": "At 0.51 GB of memory instead of 0.5 GB, the pick becomes Fly.io shared-cpu-1x with 1GB RAM.",
    "summary": "Fly.io shared-cpu-1x with 512MB RAM costs the least of the plans that fit: $7.54 a month.",
-   "all of it": "5751aabf810564da"
+   "all of it": "7ac6fb5c410f58df"
   },
   "vendors, app_hosting, the sample, launch": {
    "pick": "fly-io/shared-2x-2gb",
@@ -1096,7 +1096,7 @@
    "bills": "1665.34069544769287109375",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes Railway Pro.",
    "summary": "Fly.io shared-cpu-2x with 2GB RAM costs the least of the plans that fit: $29.78 a month.",
-   "all of it": "0e39bd14504ea2a4"
+   "all of it": "6c747f748c2dde08"
   },
   "vendors, server, An app., demo": {
    "pick": "vultr/vc2-1c-0.5gb",

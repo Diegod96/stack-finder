@@ -89,6 +89,8 @@
 
 Once you exceed 50,000 monthly retained users you will be required to upgrade to the Pro plan. Once you exceed 100 monthly retained organizations, you will be required to upgrade to the B2B Authentication add-on. Each user or organization beyond the free tier allowance will be added to your monthly bill.
 
+You'll be given a one-month grace period so your application can continue to operate correctly.
+
 ### Can my customers set up SSO themselves, and what do I need to build?
 
 Self-serve SSO is free in development. Production use requires the Pro or Business plan, which includes one SSO connection per app. Additional SSO connections are $75/mo each, with volume discounts. These Organizations count toward MRO usage only when they meet the monthly retained organization definition. The first 100 MROs per app are included.

@@ -24,6 +24,20 @@ Subscriptions
 
 This charge type helps marketplaces split payments between multiple parties. For example, a restaurant delivery platform that splits payments between the restaurant and the deliverer.
 
+<!-- page: https://stripe.com/connect/pricing -->
+# Stripe handles pricing for your users
+
+## Included
+
+Platforms that choose to let Stripe bill their connected accounts for payment fees directly do not incur additional account, payout volume, tax reporting, or per-payout fees.
+
+# Grow your payments business
+
+|  | **Stripe handles pricing** | **You handle pricing** |
+| --- | --- | --- |
+| **Onboarding, verification, and compliance** Available when using Stripe-hosted or embedded [Connect onboarding](https://stripe.com/connect/onboarding). Platforms can also choose to build and customize their own onboarding flow. | **No fee** | **$2 per active user per month A user is active in any month payouts are sent to their bank account or debit card.** |
+| **Payouts** | **No fee** | **0.25% + 25¢ per payout A payout occurs each time funds are sent to a user's bank account or debit card.** |
+
 <!-- page: https://docs.stripe.com/billing/subscriptions/usage-based -->
 ## Charge customers based on how much they use your product or service.
 

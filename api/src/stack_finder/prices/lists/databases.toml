@@ -732,6 +732,7 @@ eu_region = { value = true, from = "clouds", quote = "| europe | do-fra | Europe
 # Left out: Basic, which is no longer sold, and the free credit, which is a 30-day trial.
 # These prices are for Cockroach Continuum, the only one new customers can buy. It runs the same
 # database as CockroachDB Cloud, but a page about how Cloud is run or sold proves nothing here.
+# The price page comes in two versions, picked at random. Quote only what both say.
 
 [[product]]
 id = "cockroachdb"
@@ -740,13 +741,14 @@ vendor = "Cockroach Labs"
 category = "database"
 url = "https://www.cockroachlabs.com"
 logo = { file = "cockroachdb.png", from = "https://www.cockroachlabs.com/icon1.png" }
-checked = 2026-12-25T02:18:00Z
+checked = 2026-12-25T07:41:00Z
 
 [product.sources]
 pricing = { url = "https://www.cockroachlabs.com/pricing/", covers = "prices" }
 compatibility = { url = "https://www.cockroachlabs.com/docs/stable/postgresql-compatibility", covers = "docs" }
 vector = { url = "https://www.cockroachlabs.com/docs/stable/vector", covers = "docs" }
 faq = { url = "https://docs.cockroachlabs.com/docs/continuum/faq.md", covers = "docs" }
+api = { url = "https://docs.cockroachlabs.com/docs/continuum/cloud-api.md", covers = "docs" }
 listen = { url = "https://www.cockroachlabs.com/blog/embedded-durable-execution-dbos-cockroachdb/", covers = "docs" }
 rates = { url = "https://www.cockroachlabs.com/pdf/Consumption_table_pricing.pdf", covers = "prices" }
 
@@ -773,7 +775,7 @@ prices = [
   { id = "transfer-150t", label = "Data transfer past 150 TiB, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.0512, from = "rates", quote = "| Source region | First 10 TiB | Next 40 TiB | Next 100 TiB | Over 150 TiB | | US, Canada, and Europe regions | $0.09216 | $0.08704 | $0.07168 | $0.0512 |", under = "", section = "Data transfer", also = [{ from = "rates", quote = "To the internet, per GiB by monthly volume", section = "Data transfer" }], note = "To the internet", above = { value = 150, unit = "TiB", from = "rates", quote = "| Source region | First 10 TiB | Next 40 TiB | Next 100 TiB | Over 150 TiB |", under = "", section = "Data transfer" } },
 ]
 limits = [
-  { metric = "vcpu", value = 2, from = "pricing", quote = "$203/mo based on 2 vCPU · 100 GB", under = "", section = "Priced with transparency", note = "You choose the size. This list prices it at 2 vCPUs" },
+  { metric = "vcpu", value = 2, from = "api", quote = '"plan":"STANDARD","spec":{"serverless":{"regions":["us-central1"],"usage_limits":{"provisioned_virtual_cpus":"2"}}}', under = "", section = "Create a Standard cluster", also = [{ from = "api", quote = "The `provisioned_virtual_cpus` field indicates the maximum number of virtual CPUs (vCPUs) the cluster can provision.", section = "Create a Standard cluster" }], note = "You choose the size. This list prices it at 2 vCPUs" },
   { metric = "memory_gb", note = "The page does not say" },
   { metric = "transfer_gb", value = 0, from = "rates", quote = "Data transfer is billed per GiB on traffic leaving the cluster.", under = "", section = "Data transfer", note = "Nothing is included. Each GiB sent to the internet is charged for", past = { value = "pay_as_you_go", from = "rates", quote = "Data transfer is billed per GiB on traffic leaving the cluster.", under = "", section = "Data transfer" } },
 ]
@@ -792,7 +794,7 @@ prices = [
   { id = "transfer-150t", label = "Data transfer past 150 TiB, per GiB", kind = "usage", metric = "transfer_gb", unit = "GiB", value = 0.0512, from = "rates", quote = "| Source region | First 10 TiB | Next 40 TiB | Next 100 TiB | Over 150 TiB | | US, Canada, and Europe regions | $0.09216 | $0.08704 | $0.07168 | $0.0512 |", under = "", section = "Data transfer", also = [{ from = "rates", quote = "To the internet, per GiB by monthly volume", section = "Data transfer" }], note = "To the internet", above = { value = 150, unit = "TiB", from = "rates", quote = "| Source region | First 10 TiB | Next 40 TiB | Next 100 TiB | Over 150 TiB |", under = "", section = "Data transfer" } },
 ]
 limits = [
-  { metric = "vcpu", value = 2, from = "pricing", quote = "$203/mo based on 2 vCPU · 100 GB", under = "", section = "Priced with transparency", note = "You choose the size. This list prices it at 2 vCPUs" },
+  { metric = "vcpu", value = 2, from = "api", quote = '"plan":"STANDARD","spec":{"serverless":{"regions":["us-central1"],"usage_limits":{"provisioned_virtual_cpus":"2"}}}', under = "", section = "Create a Standard cluster", also = [{ from = "api", quote = "The `provisioned_virtual_cpus` field indicates the maximum number of virtual CPUs (vCPUs) the cluster can provision.", section = "Create a Standard cluster" }], note = "You choose the size. This list prices it at 2 vCPUs" },
   { metric = "memory_gb", note = "The page does not say" },
   { metric = "transfer_gb", value = 0, from = "rates", quote = "Data transfer is billed per GiB on traffic leaving the cluster.", under = "", section = "Data transfer", note = "Nothing is included. Each GiB sent to the internet is charged for", past = { value = "pay_as_you_go", from = "rates", quote = "Data transfer is billed per GiB on traffic leaving the cluster.", under = "", section = "Data transfer" } },
 ]

@@ -54,8 +54,9 @@ anything the project does not need.
 - `setup_tip_url`: the `url` beside the quote that proves the tip, or null.
 
 `already_uses` lists the tools of this kind that the project has now. If the picked tool is one, \
-do not write as if the project is new to it. `assumed_use` is our guess at an amount. Never say \
-the project uses that much: call it assumed.
+do not write as if the project is new to it. Its plan there is not known, so never say that this \
+one changes it or keeps it. `assumed_use` is our guess at an amount. Never say the project uses \
+that much: call it assumed.
 
 Use only what is in the JSON. Copy numbers exactly and add no others.
 """
@@ -231,7 +232,8 @@ def _decision_facts(
             "usd_per_month": None if usd is None else _dollars(usd),
         }
 
-    uses = [p.name for p in products if p.id in decision.inputs.uses]
+    # The code shows the tool, never the plan.
+    uses = [{"tool": p.name, "plan": "not known"} for p in products if p.id in decision.inputs.uses]
     pick = decision.pick and about(decision.pick) | _proof(
         decision, plans[decision.pick][1], results[decision.pick], needs
     )

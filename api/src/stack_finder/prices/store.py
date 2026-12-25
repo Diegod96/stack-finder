@@ -3,13 +3,13 @@
 import json
 from datetime import datetime
 from functools import partial
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from psycopg.types.json import Jsonb
 
 from ..db import Conn
-from ..shapes import Category, Plan, Product
-from .vendors import Listing, facts, listings, with_facts
+from ..shapes import AnyFact, Category, Plan, Product
+from .vendors import PRICE_PARTS, Listing, facts, listings, with_facts
 
 
 class Version(NamedTuple):
@@ -17,6 +17,8 @@ class Version(NamedTuple):
     plan: Plan
     set_by_person: bool
     since: datetime
+    listed: Plan
+    """What the list said when this was published."""
 
 
 class Held(NamedTuple):
@@ -28,14 +30,17 @@ class Held(NamedTuple):
 
 async def published(conn: Conn, product_id: str | None = None) -> dict[str, Version]:
     rows = await conn.execute(
-        "select plan_id, id, plan, set_by_person, coalesce(decided_at, created_at) "
+        "select plan_id, id, plan, set_by_person, coalesce(decided_at, created_at), "
+        "coalesce(listed, plan) "
         "from plan_versions where state = 'published' "
         "and product_id = coalesce(%s, product_id)",
         [product_id],
     )
     return {
-        plan_id: Version(id, Plan.model_validate(plan), by_person, since)
-        for plan_id, id, plan, by_person, since in await rows.fetchall()
+        plan_id: Version(
+            id, Plan.model_validate(plan), by_person, since, Plan.model_validate(listed)
+        )
+        for plan_id, id, plan, by_person, since, listed in await rows.fetchall()
     }
 
 
@@ -68,19 +73,44 @@ async def list_products(conn: Conn, category: Category | None = None) -> list[Pr
 
 
 def _from_file(listing: Listing, plan: Plan, saved: Version | None) -> Plan | None:
-    """The file's plan, when it is new or was edited after the saved plan was published."""
+    """The file's plan, when it is new, was edited, or was read again after the saved one."""
     if saved is None:
         return plan
-    if listing.checked <= saved.since:
+    read_again = listing.checked > saved.since
+    if not read_again and _said(plan) == _said(saved.listed):
         return None
-    if not saved.set_by_person:
-        return plan
-    # A person set these prices, so they stay.
-    slots = dict(facts(plan))
-    prices = {s: f for s, f in facts(saved.plan) if s.part == "price" and s in slots}
-    plan = with_facts(plan, prices)
-    plan.prices_checked_at = saved.plan.prices_checked_at  # nobody read them again
+    # What a person set stays. So does what the job read, where the file still says the same.
+    before, now = dict(facts(saved.listed)), dict(facts(plan))
+    kept = {
+        slot: fact
+        for slot, fact in facts(saved.plan)
+        if slot in now
+        and (
+            (saved.set_by_person and slot.part == "price")
+            or (not read_again and slot in before and _said(before[slot]) == _said(now[slot]))
+        )
+    }
+    plan = with_facts(plan, kept)
+    priced = {slot for slot in now if slot.part in ("price", *PRICE_PARTS)}
+    old_date = saved.plan.prices_checked_at
+    if old_date and priced & kept.keys():  # nobody read those again
+        all_kept = priced <= kept.keys()
+        plan.prices_checked_at = old_date if all_kept else min(listing.checked, old_date)
     return plan
+
+
+_READ_AT = {"checked_at", "prices_checked_at", "usd", "usd_rate", "usd_rate_date"}
+
+
+def _said(what: Plan | AnyFact) -> Any:
+    """What the list says, without the dates and exchange rates of the day it was read."""
+
+    def bare(x: Any) -> Any:
+        if isinstance(x, dict):
+            return {k: bare(v) for k, v in x.items() if k not in _READ_AT}  # pyright: ignore
+        return [bare(v) for v in x] if isinstance(x, list) else x  # pyright: ignore
+
+    return bare(what.model_dump())
 
 
 async def adopt_file(conn: Conn, listing: Listing) -> None:
@@ -91,7 +121,7 @@ async def adopt_file(conn: Conn, listing: Listing) -> None:
         old = saved.get(plan.id)
         if new := _from_file(listing, plan, old):
             by_person = old is not None and old.set_by_person
-            adopted |= await publish(conn, new, replacing=old, by_person=by_person)
+            adopted |= await publish(conn, new, replacing=old, by_person=by_person, listed=plan)
     if adopted:  # look at every page again, also for plans that were held
         await conn.execute(
             "update source_checks set content_hash = null where product_id = %s",
@@ -101,9 +131,16 @@ async def adopt_file(conn: Conn, listing: Listing) -> None:
 
 
 async def publish(
-    conn: Conn, plan: Plan, *, replacing: Version | None, by_person: bool = False
+    conn: Conn,
+    plan: Plan,
+    *,
+    replacing: Version | None,
+    by_person: bool = False,
+    listed: Plan | None = None,
 ) -> bool:
-    """False, and nothing is saved, when someone else changed the plan since it was read."""
+    """False, and nothing is saved, when someone else changed the plan since it was read.
+
+    `listed` is what the list says, when the plan was taken from it just now."""
     async with conn.transaction():
         if replacing and not await _lock(conn, replacing):
             return False
@@ -112,7 +149,8 @@ async def publish(
             "where plan_id = %s and state in ('published', 'held')",
             [plan.id],
         )
-        await _insert(conn, plan, "published", by_person=by_person)
+        listed = listed or (replacing.listed if replacing else None)
+        await _insert(conn, plan, "published", by_person=by_person, listed=listed)
     return True
 
 
@@ -121,7 +159,7 @@ async def hold(conn: Conn, plan: Plan, because: str, *, instead_of: Version) -> 
         if not await _lock(conn, instead_of):
             return False
         await _drop_hold(conn, plan.id)
-        await _insert(conn, plan, "held", because=because)
+        await _insert(conn, plan, "held", because=because, listed=instead_of.listed)
     return True
 
 
@@ -215,11 +253,18 @@ async def _lock(conn: Conn, version: Version) -> bool:
 
 
 async def _insert(
-    conn: Conn, plan: Plan, state: str, *, because: str | None = None, by_person: bool = False
+    conn: Conn,
+    plan: Plan,
+    state: str,
+    *,
+    listed: Plan | None,
+    because: str | None = None,
+    by_person: bool = False,
 ) -> None:
     await conn.execute(
-        "insert into plan_versions (plan_id, product_id, plan, state, held_because, set_by_person) "
-        "values (%s, %s, %s, %s, %s, %s)",
+        "insert into plan_versions "
+        "(plan_id, product_id, plan, state, held_because, set_by_person, listed) "
+        "values (%s, %s, %s, %s, %s, %s, %s)",
         [
             plan.id,
             plan.id.split("/")[0],
@@ -227,5 +272,6 @@ async def _insert(
             state,
             because,
             by_person,
+            listed and _exact(listed),
         ],
     )

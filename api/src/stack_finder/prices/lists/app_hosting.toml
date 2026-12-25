@@ -175,7 +175,7 @@ vendor = "Fly.io"
 category = "app_hosting"
 url = "https://fly.io"
 logo = { file = "fly-io.ico", from = "https://fly.io/favicon.ico" }
-checked = 2026-12-25T02:18:00Z
+checked = 2026-12-25T07:39:00Z
 
 [product.sources]
 pricing = { url = "https://fly.io/docs/about/pricing/", covers = "prices" }

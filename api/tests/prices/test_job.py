@@ -324,6 +324,74 @@ async def test_an_edited_file_keeps_a_corrected_price(
     assert (await store.published(db))["acme-db/small"].set_by_person
 
 
+async def test_an_edited_file_reaches_a_database_that_has_the_old_plans(
+    db: Conn, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when `checked` was left as it was. What the job read itself since then stays."""
+    await refresh(db)
+    web.tomorrow()
+    web.edit("$20", "$21")
+    await refresh(db)
+    read_at = web.now
+
+    def edit(text: str, old: str, new: str) -> str:
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+        for module in (job, store):
+            monkeypatch.setattr(module, "listings", lambda: vendors.parse(text))
+        return text
+
+    async def says(memory: int, storage: int, dollars: int) -> None:
+        small = await plan(db, "Small")
+        assert [x.value.value for x in small.limits] == [memory, storage]
+        assert (await price(db)).amount == dollars
+
+    ten = 'value = 10, from = "pricing", quote = "10 GB'
+    text = edit(VENDORS, ten, ten.replace("10", "15"))
+    web.edit("10 GB", "15 GB")
+    await says(1, 15, 21)
+    assert (await plan(db, "Small")).prices_checked_at == read_at
+    await refresh(db)
+    await says(1, 15, 21)
+    assert (await states(db)) == ["replaced", "replaced", "published"]
+    assert await states(db, "acme-db/big") == ["published"]  # its part of the file is the same
+
+    # A version from before the list was saved with it: the list wins.
+    await db.execute("update plan_versions set listed = null")
+    text = edit(
+        text,
+        'value = 1, from = "pricing", quote = "1 GB',
+        'value = 2, from = "pricing", quote = "2 GB',
+    )
+    web.edit("1 GB", "2 GB")
+    assert (await plan(db, "Small")).limits[0].value.value == 2
+    await refresh(db)
+    await says(2, 15, 21)
+
+    # An edited price wins over the one the job read.
+    edit(
+        text,
+        'value = 20, from = "pricing", quote = "$20',
+        'value = 22, from = "pricing", quote = "$22',
+    )
+    web.edit("$21", "$22")
+    await says(2, 15, 22)
+    await refresh(db)
+    await says(2, 15, 22)
+    assert not await store.held(db)
+
+
+async def test_new_dates_and_rates_in_the_file_are_not_an_edit(
+    db: Conn, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await refresh(db)
+    before = await list_products(db)
+    text = VENDORS.replace("usd = 1.10", "usd = 1.30").replace("2026-12-01T", "2026-12-02T")
+    for module in (job, store):
+        monkeypatch.setattr(module, "listings", lambda: vendors.parse(text))
+    assert await list_products(db) == before
+
+
 async def test_a_held_price_survives_a_failed_page(db: Conn, web: Web) -> None:
     await refresh(db)
     web.edit("$20", "$40")

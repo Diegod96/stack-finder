@@ -771,7 +771,7 @@ async def test_the_ai_reads_amounts_as_people_do_and_only_about_this_kind_of_too
     assert sent["kind_of_tool"] == "login service"
     assert sent["project"]["summary"] == "Notes for teams."
     assert "Postgres" not in json.dumps(sent) and "Docker" not in json.dumps(sent)
-    assert sent["project"]["already_uses"] == ["Ash"]
+    assert sent["project"]["already_uses"] == [{"tool": "Ash", "plan": "not known"}]
     facts = {fact["about"]: fact for fact in sent["pick"]["facts"]}
     assert len(facts) == len(sent["pick"]["facts"])  # a note is sent once, whatever its quotes
     assert facts["monthly_users limit"]["plan_gives"] == "50,000 users a month"

@@ -2,8 +2,9 @@
 # There is one list for each category. Every fact was read on the vendor's own page on the `checked`
 # date.
 #
-# To fix a fact by hand, edit it and set `checked` to now: the newer of this file and the
-# database wins. Prices set with `prices correct` stay. Quotes are copied exactly, without link and bold formatting.
+# To fix a fact by hand, edit it. The edit wins over the database, and what the daily job read stays
+# where you changed nothing. Read the product's other pages again too? Then set `checked` to now, and
+# all of it wins. Prices set with `prices correct` stay either way. Quotes are copied exactly, without link and bold formatting.
 #
 # A fact:   value, from (a source name), quote, section. `also` adds more quotes.
 #           No value means unknown, and `note` says why.

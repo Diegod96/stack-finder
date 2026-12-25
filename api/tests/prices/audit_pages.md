@@ -48,7 +48,20 @@ To the internet, per GiB by monthly volume:
 <!-- page: https://www.cockroachlabs.com/pricing/ -->
 # Priced with transparency
 
-$0.092 per vCPU-hour* ≈ $203/mo based on 2 vCPU · 100 GB
+$0.092per vCPU-hour
+
+= $67.16 per vCPU-month
+
+<!-- page: https://docs.cockroachlabs.com/docs/continuum/cloud-api.md -->
+# Use the CockroachDB Cloud API
+
+### Create a Standard cluster
+
+* The `usage_limits` field specifies the resource limits for the cluster. The `provisioned_virtual_cpus` field indicates the maximum number of virtual CPUs (vCPUs) the cluster can provision.
+
+For example, to create a new Standard cluster named `notorious-moose` using the default values for the cloud provider and region:
+
+  --json '{"name":"notorious-moose","provider":"GCP","plan":"STANDARD","spec":{"serverless":{"regions":["us-central1"],"usage_limits":{"provisioned_virtual_cpus":"2"}}}}'
 
 <!-- page: https://docs.digitalocean.com/products/databases/postgresql/details/pricing/ -->
 # PostgreSQL Pricing
