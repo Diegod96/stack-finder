@@ -9,7 +9,7 @@ const STAGES = [
   ["explaining", "Write a short explanation"],
 ] as const;
 
-export type Stage = {
+type Stage = {
   step: RunEvent["step"];
   label: string;
   state: "done" | "now" | "waiting" | "stopped";

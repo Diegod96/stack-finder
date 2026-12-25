@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useRef } from "react";
 import type { Product, RunEvent } from "@/api";
 import { money } from "@/facts";
 import { chosen, type Flow } from "@/flow";
 import { firstToolCost, stages } from "@/progress";
-import { Icon, Logo } from "./ui";
+import { Icon, Logo, useHeading } from "./ui";
 
 export function ProgressView(props: {
   flow: Extract<Flow, { step: "running" }>;
@@ -14,11 +13,7 @@ export function ProgressView(props: {
   onReset: () => void;
 }) {
   const { run, setup, offline, error } = props.flow;
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-    window.scrollTo(0, 0);
-  }, []);
+  const heading = useHeading();
 
   const events = run?.events ?? [];
   const status = error ? "failed" : (run?.status ?? "running");

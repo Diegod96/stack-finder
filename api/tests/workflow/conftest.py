@@ -185,9 +185,7 @@ class World:
         await self._spend(conn, scope, "explain")
         return Explanation(why="It is the cheapest.", setup_tip="Use a pool.")
 
-    async def fetch_stories(
-        self, conn: Conn, products: list[Product], *, now: datetime | None = None
-    ) -> stories.FoundStories:
+    async def fetch_stories(self, conn: Conn, products: list[Product]) -> stories.FoundStories:
         if self.stories_error:
             raise self.stories_error
         return stories.FoundStories(list(self.stories), ["gamma"])

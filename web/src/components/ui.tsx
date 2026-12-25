@@ -1,9 +1,9 @@
 "use client";
 
 import Image from "next/image";
-import { useState, type ReactNode } from "react";
-import type { CellStatus, Product } from "@/api";
-import { parseNumber, STATUSES, webLink } from "@/facts";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { CellStatus, Product, Project } from "@/api";
+import { day, parseNumber, STATUSES, webLink } from "@/facts";
 
 const PATHS = {
   check: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM8.5 12.2l2.4 2.4 4.8-5",
@@ -175,4 +175,29 @@ export function NumberBox(props: {
       )}
     </span>
   );
+}
+
+export function ProjectLine({ project }: { project: Project }) {
+  return (
+    <p className="sub">
+      {project.summary} Read {day(project.read_at)}
+      {project.commit && ` at commit ${project.commit.slice(0, 7)}`}.
+      {project.source.kind !== "description" && (
+        <>
+          {" "}
+          <Out href={project.source.text}>Open the project</Out>
+        </>
+      )}
+    </p>
+  );
+}
+
+/** For the heading of a view, so that a new view starts at the top and is read out. */
+export function useHeading() {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }, []);
+  return heading;
 }

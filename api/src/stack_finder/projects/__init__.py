@@ -1,4 +1,4 @@
-"""Works out what a project needs. Owner: worker D. Other folders import only from here."""
+"""Works out what a project needs. Other folders import only from here."""
 
 from ..shapes import Project, ProjectSource
 from .describe import read_description, read_site

@@ -1,4 +1,4 @@
-"""Reads vendor pages and checks quotes. Owner: worker A. Other folders import only from here."""
+"""Reads vendor pages and checks quotes. Other folders import only from here."""
 
 from .pages import read_pages
 from .quotes import check_quote

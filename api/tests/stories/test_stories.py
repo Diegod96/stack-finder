@@ -25,19 +25,13 @@ async def test_fetch_stories_combines_sources_and_isolates_failures(
     products = sample_report().products[:2]
     pid, other = (p.id for p in products)
 
-    async def ok_hn(
-        conn: Conn, prods: list[Product], *, now: datetime | None = None
-    ) -> tuple[list[Story], set[str]]:
+    async def ok_hn(conn: Conn, prods: list[Product]) -> tuple[list[Story], set[str]]:
         return [_story(pid, "hacker_news")], set()
 
-    async def ok_yt(
-        conn: Conn, prods: list[Product], *, now: datetime | None = None
-    ) -> tuple[list[Story], set[str]]:
+    async def ok_yt(conn: Conn, prods: list[Product]) -> tuple[list[Story], set[str]]:
         return [_story(pid, "youtube")], {other}
 
-    async def broken_hn(
-        conn: Conn, prods: list[Product], *, now: datetime | None = None
-    ) -> tuple[list[Story], set[str]]:
+    async def broken_hn(conn: Conn, prods: list[Product]) -> tuple[list[Story], set[str]]:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(stories, "fetch_hn", ok_hn)

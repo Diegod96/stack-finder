@@ -1,4 +1,4 @@
-"""Recommendation workflow with Postgres checkpoints. Owner: worker 2A.
+"""Recommendation workflow with Postgres checkpoints.
 
 Other folders import only from here.
 """

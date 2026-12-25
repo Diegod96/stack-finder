@@ -43,7 +43,7 @@ export function oneSide(
   return { ...inputs, size: { ...inputs.size, usage } };
 }
 
-export function withLevel(inputs: DecisionInputs, id: string, level: Need["level"]): DecisionInputs {
+function withLevel(inputs: DecisionInputs, id: string, level: Need["level"]): DecisionInputs {
   const needs = inputs.needs.map((n) => (n.id === id ? { ...n, level } : n));
   return { ...inputs, needs };
 }

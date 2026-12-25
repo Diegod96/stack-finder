@@ -70,7 +70,7 @@ export function Growth(props: {
           if (!best && mine && size && !sameAmounts(mine, size)) {
             return (
               <li key={step.size}>
-                <h3>{size?.label ?? step.size}</h3>
+                <h3>{size.label}</h3>
                 <p className="sub">Not worked out yet for the amounts you set.</p>
               </li>
             );

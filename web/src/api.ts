@@ -27,7 +27,7 @@ export type Flip = Shapes["Flip"];
 export type CellStatus = Shapes["NumberFact"]["status"];
 export type FailureReason = NonNullable<Shapes["NumberFact"]["failure"]>;
 
-export class ApiError extends Error {
+class ApiError extends Error {
   status: number;
   constructor(status: number, detail: unknown) {
     super(typeof detail === "string" ? detail : `The server answered ${status}`);
