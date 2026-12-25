@@ -32,6 +32,7 @@ test("the file holds the inputs, pick, reasons, table and dated quotes", () => {
   assert.match(file, /\*\*Harbor 1 GB\*\*, \$20\.35 a month/);
   assert.match(file, /Runner-up: Juniper Postgres Pro 1 GB, \$25\.00 a month/);
   assert.match(file, /At 26\.6 GB of data transfer/);
+  assert.match(file, /If you need “Automatic backups”, the pick becomes Juniper Postgres Pro 1 GB at \$25\.00/);
   assert.match(file, /\| Data transfer \| 8 GB \| 2 to 30 \|/);
   assert.match(file, /\[src\/worker\.ts:9\]\(https:\/\/github\.com\//);
   assert.match(file, /Quarry DB Starter: “Locks held for a whole session” is not offered\./);

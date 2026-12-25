@@ -3,10 +3,11 @@
 import random
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
+from stack_finder.prices.vendors import listings
 from stack_finder.rules import decide
 from stack_finder.sample import sample_decisions, sample_report
 from stack_finder.shapes import (
@@ -35,6 +36,7 @@ from stack_finder.shapes import (
     SizeName,
     YesNoFact,
 )
+from stack_finder.sizes import sizes_for
 
 NOW = datetime(2026, 12, 22, 15, tzinfo=UTC)
 QUOTE = Evidence(quote="as quoted", url="https://a.example.com", section="Pro", checked_at=NOW)
@@ -566,12 +568,6 @@ def test_the_summary_says_what_to_know_about_the_pick(
     assert summary.partition(" a month. ")[2] == (says or "")
 
 
-def test_the_summary_says_an_open_need_is_not_supported() -> None:
-    plan = tool("ash", price("5"), postgres=False)
-    summary = run(plan, needs=[must("postgres", "unknown")]).summary
-    assert summary.endswith("$5.00 a month. “postgres” is not offered by this plan.")
-
-
 def test_the_summary_says_what_a_vendor_says_about_the_pick() -> None:
     told = YesNoFact(status="verified", value=True, evidence=[QUOTE], note="Meant for testing")
     ash = tool("ash", price("4"))
@@ -856,6 +852,68 @@ def test_flip_when_a_bill_passes_a_budget() -> None:
     plan = tool("ash", use("storage_gb", "0.5"))
     flip = run(plan, needs=[budget("8")], at=size(storage_gb=(1, 10, 40))).flip
     assert flip and (flip.to_value, flip.new_pick) == (Decimal("16.01"), None)
+
+
+def test_open_questions_that_change_the_pick() -> None:
+    # As for keeper.sh: "no amount changes it", while one answer did.
+    ash = tool("ash", price("1"), postgres=True, docker=False, mysql=False, websockets=None)
+    birch = tool("birch", price("2"), postgres=True, docker=True, mysql=False, websockets=True)
+    cedar = tool("cedar", price("2"), postgres=True, docker=True, mysql=False, websockets=False)
+    tools = [ash, birch, cedar]
+    asked = must("pgvector", "nice").model_copy(update={"question": "Is it?"})
+    needs = [
+        *(must(f, "unknown") for f in ("postgres", "docker", "mysql", "websockets")),
+        asked,
+        must("backups", "nice"),
+        must("eu_region", "not_needed"),
+        must("us_region", "unknown").model_copy(update={"categories": ["server"]}),
+        budget("0.5", "unknown"),
+    ]
+    decision = run(*tools, needs=needs)
+    assert [(n.need_id, n.new_pick, n.sentence) for n in decision.open_needs] == [
+        (
+            "docker",
+            None,
+            "If you need “docker”, Birch Plan and Cedar Plan tie for first place at $2.00 a month.",
+        ),
+        ("mysql", None, "If you need “mysql”, nothing fits any more."),
+        (
+            "websockets",
+            "birch/plan",
+            "If you need “websockets”, the pick becomes Birch Plan at $2.00 a month.",
+        ),
+        ("pgvector", None, "If you need “pgvector”, nothing fits any more."),
+    ]
+    # Said once, not in the summary too.
+    assert decision.summary == "Ash Plan costs the least of the plans that fit: $1.00 a month."
+    # With no fit, one more must changes nothing.
+    assert not run(*tools, needs=[must("backups"), must("docker", "unknown")]).open_needs
+
+
+@pytest.mark.parametrize("category", get_args(Category))
+def test_open_questions_agree_with_answering_them(category: Category) -> None:
+    """The real price list, every question open, at each size."""
+    tools, sizes = [x.product for x in listings().values()], sizes_for(category)
+    checked = [plan.prices_checked_at for tool in tools for plan in tool.plans]
+    now = max(at for at in checked if at)
+    features = {f for t in tools if t.category == category for p in t.plans for f in p.features}
+    needs = [
+        must(f, "unknown").model_copy(update={"categories": [category]})
+        for f in get_args(Feature)
+        if f in features
+    ]
+    for at in sizes:
+        asked = DecisionInputs(category=category, needs=needs, size=at)
+        decision = decide(tools, asked, sizes, now)
+        expected: dict[str, tuple[str | None, bool]] = {}
+        for need in needs:
+            yes = [n.model_copy(update={"level": "must"}) if n is need else n for n in needs]
+            answer = decide(tools, asked.model_copy(update={"needs": yes}), sizes, now)
+            if _winners(answer) != _winners(decision):
+                expected[need.id] = (answer.pick, answer.outcome == "no_verified_fit")
+        assert expected == {
+            n.need_id: (n.new_pick, "nothing fits" in n.sentence) for n in decision.open_needs
+        }
 
 
 def _winners(decision: Decision) -> set[str]:

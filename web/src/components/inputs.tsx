@@ -204,7 +204,10 @@ function NeedRow(props: {
 function afterAnswers(answers: { yes: Decision; no: Decision }, { decision, products }: Known): string {
   const now = decision.pick;
   const moved = (["yes", "no"] as const).filter(
-    (a) => answers[a].pick !== now || answers[a].outcome !== decision.outcome,
+    (a) =>
+      answers[a].pick !== now ||
+      answers[a].outcome !== decision.outcome ||
+      answers[a].tied?.join() !== decision.tied?.join(),
   );
   if (!moved.length) return "Either answer keeps the same result at this size.";
   return moved

@@ -257,12 +257,14 @@ def _decision_facts(
         "decided_by": decision.decided_by,
         "pick": pick or None,
         "runner_up": decision.runner_up and about(decision.runner_up),
-        "what_would_change_it": decision.flip.sentence if decision.flip else None,
+        "what_would_change_it": [
+            change.sentence for change in (*decision.open_needs, decision.flip) if change
+        ],
     }
 
 
 def _proof(decision: Decision, plan: Plan, result: PlanResult, needs: list[Need]) -> dict[str, Any]:
-    """What was checked for the pick. An open question is left to `summary`."""
+    """What was checked for the pick. An open question is left to `open_needs`."""
     settled = {n.id for n in needs if n.level != "unknown"}
     asked: dict[Feature, str] = {
         n.test.feature: n.label for n in needs if isinstance(n.test, FeatureTest)

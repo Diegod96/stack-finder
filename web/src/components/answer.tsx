@@ -32,11 +32,12 @@ export function Answer(props: {
   const { category, size } = decision.inputs;
   const cost = (id: string) => costCell(result(decision, id), findPlan(products, id).plan).text;
   const about = `${ABOUT[category].title}, ${size.label.toLowerCase()}`;
+  const openNeeds = decision.open_needs ?? [];
   const flip =
     decision.flip?.sentence ??
     (Object.values(size.usage).some(({ low, high }) => low !== high)
       ? "No amount we are unsure of changes it within its likely range."
-      : "Every amount is set exactly, so nothing is left to test.");
+      : `Every amount is set exactly${openNeeds.length ? "" : ", so nothing is left to test"}.`);
   const research = (
     <div>
       <dt><Icon name="coin" />Research cost</dt>
@@ -48,7 +49,16 @@ export function Answer(props: {
   const change = (
     <div>
       <dt><Icon name="swap" />What would change it</dt>
-      <dd>{flip}</dd>
+      <dd>
+        {openNeeds.length > 0 && (
+          <ul className="bullets">
+            {openNeeds.map((n) => (
+              <li key={n.need_id}>{n.sentence}</li>
+            ))}
+          </ul>
+        )}
+        {flip}
+      </dd>
     </div>
   );
 

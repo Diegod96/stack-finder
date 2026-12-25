@@ -81,6 +81,7 @@ export function decisionMarkdown(report: Report, decision: Decision): string {
     const cost = costCell(result(decision, decision.runner_up), findPlan(products, decision.runner_up).plan);
     add(`- Runner-up: ${name(decision.runner_up)}, ${cost.text} a month`);
   }
+  for (const { sentence } of decision.open_needs ?? []) add(`- What would change it: ${plain(sentence)}`);
   if (decision.flip) add(`- What would change it: ${plain(decision.flip.sentence)}`);
   else if (decision.pick) add("- What would change it: no number in its likely range does.");
 
