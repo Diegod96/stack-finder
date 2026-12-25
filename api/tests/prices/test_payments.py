@@ -1,0 +1,169 @@
+"""The real price list of payment services: its facts, its bills and who it picks."""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+
+from stack_finder.prices.vendors import listings
+from stack_finder.projects.needs import build_needs
+from stack_finder.rules import decide
+from stack_finder.shapes import Decision, DecisionInputs, Feature, FeatureTest, Need, Size
+
+from .proof import check_fact, saved_pages
+
+PAGES = saved_pages("payments_pages.md")
+TOOLS = [x.product for x in listings().values() if x.product.category == "payments"]
+
+# product, its plans (all of them when empty), part of the plan, value, words the quote must hold
+CASES: list[tuple[str, str, str, object, str]] = [
+    ("stripe", "", "price card", ("0.30", 1), "2.9% + $0.30"),
+    ("stripe", "", "percent card", Decimal("2.9"), "domestic cards"),
+    ("stripe", "payments-billing", "percent billing", Decimal("0.7"), "of subscription volume"),
+    ("stripe", "payments", "feature subscriptions", False, "Available with Billing"),
+    ("stripe", "payments-billing", "feature subscriptions", True, "Power subscriptions"),
+    ("stripe", "payments", "feature usage_billing", False, "With Stripe Billing"),
+    ("stripe", "payments-billing", "feature usage_billing", True, "With Stripe Billing"),
+    ("stripe", "", "feature merchant_of_record", False, "Your business"),
+    ("stripe", "", "feature marketplace_payouts", True, "split payments"),
+    ("paddle", "", "price checkout", ("0.50", 1), "5% + 50¢"),
+    ("paddle", "", "percent checkout", Decimal(5), "5% + 50¢"),
+    ("paddle", "", "feature subscriptions", True, "recurring billing"),
+    ("paddle", "", "feature usage_billing", True, "metered usage"),
+    ("paddle", "", "feature merchant_of_record", True, "submit sales tax returns"),
+    ("paddle", "", "feature marketplace_payouts", False, "digital marketplaces"),
+    ("polar", "starter", "price base", ("0", 1), "| Free |"),
+    ("polar", "starter", "price payment", ("0.50", 1), "5% + 50¢"),
+    ("polar", "starter", "percent payment", Decimal(5), "5% + 50¢"),
+    ("polar", "pro", "price base", ("20", 1), "$20 /mo"),
+    ("polar", "pro", "price payment", ("0.40", 1), "3.8% + 40¢"),
+    ("polar", "pro", "percent payment", Decimal("3.8"), "3.8% + 40¢"),
+    ("polar", "growth", "price base", ("100", 1), "$100 /mo"),
+    ("polar", "growth", "price payment", ("0.35", 1), "3.6% + 35¢"),
+    ("polar", "growth", "percent payment", Decimal("3.6"), "3.6% + 35¢"),
+    ("polar", "scale", "price base", ("400", 1), "$400 /mo"),
+    ("polar", "scale", "price payment", ("0.30", 1), "3.4% + 30¢"),
+    ("polar", "scale", "percent payment", Decimal("3.4"), "3.4% + 30¢"),
+    ("polar", "", "feature subscriptions", True, "Each renewal"),
+    ("polar", "", "feature usage_billing", True, "the usage a meter records"),
+    ("polar", "", "feature merchant_of_record", True, "Polar's job, not yours"),
+    ("polar", "", "feature marketplace_payouts", False, "marketplaces"),
+    ("creem", "", "price base", ("0", 1), "Monthly fees $0"),
+    ("creem", "", "price payment", ("0.40", 1), "$0.40 USD"),
+    ("creem", "", "percent payment", Decimal("3.9"), "3.9%+40¢"),
+    ("creem", "", "feature subscriptions", True, "Subscription management"),
+    ("creem", "", "feature usage_billing", True, "Usage-based billing"),
+    ("creem", "", "feature merchant_of_record", True, "sales tax collection"),
+    ("creem", "", "feature marketplace_payouts", False, "operate marketplaces"),
+    ("paypal", "", "price payment", ("0.49", 1), "0.49 USD"),
+    ("paypal", "checkout", "percent payment", Decimal("3.49"), "PayPal Checkout | 3.49%"),
+    ("paypal", "cards", "percent payment", Decimal("2.99"), "Card Payments | 2.99%"),
+    ("paypal", "checkout", "feature subscriptions", True, "at regular intervals"),
+    ("paypal", "", "feature merchant_of_record", False, "solely your responsibility"),
+    ("paypal", "", "feature marketplace_payouts", True, "for your marketplace"),
+]
+
+
+@pytest.mark.parametrize(("product", "plans", "where", "value", "words"), CASES)
+def test_the_page_says_it(product: str, plans: str, where: str, value: object, words: str) -> None:
+    check_fact(PAGES, product, plans, where, value, words)
+
+
+def test_what_no_page_says_is_unknown() -> None:
+    unknown = {
+        (plan.id, name)
+        for tool in TOOLS
+        for plan in tool.plans
+        for name, fact in plan.features.items()
+        if fact.value is None and fact.note
+    }
+    assert unknown == {
+        ("paypal/checkout", "usage_billing"),
+        ("paypal/cards", "usage_billing"),
+        ("paypal/cards", "subscriptions"),
+    }
+
+
+def run(payments: int, each: int, *needs: Need) -> Decision:
+    usage = {
+        metric: {"low": n, "value": n, "high": n}
+        for metric, n in (("payments", payments), ("payment_usd", each))
+    }
+    size = Size.model_validate({"name": "launch", "label": "Launch", "usage": usage})
+    asked = DecisionInputs(category="payments", needs=list(needs), size=size)
+    return decide(TOOLS, asked, [size], datetime(2026, 12, 25, tzinfo=UTC))
+
+
+# plan, payments, dollars each, the bill, worked out by hand from the vendor's page
+BILLS = [
+    ("stripe/payments", 5, 20, "4.40"),  # 5 x (0.30 + 2.9% of 20 = 0.58)
+    ("stripe/payments", 50, 20, "44.00"),
+    ("stripe/payments", 1000, 30, "1170.00"),  # 1,000 x (0.30 + 0.87)
+    ("stripe/payments-billing", 5, 20, "5.10"),  # 4.40 + 5 x 0.7% of 20 = 0.70
+    ("stripe/payments-billing", 50, 20, "51.00"),
+    ("stripe/payments-billing", 1000, 30, "1380.00"),  # 1,170 + 1,000 x 0.21
+    ("paddle/pay-as-you-go", 5, 20, "7.50"),  # 5 x (0.50 + 1.00)
+    ("paddle/pay-as-you-go", 50, 20, "75.00"),
+    ("paddle/pay-as-you-go", 1000, 30, "2000.00"),  # 1,000 x (0.50 + 1.50)
+    ("creem/pay-as-you-go", 5, 20, "5.90"),  # 5 x (0.40 + 0.78)
+    ("creem/pay-as-you-go", 50, 20, "59.00"),
+    ("creem/pay-as-you-go", 1000, 30, "1570.00"),  # 1,000 x (0.40 + 1.17)
+    ("paypal/checkout", 5, 20, "5.94"),  # 5 x (0.49 + 0.698)
+    ("paypal/checkout", 50, 20, "59.40"),
+    ("paypal/checkout", 1000, 30, "1537.00"),  # 1,000 x (0.49 + 1.047)
+    ("paypal/cards", 5, 20, "5.44"),  # 5 x (0.49 + 0.598)
+    ("paypal/cards", 50, 20, "54.40"),
+    ("paypal/cards", 1000, 30, "1387.00"),  # 1,000 x (0.49 + 0.897)
+    ("polar/starter", 5, 20, "7.50"),  # 5 x (0.50 + 1.00)
+    ("polar/pro", 50, 20, "78.00"),  # 20 + 50 x (0.40 + 0.76)
+    ("polar/growth", 1000, 30, "1530.00"),  # 100 + 1,000 x (0.35 + 1.08)
+    # Where each larger Polar plan becomes the cheaper one. At $30: 2.00, 1.54, 1.43, 1.32 each.
+    ("polar/starter", 43, 30, "86.00"),
+    ("polar/pro", 43, 30, "86.22"),  # 20 + 43 x 1.54
+    ("polar/starter", 44, 30, "88.00"),
+    ("polar/pro", 44, 30, "87.76"),
+    ("polar/pro", 727, 30, "1139.58"),
+    ("polar/growth", 727, 30, "1139.61"),  # 100 + 727 x 1.43
+    ("polar/pro", 728, 30, "1141.12"),
+    ("polar/growth", 728, 30, "1141.04"),
+    ("polar/growth", 2727, 30, "3999.61"),
+    ("polar/scale", 2727, 30, "3999.64"),  # 400 + 2,727 x 1.32
+    ("polar/growth", 2728, 30, "4001.04"),
+    ("polar/scale", 2728, 30, "4000.96"),
+]
+
+
+@pytest.mark.parametrize(("plan", "payments", "each", "usd"), BILLS)
+def test_bill_by_hand(plan: str, payments: int, each: int, usd: str) -> None:
+    decision = run(payments, each)
+    assert next(r.bill.usd for r in decision.results if r.plan_id == plan) == Decimal(usd)
+
+
+def needs(*must: Feature) -> tuple[Need, ...]:
+    """As if the code showed only these."""
+    return tuple(
+        need.model_copy(update={"level": "must"})
+        if isinstance(need.test, FeatureTest) and need.test.feature in must
+        else need
+        for need in build_needs({})[0]
+        if need.categories == ["payments"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("must", "payments", "each", "pick"),
+    [
+        (("subscriptions",), 50, 20, "stripe/payments-billing"),
+        (("subscriptions", "merchant_of_record"), 50, 20, "creem/pay-as-you-go"),
+        (("subscriptions", "merchant_of_record"), 1000, 30, "polar/growth"),
+        (("subscriptions", "marketplace_payouts"), 1000, 30, "stripe/payments-billing"),
+        # The seller of record pays only the project itself.
+        (("marketplace_payouts", "merchant_of_record"), 50, 20, None),
+    ],
+)
+def test_pick(must: tuple[Feature, ...], payments: int, each: int, pick: str | None) -> None:
+    decision = run(payments, each, *needs(*must))
+    assert decision.pick == pick
+    # A cheap pick that leaves sales tax to the person says so.
+    leaves_tax = bool(pick and pick.startswith("stripe"))
+    assert ("Pays sales tax for you" in decision.summary) == (leaves_tax or pick is None)
