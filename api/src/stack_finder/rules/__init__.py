@@ -1,4 +1,4 @@
-"""Picks the winner. Owner: worker C. No AI, no network, no database, no clock."""
+"""Picks the winner. No AI, no network, no database, no clock."""
 
 from collections import Counter
 from datetime import datetime, timedelta

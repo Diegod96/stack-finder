@@ -1,6 +1,6 @@
 """Every shape that crosses a folder boundary. The web page's types are generated from these.
 
-Only the master thread changes this file. Run `make types` after any change.
+Run `make types` after any change.
 """
 
 from datetime import date
