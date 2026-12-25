@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { Decision, GrowthStep, Limit, Plan, Report, Size } from "@/api";
 import { ABOUT } from "@/categories";
 import { amount, amountCell, findPlan, headline, METRICS, money, planName, result, SIZE_METRICS } from "@/facts";
-import { sameAmounts, type WhatIf } from "@/what-if";
+import { sameAmounts, stepIn, type WhatIf } from "@/what-if";
 
 const NEXT = {
   cutoff: "It stops there.",
@@ -64,14 +64,18 @@ export function Growth(props: {
           const now = starting.size === decision.inputs.size.name;
           const best = now ? decision : whatIf?.sizes[starting.size];
           // An answer for a size has its real amounts. The current one only knows the starting amounts.
-          const step = (best && result(best, id).growth.find((g) => g.size === starting.size)) ?? starting;
-          const size = best ? best.inputs.size : report.sizes.find((s) => s.name === step.size);
+          const found = stepIn(best, id, starting.size);
+          const step = found ?? starting;
+          const size = best && found ? best.inputs.size : report.sizes.find((s) => s.name === step.size);
           const mine = props.sizes.find((s) => s.name === step.size);
-          if (!best && mine && size && !sameAmounts(mine, size)) {
+          if (!found && mine && size && !sameAmounts(mine, size)) {
             return (
               <li key={step.size}>
                 <h3>{size.label}</h3>
-                <p className="sub">Not worked out yet for the amounts you set.</p>
+                <p className="sub">
+                  {best ? "This plan is not compared at the amounts you set." : "Not worked out yet for the amounts you set."}
+                </p>
+                {best && <p className="step-best">Answer at this size: {headline(best, products)}.</p>}
               </li>
             );
           }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Decision, DecisionInputs, Report } from "./api";
-import { askWhatIf, holds, oneSide, sameAmounts } from "./what-if.ts";
+import { askWhatIf, holds, oneSide, sameAmounts, stepIn } from "./what-if.ts";
 
 const report: Report = JSON.parse(
   readFileSync(new URL("../../api/src/stack_finder/sample/report.json", import.meta.url), "utf8"),
@@ -64,4 +64,13 @@ test("questions, other sizes and the budget are all answered by the API", async 
   assert.deepEqual(Object.keys(found.sizes).sort(), ["demo", "launch"]);
   assert.deepEqual(Object.keys(found.questions), ["backups"]);
   assert.equal(found.zones.transfer_gb?.above, report.decision.flip);
+});
+
+test("a plan has no step in an answer that leaves it out", () => {
+  const { decision } = report;
+  const [row, ...rest] = decision.results;
+  const [step] = row.growth;
+  assert.equal(stepIn(decision, row.plan_id, step.size), step);
+  assert.equal(stepIn({ ...decision, results: rest }, row.plan_id, step.size), undefined);
+  assert.equal(stepIn(undefined, row.plan_id, step.size), undefined);
 });
