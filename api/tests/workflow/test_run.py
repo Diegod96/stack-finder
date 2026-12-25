@@ -371,6 +371,25 @@ def test_only_missing_facts_are_asked_and_filled() -> None:
     assert plan.limits[0].value.status == "unknown"  # the original is untouched
 
 
+@pytest.mark.parametrize(
+    ("listed", "found", "shown"),
+    [
+        # PayPal: the pages were read again, still did not say, and our reason was gone.
+        ("Not at this rate", YesNoFact(status="unknown", note="Not said"), "Not at this rate"),
+        ("Not at this rate", YesNoFact(status="failed", failure="blocked"), "Not at this rate"),
+        ("Not at this rate", yes(), None),
+        (None, YesNoFact(status="unknown", note="Not said"), "Not said"),
+    ],
+)
+def test_a_written_note_outlives_a_page_that_still_does_not_say(
+    listed: str | None, found: YesNoFact, shown: str | None
+) -> None:
+    p = product("alpha", 20)
+    p.plans[0].features["postgres"] = YesNoFact(status="unknown", note=listed)
+    fact = with_found(p, Missing(p, request()).found({"q0": found})).plans[0].features["postgres"]
+    assert fact.note == shown and fact.value == found.value
+
+
 def test_sizes_that_share_a_name_are_not_mixed_up() -> None:
     p = product("alpha", 20)
     p.plans[0].prices[0].price = MoneyFact(status="unknown")

@@ -164,8 +164,10 @@ def _not_stated(fact: AnyFact) -> bool:
 
 
 def _better(new: AnyFact, old: AnyFact | None) -> bool:
-    # A page that would not load today says less than one that was read and did not say.
-    return old is None or (_open(old) and new.status != "failed")
+    # A page that would not load today says less than one that was read and did not say. And one
+    # that still does not say it, says less than the list's own note about why.
+    noted = old is not None and old.status == new.status == "unknown" and old.note
+    return old is None or (_open(old) and new.status != "failed" and not noted)
 
 
 def _without_a_bill(product: Product, request: RunRequest) -> set[str]:

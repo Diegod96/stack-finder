@@ -21,11 +21,6 @@ from .test_github import need, read
         ('ask({ tools, toolChoice: "auto" })', "tool_use"),
         ("types.FunctionDeclaration(name=name)", "tool_use"),
         ("model = llm.bind_tools(tools)", "tool_use"),
-        ("ask(response_format=Answer)", "structured_output"),
-        ('response_format: { type: "json_schema", json_schema }', "structured_output"),
-        ("Config(response_schema=Answer)", "structured_output"),
-        ("await generateObject({ model, schema })", "structured_output"),
-        ("llm.with_structured_output(Answer)", "structured_output"),
     ],
 )
 async def test_a_need_is_found_in_code(web: Web, line: str, feature: Feature) -> None:
@@ -56,8 +51,20 @@ async def test_a_look_alike_is_not_a_need(web: Web, line: str, feature: Feature)
     assert found and (found.level, found.source, found.evidence) == ("unknown", "guess", [])
 
 
-async def test_json_without_a_shape_is_only_a_question(web: Web) -> None:
-    line = 'ask(response_format={"type": "json_object"})'
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ask(response_format=Answer)",
+        'response_format: { type: "json_schema", json_schema }',
+        # screenshot-to-code: only to cut logos out of a picture, a tool the app can run without.
+        "Config(response_schema=Answer)",
+        "await generateObject({ model, schema })",
+        "llm.with_structured_output(Answer)",
+        'ask(response_format={"type": "json_object"})',
+        'Config(response_mime_type="application/json")',
+    ],
+)
+async def test_an_answer_in_json_is_only_a_question(web: Web, line: str) -> None:
     found = need(await read(web, {"src/ask.py": line}), "structured_output")
     assert found and (found.level, found.source) == ("unknown", "code")
     assert found.evidence and found.question

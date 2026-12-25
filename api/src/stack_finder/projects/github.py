@@ -27,6 +27,7 @@ MORE_FILES = 10
 MAX_FILE_BYTES = 200_000
 AT_ONCE = 16
 TIMEOUT_S = 60
+FOUND_IN_CODE = "Found in the code:"  # In a summary, what comes after it names needs of any kind.
 
 _LINK = re.compile(
     r"(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9-]+)/([\w.-]+?)(?:\.git)?(/[^?#]*)?(?:[?#].*)?",
@@ -78,7 +79,7 @@ async def read_github(source: ProjectSource) -> Project:
     sure = {name for name, clue in findings.clues.items() if clue.level in ("must", "nice")}
     found = [label for name, (label, _) in FEATURES.items() if name in sure]
     about_line = " ".join(str(about.get("description") or "").split())[:300].rstrip(".")
-    in_code = f"Found in the code: {', '.join(found)}." if found else ""
+    in_code = f"{FOUND_IN_CODE} {', '.join(found)}." if found else ""
     return Project(
         id=uuid4().hex,
         source=source,
