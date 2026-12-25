@@ -10,7 +10,8 @@ _MONEY = re.compile(r"\b(?:payments?|billing|checkout|merchant of record|subscri
 _PADDLE = re.compile(r"\bcdn\.paddle\.com\b|\bapi\.paddle\.com\b|\bPADDLE_API_KEY\b")
 _POLAR = re.compile(r"\bapi\.polar\.sh\b|\bPOLAR_ACCESS_TOKEN\b")
 _CREEM = re.compile(r"\bapi\.creem\.io\b|\bCREEM_API_KEY\b")
-_SELLERS = re.compile("|".join(x.pattern for x in (_PADDLE, _POLAR, _CREEM)))
+_LEMON = re.compile(r"\bapi\.lemonsqueezy\.com\b|\bLEMON_?SQUEEZY_API_KEY\b")
+_SELLERS = re.compile("|".join(x.pattern for x in (_PADDLE, _POLAR, _CREEM, _LEMON)))
 
 ABOUT = About(
     noun="payment service",
@@ -78,6 +79,15 @@ ABOUT = About(
                     ),
                     "The code reports what each customer used, to charge for it.",
                 ),
+                Sign(
+                    # Also done for a trial or a renewal, so it only raises the question.
+                    re.compile(
+                        r"""\bsetup_?intents?\.create\(|\boff_session["']?\s*[:=]\s*true\b""", re.I
+                    ),
+                    "The code saves a card, or charges a saved one while the person is away.",
+                    level="unknown",
+                    question="Does what a person pays depend on how much they use?",
+                ),
             ),
         ),
         "merchant_of_record": Wanted(
@@ -96,18 +106,20 @@ ABOUT = About(
                     "@polar-sh/sdk @polar-sh/checkout @polar-sh/nextjs @polar-sh/better-auth "
                     "polar-sdk polar-sh/sdk @paddle/paddle-js @paddle/paddle-node-sdk "
                     "paddle-python-sdk paddlehq/paddle-php-sdk laravel/cashier-paddle "
-                    "@lemonsqueezy/lemonsqueezy.js creem @creem_io/nextjs @creem_io/better-auth",
-                    "The project uses {}. That service is the seller now, and pays the sales tax.",
+                    "@lemonsqueezy/lemonsqueezy.js @waffo/pancake-ts creem @creem_io/nextjs "
+                    "@creem_io/better-auth",
+                    "The project has code for {}, from a service that is the seller and pays the "
+                    "sales tax.",
                     level="unknown",
-                    question="Should the service stay the seller, and pay sales tax for you?",
+                    question="Should the service be the seller, and pay sales tax for you?",
                 ),
             ),
             signs=(
                 Sign(
                     _SELLERS,
-                    "The project uses a service that is the seller now, and pays the sales tax.",
+                    "The project has code for a service that is the seller and pays the sales tax.",
                     level="unknown",
-                    question="Should the service stay the seller, and pay sales tax for you?",
+                    question="Should the service be the seller, and pay sales tax for you?",
                 ),
             ),
         ),

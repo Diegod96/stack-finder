@@ -20,6 +20,7 @@ from ..categories import (
     Clue,
     Level,
     Packages,
+    Sign,
 )
 from ..shapes import CodeRef, Feature, MemoryAsk, UsedTool
 from .containers import COMPOSE as _COMPOSE
@@ -50,6 +51,7 @@ _SKIP_DIR = re.compile(
 )
 _SKIP_FILE = re.compile(
     r"(^|/)(test_[^/]*|(tests?|specs?)\.\w+|conftest\.py|[^/]*[._-](test|tests|tester|spec|stories)\.\w+|[^/]*\.(min|d)\.\w+"
+    r"|[^/]*\.[0-9a-f]{16,}\.js"  # Made by a build tool.
     r"|[^/]*requirements[^/]*(dev|test|lint|docs?)[^/]*|(dev|test|lint|docs?)[^/]*\.txt"
     r"|[^/]*compose[^/]*\btest[^/]*"
     r"|(Docker|Container)file\.(dev|test|ci|e2e|lint|local|debug|base|j2|tmpl|template|example)\w*)$",
@@ -66,7 +68,9 @@ _DB_CONFIG = re.compile(
     r"(^|/)([^/]+\.prisma|drizzle\.config\.\w+|config/database\.yml|db/schema\.rb"
     r")$"
 )
-_SOURCE = re.compile(r"\.(js|jsx|ts|tsx|mjs|cjs|py|rb|go|rs|java|kt|cs|php|ex|exs|scala)$")
+_SOURCE = re.compile(
+    r"\.(js|jsx|ts|tsx|mjs|cjs|py|rb|go|rs|java|kt|cs|php|ex|exs|scala|vue|svelte)$"
+)
 # Old projects have hundreds of these. Kept apart so they cannot crowd out the app's own code.
 _MIGRATION = re.compile(r"(^|/)(migrations?|migrate|alembic/versions)/")
 _HARMLESS = re.compile(
@@ -171,7 +175,8 @@ _STYLES = {
     "html": "xml",
     "htm": "xml",
     **dict.fromkeys(
-        "js jsx ts tsx mjs cjs go rs java kt kts cs scala prisma gradle mod".split(), "slash"
+        "js jsx ts tsx mjs cjs vue svelte go rs java kt kts cs scala prisma gradle mod".split(),
+        "slash",
     ),
 }
 
@@ -609,6 +614,8 @@ _JOB_LIBRARY = re.compile(
     r"|\bimport apscheduler\b|\bfrom apscheduler\b|robfig/cron"
 )
 _NOT_THE_APP = re.compile(r"(^|/)(scripts?|tools?|dev|extra)/", re.I)  # Run by hand.
+# One file for each service that a person may connect with a key of their own.
+_THEIR_OWN = re.compile(r"(^|/)(notification-?(providers?|services?|channels?)|notifiers?)/", re.I)
 # Each needs its library, and no setting that could make it ask less often. Then the proof.
 _NEVER_QUIET = [
     (
@@ -744,6 +751,24 @@ _SECRET = re.compile(
     re.I,
 )
 _LEVELS = ("unknown", "nice", "must")
+
+
+def _signs_in(line: str) -> tuple[list[tuple[Feature, Sign]], list[str]]:
+    """The needs of the other categories that a line shows, and the products it uses."""
+    return (
+        [
+            (feature, sign)
+            for feature, wanted in WANTED.items()
+            for sign in wanted.signs
+            if sign.pattern.search(line)
+        ],
+        [
+            product_id
+            for about in ABOUT.values()
+            for product_id, mark in about.used_code.items()
+            if mark.search(line)
+        ],
+    )
 
 
 def analyse(repo: Repo) -> Findings:
@@ -987,18 +1012,20 @@ def analyse(repo: Repo) -> Findings:
     for path, text in repo.more.items():
         code = without_comments(path, text)
         lines[path] = (_only_scripts(code) if is_page(path) else code).split("\n")
-    for path, found in lines.items():
-        for index, line in enumerate(found):
-            if not line.strip() or len(line) > MAX_LINE:
+    seen: dict[str, tuple[list[tuple[Feature, Sign]], list[str]]] = {}  # Many lines are the same.
+    # Proof from the app itself comes before proof from a script.
+    for path in sorted(lines, key=lambda path: bool(_NOT_THE_APP.search(path))):
+        for index, line in enumerate(lines[path]):
+            if len(line) > MAX_LINE or not (line := line.strip()):
                 continue
-            for feature, wanted in WANTED.items():
-                for sign in wanted.signs:
-                    if (not sign.files or sign.files.search(path)) and sign.pattern.search(line):
-                        add(feature, path, index, sign.why, sign.level, sign.question)
-            for about in ABOUT.values():
-                for product_id, mark in about.used_code.items():
-                    if mark.search(line):
-                        use(product_id, path, index)
+            if line not in seen:
+                seen[line] = _signs_in(line)
+            signs, used = seen[line]
+            for feature, sign in signs:
+                if not sign.files or sign.files.search(path):
+                    add(feature, path, index, sign.why, sign.level, sign.question)
+            for product_id in used if not _THEIR_OWN.search(path) else ():
+                use(product_id, path, index)
     return result
 
 
