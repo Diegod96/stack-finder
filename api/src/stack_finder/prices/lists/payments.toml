@@ -20,12 +20,13 @@ vendor = "Stripe"
 category = "payments"
 url = "https://stripe.com"
 logo = { file = "stripe.ico", from = "https://stripe.com/favicon.ico" }
-checked = 2026-12-25T07:08:00Z
+checked = 2026-12-25T07:39:00Z
 
 [product.sources]
 pricing = { url = "https://stripe.com/pricing", covers = "prices" }
 managed = { url = "https://docs.stripe.com/payments/managed-payments", covers = "docs" }
 connect = { url = "https://docs.stripe.com/connect/separate-charges-and-transfers", covers = "docs" }
+connect_price = { url = "https://stripe.com/connect/pricing", covers = "prices" }
 usage = { url = "https://docs.stripe.com/billing/subscriptions/usage-based", covers = "docs" }
 methods = { url = "https://stripe.com/pricing/local-payment-methods", covers = "prices" }
 tax_example = { url = "https://support.stripe.com/questions/managed-payments-pricing", covers = "docs" }
@@ -34,7 +35,7 @@ tax = { url = "https://stripe.com/tax/pricing", covers = "prices" }
 
 [product.features]
 merchant_of_record = { value = false, from = "managed", quote = "| Merchant of record | Stripe | Your business |", section = "Compare Managed Payments with other Stripe products", also = [{ from = "tax", quote = "0.5% per transaction, where you’re registered to collect taxes", section = "0.5%" }, { from = "tax", quote = "Our basic plan offers tax calculations and collections only.", section = "Starting at $90 per month" }, { from = "tax", quote = "Starting at $90 per month with registrations, calculations, and filings included", section = "Starting at $90 per month" }], note = "You are the seller, and you file and pay sales tax. Stripe Tax works it out and collects it for 0.5% of each payment where you are registered. It also registers you and files it, from $90 a month. Stripe sells the whole job apart, as Managed Payments, for 3.5% more. It is for digital products only and does not work with Connect" }
-marketplace_payouts = { value = true, from = "connect", quote = "This charge type helps marketplaces split payments between multiple parties.", section = "Create charges on your platform account and transfer funds to multiple connected accounts.", note = "With Stripe Connect. When you set the sellers' fees it costs $2 a month for each seller you pay, and 0.25% + $0.25 for each payout. That is not in the price" }
+marketplace_payouts = { value = true, from = "connect", quote = "This charge type helps marketplaces split payments between multiple parties.", section = "Create charges on your platform account and transfer funds to multiple connected accounts.", also = [{ from = "connect_price", quote = "Platforms that choose to let Stripe bill their connected accounts for payment fees directly do not incur additional account, payout volume, tax reporting, or per-payout fees.", section = "Included" }, { from = "connect_price", quote = "| Payouts | No fee | 0.25% + 25¢ per payout", section = "Grow your payments business" }, { from = "connect_price", quote = "| No fee | $2 per active user per month", section = "Grow your payments business" }], note = "With Stripe Connect. It costs you nothing extra if Stripe sets the sellers' payment fees and takes them from the sellers. Only if you set those fees yourself, it costs $2 a month for each seller you pay, and 0.25% + $0.25 for each payout. That is not in the price" }
 
 [[product.good_to_know]]
 from = "methods"
@@ -71,7 +72,7 @@ id = "payments-billing"
 name = "Payments with Billing"
 prices = [
   { id = "card", label = "Card payments", kind = "usage", metric = "payments", value = 0.30, from = "pricing", quote = "2.9% + $0.30per successful transaction for domestic cards", under = "Payments", section = "Payments", percent = { value = 2.9, from = "pricing", quote = "2.9% + $0.30per successful transaction for domestic cards", under = "Payments", section = "Payments" } },
-  { id = "billing", label = "Billing, for subscriptions", kind = "usage", metric = "payments", percent = { value = 0.7, from = "pricing", quote = "Subscriptions 0.7%of subscription volume", under = "Billing", section = "Billing", note = "Counted on every payment, as if all of them were for subscriptions" } },
+  { id = "billing", label = "Billing, for subscriptions", kind = "usage", metric = "payments", percent = { value = 0.7, from = "pricing", quote = "Subscriptions 0.7%of subscription volume", under = "Billing", section = "Billing", note = "Only subscription payments pay this fee. Our price assumes all your payments are for subscriptions, so your real bill is lower if some are not" } },
 ]
 limits = []
 [product.plans.features]

@@ -11,7 +11,7 @@ vendor = "Clerk"
 category = "logins"
 url = "https://clerk.com"
 logo = { file = "clerk.png", from = "https://dashboard.clerk.com/assets/apple-icon-152x152.png" }
-checked = 2026-12-25T02:01:00Z
+checked = 2026-12-25T07:39:00Z
 
 [product.sources]
 pricing = { url = "https://clerk.com/pricing", covers = "prices" }
@@ -28,9 +28,9 @@ prices = [
   { id = "base", label = "Hobby plan", value = 0, from = "pricing", quote = "Base price $0", section = "Platform pricing" },
 ]
 limits = [
-  { metric = "monthly_users", value = 50000, from = "pricing", quote = "50,000 MRU limit per app", section = "Hobby — Free (No credit card required)", note = "Clerk counts only people who come back a day or more after they signed up", past = { value = "cutoff", from = "pricing", quote = "Once you exceed 50,000 monthly retained users you will be required to upgrade to the Pro plan.", under = "", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?", note = "After a month to upgrade in" } },
+  { metric = "monthly_users", value = 50000, from = "pricing", quote = "50,000 MRU limit per app", section = "Hobby — Free (No credit card required)", note = "Clerk counts only people who come back a day or more after they signed up", past = { value = "cutoff", from = "pricing", quote = "Once you exceed 50,000 monthly retained users you will be required to upgrade to the Pro plan.", under = "", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?", also = [{ from = "pricing", quote = "You'll be given a one-month grace period so your application can continue to operate correctly.", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?" }], note = "Your app keeps working for one more month. You must move to Pro in that month" } },
   { metric = "sso_connections", value = 0, from = "pricing", quote = "Enterprise single sign-on with SAML, OIDC, or EASIE. Connections can be linked to Organizations. | No", section = "Authentication & user features", past = { value = "cutoff", from = "pricing", quote = "Production use requires the Pro or Business plan, which includes one SSO connection per app.", under = "", section = "Can my customers set up SSO themselves, and what do I need to build?" } },
-  { metric = "teams", value = 100, from = "pricing", quote = "100 MRO included per app", under = "", section = "B2B Authentication", note = "Clerk counts only teams with two members or more, one of them active. Without the add-on a team holds 20 members at most", past = { value = "cutoff", from = "pricing", quote = "Once you exceed 100 monthly retained organizations, you will be required to upgrade to the B2B Authentication add-on.", under = "", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?", note = "After a month to upgrade in. The add-on costs $100 a month" } },
+  { metric = "teams", value = 100, from = "pricing", quote = "100 MRO included per app", under = "", section = "B2B Authentication", note = "Clerk counts only teams with two members or more, one of them active. Without the add-on a team holds 20 members at most", past = { value = "cutoff", from = "pricing", quote = "Once you exceed 100 monthly retained organizations, you will be required to upgrade to the B2B Authentication add-on.", under = "", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?", also = [{ from = "pricing", quote = "You'll be given a one-month grace period so your application can continue to operate correctly.", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?" }], note = "Your app keeps working for one more month. You must add the add-on in that month, for $100 a month" } },
 ]
 [product.plans.features]
 social_login = { value = true, from = "pricing", quote = "Let users sign in with social providers like Google, GitHub, or Facebook. | Up to 3", section = "Authentication & user features", note = "Up to 3 kinds of account" }
@@ -56,7 +56,7 @@ prices = [
   { id = "teams-100k", label = "Teams past 100,000", kind = "usage", metric = "teams", value = 0.60, from = "pricing", quote = "100,001+ | $0.60/mo each", under = "", section = "Monthly Retained Organizations (MROs)", above = { value = 100000, from = "pricing", quote = "100,001+", under = "", section = "Monthly Retained Organizations (MROs)" } },
 ]
 limits = [
-  { metric = "monthly_users", value = 50000, from = "pricing", quote = "50,000 MRU limit per app", section = "Hobby — Free (No credit card required)", note = "Clerk counts only people who come back a day or more after they signed up", past = { value = "cutoff", from = "pricing", quote = "Once you exceed 50,000 monthly retained users you will be required to upgrade to the Pro plan.", under = "", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?", note = "After a month to upgrade in" } },
+  { metric = "monthly_users", value = 50000, from = "pricing", quote = "50,000 MRU limit per app", section = "Hobby — Free (No credit card required)", note = "Clerk counts only people who come back a day or more after they signed up", past = { value = "cutoff", from = "pricing", quote = "Once you exceed 50,000 monthly retained users you will be required to upgrade to the Pro plan.", under = "", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?", also = [{ from = "pricing", quote = "You'll be given a one-month grace period so your application can continue to operate correctly.", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?" }], note = "Your app keeps working for one more month. You must move to Pro in that month" } },
   { metric = "sso_connections", value = 0, from = "pricing", quote = "Enterprise single sign-on with SAML, OIDC, or EASIE. Connections can be linked to Organizations. | No", section = "Authentication & user features", past = { value = "cutoff", from = "pricing", quote = "Production use requires the Pro or Business plan, which includes one SSO connection per app.", under = "", section = "Can my customers set up SSO themselves, and what do I need to build?" } },
   { metric = "teams", value = 100, from = "pricing", quote = "100 MRO included per app (Additional $1/mo each; volume discounts available)", under = "", section = "B2B Authentication", note = "Clerk counts only teams with two members or more, one of them active", past = { value = "pay_as_you_go", from = "pricing", quote = "100 MRO included per app (Additional $1/mo each; volume discounts available)", under = "", section = "B2B Authentication" } },
 ]
@@ -83,7 +83,7 @@ prices = [
 limits = [
   { metric = "monthly_users", value = 50000, from = "pricing", quote = "50,000 MRU included per app (Additional $0.02/mo each; volume discounts available)", section = "Pro — $25/mo ($20/mo billed annually)", note = "Clerk counts only people who come back a day or more after they signed up, so its real bill can be lower", past = { value = "pay_as_you_go", from = "pricing", quote = "50,000 MRU included per app (Additional $0.02/mo each; volume discounts available)", section = "Pro — $25/mo ($20/mo billed annually)" } },
   { metric = "sso_connections", value = 1, from = "pricing", quote = "1 SSO connection included (Additional $75/mo each; volume discounts available)", section = "Pro — $25/mo ($20/mo billed annually)", past = { value = "pay_as_you_go", from = "pricing", quote = "1 SSO connection included (Additional $75/mo each; volume discounts available)", section = "Pro — $25/mo ($20/mo billed annually)" } },
-  { metric = "teams", value = 100, from = "pricing", quote = "100 MRO included per app", under = "", section = "B2B Authentication", note = "Clerk counts only teams with two members or more, one of them active. Without the add-on a team holds 20 members at most", past = { value = "cutoff", from = "pricing", quote = "Once you exceed 100 monthly retained organizations, you will be required to upgrade to the B2B Authentication add-on.", under = "", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?", note = "After a month to upgrade in. The add-on costs $100 a month" } },
+  { metric = "teams", value = 100, from = "pricing", quote = "100 MRO included per app", under = "", section = "B2B Authentication", note = "Clerk counts only teams with two members or more, one of them active. Without the add-on a team holds 20 members at most", past = { value = "cutoff", from = "pricing", quote = "Once you exceed 100 monthly retained organizations, you will be required to upgrade to the B2B Authentication add-on.", under = "", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?", also = [{ from = "pricing", quote = "You'll be given a one-month grace period so your application can continue to operate correctly.", section = "What happens when I exceed the first 50,000 monthly retained users or 100 monthly retained organizations?" }], note = "Your app keeps working for one more month. You must add the add-on in that month, for $100 a month" } },
 ]
 [product.plans.features]
 social_login = { value = true, from = "pricing", quote = "Let users sign in with social providers like Google, GitHub, or Facebook. | Unlimited", section = "Authentication & user features" }
@@ -132,7 +132,7 @@ vendor = "Auth0"
 category = "logins"
 url = "https://auth0.com"
 logo = { file = "auth0.png", from = "https://cdn.auth0.com/website/website/favicons/auth0-favicon-180.png" }
-checked = 2026-12-25T02:18:00Z
+checked = 2026-12-25T07:39:00Z
 
 [product.sources]
 pricing = { url = "https://auth0.com/pricing", covers = "prices" }
@@ -496,7 +496,7 @@ vendor = "Supabase"
 category = "logins"
 url = "https://supabase.com/auth"
 logo = { file = "supabase.png", from = "https://supabase.com/favicon/apple-icon-180x180.png" }
-checked = 2026-12-25T02:18:00Z
+checked = 2026-12-25T07:39:00Z
 
 [product.sources]
 pricing = { url = "https://supabase.com/pricing", covers = "prices" }
@@ -555,7 +555,7 @@ vendor = "Google"
 category = "logins"
 url = "https://cloud.google.com/security/products/identity-platform"
 logo = { file = "google.png", from = "https://www.google.com/images/branding/googleg/1x/googleg_standard_color_128dp.png" }
-checked = 2026-12-25T02:18:00Z
+checked = 2026-12-25T07:39:00Z
 
 [product.sources]
 pricing = { url = "https://cloud.google.com/identity-platform/pricing", covers = "prices" }
@@ -594,7 +594,7 @@ vendor = "WorkOS"
 category = "logins"
 url = "https://workos.com"
 logo = { file = "workos.png", from = "https://workos.com/apple-touch-icon.png" }
-checked = 2026-12-25T02:01:00Z
+checked = 2026-12-25T07:39:00Z
 
 [product.sources]
 pricing = { url = "https://workos.com/pricing", covers = "prices" }

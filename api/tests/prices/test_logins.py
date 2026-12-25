@@ -12,7 +12,7 @@ from stack_finder.rules.bill import cost
 from stack_finder.shapes import Decision, DecisionInputs, FeatureTest, Need, Size, SizeName
 from stack_finder.sizes import sizes_for
 
-from .proof import check_fact, saved_pages
+from .proof import check_fact, check_note, saved_pages
 
 PAGES = saved_pages("logins_pages.md")
 TIERS = (
@@ -116,6 +116,13 @@ def test_facts(product: str, plans: str, where: str, value: object, words: str) 
             limit = next(x for x in plan.limits if x.metric == "monthly_users")
             fact = plan.features[key] if part == "feature" else limit.past_limit  # pyright: ignore
             assert fact and fact.value is None and fact.note and not fact.evidence
+
+
+def test_clerk_says_what_its_month_of_grace_is() -> None:
+    """The AI once took "after a month to upgrade in" for an upgrade that takes a month."""
+    for where, move in (("past monthly_users", "move to Pro"), ("past teams", "$100 a month")):
+        for words in ("keeps working for one more month", move):
+            check_note(PAGES, "clerk", "hobby", where, words, "one-month grace period")
 
 
 def test_every_quote_is_on_its_page() -> None:

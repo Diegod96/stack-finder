@@ -142,6 +142,17 @@ NOTES = [
     ("stripe", "", "feature merchant_of_record", "0.5% of each payment", "0.5% per transaction"),
     ("stripe", "", "feature merchant_of_record", "from $90 a month", "Starting at $90 per month"),
     ("paddle", "", "price checkout", "under $10", "contact us for bespoke pricing"),
+    # The AI once told these two without their condition.
+    ("stripe", "payments-billing", "percent billing", "Only subscription payments pay", "0.7%"),
+    ("stripe", "", "feature marketplace_payouts", "nothing extra if Stripe sets", "do not incur"),
+    (
+        "stripe",
+        "",
+        "feature marketplace_payouts",
+        "Only if you set those fees yourself",
+        "| $2 per",
+    ),
+    ("stripe", "", "feature marketplace_payouts", "0.25% + $0.25 for each payout", "0.25% + 25¢"),
 ]
 
 
