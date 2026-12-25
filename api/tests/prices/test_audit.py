@@ -11,7 +11,7 @@ import pytest
 
 from stack_finder.prices.vendors import listings
 
-from .proof import check_fact, saved_pages
+from .proof import check_fact, check_note, saved_pages
 
 PAGES = saved_pages("audit_pages.md")
 GIB = Decimal("1.073741824")  # GB
@@ -30,6 +30,11 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("aiven-postgres", "free", "good_to_know 0", True, "| Free | 20 |"),
     ("aiven-postgres", "hobbyist", "good_to_know 0", True, "| Hobbyist | 25 |"),
     ("aiven-postgres", "free developer hobbyist", "good_to_know 0", True, "reserves three"),
+    ("aiven-postgres", "free developer hobbyist", "good_to_know 0", True, "subtract six"),
+    ("aiven-postgres", "free", "feature always_on", False, "Power off free services"),
+    ("aiven-postgres", "developer", "feature always_on", True, "not automatically powered off"),
+    ("aiven-postgres", "startup-4", "feature always_on", True, "of at least 99.99%"),
+    ("aiven-postgres", "startup-4", "feature always_on", True, "Startup, Business and Premium"),
     ("aiven-postgres", "hobbyist", "feature backups", True, "Single backup only"),
     ("aiven-postgres", "startup-4", "past storage_gb", "pay_as_you_go", "business needs | Not"),
     ("aiven-postgres", "free developer", "feature eu_region", True, "Europe or North America"),
@@ -67,8 +72,8 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("cockroachdb", "", "up_to transfer-50t", 150 * TIB, "Next 100 TiB"),
     ("cockroachdb", "", "price transfer-150t", ("0.0512", PER_GIB), "Over 150 TiB"),
     ("cockroachdb", "", "above transfer-150t", 150 * TIB, "Over 150 TiB"),
-    ("digitalocean-postgres", "", "feature us_region", True, "| NYC1 |"),
-    ("digitalocean-postgres", "", "feature eu_region", True, "| AMS3 |"),
+    ("digitalocean-postgres", "basic-1gb", "feature us_region", True, "a single 1 GB node"),
+    ("digitalocean-postgres", "basic-1gb", "feature us_region", True, "--region nyc1 --size"),
     ("digitalocean-postgres", "", "price storage", ("0.215", 10), GIB_PRICE),
     ("digitalocean-postgres", "", "sold_in storage", 10 * GIB, "10 GiB increments"),
     ("digitalocean-postgres", "basic-1gb", "limit storage_gb", 10 * GIB, "10 GiB - 30 GiB"),
@@ -164,6 +169,8 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("linode", "", "feature docker", True, "Deploy Docker"),
     ("linode", "", "past storage_gb", "cutoff", "only be increased by upgrading"),
     ("linode", "", "price transfer", ("0.005", PER_GIB), '"hourly": 0.005'),
+    ("linode", "", "price transfer", ("0.005", PER_GIB), "Egress overage costs = US$0.005 per GB"),
+    ("linode", "", "price transfer", ("0.005", PER_GIB), "Linode 192 GB"),  # the shared plans
     ("linode", "", "past transfer_gb", "pay_as_you_go", "adds to your transfer pool, in GB"),
     ("linode", "", "past transfer_gb", "pay_as_you_go", "in GB, past your monthly quota"),
     ("linode", "", "past transfer_gb", "pay_as_you_go", "gibibytes (GiB)"),
@@ -185,7 +192,6 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("aiven-postgres", "", "feature listen_notify", True, "one process per connection"),
     ("aiven-postgres", "developer", "good_to_know 0", True, "limit set to `20`"),
     ("cockroachdb", "standard-2vcpu", "feature eu_region", False, "Ireland (eu-west-1) | $0.168"),
-    ("digitalocean-postgres", "", "feature eu_region", True, "Full availability"),
     ("neon", "", "feature eu_region", True, "in any region listed above"),
     ("planetscale-postgres", "", "past transfer_gb", "pay_as_you_go", "is charged based on"),
     ("planetscale-postgres", "ps-5", "feature us_region", True, "| PS-5 |"),
@@ -221,6 +227,34 @@ def test_audited_facts_are_right_and_proven(
     product: str, plans: str, where: str, value: object, words: str
 ) -> None:
     check_fact(PAGES, product, plans, where, value, words)
+
+
+@pytest.mark.parametrize(("plan", "usable"), [("free", 14), ("developer", 9), ("hobbyist", 19)])
+def test_aiven_says_how_many_connections_an_app_can_use(plan: str, usable: int) -> None:
+    """What the plan allows, less the six that Aiven may keep for itself."""
+    note = f"Your app can count on {usable} connections"
+    check_note(PAGES, "aiven-postgres", plan, "good_to_know 0", note, "for a total of six")
+
+
+def test_what_the_pages_do_not_say_of_one_plan_is_unknown() -> None:
+    """DigitalOcean's page gives regions for a group of sizes, and says not all are everywhere."""
+    unknown = {
+        (plan.id, name)
+        for tool in ("digitalocean-postgres", "aiven-postgres")
+        for plan in listings()[tool].product.plans
+        for name, fact in plan.features.items()
+        if name in ("us_region", "eu_region", "always_on") and fact.value is None and fact.note
+    }
+    assert unknown == {
+        ("digitalocean-postgres/basic-1gb", "eu_region"),
+        ("digitalocean-postgres/basic-2gb", "us_region"),
+        ("digitalocean-postgres/basic-2gb", "eu_region"),
+        ("digitalocean-postgres/basic-4gb", "us_region"),
+        ("digitalocean-postgres/basic-4gb", "eu_region"),
+        ("aiven-postgres/hobbyist", "always_on"),
+        ("aiven-postgres/free", "us_region"),  # "Europe or North America"
+        ("aiven-postgres/developer", "us_region"),
+    }
 
 
 def test_a_smaller_first_step_is_kept() -> None:

@@ -217,7 +217,7 @@ limits = [
   { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
 ]
 [product.plans.features]
-eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions", also = [{ from = "rates", quote = "| Region | Code | Multiplier | shared-cpu-1x · 256MB |", section = "Machines — compute by region" }, { from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 | $2.53 |", section = "Machines — compute by region" }, { from = "free", quote = "the whole month's usage is billed at standard rates from the first cent", section = "When the $5 runs out" }], note = "This machine costs $2.53 in Frankfurt, so the $5 is used up sooner. Past it, the whole month is billed" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions", also = [{ from = "rates", quote = "| Region | Code | Multiplier | shared-cpu-1x · 256MB |", section = "Machines — compute by region" }, { from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 | $2.53 |", section = "Machines — compute by region" }, { from = "free", quote = "the whole month's usage is billed at standard rates from the first cent", section = "When the $5 runs out" }, { from = "free", quote = "With a credit card: you get $5 of usage every month", section = "How the Free plan works" }], note = "This machine costs $2.53 in Frankfurt, so the $5 is used up sooner. Past it, the whole month is billed" }
 [product.plans.free_up_to]
 value = 5
 from = "free"
@@ -234,7 +234,7 @@ under = 'Started Machine, `shared-cpu-1x` with 256MB RAM'
 name = "Free in Frankfurt"
 region = "Frankfurt, Germany (fra)"
 prices = [
-  { id = "machine", label = "shared-cpu-1x, 256MB, always on", per_process = true, value = 2.53, from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 | $2.53 |", under = "Frankfurt, Germany", section = "Machines — compute by region", note = "The $2.53 is for shared-cpu-1x with 256MB, as the table's heading says. It is quoted under the region" },
+  { id = "machine", label = "shared-cpu-1x, 256MB, always on", per_process = true, value = 2.53, from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 | $2.53 |", under = "Frankfurt, Germany", section = "Machines — compute by region", note = "The price of the smallest shared machine, as the table's heading says. It is quoted under the region" },
   { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
 ]
 limits = [
@@ -267,7 +267,7 @@ limits = [
   { metric = "vcpu", value = 1, from = "scale", quote = "These Machines are running at the `shared-cpu-1x` preset scale, with a single shared vCPU", under = "", section = "Check the VM resources on an app" },
 ]
 [product.plans.features]
-eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions", also = [{ from = "pricing", quote = "`shared-cpu-1x` with 512MB RAM | $3.69/month |", section = "Everything we bill for" }, { from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 |", section = "Machines — compute by region" }, { from = "free", quote = "the whole month's usage is billed at standard rates from the first cent", section = "When the $5 runs out" }], note = "This machine costs $4.26 in Frankfurt, so the $5 is used up sooner. Past it, the whole month is billed" }
+eu_region = { value = true, from = "regions", quote = "| fra | Frankfurt, Germany |", under = "", section = "Fly.io Regions", also = [{ from = "pricing", quote = "`shared-cpu-1x` with 512MB RAM | $3.69/month |", section = "Everything we bill for" }, { from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 |", section = "Machines — compute by region" }, { from = "free", quote = "the whole month's usage is billed at standard rates from the first cent", section = "When the $5 runs out" }, { from = "free", quote = "With a credit card: you get $5 of usage every month", section = "How the Free plan works" }], note = "This machine costs 1.154 times $3.69 in Frankfurt, so the $5 is used up sooner. Past it, the whole month is billed" }
 [product.plans.free_up_to]
 value = 5
 from = "free"
@@ -378,7 +378,7 @@ under = 'Started Machine, `shared-cpu-1x` with 256MB RAM'
 name = "shared-cpu-1x with 256MB RAM in Frankfurt"
 region = "Frankfurt, Germany (fra)"
 prices = [
-  { id = "machine", label = "shared-cpu-1x, 256MB, always on", per_process = true, value = 2.53, from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 | $2.53 |", under = "Frankfurt, Germany", section = "Machines — compute by region", note = "The $2.53 is for shared-cpu-1x with 256MB, as the table's heading says. It is quoted under the region" },
+  { id = "machine", label = "shared-cpu-1x, 256MB, always on", per_process = true, value = 2.53, from = "rates", quote = "| Frankfurt, Germany | fra | 1.154 | $2.53 |", under = "Frankfurt, Germany", section = "Machines — compute by region", note = "The price of the smallest shared machine, as the table's heading says. It is quoted under the region" },
   { id = "transfer", label = "Data transfer, per GB", kind = "usage", metric = "transfer_gb", value = 0.02, from = "pricing", quote = "| Outbound data to the internet | $0.02/GB in North America and Europe", under = "", section = "Everything we bill for" },
 ]
 limits = [

@@ -1,3 +1,4 @@
+import re
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from importlib.resources import files
@@ -5,7 +6,7 @@ from importlib.resources import files
 from stack_finder.categories import ABOUT, SUPPORTS
 from stack_finder.db import Conn
 from stack_finder.prices import list_products, offered
-from stack_finder.prices.vendors import facts
+from stack_finder.prices.vendors import facts, listings
 from stack_finder.shapes import KEY_METRICS, ONLY_WHEN_USED
 
 
@@ -51,6 +52,37 @@ async def test_plans_say_what_the_rules_need(db: Conn) -> None:
             assert set(KEY_METRICS[product.category]) - set(ONLY_WHEN_USED) <= said, plan.id
             if product.category == "database":
                 assert "session_locks" in plan.features, plan.id
+
+
+# Worked out from the numbers in the quotes: what a plan allows, less the six that Aiven keeps.
+WORKED_OUT = {
+    "aiven-postgres/free": 14,
+    "aiven-postgres/developer": 9,
+    "aiven-postgres/hobbyist": 19,
+}
+NUMBER = re.compile(r"(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?")  # not the 0 of Auth0
+
+
+def _numbers(text: str) -> set[float]:
+    return {float(n.replace(",", "")) for n in NUMBER.findall(text)}
+
+
+def test_every_number_in_a_note_is_in_a_quote_beside_it() -> None:
+    unproven: list[str] = []
+    for listing in listings().values():
+        for plan in listing.product.plans:
+            for slot, fact in facts(plan):
+                quotes = " ".join(e.quote for e in fact.evidence)
+                known = _numbers(quotes)
+                if (
+                    slot.part == "good_to_know"
+                    and plan.id in WORKED_OUT
+                    and "total of six" in quotes
+                ):
+                    known |= {6, WORKED_OUT[plan.id]}
+                if unknown := _numbers(fact.note or "") - known:
+                    unproven.append(f"{plan.id} {slot}: {unknown} in {fact.note}")
+    assert not unproven
 
 
 def test_the_lists_hold_no_login() -> None:

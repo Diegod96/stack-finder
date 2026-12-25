@@ -95,6 +95,14 @@ You'll be given a one-month grace period so your application can continue to ope
 
 Self-serve SSO is free in development. Production use requires the Pro or Business plan, which includes one SSO connection per app. Additional SSO connections are $75/mo each, with volume discounts. These Organizations count toward MRO usage only when they meet the monthly retained organization definition. The first 100 MROs per app are included.
 
+# Clerk Pricing — Plans for Every Stage
+
+## FAQ
+
+### Does every workspace in my app count toward Organization billing?
+
+No. Only Clerk Organizations count, and only once they qualify as a monthly retained organization (MRO): an organization with at least two members, where at least one of those members is a monthly retained user that month. A workspace that exists only in your own database isn't a Clerk Organization, so it's never billed as one.
+
 <!-- page: https://clerk.com/organizations -->
 What does pricing look like for Clerk Organizations?
 
@@ -215,6 +223,14 @@ Clerk's B2B/B2C SaaS features are available on all plans, with optional advanced
 |---|---|---|---|---|
 | Role Management | Not available | Included | Included | Included |
 
+# Auth0 Pricing
+
+## Plans Overview
+
+| Plan | B2C Starting Price | B2B Starting Price | MAUs at Starting Price |
+|---|---|---|---|
+| Essentials | $35/month | $150/month | 500 MAUs |
+
 <!-- page: https://auth0.com/docs/troubleshoot/customer-support/operational-policies/entity-limit-policy -->
 Entity limits are hard limits on entities that are enforced for the health of our platform; they are not a component of pricing, though they can differ for groups of pricing plans.
 
@@ -271,6 +287,14 @@ $25
 | Social OAuth providers | Included in | Included in | Included in | Included in |
 | Basic Multi-Factor AuthAbout Basic Multi-Factor Auth | Included in | Included in | Included in | Included in |
 | Single Sign-On (SAML 2.0) | Not included in | 50 includedthen $0.015 per MAU | 50 includedthen $0.015 per MAU | Contact Us |
+
+# Predictable pricing, designed to scale
+
+## Free
+
+| Feature by | ### Free $0/ month [Start for Free](https://supabase.com/dashboard/new?plan=free) | ### Pro $25/ month [Get Started](https://supabase.com/dashboard/new?plan=pro) | ### Team $599/ month [Get Started](https://supabase.com/dashboard/new?plan=team) | ### Enterprise Custom [Contact us](https://forms.supabase.com/enterprise) |
+| --- | --- | --- | --- | --- |
+| Advanced Multi-Factor Auth - PhoneAbout Advanced Multi-Factor Auth - Phone | Not included in | $75 per month for first projectthen $10 per month per additional projects | $75 per month for first projectthen $10 per month per additional projects | Custom |
 
 <!-- page: https://supabase.com/docs/guides/platform/billing-faq -->
 # Billing FAQ
@@ -384,6 +408,14 @@ AuthKit includes email + password, social login, passkeys, MFA, magic auth, and 
 | 31–50       | $80/ea               | 36% off                                           |
 | 51–100      | $65/ea               | 48% off                                           |
 
+# WorkOS Pricing
+
+## Custom Domain
+
+| Feature       | Price  |
+| ------------- | ------ |
+| Custom domain | $99/mo |
+
 <!-- page: https://workos.com/docs/authkit/users-organizations -->
 # Users and Organizations
 
@@ -416,3 +448,8 @@ The most common reason for a tier change is an automatic upgrade. While some pla
 ## When to Upgrade Your Plan
 
 Here is a crucial detail that often surprises teams: Auth0 generally does not prevent your application from exceeding its feature limits. If your app suddenly needs more Organizations or M2M tokens than your plan allows, we will not break your app or block your customers. Instead, you will start receiving email alerts and notifications when you exceed your limits. If your usage continues to stay above those limits, your account will eventually be automatically upgraded to the next tier to keep everything running seamlessly — which can result in exactly the kind of unexpected bill we want to help you avoid.
+
+<!-- page: https://supabase.com/docs/guides/auth/custom-oauth-providers -->
+# Custom OAuth/OIDC Providers
+
+Free plan projects can add up to 3 custom providers. Pro plan and above have unlimited custom providers.

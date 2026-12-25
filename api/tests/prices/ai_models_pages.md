@@ -27,6 +27,12 @@ For models and service tiers with **Long** rates, use **Short** for requests wit
 | gpt-6.1-terra | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 | $2.00 | $7.50 | $0.10 | $2.50 | $5.00 |
 | gpt-6-luna | $0.10 | $0.50 | $0.01 | $0.125 | $0.25 | $0.20 | $0.75 | $0.02 | $0.25 | $0.50 |
 
+# Pricing
+
+### Grouped Pricing Table data
+
+For GPT-6.3 Astra for Law, promotional pricing is available through March 31, 2027. For GPT-6 Astra for Law, GPT-6.2 Astra for Law, GPT-6 Rosalind, and the Healthcare model configurations listed here, promotional pricing is available at least through December 31, 2026. Regional processing (data residency) endpoints are charged a 10% uplift for models released on or after March 5, 2026. For standalone FedRAMP endpoints, GPT-6 Rosalind rates are 10% above the corresponding global rates.
+
 <!-- page: https://developers.openai.com/api/docs/guides/your-data -->
 # Data controls in the OpenAI platform
 Your data is your data. As of March 1, 2023, data sent to the OpenAI API is not used to train or improve OpenAI models (unless you explicitly opt in to share data with us).
@@ -82,6 +88,24 @@ Standard rates for `gpt-6.2-sol` (short context).
 
 [Availability of fast mode](https://platform.claude.com/docs/en/build-with-claude/fast-mode#feature-availability) lists the platforms for each model. For Claude Opus 5.6, these prices apply on Claude Models on Google Cloud (Anthropic managed). Fast mode is in research preview for Claude Opus 5.
 
+## Feature-specific pricing
+
+### Data residency pricing
+
+For Claude 4.6 and later models, specifying US-only inference through the `inference_geo` parameter incurs a 1.1x multiplier on all token pricing categories, including input tokens, output tokens, cache writes, and cache reads. On Claude Haiku 5.5, the multiplier also applies to the higher prices for prompts over 100,000 tokens (see [Long context pricing](https://platform.claude.com/docs/en/about-claude/pricing#long-context-pricing)). Global routing (the default) uses standard pricing.
+
+## Model pricing
+
+| Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens |
+| :---- | :---- | :---- | :---- | :---- | :---- |
+| Claude Sonnet 5.6 | $2 / MTok | $2.50 / MTok | $4 / MTok | $0.10 / MTok<sup>2</sup> | $10 / MTok |
+
+## Model pricing
+
+| Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens |
+| :---- | :---- | :---- | :---- | :---- | :---- |
+| Claude Opus 5.6 | $4 / MTok | $5 / MTok | $8 / MTok | $0.20 / MTok<sup>2</sup> | $20 / MTok |
+
 <!-- page: https://platform.claude.com/docs/en/about-claude/models/overview -->
 ## Latest models
 If you’re unsure which model to use, start with [Claude Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview) for most workloads. Use [Claude Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview) for demanding reasoning and long-horizon agentic work, or when your evals on Claude Opus 5.6 at higher effort still fall short. All current models support text and image input, text output, multilingual capabilities, and tool use. If your organization uses zero data retention, check the [data retention requirements](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements) before you choose Claude Opus 5.6 or Claude Fable 5.2.
@@ -123,6 +147,72 @@ Text, Image, Video, Audio, and PDF
 supported
 [**Structured outputs**](/docs/structured-output)
 supported
+
+# Gemini 3.5 Flash-Lite
+
+## Pricing {#pricing}
+
+Context caching price
+
+</td>
+<td>
+
+Not available
+
+</td>
+<td>
+
+$0.03    
+$1.00 / 1,000,000 tokens per hour (storage price)
+
+# Gemini 3.5 Flash-Lite
+
+## Pricing {#pricing}
+
+* A customer-submitted request to Gemini may result in one or
+more queries to Google Search. You will be charged for each individual search
+query performed.
+
+** Can be tested in Google AI Studio.
+
+
+Priority
+
+<table>
+<thead>
+<tr>
+<th>
+
+Feature
+
+</th>
+<th>
+
+Free Tier
+
+</th>
+<th>
+
+Paid Tier, per 1M tokens in USD
+
+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>
+
+Input price
+
+</th>
+<th>
+
+Free of charge
+
+</th>
+<th>
+
+$0.54 (text / image / video / audio)
 
 <!-- page: https://ai.google.dev/gemini-api/terms -->
 ### How Google Uses Your Data {#data-use-paid}
@@ -169,6 +259,72 @@ supported
 [**Structured outputs**](/docs/structured-output)
 supported
 
+# Gemini Hydrogen
+
+## Pricing {#pricing}
+
+Context caching price
+
+</td>
+<td>
+
+Free of charge
+
+</td>
+<td>
+
+$0.075   
+Implicit caching only (explicit caching is not supported).
+
+# Gemini Hydrogen
+
+## Pricing {#pricing}
+
+[No](/docs/terms)
+
+</td>
+</tr>
+</tbody>
+</table>
+
+Priority
+
+<table>
+<thead>
+<tr>
+<th>
+
+Feature
+
+</th>
+<th>
+
+Free Tier
+
+</th>
+<th>
+
+Paid Tier, per 1M tokens in USD
+
+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>
+
+Input price
+
+</th>
+<th>
+
+Free of charge
+
+</th>
+<th>
+
+$2.70
+
 <!-- page: https://ai.google.dev/gemini-api/docs/models/gemini-helium -->
 ## Pricing {#pricing}
 Standard
@@ -192,6 +348,72 @@ supported
 [**Structured outputs**](/docs/structured-output)
 supported
 
+# Gemini Helium
+
+## Pricing {#pricing}
+
+Context caching price
+
+</td>
+<td>
+
+Free of charge
+
+</td>
+<td>
+
+$0.075   
+Implicit caching only (explicit caching is not supported).
+
+# Gemini Helium
+
+## Pricing {#pricing}
+
+[No](/docs/terms)
+
+</td>
+</tr>
+</tbody>
+</table>
+
+Priority
+
+<table>
+<thead>
+<tr>
+<th>
+
+Feature
+
+</th>
+<th>
+
+Free Tier
+
+</th>
+<th>
+
+Paid Tier, per 1M tokens in USD
+
+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>
+
+Input price
+
+</th>
+<th>
+
+Free of charge
+
+</th>
+<th>
+
+$2.70
+
 <!-- page: https://mistral.ai/pricing/api/ -->
 ## Generalist models
 Prices /M Tokens
@@ -200,6 +422,20 @@ Prices /M Tokens
 | [Mistral 5 Flash](https://docs.mistral.ai/models/mistral-5-flash) | $0.21 | $0.025 | $0.6 |
 | [GLM 5.3 Flash](https://docs.mistral.ai/models/zai-glm-5-3-flash) | $0.15 | $0.03 | $0.5 |
 | [Ministral 3 (3B)](https://docs.mistral.ai/models/ministral-3-3b-25-12) | $0.1 | - | $0.1 |
+
+# Pricing
+
+## Generalist models
+
+Regional inference (+10%)
+
+# Pricing
+
+## Generalist models
+
+| Model | Input | Cached input | Output |
+| --- | --- | --- | --- |
+| [Mistral Large 4](https://docs.mistral.ai/models/mistral-large-4-0) | $0.7 | $0.07 | $2.1 |
 
 <!-- page: https://docs.mistral.ai/inference/model-features -->
 ## Specifications
@@ -256,6 +492,21 @@ You may opt out of data training for **Mistral Studio** and related **API servic
 | 1M OUTPUT TOKENS | OFF-PEAK | $0.6 | $1.98 | |
 | PEAK | $1.2 | $3.96 | | |
 
+# Models & Pricing
+
+## Model Details[​](https://api-docs.deepseek.com/quick_start/pricing/#model-details)
+
+(2) Off-peak rates are half of the peak rates. Peak hours are 01:00 - 04:00 and 06:00 - 10:00 UTC, Monday through Friday, excluding Chinese public holidays. All other hours are off-peak, including weekends and Chinese public holidays in full.
+
+# Models & Pricing
+
+## Model Details[​](https://api-docs.deepseek.com/quick_start/pricing/#model-details)
+
+| | | | | |
+| --- | --- | --- | --- | --- |
+| PRICING(2) | 1M INPUT TOKENS (CACHE HIT) | OFF-PEAK | $0.003 | $0.022 |
+| PEAK | $0.006 | $0.044 | | |
+
 <!-- page: https://api-docs.deepseek.com/guides/vision/ -->
 # Vision
 The `deepseek-flash` model accepts images alongside text, so you can ask the model to describe pictures, read text from screenshots, analyze charts, and more. The legacy model name `deepseek-v4-flash-vision-exp` is still accepted, but the model has been retired and its requests are served by the latest Flash model as well.
@@ -294,6 +545,10 @@ Z.AI's GLM 5.3 Flash is a multimodal 320B-parameter (18B active) Mixture-of-Expe
 ### What changes on January 12, 2027 {#caching-changes-jan-2027}
 
 * Paid cache writes: Tokens written to the cache are billed at 1.25x your service tier's base input rate. You can turn off cache writes on any request.
+
+# Context caching
+
+> Starting January 12, 2027, cache writes on all Gemini 4 models cost 1.25x your service tier's base input rate. In exchange, prompt caching becomes more predictable with a default minimum 5-minute TTL for the 95% read discount (0.05x). You can opt out of cache writes ahead of time. See [Upcoming Gemini 4 caching and pricing changes](/docs/caching#gemini-4-caching-pricing-changes).
 
 <!-- page: https://platform.claude.com/docs/en/build-with-claude/fast-mode -->
 Fast mode is available for Claude Fable 5.2, Claude Mythos 5.2, and Claude Opus 5.5. For Claude Opus 5.6, it’s available on Claude Models on Google Cloud (Anthropic managed) and Claude Models on Google Cloud (Google managed). It’s in research preview for Claude Opus 5. [Availability](https://platform.claude.com/docs/en/build-with-claude/fast-mode#feature-availability) lists the platforms for each model.

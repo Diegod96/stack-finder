@@ -611,6 +611,12 @@ Prices on this page based on Azure westeurope (Netherlands)
 
 Every Aiven for PostgreSQL service reserves three connections for superuser access, which Aiven uses to manage the service. Depending on the PostgreSQL version and the service, Aiven reserves three more connections for monitoring, for a total of six.
 
+# Connection limits per plan for Aiven for PostgreSQL®
+
+## Reserved connections[​](https://aiven.io/docs/products/postgresql/reference/pg-connection-limits#reserved-connections)
+
+When you size [connection pools](https://aiven.io/docs/products/postgresql/howto/manage-pool), subtract six from `max_connections`. This keeps the combined pool size within the limit on any service.
+
 <!-- page: https://www.vultr.com/resources/faq/ -->
 The $2.50 IPv6 only sandbox plan is intended for general platform testing and it is limited to 2 instances per account. The $3.50 plan is similar to the $2.50 plan but it also includes an IPv4 address by default. The limit on the $3.50 plan is 5 instances per account. Their primary purpose is for early development and testing of ideas before upgrading or snapshot re-deployment to a larger permanent instance. These plans are not available for API automation.
 
@@ -621,6 +627,14 @@ The $2.50 IPv6 only sandbox plan is intended for general platform testing and it
 #### Aiven for PostgreSQL and Aiven for MySQL[​](https://aiven.io/docs/platform/concepts/service-pricing#aiven-for-postgresql-and-aiven-for-mysql)
 
 - For PostgreSQL: `max_connections` limit set to `20`
+
+# Service pricing
+
+## Service plans[​](https://aiven.io/docs/platform/concepts/service-pricing#service-plans)
+
+### Developer tier[​](https://aiven.io/docs/platform/concepts/service-pricing#developer-tier)
+
+Developer tier plans, pricing, and limits vary by product. Developer tier services are not automatically powered off when inactive.
 
 <!-- page: https://docs.digitalocean.com/platform/regional-availability/ -->
 ### Paperspace Datacenters
@@ -792,3 +806,60 @@ The regional data transfer allowance for Lightsail instances is found on [Amazon
 
 <!-- page: https://api.linode.com/v4/regions/us-east/availability -->
 [{"region": "us-east", "plan": "g6-standard-2", "available": true}]
+
+<!-- page: https://docs.digitalocean.com/products/databases/postgresql/how-to/create/ -->
+# How to Create PostgreSQL Database Clusters
+
+## How to Create a Database Cluster Using the DigitalOcean CLI
+
+   The following example creates a PostgreSQL cluster named `example-database` in the `nyc1` region with a single 1 GB node:
+
+# How to Create PostgreSQL Database Clusters
+
+## How to Create a Database Cluster Using the DigitalOcean CLI
+
+   doctl databases create example-database --engine pg --version 18 --region nyc1 --size db-s-1vcpu-1gb --num-nodes 1
+
+<!-- page: https://aiven.io/docs/products/postgresql/concepts/pg-free-tier -->
+# Aiven for PostgreSQL® free tier
+
+## Features and limitations[​](https://aiven.io/docs/products/postgresql/concepts/pg-free-tier#features-and-limitations)
+
+- Power off free services with no continuative activity on the service. A notification is sent before the service is powered off. You can power them back on at any time.
+
+<!-- page: https://aiven.io/sla -->
+# Aiven Service Level Agreement
+
+Aiven will provide the Cloud Services with a Monthly Uptime Percentage of at least 99.99% during a calendar month ("**Service Level Objective**" or "**SLO**"). In the event Aiven does not meet the SLO, the Customer will be eligible to receive Service Credits as described below. This Aiven Service Level Agreement ("**SLA**") states the Customer’s sole and exclusive remedy for any failure by Aiven to meet the SLO.
+
+# Aiven Service Level Agreement
+
+## Definitions
+
+"**Downtime**" means a period of time when the Cloud Services have no external connectivity.
+
+# Aiven Service Level Agreement
+
+## Service Credits
+
+If the Downtime is caused by a failure in Aiven's software or operations, the Cloud Services of Startup, Business and Premium levels are provided with the Service Credits covering thirty (30) times the amount of the Downtime Period that exceeds the amount of the Downtime Period allowed by the SLO. The amount of the Service Credits provided to the Customer for Downtime Periods having taken place during a calendar month may not exceed in aggregate the value of the fees charged from the Customer for the same Cloud Services during the three (3) preceding calendar months.
+
+<!-- page: https://www.vultr.com/api/ -->
+# Account
+
+## Get Account Bandwidth Info
+
+### Response samples
+
+    - "free_bandwidth_credits": 2048,
+
+<!-- page: https://www.akamai.com/cloud/pricing/cpu -->
+# CPU Plans and Pricing
+
+## Shared CPU plans
+
+| Plan | $/Mo | $/Hr | RAM | CPUs | Storage | Transfer | Network In/Out |  |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Linode 192 GB | $1,152.00 | $1.7280 | 192 GB | 32 | 3840 GB | 20 TB | 40/12 Gbps | [Sign up](https://login.linode.com/signup) |
+
+Egress overage costs = US$0.005 per GB
