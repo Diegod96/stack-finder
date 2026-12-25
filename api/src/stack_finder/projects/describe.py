@@ -6,8 +6,9 @@ from decimal import Decimal
 from html.parser import HTMLParser
 from uuid import uuid4
 
+from ..categories import HINTS, KEYWORDS, LABELS, WANTED, Clue
 from ..shapes import Feature, Project, ProjectSource
-from .needs import FEATURES, Clue, build_needs
+from .needs import build_needs
 from .net import get_public_page
 
 MAX_PAGE_BYTES = 2_000_000
@@ -69,31 +70,6 @@ async def read_site(source: ProjectSource) -> Project:
     )
 
 
-_KEYWORDS: dict[Feature, str] = {
-    "postgres": r"postgres(?:ql)?",
-    "mysql": r"mysql|mariadb",
-    "session_locks": r"session[- ](?:level[- ])?locks?|pg_advisory_lock",
-    "listen_notify": r"listen\s*(?:/|and)\s*notify|pg_notify",
-    "pgvector": r"pgvector",
-    "background_workers": r"background (?:workers?|process(?:es)?)|worker process|celery|sidekiq",
-    "persistent_disk": r"persistent (?:disk|volume|storage)",
-    "websockets": r"web ?sockets?",
-    "eu_region": r"(?:hosted|stored|stays?|servers?|region|data) (?:must )?(?:be |stay )?"
-    r"(?:in|within) (?:the )?(?:eu|europe)",
-    "us_region": r"(?:hosted|stored|stays?|servers?|region|data) (?:must )?(?:be |stay )?"
-    r"(?:in|within) (?:the )?(?:us|usa|united states)",
-    "docker": r"docker(?:file)?",
-    "backups": r"backups?|backed up",
-    "always_on": r"always[- ]on|never sleeps?|24/7",
-}
-# These can mean something else, so they only raise the question, and only when nothing clearer
-# was said.
-_HINTS: dict[Feature, str] = {
-    "session_locks": r"advisory[- ]locks?",
-    "pgvector": r"vector search",
-    "background_workers": r"background (?:jobs?|tasks?)",
-    "persistent_disk": r"sqlite",
-}
 _NOT = re.compile(
     r"\b(?:no|not|without|never|avoid|don'?t|doesn'?t|isn'?t|instead of|rather than)"
     r"(?: [\w'/-]+){0,3} $"
@@ -122,12 +98,17 @@ def _find(words: str | None, text: str) -> list[re.Match[str]]:
 def read_description(source: ProjectSource) -> Project:
     text = " ".join(source.text.replace("\u2019", "'").split())
     clues: dict[Feature, Clue] = {}
-    for feature, words in _KEYWORDS.items():
+    said: dict[Feature, str] = {**KEYWORDS, **{name: w.said for name, w in WANTED.items()}}
+    hinted: dict[Feature, str] = {
+        **HINTS,
+        **{name: w.hinted for name, w in WANTED.items() if w.hinted},
+    }
+    for feature, words in said.items():
         clear = _find(words, text)
-        for match in clear or _find(_HINTS.get(feature), text):
+        for match in clear or _find(hinted.get(feature), text):
             # Only the words of the same sentence, before the match, can change its meaning.
             before = re.split(r"[.!?;]\s|\bbut\b", text[: match.start()].lower())[-1]
-            name = FEATURES[feature][0]
+            name = LABELS[feature]
             after = text[match.end() : match.end() + 80].lower()
             refused = _NOT.search(before)
             if refused and not clear:

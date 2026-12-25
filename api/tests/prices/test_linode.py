@@ -78,7 +78,7 @@ def _transfer(plan: Plan) -> tuple[Slot, NumberFact]:
 
 
 def _amount(plan: Plan, price_id: str) -> Decimal:
-    price = next(p.price.value for p in plan.prices if p.id == price_id)
+    price = next(p.price and p.price.value for p in plan.prices if p.id == price_id)
     assert price
     return price.amount
 

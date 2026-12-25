@@ -1,7 +1,6 @@
 // Questions for /api/decide about what else could happen. The API works out every answer.
 import type { Decision, DecisionInputs, Flip, Metric, Need, Size } from "./api";
-
-export const SLIDERS: Metric[] = ["memory_gb", "storage_gb", "transfer_gb"];
+import { ABOUT } from "./categories/index.ts";
 
 export type Zone = {
   low: number;
@@ -81,7 +80,7 @@ export async function askWhatIf(
   const budgets = matters.filter((n) => n.test.type === "budget" && n.level === "must");
 
   await Promise.all([
-    ...SLIDERS.map(async (metric) => {
+    ...ABOUT[inputs.category].sliders.map(async (metric) => {
       const [below, above] = await Promise.all(
         (["below", "above"] as const).map(async (side) => {
           const asked = oneSide(inputs, start, metric, side);

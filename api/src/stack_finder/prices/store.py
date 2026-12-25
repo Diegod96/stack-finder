@@ -182,8 +182,14 @@ async def approve(conn: Conn, plan_id: str) -> Plan | None:
 
 
 def _prices(plan: Plan) -> set[object]:
-    values = {p.id: p.price.value for p in plan.prices}
-    return {(id, v and (v.amount, v.currency)) for id, v in values.items()}
+    return {
+        (
+            p.id,
+            p.price and p.price.value and (p.price.value.amount, p.price.value.currency),
+            p.percent and p.percent.value,
+        )
+        for p in plan.prices
+    }
 
 
 async def reject(conn: Conn, plan_id: str) -> bool:

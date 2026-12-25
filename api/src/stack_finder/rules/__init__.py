@@ -6,6 +6,7 @@ from fractions import Fraction
 from typing import Literal, get_args
 
 from ..shapes import (
+    ONLY_WHEN_USED,
     ChartMetric,
     ChartPoint,
     Decision,
@@ -30,7 +31,7 @@ from .fit import (
     winners,
 )
 from .flip import nearest_flip
-from .words import dollars, full, plan_name, to_decimal
+from .words import NOT_COMPARED, dollars, full, plan_name, to_decimal
 
 
 def decide(
@@ -98,6 +99,8 @@ def decide(
             [
                 _summary(ordered, best, decided_by),
                 *(_good_to_know(rules, pick, usage, pick.plan.id in sleepers) if pick else []),
+                *(_counted_anyway(inputs.size, usage) if pick else []),
+                *([NOT_COMPARED[inputs.category]] if inputs.category in NOT_COMPARED else []),
             ]
         ),
     )
@@ -180,6 +183,15 @@ def _summary(ordered: list[Judged], best: list[Judged], decided_by: str | None) 
 
 def _plans(count: int) -> str:
     return f"{count} plan{'' if count == 1 else 's'}"
+
+
+def _counted_anyway(size: Size, usage: Usage) -> list[str]:
+    """An amount that the size leaves at 0, and a must does not."""
+    return [
+        f"This price counts {full(metric, use)}, as that is a must."
+        for metric, use in usage.items()
+        if metric in ONLY_WHEN_USED and use > size.usage[metric].value == 0
+    ]
 
 
 def _good_to_know(rules: Rules, pick: Judged, usage: Usage, sleeps: bool) -> list[str]:

@@ -2,7 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import type { Category } from "@/api";
-import { CATEGORIES, CATEGORY_TITLES, day } from "@/facts";
+import { ABOUT } from "@/categories";
+import { day } from "@/facts";
 import { chosen, type Setup } from "@/flow";
 import { Amounts, Needs } from "./inputs";
 import { Choice, Icon, Logo, Out } from "./ui";
@@ -57,9 +58,9 @@ export function SetupView(props: {
             legend="Kind of tool"
             name="category"
             value={category}
-            options={(Object.keys(CATEGORY_TITLES) as Category[]).map((value) => ({
+            options={setup.categories.map((value) => ({
               value,
-              label: CATEGORY_TITLES[value],
+              label: ABOUT[value].title,
             }))}
             onChange={props.onCategory}
           />
@@ -69,6 +70,7 @@ export function SetupView(props: {
           sizes={setup.sizes}
           size={size}
           start={start}
+          category={category}
           onSize={(name) => onEdit({ size: name })}
           onChange={(metric, value) =>
             replace({ ...size, usage: { ...size.usage, [metric]: { value, low: value, high: value } } })
@@ -86,7 +88,7 @@ export function SetupView(props: {
         <section className="card pad" aria-labelledby="tools" aria-busy={products.state === "loading"}>
           <h2 id="tools">Tools to compare</h2>
           <p className="sub">
-            From our hand-kept list of {CATEGORIES[category]}s. Untick any you do not want to see.
+            From our hand-kept list of {ABOUT[category].noun}s. Untick any you do not want to see.
           </p>
           {products.state === "loading" && <p className="empty" role="status">Loading the list</p>}
           {products.state === "failed" && (

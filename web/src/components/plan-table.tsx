@@ -5,7 +5,6 @@ import type { Decision, Metric, Need, PlanResult, Report } from "@/api";
 import {
   amount,
   amountCell,
-  CATEGORIES,
   costCell,
   day,
   findPlan,
@@ -25,6 +24,7 @@ import {
   vendorCurrencies,
   type Cell,
 } from "@/facts";
+import { ABOUT } from "@/categories";
 import { RESULT_ICONS } from "./chart";
 import { Icon, Logo, Out, Status } from "./ui";
 
@@ -46,7 +46,7 @@ function columnsFor(report: Report, decision: Decision): Column[] {
     ...needs
       .filter((n) => n.categories.includes(category) && !noBudget(n))
       .map((need) => ({ id: `need:${need.id}`, title: need.label, kind: "need", need }) as const),
-    ...tableMetrics(report.products).map(
+    ...tableMetrics(report.products, category).map(
       (metric) => ({ id: metric, title: METRICS[metric].name, kind: "amount", metric }) as const,
     ),
     { id: "age", title: "Price checked", kind: "age" },
@@ -535,7 +535,7 @@ function ProjectSide({ column, row, decision }: { column: Column; row: PlanResul
     return (
       <>
         <p className="lead">
-          Must-haves for the {CATEGORIES[category]}
+          Must-haves for the {ABOUT[category].noun}
         </p>
         {must.length ? (
           <ul className="bullets">

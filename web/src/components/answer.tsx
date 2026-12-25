@@ -1,7 +1,5 @@
 import type { Decision, Report } from "@/api";
 import {
-  CATEGORIES,
-  CATEGORY_TITLES,
   costCell,
   day,
   explanationFor,
@@ -15,6 +13,7 @@ import {
   result,
   vendorCurrencies,
 } from "@/facts";
+import { ABOUT } from "@/categories";
 import { Icon, Logo, Out } from "./ui";
 
 export function Answer(props: {
@@ -30,7 +29,7 @@ export function Answer(props: {
   const { products } = report;
   const { category, size } = decision.inputs;
   const cost = (id: string) => costCell(result(decision, id), findPlan(products, id).plan).text;
-  const about = `${CATEGORY_TITLES[category]}, ${size.label.toLowerCase()}`;
+  const about = `${ABOUT[category].title}, ${size.label.toLowerCase()}`;
   const flip =
     decision.flip?.sentence ??
     (Object.values(size.usage).some(({ low, high }) => low !== high)
@@ -86,7 +85,7 @@ export function Answer(props: {
             <span className="badge amber"><Icon name="split" />No verified fit</span>
             <span className="sub">{about}</span>
           </p>
-          <h2 id="answer" className="hero-title">No {CATEGORIES[category]} is proven to fit</h2>
+          <h2 id="answer" className="hero-title">No {ABOUT[category].noun} is proven to fit</h2>
           <p className="hero-why">{decision.summary}</p>
           <div className="tip">
             <Icon name="bulb" />
@@ -144,7 +143,7 @@ export function Answer(props: {
           {row.bill.lines.map((l) => `${l.label} ${l.usd < 0 ? "-" : ""}${money(Math.abs(l.usd))}`).join(" + ")}
           {row.bill.lines.length > 0 && ". "}
           {foreign &&
-            plan.prices.map((p) => p.price.value && `${p.label}: ${priceWords(p)}. `)}
+            plan.prices.map((p) => priceWords(p) && `${p.label}: ${priceWords(p)}. `)}
           {plan.prices_checked_at ? `Prices checked ${day(plan.prices_checked_at)}.` : "Prices were never checked."}{" "}
           <Out href={product.url}>Visit {product.name}</Out>
         </p>

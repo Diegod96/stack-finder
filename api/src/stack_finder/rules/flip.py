@@ -14,9 +14,20 @@ from itertools import combinations, pairwise
 from math import ceil, floor, gcd, lcm
 
 from ..shapes import Flip, Metric, Plan, Product, Size
-from .bill import Cost, Usage, amount, cost, included, limits_on, monthly, step_of
+from .bill import (
+    Cost,
+    Usage,
+    amount,
+    band_ends,
+    cost,
+    included,
+    limits_on,
+    monthly,
+    starts_at,
+    step_of,
+)
 from .fit import Judged, Rules, in_order, judge, room_to_grow, winners
-from .words import METRIC_NAMES, full, plan_name, short, to_decimal
+from .words import COUNTED, full, plan_name, short, to_decimal
 
 # A straight stretch of a bill: from, to, dollars at zero, dollars for each unit.
 Stretch = tuple[Fraction, Fraction, Fraction, Fraction]
@@ -27,16 +38,15 @@ def nearest_flip(
 ) -> Flip | None:
     """`now` is who wins at the current amounts."""
     points: list[tuple[Fraction, int, Fraction, Metric]] = []
-    for place, metric in enumerate(METRIC_NAMES):
-        start = usage[metric]
-        low, high = Fraction(size.usage[metric].low), Fraction(size.usage[metric].high)
-        if low == high or (metric == "active_hours" and rules.always_on):
+    for place, (metric, start) in enumerate(usage.items()):
+        low, high = rules.range_of(size, metric)
+        if low == high:
             continue
         # The pick stays until it stops fitting or is beaten, so only its own crossings matter.
         rivals = [j.plan for j in now] if len(now) == 1 else [plan for _, plan in plans]
         exact = {low, start, high}
         exact.update(_changes(rules, [p for _, p in plans], rivals, metric, usage, low, high))
-        for value in _two_decimals(exact, start):
+        for value in _said(exact, start, _smallest(metric)):
             if low <= value <= high:
                 # From zero every move is endlessly large, so those come last.
                 move = abs(value - start) / start if start else Fraction(10**12) + value
@@ -53,17 +63,23 @@ def _at(usage: Usage, metric: Metric, value: Fraction) -> Usage:
     return {**usage, metric: value}
 
 
-def _two_decimals(exact: set[Fraction], start: Fraction) -> Iterator[Fraction]:
-    """The first amounts with two decimals at and just past each point, going away from start."""
+def _smallest(metric: Metric) -> Fraction:
+    """The smallest change that is worth saying."""
+    return Fraction(1) if metric in COUNTED else Fraction(1, 100)
+
+
+def _said(exact: set[Fraction], start: Fraction, smallest: Fraction) -> Iterator[Fraction]:
+    """The first amounts, in whole `smallest`, at and just past each point, going away from
+    start."""
     for point in exact:
-        cents = point * 100
+        count = point / smallest
         if point >= start:
             yield from (
-                Fraction(c, 100) for c in (ceil(cents), floor(cents) + 1) if c > start * 100
+                c * smallest for c in (ceil(count), floor(count) + 1) if c * smallest > start
             )
         if point <= start:
             yield from (
-                Fraction(c, 100) for c in (floor(cents), ceil(cents) - 1) if c < start * 100
+                c * smallest for c in (floor(count), ceil(count) - 1) if c * smallest < start
             )
 
 
@@ -118,12 +134,13 @@ def _changes(
     for plan in plans:
         turns.update(limits[plan.id])
         turns.update(_first_steps(plan, metric))
+        turns.update(_bands(plan, metric))
         bill, minimum, free = bills[plan.id]
         # Where a credit runs out or a minimum stops mattering, an unknown credit starts to.
         for end in _credits_run_out(rules, plan, metric):
             turns |= {end} | bill.edges(end - bill.repeats, end)
         for flat in (minimum, free, *budget):
-            turns.update(_crossings([(bill, flat)], set()))
+            turns.update(_crossings([(bill, flat)], set(), _smallest(metric)))
     for one, other in (*pairs, *((b, a) for a, b in pairs)):
         room = other_room[other.id]
         if isinstance(room, Fraction) and room > 0:
@@ -135,7 +152,12 @@ def _changes(
         for mine in bills[one.id][:2]
         for theirs in bills[other.id][:2]
     ]
-    yield from _crossings(lines, turns, tied=len(rivals) > 1)
+    yield from _crossings(lines, turns, _smallest(metric), tied=len(rivals) > 1)
+
+
+def _bands(plan: Plan, metric: Metric) -> set[Fraction]:
+    """Where one price ends and the next one starts."""
+    return {end for p in plan.prices if p.metric == metric for end in band_ends(p)}
 
 
 def _first_steps(plan: Plan, metric: Metric) -> Iterator[Fraction]:
@@ -199,7 +221,7 @@ def _bill(
 
     bends = {v for x in limits_on(plan, metric) if (v := amount(x)) is not None}
     # Cut at today's amount too, so the steps nearest to it are at the end of a stretch.
-    bends |= {usage[metric], *_credits_run_out(rules, plan, metric)}
+    bends |= {usage[metric], *_bands(plan, metric), *_credits_run_out(rules, plan, metric)}
     cuts = sorted({low, high} | {b for b in bends if low < b < high})
     line = _Line(
         stretches=[
@@ -226,20 +248,25 @@ def _credits_run_out(rules: Rules, plan: Plan, metric: Metric) -> Iterator[Fract
                 (monthly(c, rules.processes) or 0 for c in plan.prices if c.offsets == price.id),
                 Fraction(0),
             )
-            yield (included(plan, metric) or 0) + credit / each * step_of(price)
+            yield starts_at(plan, price) + credit / each * step_of(price)
 
 
 def _crossings(
-    pairs: list[tuple[_Line, _Line]], turns: set[Fraction], *, tied: bool = False
+    pairs: list[tuple[_Line, _Line]],
+    turns: set[Fraction],
+    smallest: Fraction,
+    *,
+    tied: bool = False,
 ) -> Iterator[Fraction]:
     """`turns` are the other places where the answer can change."""
     parallel: list[tuple[_Line, _Line, Fraction, Fraction]] = []
     found = {point for one, other in pairs for point in _meetings(one, other, parallel)}
     yield from found
     # Bills that rise equally fast repeat the same differences between two turns, so the ends are
-    # enough. Amounts have two decimals, so those must line up too. A pick only has to be beaten
-    # by one plan. A tie ends when one plan beats all others, so then all pairs count together.
-    shared = Fraction(1, 100)
+    # enough. Amounts are in whole `smallest`, so those must line up too. A pick only has to be
+    # beaten by one plan. A tie ends when one plan beats all others, so then all pairs count
+    # together.
+    shared = smallest
     if tied:
         turns = turns | found
         for one, other, _, _ in parallel:

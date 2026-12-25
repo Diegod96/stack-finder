@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import type { Decision, GrowthStep, Limit, Plan, Report, Size } from "@/api";
-import { amount, amountCell, findPlan, headline, METRICS, money, planName, result } from "@/facts";
-import { sameAmounts, SLIDERS, type WhatIf } from "@/what-if";
+import { ABOUT } from "@/categories";
+import { amount, amountCell, findPlan, headline, METRICS, money, planName, result, SIZE_METRICS } from "@/facts";
+import { sameAmounts, type WhatIf } from "@/what-if";
 
 const NEXT = {
   cutoff: "It stops there.",
@@ -15,11 +16,10 @@ const NEXT = {
 function Breaks({ step: { breaks_first: b } }: { step: GrowthStep }) {
   if (!b) return <p>No known limit is passed.</p>;
   const { name } = METRICS[b.metric];
-  const machine = b.metric === "memory_gb" || b.metric === "vcpu";
   return (
     <p>
       <strong>{name} {name.endsWith("s") ? "break" : "breaks"} first.</strong> Needs {amount(b.metric, b.usage)}, the plan has{" "}
-      {amount(b.metric, b.limit)}. {!machine && NEXT[b.past_limit]}
+      {amount(b.metric, b.limit)}. {!SIZE_METRICS.includes(b.metric) && NEXT[b.past_limit]}
     </p>
   );
 }
@@ -110,7 +110,7 @@ export function Growth(props: {
               </div>
               {size && (
                 <ul className="meters">
-                  {SLIDERS.map((metric) => (
+                  {ABOUT[decision.inputs.category].columns.map((metric) => (
                     <Meter key={metric} plan={plan} metric={metric} used={size.usage[metric].value} />
                   ))}
                 </ul>

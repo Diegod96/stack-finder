@@ -2,16 +2,16 @@ import { useState } from "react";
 import type { Category, Decision, Flip, Metric, Need, Product, Size } from "@/api";
 import {
   amount,
-  CATEGORIES,
+  COUNTED,
   headline,
-  METRIC_NAMES,
   METRICS,
   neverSleeps,
   number,
   planName,
   SOURCES,
 } from "@/facts";
-import { holds, rangeOf, sameAmounts, SLIDERS, type WhatIf, type Zone } from "@/what-if";
+import { ABOUT } from "@/categories";
+import { holds, rangeOf, sameAmounts, type WhatIf, type Zone } from "@/what-if";
 import { Choice, Icon, NumberBox, Out, type IconName } from "./ui";
 
 const SOURCE_ICONS: Record<Need["source"], IconName> = {
@@ -44,7 +44,9 @@ export function Needs(props: {
   onChange: (need: Need) => void;
 }) {
   const matters = props.needs.filter((n) => n.categories.includes(props.category));
-  const others = props.needs.filter((n) => !n.categories.includes(props.category));
+  const others = props.needs.filter(
+    (n) => !n.categories.includes(props.category) && n.categories.some((c) => ABOUT[c].shared),
+  );
   const list = (needs: Need[], known?: Known) => (
     <ul className="needs">
       {needs.map((need) => (
@@ -70,8 +72,8 @@ export function Needs(props: {
       {others.length > 0 && (
         <details>
           <summary>
-            {others.length} more, not used to pick {props.category === "app_hosting" ? "an" : "a"}{" "}
-            {CATEGORIES[props.category]}
+            {others.length} more, not used to pick {ABOUT[props.category].article}{" "}
+            {ABOUT[props.category].noun}
           </summary>
           {list(others)}
         </details>
@@ -214,6 +216,7 @@ export function Amounts(props: {
   /** The size in use, with the person's edits. */
   size: Size;
   start: Size;
+  category: Category;
   known?: Known;
   onSize: (name: Size["name"]) => void;
   /** `dragging` while the hand may still be moving the handle. */
@@ -221,8 +224,8 @@ export function Amounts(props: {
   onReset: () => void;
 }) {
   const { size, start, known } = props;
+  const { amounts, sliders, more } = ABOUT[props.category];
   const edited = !sameAmounts(size, start);
-  const unit = (m: Metric) => (m === "transfer_gb" ? "GB / mo" : m === "vcpu" ? "" : m === "active_hours" ? "hours / mo" : "GB");
   return (
     <section className="card pad" aria-labelledby="amounts">
       <div className="size-head">
@@ -249,12 +252,11 @@ export function Amounts(props: {
         />
       </div>
       <ul className="amounts">
-        {SLIDERS.map((metric) => (
+        {sliders.map((metric) => (
           <Slider
             // A new size starts with a clean box and handle.
             key={`${size.name}-${metric}`}
             metric={metric}
-            unit={unit(metric)}
             size={size}
             start={start}
             known={known}
@@ -262,43 +264,51 @@ export function Amounts(props: {
           />
         ))}
       </ul>
-      <details>
-        <summary>Processors and busy hours</summary>
-        <ul className="amounts">
-          {METRIC_NAMES.filter((m) => !SLIDERS.includes(m)).map((metric) => (
-            <li key={`${size.name}-${metric}`}>
-              <div className="spread">
-                <label htmlFor={`amount-${metric}`}>{METRICS[metric].name}</label>
-                <NumberBox
-                  id={`amount-${metric}`}
-                  value={size.usage[metric].value}
-                  after={unit(metric) || undefined}
-                  max={metric === "active_hours" ? 730 : undefined}
-                  describedBy={`${metric}-range`}
-                  onCommit={(v) => props.onChange(metric, v)}
-                />
-              </div>
-              <p id={`${metric}-range`} className="sub">
-                {metric === "active_hours" && known && neverSleeps(known.decision.inputs)
-                  ? "Not used now. The project must never sleep, so all 730 hours count."
-                  : likely(metric, size)}
-              </p>
-            </li>
-          ))}
-        </ul>
-      </details>
+      {more && (
+        <details>
+          <summary>{more}</summary>
+          <ul className="amounts">
+            {amounts.filter((m) => !sliders.includes(m)).map((metric) => (
+              <li key={`${size.name}-${metric}`}>
+                <div className="spread">
+                  <label htmlFor={`amount-${metric}`}>{METRICS[metric].name}</label>
+                  <AmountBox metric={metric} size={size} onChange={(v) => props.onChange(metric, v)} />
+                </div>
+                <p id={`${metric}-range`} className="sub">
+                  {metric === "active_hours" && known && neverSleeps(known.decision.inputs)
+                    ? "Not used now. The project must never sleep, so all 730 hours count."
+                    : likely(metric, size)}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
+  );
+}
+
+function AmountBox({ metric, size, onChange }: { metric: Metric; size: Size; onChange: (value: number) => void }) {
+  return (
+    <NumberBox
+      id={`amount-${metric}`}
+      value={size.usage[metric].value}
+      before={metric === "payment_usd" ? "$" : undefined}
+      after={METRICS[metric].box || undefined}
+      max={metric === "active_hours" ? 730 : undefined}
+      describedBy={`${metric}-range`}
+      onCommit={(v) => onChange(COUNTED.includes(metric) ? Math.round(v) : v)}
+    />
   );
 }
 
 function likely(metric: Metric, size: Size): string {
   const { low, high } = size.usage[metric];
-  return low === high ? "Set exactly." : `Likely ${number(low)} to ${amount(metric, high)}.`;
+  return low === high ? "Set exactly." : `Likely ${metric === "payment_usd" ? amount(metric, low) : number(low)} to ${amount(metric, high)}.`;
 }
 
 function Slider(props: {
   metric: Metric;
-  unit: string;
   size: Size;
   start: Size;
   known?: Known;
@@ -316,7 +326,7 @@ function Slider(props: {
   function drag(to: number) {
     setHeld({ low, high });
     const span = high - low;
-    const round = span > 100 ? 1 : span > 5 ? 10 : 100;
+    const round = span > 100 || COUNTED.includes(metric) ? 1 : span > 5 ? 10 : 100;
     onChange(Math.min(high, Math.max(low, Math.round(to * round) / round)), true);
   }
 
@@ -324,13 +334,7 @@ function Slider(props: {
     <li>
       <div className="spread">
         <label htmlFor={`amount-${metric}`}>{METRICS[metric].name}</label>
-        <NumberBox
-          id={`amount-${metric}`}
-          value={value}
-          after={props.unit}
-          describedBy={`${metric}-range`}
-          onCommit={(v) => onChange(v)}
-        />
+        <AmountBox metric={metric} size={size} onChange={onChange} />
       </div>
       <div className="slider">
         <span className="track">

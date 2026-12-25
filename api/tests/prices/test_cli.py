@@ -114,8 +114,9 @@ async def test_the_commands(
 
     async def amount() -> Decimal:
         await db.rollback()
-        value = (await list_products(db))[0].plans[0].prices[0].price.value
-        assert value
+        price = (await list_products(db))[0].plans[0].prices[0].price
+        assert price and price.value
+        value = price.value
         return value.amount
 
     assert await command("run") == (0, "Done. 0 plans wait for a decision.\n")

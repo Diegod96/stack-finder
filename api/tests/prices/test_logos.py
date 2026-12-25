@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from stack_finder import ai, prices, reader, stories, workflow
+from stack_finder.categories import ABOUT
 from stack_finder.db import Conn
 from stack_finder.prices import add_commands, list_products, logos, store, vendors
 from stack_finder.shapes import Category, Project, ProjectSource, Report, RunRequest
@@ -209,6 +210,7 @@ def test_the_command_fails_when_a_logo_does(
     assert "neon.png: failed, there is no earlier one: too slow" in capsys.readouterr().out
 
 
+# For the three oldest categories. Any other logo must come from the site of the product itself.
 SITES = {
     "neon": "neon.com",
     "supabase": "supabase.com",
@@ -233,11 +235,15 @@ SITES = {
 
 def test_every_product_has_a_saved_logo_from_its_vendor() -> None:
     list_ = vendors.listings()
-    assert set(list_) == set(SITES)
+    old = {id for id, x in list_.items() if x.product.category not in ABOUT}
+    assert old == set(SITES)
     sources: dict[str, tuple[str, str]] = {}
     for id, x in list_.items():
+        if id not in old and not x.product.logo_url:
+            continue  # The page then shows its own mark.
         assert x.product.logo_url and x.logo_from, id
-        assert f".{httpx.URL(x.logo_from).host}".endswith(f".{SITES[id]}"), id
+        site = SITES.get(id) or ".".join(httpx.URL(x.product.url).host.split(".")[-2:])
+        assert f".{httpx.URL(x.logo_from).host}".endswith(f".{site}"), id
         # One file has one source and one vendor.
         whose = (x.logo_from, x.product.vendor)
         assert sources.setdefault(x.product.logo_url, whose) == whose, id

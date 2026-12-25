@@ -8,6 +8,8 @@ from typing import Literal
 
 from ..shapes import (
     HOURS_PER_MONTH,
+    METRICS,
+    SIZE_METRICS,
     Break,
     BudgetTest,
     Category,
@@ -52,12 +54,26 @@ class Rules:
         }
         workers = "background_workers" in musts
         self.processes = 2 if workers and self.category == "app_hosting" else 1
-        self.always_on = "always_on" in musts
+        self.least: Usage = {}
+        """Amounts that a must sets, whatever the size says."""
+        if "always_on" in musts:
+            self.least["active_hours"] = Fraction(HOURS_PER_MONTH)
+        if "enterprise_sso" in musts:
+            self.least["sso_connections"] = Fraction(1)
 
     def usage_of(self, size: Size) -> Usage:
-        """A project that must never sleep is busy all month, whatever the size says."""
-        usage: Usage = {m: Fraction(size.usage[m].value) for m in METRIC_NAMES}
-        return _all_month(usage) if self.always_on else usage
+        """A project that must never sleep is busy all month. One that must let a company sign in
+        its own way has at least one such company."""
+        return {
+            m: max(Fraction(size.usage[m].value), self.least.get(m, Fraction(0)))
+            for m in METRICS[self.category]
+        }
+
+    def range_of(self, size: Size, metric: Metric) -> tuple[Fraction, Fraction]:
+        """The likely range, without what a must rules out."""
+        least = self.least.get(metric, Fraction(0))
+        likely = size.usage[metric]
+        return max(Fraction(likely.low), least), max(Fraction(likely.high), least)
 
     def plan_to_judge(self, plan: Plan) -> Plan:
         """Disk is ignored for app hosting."""
@@ -89,13 +105,11 @@ class Judged:
         return (inf if total is None else total, not self.already_used, -self.room)
 
 
-def _all_month(usage: Usage) -> Usage:
-    return {**usage, "active_hours": Fraction(HOURS_PER_MONTH)}
-
-
 def counts_on_sleep(rules: Rules, j: Judged, usage: Usage) -> bool:
     """The bill would be another one if the plan stayed on all month."""
-    awake = _all_month(usage)
+    if "active_hours" not in usage:
+        return False
+    awake: Usage = {**usage, "active_hours": Fraction(HOURS_PER_MONTH)}
     return awake != usage and (
         cost(j.plan, awake, rules.category, rules.processes).total != j.cost.total
     )
@@ -113,9 +127,9 @@ def room_to_grow(plan: Plan, usage: Usage) -> Fraction | float:
 def breaks_first(plan: Plan, usage: Usage) -> Break | None:
     worst: Break | None = None
     worst_ratio: Fraction | float = 0
-    for metric in METRIC_NAMES:  # A fixed order, so equal ratios always give the same answer
+    for metric, use in usage.items():  # As in METRICS, so equal ratios give the same answer
         for limit in limits_on(plan, metric):
-            value, use = amount(limit), usage[metric]
+            value = amount(limit)
             if value is None or use <= value:
                 continue
             ratio = use / value if value else inf
@@ -131,9 +145,13 @@ def breaks_first(plan: Plan, usage: Usage) -> Break | None:
 
 
 def _does_not_fit(metric: Metric, value: Fraction, use: Fraction, what: str) -> str:
-    verb = "has" if metric in ("memory_gb", "vcpu") else "pauses" if what == "pause" else "stops"
-    at = "" if verb == "has" else " at"
-    return f"Needs {full(metric, use)}. This plan {verb}{at} {short(metric, value)}."
+    if metric == "prompt_ktok":
+        stops = "takes up to"
+    elif metric in SIZE_METRICS:
+        stops = "has"
+    else:
+        stops = "pauses at" if what == "pause" else "stops at"
+    return f"Needs {full(metric, use)}. This plan {stops} {short(metric, value)}."
 
 
 def judge(rules: Rules, product: Product, plan: Plan, usage: Usage) -> Judged:

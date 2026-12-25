@@ -7,9 +7,20 @@ import tokenize
 import tomllib
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import quote
 
+from ..categories import (
+    ABOUT,
+    LABELS,
+    PACKAGE_FACTS,
+    USED_FILES,
+    USED_PACKAGES,
+    WANTED,
+    Clue,
+    Level,
+    Packages,
+)
 from ..shapes import CodeRef, Feature, UsedTool
 from .containers import COMPOSE as _COMPOSE
 from .containers import DOCKERFILE as _DOCKERFILE
@@ -22,7 +33,6 @@ from .containers import (
     services,
     workers,
 )
-from .needs import FEATURES, Clue
 
 MAX_EVIDENCE = 3
 MAX_LINE = 2_000  # Longer lines are generated code.
@@ -73,22 +83,6 @@ _APP_WORDS = re.compile(
 )
 _PAGE_WORDS = re.compile(r"components?|styles?|locales?|i18n|ui|public|static|assets|icons?")
 
-# Product ids from the tool list, for tools a project is already set up to use.
-USED_FILES = {
-    "fly.toml": "fly-io",
-    "render.yaml": "render",
-    "vercel.json": "vercel",
-    "netlify.toml": "netlify",
-    "railway.json": "railway",
-    "railway.toml": "railway",
-    "heroku.yml": "heroku",
-    "supabase/config.toml": "supabase",
-}
-USED_PACKAGES = {
-    "@neondatabase/serverless": "neon",
-    "@planetscale/database": "planetscale",
-    "@supabase/supabase-js": "supabase",
-}
 _USED = re.compile(rf"(^|/)({'|'.join(re.escape(name) for name in USED_FILES)})$")
 
 
@@ -369,36 +363,6 @@ def packages(path: str, raw: str, lines: list[str]) -> Iterator[tuple[str, int]]
                 yield match[1], index
 
 
-_PACKAGE_FACTS: dict[Feature, tuple[str, str]] = {
-    "postgres": (
-        "The app connects to Postgres with the {} package.",
-        "pg postgres @neondatabase/serverless @vercel/postgres @supabase/supabase-js "
-        "psycopg psycopg2 psycopg2-binary psycopg-binary asyncpg pg8000 "
-        "github.com/lib/pq github.com/jackc/pgx gorm.io/driver/postgres "
-        "tokio-postgres sqlx/postgres diesel/postgres sea-orm/sqlx-postgres postgrex "
-        "postgresql npgsql npgsql.entityframeworkcore.postgresql ext-pdo_pgsql ext-pgsql",
-    ),
-    "mysql": (
-        "The app connects to MySQL with the {} package.",
-        "mysql mysql2 mysqlclient pymysql aiomysql @planetscale/database "
-        "github.com/go-sql-driver/mysql gorm.io/driver/mysql "
-        "sqlx/mysql diesel/mysql sea-orm/sqlx-mysql myxql "
-        "mysql-connector-j mysql-connector-java mysqlconnector ext-pdo_mysql ext-mysqli",
-    ),
-    "pgvector": ("The app uses the {} package.", "pgvector github.com/pgvector/pgvector-go"),
-    "session_locks": (
-        "The {} package holds Postgres locks for a whole session.",
-        "good_job with_advisory_lock",
-    ),
-    "background_workers": (
-        "The {} package runs jobs in a separate worker process.",
-        "celery sidekiq rq dramatiq resque",
-    ),
-    "websockets": (
-        "The app keeps live connections open with the {} package.",
-        "channels rocket_ws actix-ws axum/ws",
-    ),
-}
 # These can run inside the web app or apart from it, so they only raise the question.
 _QUEUES = set("graphile-worker pg-boss bullmq bull good_job solid_queue delayed_job oban".split())
 _SQLITE = set(
@@ -406,8 +370,15 @@ _SQLITE = set(
     "gorm.io/driver/sqlite rusqlite "
     "sqlx/sqlite diesel/sqlite sea-orm/sqlx-sqlite ext-pdo_sqlite".split()
 )
-_KNOWN = {name for _, listed in _PACKAGE_FACTS.values() for name in listed.split()}
+_KNOWN = {name for _, listed in PACKAGE_FACTS.values() for name in listed.split()}
 _KNOWN |= _SQLITE | _QUEUES | USED_PACKAGES.keys() | {"socket.io"}
+# What the packages of the other categories show, by package.
+_SHOWS: dict[str, list[tuple[Feature, Packages]]] = {}
+for _feature, _wanted in WANTED.items():
+    for _listed in _wanted.packages:
+        for _name in _listed.names.split():
+            _SHOWS.setdefault(_name.lower(), []).append((_feature, _listed))
+_KNOWN |= _SHOWS.keys() | {name for about in ABOUT.values() for name in about.used_packages}
 
 
 # --- Rules over lines --------------------------------------------------------
@@ -726,6 +697,8 @@ class Repo:
     files: dict[str, str]
     partial: set[str]  # The kinds of file that were not all read.
     dockerfile: str = ""  # The file that a Dockerfile at the top links to.
+    # Source files read only for the categories with their own needs.
+    more: dict[str, str] = field(default_factory=dict[str, str])
 
 
 @dataclass
@@ -775,7 +748,7 @@ def analyse(repo: Repo) -> Findings:
         path: str,
         index: int,
         why: str,
-        level: Literal["must", "nice", "unknown"] = "must",
+        level: Level = "must",
         question: str | None = None,
     ) -> None:
         """Keep the strongest clue, and only the proof that is as strong."""
@@ -802,17 +775,23 @@ def analyse(repo: Repo) -> Findings:
             repo.partial.add("manifest")
             continue
         for package, index in found:
-            for feature, (why, listed) in _PACKAGE_FACTS.items():
+            for feature, (why, listed) in PACKAGE_FACTS.items():
                 if package.lower() in listed.split():
                     if package in built:
                         add(feature, path, index, why.format(package))
                     else:
                         why = f"The app can be built with {package}, but is not unless asked."
-                        question = f"Will you use {FEATURES[feature][0]}?"
+                        question = f"Will you use {LABELS[feature]}?"
                         add(feature, path, index, why, "unknown", question)
                     drivers.setdefault(feature, set()).add(package)
             if package in USED_PACKAGES:
                 use(USED_PACKAGES[package], path, index)
+            for about in ABOUT.values():
+                if package in about.used_packages:
+                    use(about.used_packages[package], path, index)
+            for feature, shows in _SHOWS.get(package.lower(), []):
+                why = shows.why.format(package)
+                add(feature, path, index, why, shows.level, shows.question)
             if package.lower() in _SQLITE:
                 result.sqlite.append(ref(path, index))
             if package == "socket.io":
@@ -864,7 +843,7 @@ def analyse(repo: Repo) -> Findings:
             hits.sort(key=lambda hit: _only_waits(lines[hit[0]], hit[1]))
         for path, index in hits:
             if _ENV_EXAMPLE.search(path) and raw_lines[path][index].lstrip().startswith("#"):
-                question = f"Does it need {FEATURES[rule.feature][0]}?"
+                question = f"Does it need {LABELS[rule.feature]}?"
                 add(rule.feature, path, index, rule.why, "unknown", question)
             else:
                 add(rule.feature, path, index, rule.why)
@@ -973,6 +952,24 @@ def analyse(repo: Repo) -> Findings:
             clue.evidence = [*clue.evidence[: MAX_EVIDENCE - 1], ref(path, other_way)]
 
     _rule_out(repo, result, lines, compose, ref)
+
+    # The other categories, each with its own signs.
+    raw_lines |= {path: text.split("\n") for path, text in repo.more.items()}
+    lines = {path: found for path, found in lines.items() if _app_code(path)} | {
+        path: without_comments(path, text).split("\n") for path, text in repo.more.items()
+    }
+    for path, found in lines.items():
+        for index, line in enumerate(found):
+            if not line.strip() or len(line) > MAX_LINE:
+                continue
+            for feature, wanted in WANTED.items():
+                for sign in wanted.signs:
+                    if (not sign.files or sign.files.search(path)) and sign.pattern.search(line):
+                        add(feature, path, index, sign.why, sign.level, sign.question)
+            for about in ABOUT.values():
+                for product_id, mark in about.used_code.items():
+                    if mark.search(line):
+                        use(product_id, path, index)
     return result
 
 

@@ -10,6 +10,7 @@ import pytest
 from stack_finder.rules import decide
 from stack_finder.sample import sample_decisions, sample_report
 from stack_finder.shapes import (
+    SIZE_METRICS,
     BudgetTest,
     Category,
     Decision,
@@ -64,7 +65,7 @@ def limit(metric: Metric, value: str | None, past: Any = "cutoff") -> Limit:
     after = PastLimitFact(status="unknown")
     if past != "unknown":
         after = PastLimitFact(status="verified", value=past, evidence=[QUOTE])
-    machine = metric in ("memory_gb", "vcpu")
+    machine = metric in SIZE_METRICS
     return Limit(metric=metric, value=amount, past_limit=None if machine else after)
 
 
@@ -292,6 +293,7 @@ def test_an_unknown_machine_size_is_missing_proof_but_the_bill_is_known() -> Non
 
 def test_a_price_without_an_exchange_rate_is_unknown() -> None:
     euros = price("5")
+    assert euros.price
     euros.price.value = Money(amount=Decimal(5), currency="EUR", usd=None)
     assert only(tool("ash", euros)).status == "missing_proof"
     euros.price.value = Money(

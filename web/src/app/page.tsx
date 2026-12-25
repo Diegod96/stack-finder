@@ -6,7 +6,7 @@ import { ProgressView } from "@/components/progress";
 import { ReportView } from "@/components/report-view";
 import { SetupView } from "@/components/setup";
 import { Icon } from "@/components/ui";
-import { createFlow, toSource, type Flow } from "@/flow";
+import { createFlow, sizesFor, toSource, type Flow } from "@/flow";
 
 const KINDS = { github: "GitHub link", site: "Live site", description: "Description" };
 const START: Flow = { step: "start" };
@@ -124,7 +124,7 @@ export default function Home() {
           <ReportView
             key={flow.report.id}
             report={flow.report}
-            sizes={flow.setup?.sizes}
+            sizes={flow.setup && sizesFor(flow.setup)}
             onBack={flow.setup && control.back}
           />
         )}

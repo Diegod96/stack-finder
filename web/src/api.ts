@@ -43,6 +43,11 @@ export async function getSizes(signal?: AbortSignal): Promise<Size[]> {
   return get("/api/sizes", signal);
 }
 
+/** The kinds of tool there is something to choose from. */
+export async function getCategories(signal?: AbortSignal): Promise<Category[]> {
+  return get("/api/categories", signal);
+}
+
 export async function getProducts(category: Category, signal?: AbortSignal): Promise<Product[]> {
   return get(`/api/products?category=${category}`, signal);
 }

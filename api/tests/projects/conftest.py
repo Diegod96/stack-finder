@@ -6,6 +6,9 @@ from pathlib import Path
 import httpx
 import pytest
 
+from stack_finder.categories import ABOUT
+from stack_finder.shapes import Need, Project
+
 SAMPLE = Path(__file__).parents[1] / "fixtures" / "sample-project"
 COMMIT = "4f1c2d9a7b3e5f60718293a4b5c6d7e8f9012345"
 
@@ -84,6 +87,11 @@ def github(
         return httpx.Response(404)
 
     return answer
+
+
+def shared_needs(project: Project) -> list[Need]:
+    """The needs of databases, app hosting and servers. The other categories have their own."""
+    return [need for need in project.needs if need.categories[0] not in ABOUT]
 
 
 @pytest.fixture

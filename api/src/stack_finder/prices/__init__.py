@@ -3,5 +3,6 @@
 from .cli import add_commands
 from .job import refresh
 from .store import list_products
+from .vendors import offered
 
-__all__ = ["add_commands", "list_products", "refresh"]
+__all__ = ["add_commands", "list_products", "offered", "refresh"]

@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { decide, type DecisionInputs, type Need, type Report, type Size } from "@/api";
-import { amount, CATEGORIES, day, headline, LEVELS, METRICS, money, planName } from "@/facts";
+import { amount, day, headline, LEVELS, METRICS, money, planName } from "@/facts";
+import { ABOUT } from "@/categories";
 import { decisionMarkdown } from "@/markdown";
 import { askWhatIf, type WhatIf } from "@/what-if";
 import { Answer } from "./answer";
@@ -166,7 +167,7 @@ export function ReportView(props: {
         <div>
           <div className="row">
             <h1 ref={heading} tabIndex={-1}>
-              Which {CATEGORIES[inputs.category]} for {project.name}?
+              Which {ABOUT[inputs.category].noun} for {project.name}?
             </h1>
             {report.recorded && (
               <span className="badge amber">
@@ -253,6 +254,7 @@ export function ReportView(props: {
         sizes={sizes}
         size={inputs.size}
         start={start}
+        category={inputs.category}
         known={known}
         onSize={switchSize}
         onChange={(metric, value, dragging) =>

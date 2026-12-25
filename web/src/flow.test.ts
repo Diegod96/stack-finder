@@ -27,6 +27,7 @@ function world(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = []) {
   const api: FlowApi = {
     createProject: async () => structuredClone(report.project),
     getSizes: async () => structuredClone(report.sizes),
+    getCategories: async () => ["database", "app_hosting", "server"],
     getProducts: async () => report.products,
     startRun: async (request) => (sent.push(request), run()),
     getRun: async () => {
@@ -228,4 +229,23 @@ test("steps follow the events, and the first tool's cost waits until it is known
   const later = [...start, event(2, "first_tool", 0.01), event(3, "other_tools", 0.03)];
   assert.equal(firstToolCost(later), 0.01);
   assert.deepEqual(stages(later, "stopped_at_limit").map((s) => s.state), ["done", "stopped", "waiting", "waiting", "waiting"]);
+});
+
+test("only kinds with tools are offered, and a run gets only its own amounts", async () => {
+  const one = { low: 1, value: 1, high: 1 };
+  const getSizes = async () =>
+    report.sizes.map((s) => ({ ...s, usage: { ...s.usage, emails: one, emails_per_day: one } }));
+  const { flow, sent } = world({ getSizes, getCategories: async () => ["email"] }, [run({ status: "done", report })]);
+  await flow.readProject("words");
+  const { setup } = at(flow, "setup");
+  assert.deepEqual([setup.categories, setup.category], [["email"], "email"]);
+  await flow.startRun();
+  assert.deepEqual(Object.keys(sent[0].size.usage), ["emails", "emails_per_day"]);
+
+  // The report knows only its own amounts. Going back keeps the edits and all the others.
+  const sizes = [{ ...sent[0].size, usage: { emails: { low: 7, value: 7, high: 7 }, emails_per_day: one } }] as Size[];
+  flow.back({ needs: setup.needs, sizes, size: sent[0].size.name });
+  const [size] = at(flow, "setup").setup.sizes;
+  assert.equal(size.usage.emails.value, 7);
+  assert.deepEqual(size.usage.storage_gb, setup.sizes.find((s) => s.name === size.name)!.usage.storage_gb);
 });

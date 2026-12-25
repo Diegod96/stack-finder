@@ -9,7 +9,7 @@ from stack_finder.projects import ProjectNotReadable, check_public_url, read_pro
 from stack_finder.projects.net import read_limited
 from stack_finder.shapes import FeatureTest, ProjectSource
 
-from .conftest import Body, Web
+from .conftest import Body, Web, shared_needs
 
 PUBLIC = "93.184.215.14"
 
@@ -166,6 +166,6 @@ async def test_a_site_alone_leaves_the_lock_unknown(dns: object, web: Web) -> No
     lock = next(n for n in project.needs if n.test == FeatureTest(feature="session_locks"))
     assert lock.level == "unknown" and lock.evidence == [] and lock.question
     assert {n.source for n in project.needs} == {"guess"}
-    assert 5 <= len(project.needs) <= 8
+    assert 5 <= len(shared_needs(project)) <= 8
     assert "Which database it uses and how" in project.unknowns
     assert len(web.requests) == 1

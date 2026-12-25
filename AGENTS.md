@@ -39,6 +39,7 @@ Build what the plan asks for. No extra layers, settings or features "for later".
 - `api/src/stack_finder/shapes.py`: every shape that crosses a folder. Run `make types` after a change so the page's types match.
 - `api/src/stack_finder/migrations/`: tables. Add a new numbered file; never edit one that is on `main`.
 - `reader/`, `ai/`, `prices/`, `rules/`, `projects/`: one job each. Other folders import only from the folder's `__init__.py`, which holds its agreed functions.
+- `api/src/stack_finder/categories/`, `api/src/stack_finder/prices/lists/` and `web/src/categories/`: what differs for each kind of tool, one file each. A category with no tools in its list is not offered on the page.
 - `api/src/stack_finder/sample/`: a made-up report the page and tests use. Its vendors are invented.
 - `web/`: the page.
 - `cloud/`: runs the API and page reader on Cloudflare. README.md says how to deploy.

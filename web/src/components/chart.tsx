@@ -2,16 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Decision, PlanResult, Product } from "@/api";
-import { amount, costCell, findPlan, money, number, planName, RESULTS } from "@/facts";
+import { ABOUT, type Side } from "@/categories";
+import { amount, costCell, findPlan, METRICS, money, number, planName, RESULTS } from "@/facts";
 import { Choice, Icon, Logo, type IconName } from "./ui";
 
-const SIDES = {
-  memory_gb: "Memory",
-  storage_gb: "Storage",
-  transfer_gb: "Data transfer",
-  needs_met: "Needs met",
-};
-type Side = keyof typeof SIDES;
 type Dot = {
   id: string;
   product: Product;
@@ -24,6 +18,16 @@ type Dot = {
 
 const HEIGHT = 340;
 const PAD = { left: 60, right: 20, top: 46, bottom: 48 };
+
+const nameOf = (side: Side) => (side === "needs_met" ? "Needs met" : METRICS[side].name);
+
+/** Beside the lines of the chart, where only a short label fits. */
+function mark(side: Side, value: number): string {
+  if (side === "needs_met" || !value) return number(value);
+  if (side.endsWith("_gb")) return amount(side, value);
+  if (side === "prompt_ktok") value *= 1000;
+  return new Intl.NumberFormat("en-US", { notation: "compact" }).format(value);
+}
 
 function gives(side: Side, value: number): string {
   return side === "needs_met" ? `${number(value)} met` : amount(side, value);
@@ -46,7 +50,8 @@ export function Chart(props: {
   onProof: (planId: string, column: string) => void;
 }) {
   const { products, decision } = props;
-  const [side, setSide] = useState<Side>("memory_gb");
+  const sides = ABOUT[decision.inputs.category].chart;
+  const [side, setSide] = useState<Side>(sides[0]);
   const [chosen, setChosen] = useState<string>();
   const dots: Dot[] = [];
   const out: { row: PlanResult; why: string; column: string }[] = [];
@@ -64,8 +69,8 @@ export function Chart(props: {
         best: point.best_buy,
       });
     } else if (row.status === "fits") {
-      const metered = plan.prices.some((p) => p.metric === side && p.price.value);
-      const what = SIDES[side].toLowerCase();
+      const metered = plan.prices.some((p) => p.metric === side && (p.price?.value || p.percent?.value));
+      const what = nameOf(side).toLowerCase();
       out.push({
         row,
         why: metered ? `You pay for all ${what}, so there is no set amount to plot.` : `No ${what} amount is stated.`,
@@ -91,14 +96,16 @@ export function Chart(props: {
             buy and gives as much.
           </p>
         </div>
-        <Choice
-          small
-          legend="What to compare with cost"
-          name="side"
-          value={side}
-          options={(Object.keys(SIDES) as Side[]).map((value) => ({ value, label: SIDES[value] }))}
-          onChange={setSide}
-        />
+        {sides.length > 1 && (
+          <Choice
+            small
+            legend="What to compare with cost"
+            name="side"
+            value={side}
+            options={sides.map((value) => ({ value, label: nameOf(value) }))}
+            onChange={setSide}
+          />
+        )}
       </div>
       {active ? (
         <div className="chart-row">
@@ -255,17 +262,17 @@ function Plot(props: {
             width={width}
             height={HEIGHT}
             role="group"
-            aria-label={`${SIDES[side]} against monthly cost. The list next to it has the same numbers.`}
+            aria-label={`${nameOf(side)} against monthly cost. The list next to it has the same numbers.`}
           >
             <g aria-hidden="true">
               <text className="axis" x={0} y={12}>
-                {SIDES[side]}, low end stretched
+                {nameOf(side)}, low end stretched
               </text>
               {rows.map((a) => (
                 <g key={a}>
                   <line className="grid" x1={PAD.left} x2={width} y1={y(a)} y2={y(a)} />
                   <text className="axis" x={PAD.left - 12} y={y(a) + 4} textAnchor="end">
-                    {side === "needs_met" || !a ? number(a) : amount(side, a)}
+                    {mark(side, a)}
                   </text>
                 </g>
               ))}
