@@ -18069,10 +18069,10 @@
    "to_value": 0.13,
    "new_pick": "planetscale-postgres/ps-20",
    "tied": [],
-   "sentence": "At 0.13 processors instead of 0.1 processors, the pick becomes PlanetScale Postgres PS-20."
+   "sentence": "At 0.13 processors instead of 0.1 processors, the pick becomes PlanetScale Postgres PS-20, of the plans proven to fit."
   },
   "open_needs": [],
-  "summary": "PlanetScale Postgres PS-10 costs the least of the plans that fit: $10.00 a month."
+  "summary": "PlanetScale Postgres PS-10 costs the least of the plans proven to fit: $10.00 a month. Aiven for PostgreSQL Developer costs $5.00, but was left out: no proof for “Locks held for a whole session” and no proof for “Live messages from the database (LISTEN/NOTIFY)”."
  },
  "explanation": {
   "why": "The project needs Postgres, and PlanetScale Postgres is built on standard PostgreSQL. It also offers the two must-have features: locks held for a whole session and LISTEN/NOTIFY live messages. The PS-10 plan is the one picked, and it stays on all the time, which the project's queue needs.",
