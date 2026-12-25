@@ -1,6 +1,8 @@
 """Postgres. `make` sets DATABASE_URL for this worktree."""
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from importlib.resources import files
 
 import psycopg
@@ -15,10 +17,16 @@ def database_url() -> str:
     return url
 
 
+@asynccontextmanager
+async def connect(url: str) -> AsyncIterator[Conn]:
+    async with await psycopg.AsyncConnection.connect(url) as conn:
+        yield conn
+
+
 async def migrate(url: str) -> list[str]:
     """Apply new files from migrations/ in name order. Never edit one that is on main."""
     applied: list[str] = []
-    async with await psycopg.AsyncConnection.connect(url) as conn:
+    async with connect(url) as conn:
         await conn.execute("select pg_advisory_xact_lock(7203)")
         await conn.execute(
             "create table if not exists migrations "

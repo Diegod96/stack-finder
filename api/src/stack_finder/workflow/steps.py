@@ -4,20 +4,17 @@ What passes between steps is plain JSON, so an older saved run can still be read
 """
 
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from operator import or_
 from typing import Annotated, Any, TypedDict
 
-import psycopg
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Send
 
 from .. import ai, prices, reader, rules
-from ..db import Conn
+from ..db import Conn, connect
 from ..shapes import (
     Decision,
     DecisionInputs,
@@ -52,12 +49,6 @@ class State(TypedDict, total=False):
 
 class OneTool(TypedDict):
     product: dict[str, Any]
-
-
-@asynccontextmanager
-async def connect(url: str) -> AsyncIterator[Conn]:
-    async with await psycopg.AsyncConnection.connect(url) as conn:
-        yield conn
 
 
 def products_of(state: State) -> list[Product]:

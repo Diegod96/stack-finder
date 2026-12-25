@@ -35,7 +35,7 @@ def test_every_category_file_is_complete() -> None:
         assert [tuple(s.usage) for s in sizes_for(category)] == [metrics] * 3
 
 
-async def test_a_category_shows_all_its_needs_and_takes_no_room(web: Web) -> None:
+async def test_a_category_shows_all_its_needs_and_takes_no_room() -> None:
     text = "Postgres, MySQL, pgvector, websockets, Docker, Celery, backups, a persistent disk, SAML"
     project = await read_project(ProjectSource(kind="description", text=text))
     assert len(shared_needs(project)) == 8

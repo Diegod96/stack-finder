@@ -14,8 +14,6 @@ from stack_finder.shapes import (
     Category,
     Decision,
     DecisionInputs,
-    Feature,
-    FeatureTest,
     Metric,
     Need,
     PlanResult,
@@ -25,7 +23,7 @@ from stack_finder.shapes import (
 )
 from stack_finder.sizes import SIZES, for_category, sizes_for
 
-from .test_rules import NOW, limit, price, steps, tool, use
+from .test_rules import NOW, limit, must, price, steps, tool, use
 
 
 def share(percent: str | None, usd: str | None = None, **rest: Any) -> Price:
@@ -240,22 +238,14 @@ def test_past_a_size_the_next_one_is_another_plan() -> None:
 
 
 def test_teams_count_only_when_they_are_a_must() -> None:
-    need = Need(
-        id="teams",
-        label="Teams",
-        categories=["logins"],
-        test=FeatureTest(feature="organizations"),
-        level="must",
-        source="person",
-        why="You said so.",
-    )
+    need = must("organizations").model_copy(update={"categories": ["logins"]})
     free = use("monthly_users", "0")
     ash = of("logins", "ash", free, limits=[limit("teams", "100")], organizations=True)
     birch = of("logins", "birch", price("9"), free, use("teams", "0"), organizations=True)
     cedar = of("logins", "cedar", price("12"), free, organizations=True)
     without = run("logins", ash, birch, cedar, teams=(1, 101, 500))
     assert (without.pick, without.flip) == ("ash/plan", None)
-    assert "teams" not in without.results[0].reasons
+    assert not without.results[0].reasons
     counted = run("logins", ash, birch, cedar, needs=(need,), teams=(1, 101, 500))
     assert counted.pick == "birch/plan"
     found = {r.product_id: r.reasons for r in counted.results}
@@ -265,16 +255,7 @@ def test_teams_count_only_when_they_are_a_must() -> None:
 
 
 def test_company_sign_in_as_a_must_counts_one_company() -> None:
-    feature: Feature = "enterprise_sso"
-    need = Need(
-        id="enterprise-sso",
-        label="Company sign-in",
-        categories=["logins"],
-        test=FeatureTest(feature=feature),
-        level="must",
-        source="person",
-        why="You said so.",
-    )
+    need = must("enterprise_sso").model_copy(update={"categories": ["logins"]})
     free = use("monthly_users", "0")
     ash = of("logins", "ash", free, use("sso_connections", "125"), enterprise_sso=True)
     birch = of("logins", "birch", price("99"), free, enterprise_sso=True)

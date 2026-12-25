@@ -171,9 +171,12 @@ async def _saved(db: Conn, plan_id: str) -> None:
         await asyncio.sleep(0.02)
 
 
-async def test_the_spending_limit_stops_a_run(db: Conn, db_url: str, world: World) -> None:
+async def test_the_spending_limit_stops_a_run(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Enough for the first tool and one more.
-    run = await workflow.start_run(db, request(), limit_usd=2 * COST, db_url=db_url)
+    monkeypatch.setenv("STACK_FINDER_RUN_LIMIT_USD", str(2 * COST))
+    run = await workflow.start_run(db, request(), db_url=db_url)
     run = await finished(db, run.id)
     assert run.status == "stopped_at_limit"
     assert run.error is None and run.report is None

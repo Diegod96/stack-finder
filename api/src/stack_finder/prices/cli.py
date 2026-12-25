@@ -14,9 +14,7 @@ from contextlib import asynccontextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-import psycopg
-
-from ..db import Conn, database_url
+from ..db import Conn, connect, database_url
 from ..reader import check_quote, read_pages
 from ..shapes import AnyFact, Evidence, MoneyFact, PageRequest
 from . import store
@@ -87,23 +85,17 @@ def _main(work: Awaitable[None]) -> int:
     return 0
 
 
-@asynccontextmanager
-async def _database() -> AsyncIterator[Conn]:
-    async with await psycopg.AsyncConnection.connect(database_url()) as conn:
-        yield conn
-
-
 async def _run(args: argparse.Namespace) -> None:
     if unknown := set(args.product) - set(listings()):
         raise CommandError(f"Not on the price list: {', '.join(sorted(unknown))}")
-    async with _database() as conn, page_reader(conn):
+    async with connect(database_url()) as conn, page_reader(conn):
         for line in await run(conn, args.product or None):
             print(line)
         print(f"Done. {len(await store.held(conn))} plans wait for a decision.")
 
 
 async def _held(args: argparse.Namespace) -> None:
-    async with _database() as conn:
+    async with connect(database_url()) as conn:
         waiting = await store.held(conn)
         for plan_id, version in waiting.items():
             print(f"{plan_id}, since {version.since:%Y-%m-%d}: {version.because}")
@@ -117,7 +109,7 @@ async def _held(args: argparse.Namespace) -> None:
 
 
 async def _approve(args: argparse.Namespace) -> None:
-    async with _database() as conn:
+    async with connect(database_url()) as conn:
         plan = await store.approve(conn, args.plan)
         if not plan:
             raise CommandError(f"{args.plan} is not held")
@@ -130,7 +122,7 @@ async def _approve(args: argparse.Namespace) -> None:
 
 
 async def _reject(args: argparse.Namespace) -> None:
-    async with _database() as conn:
+    async with connect(database_url()) as conn:
         if not await store.reject(conn, args.plan):
             raise CommandError(f"{args.plan} is not held")
     print(f"{args.plan}: rejected, the published plan stays")
@@ -143,7 +135,7 @@ async def _correct(args: argparse.Namespace) -> None:
     )
     if not listing or not source:
         raise CommandError("The plan and the page must both be in lists/")
-    async with _database() as conn, page_reader(conn):
+    async with connect(database_url()) as conn, page_reader(conn):
         await store.adopt_file(conn, listing)
         version = (await store.published(conn, listing.product.id)).get(args.plan)
         slot = Slot("price", args.price)

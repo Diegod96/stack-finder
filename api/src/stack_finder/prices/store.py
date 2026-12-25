@@ -22,7 +22,6 @@ class Version(NamedTuple):
 
 
 class Held(NamedTuple):
-    id: int
     plan: Plan
     because: str
     since: datetime
@@ -46,12 +45,12 @@ async def published(conn: Conn, product_id: str | None = None) -> dict[str, Vers
 
 async def held(conn: Conn) -> dict[str, Held]:
     rows = await conn.execute(
-        "select plan_id, id, plan, held_because, created_at from plan_versions "
+        "select plan_id, plan, held_because, created_at from plan_versions "
         "where state = 'held' order by created_at, plan_id"
     )
     return {
-        plan_id: Held(id, Plan.model_validate(plan), because, since)
-        for plan_id, id, plan, because, since in await rows.fetchall()
+        plan_id: Held(Plan.model_validate(plan), because, since)
+        for plan_id, plan, because, since in await rows.fetchall()
     }
 
 

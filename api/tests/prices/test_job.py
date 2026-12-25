@@ -460,7 +460,7 @@ async def test_an_allowance_and_a_ceiling_are_different_questions(db: Conn, web:
     ]
 
 
-async def test_two_products_on_one_page_do_not_share_a_quote(db: Conn, web: Web) -> None:
+async def test_two_products_on_one_page_do_not_share_a_quote(web: Web) -> None:
     """Both sell a plan at $20, and only the first one's price went up."""
     sections = [Section(heading="Postgres", text="$22"), Section(heading="Apps", text="$20")]
     page = Page(
@@ -548,6 +548,6 @@ async def test_a_new_limit_is_published(db: Conn, web: Web) -> None:
     assert (await plan(db, "Small")).limits[0].value.value == 2
 
 
-async def test_only_tools_on_the_list(db: Conn, web: Web) -> None:
+async def test_only_tools_on_the_list(db: Conn) -> None:
     with pytest.raises(ValueError, match="nope"):
         await refresh(db, ["nope"])
