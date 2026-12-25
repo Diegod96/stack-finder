@@ -2,7 +2,7 @@
 
 Every payment fact in the saved reports for `ridafkih/keeper.sh` and `cobudget/cobudget`, checked against the vendor's own live page.
 
-This is the check from **before** the fixes.
+This is the check from **before** the fixes. For the check after them, see [accuracy.md](../accuracy.md).
 
 ## 1. Totals
 

@@ -131,16 +131,16 @@
    "runner_up": "neon/free",
    "bills": "880.92885721445083617562",
    "flip": null,
-   "summary": "Aiven for PostgreSQL Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself.",
-   "all of it": "e1288ecb25237e64"
+   "summary": "Aiven for PostgreSQL Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself. It allows 20 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
+   "all of it": "3082aeba1cdcb8dc"
   },
   "demo, database, An app., side_project": {
    "pick": "aiven-postgres/developer",
    "runner_up": "neon/launch-0.25cu",
    "bills": "925.41626326560974116696",
    "flip": "At 162.26 hours of busy time instead of 270 hours, the pick becomes Neon Launch.",
-   "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "96a4bc421c4cec36"
+   "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
+   "all of it": "be5aa3a7a3307827"
   },
   "demo, database, An app., launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -148,7 +148,7 @@
    "bills": "1236.423929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "23e3ae76d1d871a9"
+   "all of it": "1371ae8b2db26216"
   },
   "demo, database, A booking app for dentists. It, demo": {
    "pick": "neon/free",
@@ -156,7 +156,7 @@
    "bills": "880.92885721445083617562",
    "flip": null,
    "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself.",
-   "all of it": "a5c0359a62aefa0e"
+   "all of it": "26723af7e08f49fc"
   },
   "demo, database, A booking app for dentists. It, side_project": {
    "pick": "neon/launch-0.25cu",
@@ -164,7 +164,7 @@
    "bills": "925.41626326560974116696",
    "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
    "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "b0083bc61277d00a"
+   "all of it": "2c66a3ff56bd4f69"
   },
   "demo, database, A booking app for dentists. It, launch": {
    "pick": [],
@@ -172,31 +172,31 @@
    "bills": "1236.423929042816161468",
    "flip": "At 1 GB of memory instead of 2 GB, the pick becomes DigitalOcean Managed PostgreSQL 1 GiB.",
    "summary": "No verified fit among 30 plans. What blocked them: over the $25.00 budget (17 plans), less than 2 GB of memory (15 plans), less than 0.5 processors (8 plans).",
-   "all of it": "776974d7be38ab36"
+   "all of it": "ec3330a8c41e1c36"
   },
   "demo, database, Celery background workers, web, demo": {
    "pick": "aiven-postgres/developer",
-   "runner_up": "planetscale-postgres/ps-5",
+   "runner_up": "planetscale-postgres/ps-5-eu",
    "bills": "999.64885721445083617562",
    "flip": null,
-   "summary": "Aiven for PostgreSQL Developer ties for the lowest cost and has the most room to grow: $5.00 a month.",
-   "all of it": "a75c4f92957163e2"
+   "summary": "Aiven for PostgreSQL Developer ties for the lowest cost and has the most room to grow: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
+   "all of it": "603b0c375b5b2b2e"
   },
   "demo, database, Celery background workers, web, side_project": {
    "pick": "aiven-postgres/developer",
    "runner_up": "planetscale-postgres/ps-10-azure-eu",
    "bills": "1010.74626326560974116696",
    "flip": null,
-   "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "e56601adb12effc3"
+   "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
+   "all of it": "9a573f603934c5fc"
   },
   "demo, database, Celery background workers, web, launch": {
    "pick": "supabase/pro-small",
    "runner_up": "planetscale-postgres/ps-40-eu",
-   "bills": "1236.423929042816161468",
+   "bills": "1236.553929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40 in Dublin.",
    "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "33e67a831911112f"
+   "all of it": "e0b73e71a7329bbc"
   },
   "demo, database, Moving from MySQL to Postgres , demo": {
    "pick": "neon/launch-0.25cu",
@@ -204,7 +204,7 @@
    "bills": "880.92885721445083617562",
    "flip": "At 184.72 hours of busy time instead of 90 hours, the pick becomes PlanetScale Postgres PS-5.",
    "summary": "Neon Launch costs the least of the plans that fit: $2.49 a month. This price is for only 90 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "ea1a8585c75ae3a8"
+   "all of it": "ee43488a56b723a5"
   },
   "demo, database, Moving from MySQL to Postgres , side_project": {
    "pick": "neon/launch-0.25cu",
@@ -212,7 +212,7 @@
    "bills": "925.41626326560974116696",
    "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
    "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "b16e4a9f9a1b7b8f"
+   "all of it": "82d0b5d6fa92c5aa"
   },
   "demo, database, Moving from MySQL to Postgres , launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -220,7 +220,7 @@
    "bills": "1236.423929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "e21dc3a26b622a5e"
+   "all of it": "a5acefa6fc1d8af4"
   },
   "demo, database, invoice-bell, demo": {
    "pick": "neon/free",
@@ -228,7 +228,7 @@
    "bills": "880.92885721445083617562",
    "flip": null,
    "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself.",
-   "all of it": "3a6ed347a5a57630"
+   "all of it": "732566eb5e506208"
   },
   "demo, database, invoice-bell, side_project": {
    "pick": "neon/launch-0.25cu",
@@ -236,7 +236,7 @@
    "bills": "925.41626326560974116696",
    "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
    "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month. This price is for only 270 hours of busy time a month, so the plan must sleep when quiet.",
-   "all of it": "3ee9773156258315"
+   "all of it": "6571f0d47f156c53"
   },
   "demo, database, invoice-bell, launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -244,23 +244,23 @@
    "bills": "1236.423929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "827d8a53eaa3e72a"
+   "all of it": "4ac33f075fe817f8"
   },
   "demo, database, room, demo": {
    "pick": "aiven-postgres/free",
    "runner_up": "neon/free",
    "bills": "880.92885721445083617562",
    "flip": null,
-   "summary": "Aiven for PostgreSQL Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself.",
-   "all of it": "fd91c4812dde758e"
+   "summary": "Aiven for PostgreSQL Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself. It allows 20 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
+   "all of it": "969ec2a07a10e3ab"
   },
   "demo, database, room, side_project": {
    "pick": "aiven-postgres/developer",
    "runner_up": "neon/launch-0.25cu",
    "bills": "925.41626326560974116696",
    "flip": "At 162.26 hours of busy time instead of 270 hours, the pick becomes Neon Launch.",
-   "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "7465a36c61c248c9"
+   "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
+   "all of it": "b7af4babc74c46a8"
   },
   "demo, database, room, launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -268,23 +268,23 @@
    "bills": "1236.423929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "f8c2028aa5f9603f"
+   "all of it": "82805dea7ffa0da1"
   },
   "demo, database, kuma, demo": {
    "pick": "aiven-postgres/developer",
    "runner_up": "planetscale-postgres/ps-5",
    "bills": "999.64885721445083617562",
    "flip": null,
-   "summary": "Aiven for PostgreSQL Developer ties for the lowest cost and has the most room to grow: $5.00 a month.",
-   "all of it": "8d8921ebc3090066"
+   "summary": "Aiven for PostgreSQL Developer ties for the lowest cost and has the most room to grow: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
+   "all of it": "a197d92c57bd2b11"
   },
   "demo, database, kuma, side_project": {
    "pick": "aiven-postgres/developer",
    "runner_up": "planetscale-postgres/ps-10",
    "bills": "1010.74626326560974116696",
    "flip": null,
-   "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "60fb12285060adbe"
+   "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
+   "all of it": "34e9b136b0a57cb9"
   },
   "demo, database, kuma, launch": {
    "pick": "supabase/pro-small",
@@ -292,23 +292,23 @@
    "bills": "1236.423929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "5219ae879da0b031"
+   "all of it": "91b1b8ba106db9cb"
   },
   "demo, database, vaultwarden, demo": {
    "pick": "aiven-postgres/free",
    "runner_up": "neon/free",
    "bills": "880.92885721445083617562",
    "flip": null,
-   "summary": "Aiven for PostgreSQL Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself.",
-   "all of it": "2c49fb9f65fad0c8"
+   "summary": "Aiven for PostgreSQL Free ties for the lowest cost and has the most room to grow: $0.00 a month. This plan does not stay on all the time: it can sleep or stop by itself. It allows 20 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
+   "all of it": "66868526963562cb"
   },
   "demo, database, vaultwarden, side_project": {
    "pick": "aiven-postgres/developer",
    "runner_up": "neon/launch-0.25cu",
    "bills": "925.41626326560974116696",
    "flip": "At 162.26 hours of busy time instead of 270 hours, the pick becomes Neon Launch.",
-   "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "e047ff5a5e0d8756"
+   "summary": "Aiven for PostgreSQL Developer costs the least of the plans that fit: $5.00 a month. It allows 15 connections to the database at once, and Aiven keeps at least 3 of them. If your app can open more, set a lower limit in it.",
+   "all of it": "c9b45adde6a95725"
   },
   "demo, database, vaultwarden, launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -316,7 +316,7 @@
    "bills": "1236.423929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "fac509798cd0c9df"
+   "all of it": "6f1058807eb6d8bf"
   },
   "demo, database, the demo, demo": {
    "pick": "planetscale-postgres/ps-5",
@@ -324,7 +324,7 @@
    "bills": "999.64885721445083617562",
    "flip": "At 0.07 processors instead of 0.05 processors, the pick becomes Render Postgres 0.1c-256mb.",
    "summary": "PlanetScale Postgres PS-5 costs the least of the plans that fit: $5.00 a month.",
-   "all of it": "f0209ed34eab0d2b"
+   "all of it": "9a42880ed03737fe"
   },
   "demo, database, the demo, side_project": {
    "pick": "planetscale-postgres/ps-10",
@@ -332,7 +332,7 @@
    "bills": "1010.74626326560974116696",
    "flip": "At 0.13 processors instead of 0.1 processors, the pick becomes PlanetScale Postgres PS-20.",
    "summary": "PlanetScale Postgres PS-10 costs the least of the plans that fit: $10.00 a month.",
-   "all of it": "23cbb1db036b22bf"
+   "all of it": "6db4d2165348a1ac"
   },
   "demo, database, the demo, launch": {
    "pick": "supabase/pro-small",
@@ -340,7 +340,7 @@
    "bills": "1236.423929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "Supabase Pro costs the least of the plans that fit: $31.50 a month. This size goes past 8 GB of storage, and more costs extra: once you switch off the spend cap, which is on by default.",
-   "all of it": "23b20913ea66a3d2"
+   "all of it": "86b0d621fe7937e0"
   },
   "demo, database, the sample, demo": {
    "pick": "neon/free",
@@ -348,7 +348,7 @@
    "bills": "880.92885721445083617562",
    "flip": null,
    "summary": "Neon Free ties for the lowest cost and has the most room to grow: $0.00 a month.",
-   "all of it": "f1b83c7164ec3cf7"
+   "all of it": "f07c8b85407d75ca"
   },
   "demo, database, the sample, side_project": {
    "pick": "neon/launch-0.25cu",
@@ -356,7 +356,7 @@
    "bills": "925.41626326560974116696",
    "flip": "At 350.95 hours of busy time instead of 270 hours, the pick becomes PlanetScale Postgres PS-10.",
    "summary": "Neon Launch costs the least of the plans that fit: $7.86 a month.",
-   "all of it": "a075d1013d764bd7"
+   "all of it": "04f6bbac4164e6ec"
   },
   "demo, database, the sample, launch": {
    "pick": "digitalocean-postgres/basic-2gb",
@@ -364,7 +364,7 @@
    "bills": "1236.423929042816161468",
    "flip": "At 2.01 GB of memory instead of 2 GB, the pick becomes PlanetScale Postgres PS-40.",
    "summary": "DigitalOcean Managed PostgreSQL 2 GiB costs the least of the plans that fit: $30.45 a month.",
-   "all of it": "6a42069dd95ed794"
+   "all of it": "dda4c317d94b842f"
   },
   "sample, database, An app., demo": {
    "pick": "juniper-postgres/free",
