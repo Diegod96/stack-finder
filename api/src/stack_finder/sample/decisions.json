@@ -1473,16 +1473,16 @@
   "from_value": 0.3,
   "to_value": 0.51,
   "new_pick": "harbor-postgres/1gb",
-  "sentence": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Harbor 1 GB."
+  "sentence": "At 0.51 GB of storage instead of 0.3 GB, the pick becomes Harbor 1 GB, of the plans proven to fit."
  },
  "open_needs": [
   {
    "need_id": "backups",
    "new_pick": "juniper-postgres/pro-1gb",
-   "sentence": "If you need “Automatic backups”, the pick becomes Juniper Postgres Pro 1 GB at $25.00 a month."
+   "sentence": "If you need “Automatic backups”, the pick becomes Juniper Postgres Pro 1 GB at $25.00 a month, of the plans proven to fit."
   }
  ],
- "summary": "Juniper Postgres Free costs the least of the plans that fit: $0.00 a month."
+ "summary": "Juniper Postgres Free costs the least of the plans proven to fit: $0.00 a month."
 },
 "side_project": {
  "inputs": {
@@ -2975,16 +2975,16 @@
   "from_value": 8.0,
   "to_value": 26.6,
   "new_pick": "juniper-postgres/pro-1gb",
-  "sentence": "At 26.6 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB."
+  "sentence": "At 26.6 GB of data transfer instead of 8 GB, the pick becomes Juniper Postgres Pro 1 GB, of the plans proven to fit."
  },
  "open_needs": [
   {
    "need_id": "backups",
    "new_pick": "juniper-postgres/pro-1gb",
-   "sentence": "If you need “Automatic backups”, the pick becomes Juniper Postgres Pro 1 GB at $25.00 a month."
+   "sentence": "If you need “Automatic backups”, the pick becomes Juniper Postgres Pro 1 GB at $25.00 a month, of the plans proven to fit."
   }
  ],
- "summary": "Harbor 1 GB costs the least of the plans that fit: $20.35 a month."
+ "summary": "Harbor 1 GB costs the least of the plans proven to fit: $20.35 a month. Tidepool Basic costs $9.00, but was left out: prices too old to trust."
 },
 "launch": {
  "inputs": {
