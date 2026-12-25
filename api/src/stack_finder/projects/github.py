@@ -1,9 +1,13 @@
 """Reads chosen files of a public GitHub repo, all at one commit. Nothing is cloned or run."""
 
 import asyncio
+import gzip
+import io
 import os
 import posixpath
 import re
+import tarfile
+import zlib
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -20,11 +24,19 @@ from .net import ProjectNotReadable, read_limited
 API = "https://api.github.com"
 # Public files at a commit. Needs no login, and does not use up the 60 free API calls an hour.
 RAW = "https://raw.githubusercontent.com"
+# Every file of a commit in one packed file. Also needs no login.
+ARCHIVE = "https://codeload.github.com"
+# Read one by one. The rest comes from the archive, when the project is not too big for that.
 MAX_FILES = {"manifest": 20, "config": 20, "readme": 3, "database": 40, "source": 150}
 # More files for each category with its own needs: source files, when the ones above are not all of
 # them, and then web pages.
 MORE_FILES = 10
 MAX_FILE_BYTES = 200_000
+MAX_TEXT_BYTES = 6_000_000  # Of all the files that are read. More would take too long to check.
+MAX_ARCHIVE_BYTES = 50_000_000
+MAX_UNPACKED_BYTES = 100_000_000
+MAX_ARCHIVE_FILES = 30_000
+ARCHIVE_TIMEOUT_S = 15
 AT_ONCE = 16
 TIMEOUT_S = 60
 FOUND_IN_CODE = "Found in the code:"  # In a summary, what comes after it names needs of any kind.
@@ -59,7 +71,7 @@ async def read_github(source: ProjectSource) -> Project:
             if tree["truncated"]:
                 unknowns.append("The project is too big for GitHub to list, so files were missed")
             files, more, left_out, partial, linked = await _read_files(
-                client, full_name, commit, tree["tree"]
+                client, full_name, commit, tree["tree"], use_archive=not tree["truncated"]
             )
     except TimeoutError as error:
         raise ProjectNotReadable("GitHub took too long to answer.") from error
@@ -70,8 +82,9 @@ async def read_github(source: ProjectSource) -> Project:
         partial |= MAX_FILES.keys()
     partial.discard("readme")  # It says how to run the app, not what the app needs.
     repo = Repo(full_name, commit, files, partial, linked, more)
+    all_read = not partial - {"other"}  # The rest are kinds of file that seldom show a need.
     findings = await asyncio.to_thread(analyse, repo)
-    needs, notes = build_needs(findings.clues, sqlite=findings.sqlite)
+    needs, notes = build_needs(findings.clues, sqlite=findings.sqlite, all_read=all_read)
     unknowns += [*left_out, *findings.unknowns, *notes]
     if not files:
         unknowns.append("No files that show how the project is built were found")
@@ -120,7 +133,11 @@ async def _api(
 
 
 async def _read_files(
-    client: httpx.AsyncClient, full_name: str, commit: str, tree: list[dict[str, Any]]
+    client: httpx.AsyncClient,
+    full_name: str,
+    commit: str,
+    tree: list[dict[str, Any]],
+    use_archive: bool,
 ) -> tuple[dict[str, str], dict[str, str], list[str], set[str], str]:
     """The chosen files, more files for the categories with their own needs, a note for everything
     left out, the kinds not all read, and the linked Dockerfile."""
@@ -128,6 +145,7 @@ async def _read_files(
     too_big: list[str] = []
     partial: set[str] = set()
     pages: list[str] = []
+    sizes = {str(entry["path"]): int(entry.get("size") or 0) for entry in tree}
     linked = ""  # The file that a Dockerfile at the top points to.
     for entry in tree:
         path = str(entry["path"])
@@ -166,20 +184,36 @@ async def _read_files(
         linked = linked if linked in real else ""
         if linked and linked not in groups["config"] + too_big:
             groups["config"].append(linked)
-    chosen: list[str] = []
     notes: list[str] = []
     for kind, paths in groups.items():
         by_depth = kind in ("manifest", "config")
         paths.sort(key=lambda p: (p != linked, p.count("/"), p) if by_depth else reading_order(p))
-        chosen += paths[: MAX_FILES[kind]]
-        if (skipped := len(paths) - MAX_FILES[kind]) > 0:
-            what = "code" if kind == "source" else kind
-            notes.append(f"{skipped} of {len(paths)} {what} files were not read, to stay quick")
-            partial.add(kind)
     if too_big:
         notes.append(f"Too big to read: {_some(too_big)}")
 
-    rest = groups["source"][MAX_FILES["source"] :]
+    # The first files of each kind, then as many others as the archive has and we can check.
+    chosen = [path for kind, paths in groups.items() for path in paths[: MAX_FILES[kind]]]
+    others = [path for kind, paths in groups.items() for path in paths[MAX_FILES[kind] :]]
+    texts: dict[str, str] = {}
+    if (
+        others
+        and use_archive
+        and len(tree) <= MAX_ARCHIVE_FILES
+        and sum(sizes.values()) <= MAX_UNPACKED_BYTES
+    ):
+        room = MAX_TEXT_BYTES - sum(sizes[path] for path in chosen)
+        fits = [path for path in others if (room := room - sizes[path]) >= 0]
+        wanted = {*chosen, *fits, *pages}
+        texts = await _read_archive(client, full_name, commit, wanted)
+        chosen += [path for path in fits if path in texts]
+    not_read = set(others) - set(chosen)
+    for kind, paths in groups.items():
+        if skipped := len(not_read.intersection(paths)):
+            what = "code" if kind == "source" else kind
+            notes.append(f"{skipped} of {len(paths)} {what} files were not read, to stay quick")
+            partial.add(kind)
+
+    rest = [path for path in groups["source"] if path in not_read]
     pages.sort(key=lambda p: (p.count("/"), p))
     more = [
         path
@@ -191,14 +225,65 @@ async def _read_files(
     ]
     more = list(dict.fromkeys(more))
 
-    paths = [*chosen, *more]
-    texts = dict(zip(paths, await asyncio.gather(*map(read, paths)), strict=True))
-    files = {path: text for path in chosen if (text := texts[path]) is not None}
-    extra = {path: text for path in more if (text := texts[path]) is not None}
+    one_by_one = [path for path in [*chosen, *more] if path not in texts]
+    for path, text in zip(one_by_one, await asyncio.gather(*map(read, one_by_one)), strict=True):
+        if text is not None:
+            texts[path] = text
+    files = {path: texts[path] for path in chosen if path in texts}
+    extra = {path: texts[path] for path in more if path in texts}
     if failed := [path for path in chosen if path not in files]:
         notes.append(f"Could not be read: {_some(failed)}")
         partial |= {kind for path in failed if (kind := kind_of(path))}
     return files, extra, notes, partial, linked
+
+
+async def _read_archive(
+    client: httpx.AsyncClient, full_name: str, commit: str, wanted: set[str]
+) -> dict[str, str]:
+    """The text of the wanted files, or of those that came before something went wrong."""
+    packed = bytearray()
+    try:
+        async with (
+            asyncio.timeout(ARCHIVE_TIMEOUT_S),
+            client.stream("GET", f"{ARCHIVE}/{full_name}/tar.gz/{commit}") as response,
+        ):
+            if response.status_code != 200:
+                return {}
+            async for chunk in response.aiter_raw():
+                packed += chunk
+                if len(packed) > MAX_ARCHIVE_BYTES:
+                    break
+    except (httpx.HTTPError, TimeoutError):
+        pass
+    return await asyncio.to_thread(unpack, bytes(packed), wanted)
+
+
+class _Limited:
+    """Unpacks as it is read, and stops a small file that unpacks to a huge one."""
+
+    def __init__(self, packed: bytes) -> None:
+        self.file = gzip.GzipFile(fileobj=io.BytesIO(packed))
+        self.left = MAX_UNPACKED_BYTES * 2  # Each file also has a header and some padding.
+
+    def read(self, size: int) -> bytes:
+        data = self.file.read(min(size, self.left))
+        self.left -= len(data)
+        return data
+
+
+def unpack(packed: bytes, wanted: set[str]) -> dict[str, str]:
+    """Files from a .tar.gz, in memory. Nothing is written to disk, and links are not followed."""
+    texts: dict[str, str] = {}
+    try:
+        with tarfile.open(fileobj=_Limited(packed), mode="r|") as archive:  # pyright: ignore
+            for entry in archive:
+                path = entry.name.partition("/")[2]  # They are all in one folder.
+                if entry.isreg() and path in wanted and entry.size <= MAX_FILE_BYTES:
+                    if file := archive.extractfile(entry):
+                        texts[path] = file.read().decode("utf-8", "replace")
+    except (tarfile.TarError, OSError, EOFError, zlib.error, ValueError, RecursionError):
+        pass  # The files that matter most are then read one by one.
+    return texts
 
 
 def _some(paths: list[str]) -> str:

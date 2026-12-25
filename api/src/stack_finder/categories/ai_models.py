@@ -59,6 +59,16 @@ ABOUT = About(
                     ),
                     "The code lets the model call its functions.",
                 ),
+                Sign(
+                    # OpenAI, Anthropic and the AI SDK, in that order.
+                    re.compile(
+                        r"""\bChatCompletionTool(?:Param|UnionParam)?\b|\.tool_calls\b"""
+                        r"""|\binput_schema["']?\s*:\s*\{\s*["']?type\b"""
+                        r"""|^import\s*\{[^}]*\btool\b[^}]*\}\s*from\s*["']ai["']"""
+                        r"""|\bstepCountIs\("""
+                    ),
+                    "The code gives the model functions to call.",
+                ),
             ),
         ),
         "structured_output": Wanted(

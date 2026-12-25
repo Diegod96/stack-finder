@@ -1,6 +1,8 @@
+import io
 import json
 import os
 import sys
+import tarfile
 import time
 from pathlib import Path
 
@@ -11,7 +13,7 @@ from stack_finder.projects import ProjectNotReadable, code, read_project
 from stack_finder.projects import github as reader
 from stack_finder.shapes import Feature, FeatureTest, Need, Project, ProjectSource
 
-from .conftest import COMMIT, SAMPLE, Web, github, shared_needs
+from .conftest import COMMIT, SAMPLE, Web, github, packed, shared_needs
 
 LINK = "https://github.com/example/invoice-bell"
 
@@ -165,6 +167,64 @@ async def test_limits_and_failures_are_said_out_loud(
 
 
 LOCK = 'db.query("SELECT pg_advisory_lock(1)")'
+DEEP = {"src/server.ts": "listen()", "src/deep/er/checks.ts": LOCK, "src/deep/er/other.ts": "x"}
+
+
+async def test_all_the_code_is_read_from_the_archive(
+    web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "made-up")
+    monkeypatch.setitem(reader.MAX_FILES, "source", 1)
+    # A project can keep a file out of its archive. One that matters is then read by itself.
+    files = {**DEEP, "package.json": "{}"}
+    web.answer = github(files, archive=packed(DEEP))
+    project = await read_project(ProjectSource(kind="github", text=LINK))
+    assert lines(project, "session_locks") == ["src/deep/er/checks.ts:1"]
+    assert not [said for said in project.unknowns if "not read" in said]
+    others = [r for r in web.requests if r.url.host != "api.github.com"]
+    assert [r.url.path.rpartition("/")[2] for r in others] == [COMMIT, "package.json"]
+    assert not any("authorization" in r.headers for r in others)
+
+
+@pytest.mark.parametrize(
+    ("limit", "asked"),
+    [("MAX_UNPACKED_BYTES", 0), ("MAX_ARCHIVE_FILES", 0), ("MAX_TEXT_BYTES", 1)],
+)
+async def test_a_project_too_big_for_the_archive(
+    web: Web, monkeypatch: pytest.MonkeyPatch, limit: str, asked: int
+) -> None:
+    monkeypatch.setitem(reader.MAX_FILES, "source", 1)
+    monkeypatch.setattr(reader, limit, 1)
+    web.answer = github(DEEP, archive=packed(DEEP))
+    project = await read_project(ProjectSource(kind="github", text=LINK))
+    assert sum("codeload" in url for url in web.urls) == asked
+    assert "2 of 3 code files were not read, to stay quick" in project.unknowns
+    newsletter = need(project, "marketing_email")
+    assert newsletter and newsletter.why == "No newsletter was seen in the files that were read."
+
+
+def test_a_hostile_archive_gives_only_the_files_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    whole = io.BytesIO()
+    with tarfile.open(fileobj=whole, mode="w:gz") as archive:
+        for name, kind, size in (
+            ("a/good.ts", tarfile.REGTYPE, 2),
+            ("a/../../etc/passwd", tarfile.REGTYPE, 2),
+            ("a/link.ts", tarfile.SYMTYPE, 0),
+            ("a/hard.ts", tarfile.LNKTYPE, 0),
+            ("a/big.ts", tarfile.REGTYPE, reader.MAX_FILE_BYTES + 1),
+            ("a/bomb", tarfile.REGTYPE, 5_000_000),
+            ("a/last.ts", tarfile.REGTYPE, 2),
+        ):
+            entry = tarfile.TarInfo(name)
+            entry.type, entry.size, entry.linkname = kind, size, "a/good.ts"
+            archive.addfile(entry, io.BytesIO(b"x" * size))
+    wanted = {"good.ts", "link.ts", "hard.ts", "big.ts", "last.ts"}
+    data = whole.getvalue()
+    assert reader.unpack(data, wanted) == {"good.ts": "xx", "last.ts": "xx"}
+    assert reader.unpack(b"not an archive", wanted) == {}
+    assert "last.ts" not in reader.unpack(data[:-200], wanted)  # The download was cut off.
+    monkeypatch.setattr(reader, "MAX_UNPACKED_BYTES", 1_000_000)
+    assert reader.unpack(data, wanted) == {"good.ts": "xx"}
 
 
 @pytest.mark.parametrize(
@@ -184,6 +244,7 @@ LOCK = 'db.query("SELECT pg_advisory_lock(1)")'
         {"src/a.test.ts": LOCK},
         {"tests/a.ts": LOCK},
         {"docs/a.ts": LOCK},
+        {"src/public/246.f0a439ab83f2a2c0.js": LOCK},
         {"notes.md": LOCK},
         # Ends with its transaction, so it works everywhere.
         {"src/a.ts": 'db.query("SELECT pg_advisory_xact_lock(1)")'},
