@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from decimal import Decimal
 from typing import Any, NamedTuple
 
-from ..reader import check_quote, is_json, plain, tokens
+from ..reader import check_quote, is_json, plain, table_quote_tails, tokens
 from ..shapes import FactAsk, Money, Page
 
 _NUMBER = r"\d+(?:[.,]\d+)*+"
@@ -439,6 +439,11 @@ def _charges(text: str) -> list[tuple[Decimal | None, str | None]]:
 _PERIOD = re.compile(
     r"\s*(?:/|per\b|an?\b|each\b)?\s*(hour|hr|day|dai|week|month|mo\b|year|yr|annu)", re.I
 )
+_BARE_AMOUNT = re.compile(rf"({_NUMBER})\s*(?=$|/|per\b)")
+_BARE_PERIOD = re.compile(
+    r"(?:\s*(?:/|per\b)\s*(?:user|seat|person)\b)?" + _PERIOD.pattern + r"\w*", re.I
+)
+_OR_AMOUNT = re.compile(rf"\s*(?:,\s*(?:or\s+)?|or\s+)\$?\s*({_NUMBER})", re.I)
 _PER = re.compile(
     rf"\s*(?:/|\b(?:per|an?|each|every)\b)[\s-]*(?:additional\s+|extra\s+)?"
     rf"(?:({_NUMBER})[\s-]*)?([A-Za-z]+)",
@@ -460,6 +465,40 @@ def _wrong_period(charge: tuple[Decimal, str], question: str, around: str) -> bo
         if asked and after and charge in _charges(m[0]) and not _periods(after[1]) & asked:
             return True
     return False
+
+
+def _bare_period_ok(quote: str, number: str, a: FactAsk, page: Page) -> bool:
+    # Preserve the old fallback for plain amounts without a stated period.
+    # An underscore-wrapped amount needs affirmative evidence of the rate.
+    plain_amount = bool(_BARE_AMOUNT.search(quote))
+    asked = _periods(a.question)
+    if not asked:
+        return plain_amount
+    after = quote.partition(number)[2].replace("_", " ")
+    if suffix := _BARE_PERIOD.match(after):
+        return bool(_periods(suffix[1]) & asked)
+
+    # The quote may stop after the amount or partway through "/user/year".
+    # Only continue it within the cell where this plan's quote actually ended.
+    proven = plain_amount
+    if a.plan_name:
+        for tail in table_quote_tails(quote, page, a.plan_name):
+            text = f"{after} {tail}".strip()
+            if not (period := _BARE_PERIOD.match(text)):
+                continue
+            if not _periods(period[1]) & asked:
+                return False
+            if period.end() == len(text):
+                proven = True
+            other = _OR_AMOUNT.match(text, period.end())
+            if (
+                other
+                and _read(other[1]) == _read(number)
+                and (alternative := _BARE_PERIOD.match(text, other.end()))
+                and not _periods(alternative[1]) & asked
+            ):
+                return False
+    return proven
 
 
 def _wrong_size(charge: tuple[Decimal, str], question: str, place: _Place) -> bool:
@@ -506,11 +545,12 @@ def _money(
     )
     if not charges:
         # "Price (USD) | 25": one bare number, and the quote itself names the currency.
-        bare = re.findall(rf"({_NUMBER})\s*(?=$|/|per\b)", quote)
+        bare = _BARE_AMOUNT.findall(quote.replace("_", " "))
         proven = (
             len(re.findall(_NUMBER, quote)) == len(bare) == 1
             and _read(bare[0]) == amount
             and _currency(quote) == currency
+            and _bare_period_ok(quote, bare[0], a, page)
             and (not topic or _mentions(quote, topic))
             and not _wrong_size(charge, asked, _Place(_visible(quote), []))
             and not any(_wrong_size(charge, asked, p) for p in places if bare[0] in p.text)

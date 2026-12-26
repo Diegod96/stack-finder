@@ -8,8 +8,10 @@ from conftest import Claude, message
 
 from stack_finder.ai import AIError, explain, find_facts, fit_to_read, set_limit
 from stack_finder.ai.claude import CHEAP, STRONG
+from stack_finder.ai.proof import proves
 from stack_finder.db import Conn
 from stack_finder.prices.vendors import listings
+from stack_finder.reader import check_quote
 from stack_finder.rules import decide
 from stack_finder.sample import sample_report
 from stack_finder.shapes import (
@@ -232,6 +234,120 @@ Pro does not include:
 
 Webhooks are included on every plan. Audit logs are not on all plans.
 """
+
+
+@pytest.mark.parametrize(
+    ("cell", "quoted", "monthly", "yearly"),
+    [
+        ("240/year", "240/year", False, True),
+        ("240/year", "240", False, True),
+        ("240/month", "240/month", True, False),
+        ("240/month", "240", True, False),
+        ("240", "240", True, True),
+        ("from 240/year", "from 240", False, True),
+        ("from **240**/year", "from 240", False, True),
+        ("__240__/year", "240", False, True),
+        ("__240__/year", "__240__/year", False, True),
+        ("_240_/month", "240", True, False),
+        ("_240_/month", "_240_/month", True, False),
+        ("__240__/_year_", "__240__", False, True),
+        ("__240__/_year_", "__240__/_year_", False, True),
+        ("_240_/__month__", "_240_", True, False),
+        ("_240_/__month__", "_240_/__month__", True, False),
+        ("__240__ _per year_", "240", False, True),
+        ("__from 240__/month", "from 240", True, False),
+        ("240/month and optional support costs $240/year", "240", True, False),
+        (
+            "Base plan from **240**/month, optional support costs 240/year",
+            "Base plan from 240",
+            True,
+            False,
+        ),
+        (
+            "Base plan from 240/year, optional support from 240/month",
+            "Base plan from 240",
+            False,
+            True,
+        ),
+        (
+            "Base plan from 240/month, optional support from 240/year",
+            "Base plan from 240",
+            True,
+            False,
+        ),
+        ("240/month, optional support (extra) 240/year", "240", True, False),
+        ("240/year, optional support (extra) 240/month", "240", False, True),
+        ("240/month or 240/year", "240/month", True, False),
+        ("240/month or 240/year", "240", False, False),
+        ("__240__/user/year", "__240__", False, True),
+        ("__240__/user/year", "__240__/user/year", False, True),
+        ("240/user/year", "240/user", False, True),
+        ("240 per seat per year", "240 per seat", False, True),
+        ("240/month, 240/year", "240", False, False),
+        ("240/month or $240/year", "240", False, False),
+        ("240 per seat per month", "240", True, False),
+        ("__240__/month, or __240__/year", "__240__", False, False),
+        ("__240__/month or 240.00/year", "__240__", False, False),
+        ("240/year or 240.00/month", "240", False, False),
+        ("240/month, or 240.00/year", "240/month", True, False),
+        ("__240__/unknown", "__240__", False, False),
+        ("__240__/unknown", "__240__/unknown", False, False),
+    ],
+)
+@pytest.mark.parametrize("separator", [" | ", " "])
+def test_price_period_in_the_plans_own_cell(
+    cell: str, quoted: str, monthly: bool, yearly: bool, separator: str
+) -> None:
+    other = "240/month" if yearly and not monthly else "240/year"
+    source = page(PROOF.replace("25 | 50 |", f"{cell} | {other} |"))
+    quote = "Price (USD)" + separator + quoted
+    check = check_quote(quote, source, "Pro")
+    assert check.ok
+    for question, ok in [("Monthly price?", monthly), ("Yearly price?", yearly)]:
+        ask = FactAsk(id="a", plan_name="Pro", question=question, answer="money")
+        result = proves(quote, "240", "USD", ask, source, check.section, {"Pro", "Team"})
+        assert (result is not None) == ok
+
+
+@pytest.mark.parametrize("separator", [" | ", " "])
+@pytest.mark.parametrize("neighbor", ["50/year", "240/month"])
+@pytest.mark.parametrize("cell", ["__240__/month, 240/year", "__240__/month or $240/year"])
+def test_price_period_in_another_plan_cannot_complete_ambiguous_evidence(
+    separator: str, neighbor: str, cell: str
+) -> None:
+    source = page(PROOF.replace("25 | 50 |", f"{cell} | {neighbor} |"))
+    quote = f"Price (USD){separator}__240__"
+    check = check_quote(quote, source, "Pro")
+    assert check.ok
+    ask = FactAsk(id="a", plan_name="Pro", question="Monthly price?", answer="money")
+    assert proves(quote, "240", "USD", ask, source, check.section, {"Pro", "Team"}) is None
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "Price (USD) 240",
+        "{plan} Price (USD) 240",
+        "{plan} | Price (USD) 240",
+        "{plan} Price (USD) | 240",
+        "{plan} | Price (USD) | 240",
+    ],
+)
+def test_price_period_in_a_plan_row(pattern: str) -> None:
+    # A separate support fee has the same amount but the opposite billing period.
+    source = page("""| Plan | Feature | Rate | Support (USD) |
+| --- | --- | --- | --- |
+| Pro | Price (USD) | 240/year | 240/month |
+| Team | Price (USD) | 240/month | 240/year |
+""")
+    for plan, monthly in [("Pro", False), ("Team", True)]:
+        quote = pattern.format(plan=plan)
+        check = check_quote(quote, source, plan)
+        assert check.ok
+        for question, ok in [("Monthly price?", monthly), ("Yearly price?", not monthly)]:
+            ask = FactAsk(id="a", plan_name=plan, question=question, answer="money")
+            result = proves(quote, "240", "USD", ask, source, check.section, {"Pro", "Team"})
+            assert (result is not None) == ok
 
 
 async def _judge(

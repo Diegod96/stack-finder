@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from stack_finder.reader import check_quote
+from stack_finder.reader import check_quote, table_quote_tails
 from stack_finder.reader.text import split_sections
 from stack_finder.shapes import Page, ReaderSettings
 
@@ -162,6 +162,21 @@ def test_plan_name_must_end_at_a_cell_boundary() -> None:
     assert check_quote("$31", sizes, "PS-10 arm64 US West").problem == "wrong_plan"
     assert check_quote("$32", sizes, "PS-10 arm64 US West").problem == "wrong_plan"
     assert check_quote("$33", sizes, "PS-10 arm64").problem == "wrong_plan"
+
+
+def test_table_quote_tails_stay_in_the_quoted_plans_cell() -> None:
+    source = page("""| Feature | Team | Pro |
+| --- | --- | --- |
+| Price (USD) | 240/month | 240/year |
+
+| Plan | Feature | Rate | Support |
+| --- | --- | --- | --- |
+| Pro | Price (USD) | 240/user/year | 240/month |
+| Team | Price (USD) | 240/month | 240/year |
+""")
+    assert list(table_quote_tails("Price (USD) 240", source, "Pro")) == ["/ year", "/ user / year"]
+    assert list(table_quote_tails("Price (USD) | 240/month", source, "Team")) == ["", ""]
+    assert list(table_quote_tails("Price (USD) 240", source, "Pro Plus")) == []
 
 
 def test_table_under_plan_keeps_cell_order() -> None:
