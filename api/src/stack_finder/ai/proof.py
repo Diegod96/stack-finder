@@ -135,11 +135,8 @@ def _clauses(text: str) -> list[str]:
     return re.split(r",(?!\d)|[;()]|\b(?:but|and|while|or|plus)\b", text)
 
 
-def _holds(text: str, part: str, *, prefix: str = "") -> bool:
+def _holds(text: str, part: str) -> bool:
     have, want = tokens(text), tokens(part)
-    if prefix and len(want) > 1:
-        # A match can start in an earlier cell but must end in this one.
-        have = tokens(prefix)[1 - len(want) :] + have
     return any(have[i : i + len(want)] == want for i in range(len(have) - len(want) + 1))
 
 
@@ -442,6 +439,8 @@ def _charges(text: str) -> list[tuple[Decimal | None, str | None]]:
 _PERIOD = re.compile(
     r"\s*(?:/|per\b|an?\b|each\b)?\s*(hour|hr|day|dai|week|month|mo\b|year|yr|annu)", re.I
 )
+_PERIOD_WORD = re.compile(_PERIOD.pattern + r"\w*", re.I)
+_OR_AMOUNT = re.compile(rf"\s+or\s+({_NUMBER})", re.I)
 _PER = re.compile(
     rf"\s*(?:/|\b(?:per|an?|each|every)\b)[\s-]*(?:additional\s+|extra\s+)?"
     rf"(?:({_NUMBER})[\s-]*)?([A-Za-z]+)",
@@ -465,9 +464,7 @@ def _wrong_period(charge: tuple[Decimal, str], question: str, around: str) -> bo
     return False
 
 
-def _wrong_bare_period(
-    quote: str, number: str, a: FactAsk, places: list[_Place], page: Page
-) -> bool:
+def _wrong_bare_period(quote: str, number: str, a: FactAsk, page: Page) -> bool:
     asked = _periods(a.question)
     if not asked:
         return False
@@ -475,30 +472,28 @@ def _wrong_bare_period(
     suffix = _PERIOD.match(quote, quote.index(number) + len(number))
     if suffix:
         return not _periods(suffix[1]) & asked
-    if not places:
-        # A quote may omit any of the pipes. Plans in columns use the row
-        # label and their cell. Plans in rows can quote across several cells.
-        places = []
-        for section in page.sections:
-            for _, cells in _blocks(section.text):
-                for i, cell in enumerate(cells[1:], 1):
-                    if not cell.about or number not in cell.text:
-                        continue
-                    prefix = " | ".join(c.text for c in cells[:i])
-                    for label in {cells[0].text, prefix}:
-                        if not _holds(cell.text, quote, prefix=label):
-                            continue
-                        if check_quote(f"{label} | {cell.text}", page, a.plan_name).ok:
-                            places.append(_Place(_visible(cell.text), []))
-                            break
-    # A separate marked charge (e.g. support for $240/year) is not this bare price.
-    for place in places:
-        text = _CHARGE.sub(" ", place.text)
+
+    # A shortened quote can omit both the period and the table separators.
+    # Recheck the extended quote under this plan, so a matching amount on
+    # another plan or an unrelated support fee cannot supply the period.
+    endings: set[str] = set()
+    for section in page.sections:
+        text = _visible(section.text)
         for m in re.finditer(_NUMBER, text):
-            after = _PERIOD.match(text, m.end())
-            if m[0] == number and after and not _periods(after[1]) & asked:
-                return True
-    return False
+            if m[0] != number or not (period := _PERIOD_WORD.match(text, m.end())):
+                continue
+            if not _periods(period[1]) & asked:
+                endings.add(period[0])
+            # Without a quoted period, "240/month or 240/year" is ambiguous.
+            other = _OR_AMOUNT.match(text, period.end())
+            if (
+                other
+                and other[1] == number
+                and (alternative := _PERIOD_WORD.match(text, other.end()))
+            ):
+                if not _periods(alternative[1]) & asked:
+                    endings.add(text[m.end() : alternative.end()])
+    return any(check_quote(f"{quote} {ending}", page, a.plan_name).ok for ending in endings)
 
 
 def _wrong_size(charge: tuple[Decimal, str], question: str, place: _Place) -> bool:
@@ -550,7 +545,7 @@ def _money(
             len(re.findall(_NUMBER, quote)) == len(bare) == 1
             and _read(bare[0]) == amount
             and _currency(quote) == currency
-            and not _wrong_bare_period(quote, bare[0], a, places, page)
+            and not _wrong_bare_period(quote, bare[0], a, page)
             and (not topic or _mentions(quote, topic))
             and not _wrong_size(charge, asked, _Place(_visible(quote), []))
             and not any(_wrong_size(charge, asked, p) for p in places if bare[0] in p.text)
