@@ -144,10 +144,14 @@ class Steps:
             await conn.commit()
             if self._stopped:  # by another tool, while the pages were read
                 return {"stopped": True}
+            to_send, too_long = ai.fit_to_read(pages)
+            left_out = f"Too long to read: {', '.join(page.url for page in too_long)}"
+            if too_long:
+                await self._say(conn, step, f"{product.name}: {left_out}", product.id)
             known = await recall(conn, product, pages, missing.asks)
             asks = [ask for ask in missing.asks if ask.id not in known]
             try:
-                answers = await ai.find_facts(conn, self.run_id, product, pages, asks)
+                answers = await ai.find_facts(conn, self.run_id, product, to_send, asks)
             except SpendLimitReached:
                 self._stopped = True
                 await self._say(conn, step, STOPPED)
@@ -157,6 +161,11 @@ class Steps:
                 why = f"{product.name}: the AI could not be used, so {_facts(count)} stay unknown"
                 await self._say(conn, step, why, product.id)
                 return {}
+            if too_long:  # not the same as pages that do not say it, so it is not remembered
+                note = f"No proof on the pages we read. {left_out}"
+                for id, fact in answers.items():
+                    if fact.status == "unknown":
+                        answers[id] = fact.model_copy(update={"note": note})
             await remember(conn, product, pages, asks, answers)
             answers |= known
             proven = sum(fact.status == "verified" for fact in answers.values())

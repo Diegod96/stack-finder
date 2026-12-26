@@ -6,7 +6,7 @@ from typing import Any, Literal
 import pytest
 from conftest import Claude, message
 
-from stack_finder.ai import AIError, explain, find_facts, set_limit
+from stack_finder.ai import AIError, explain, find_facts, fit_to_read, set_limit
 from stack_finder.ai.claude import CHEAP, STRONG
 from stack_finder.db import Conn
 from stack_finder.prices.vendors import listings
@@ -151,6 +151,31 @@ async def test_bad_output_goes_to_the_stronger_model(
     ai.replies = [bad, reply(answer("$25/month", "25", "USD"))]
     assert (await find(conn, [page()], asks()))["a"].status == "verified"
     assert ai.models == [CHEAP, STRONG]
+
+
+@pytest.mark.parametrize(
+    ("sizes", "left_out"),
+    [
+        ([1_200_000, 40_000], [0]),
+        ([200_000, 60_000, 45_000], []),  # the longest set of pages in use: PayPal's
+        ([40_000, 150_000, 170_000, 30_000], [2]),  # none is long alone, but together they are
+        ([400_000, 300_000, 100_000], [0, 1]),
+        ([400_000], [0]),
+    ],
+)
+def test_the_longest_pages_are_left_out(sizes: list[int], left_out: list[int]) -> None:
+    pages = [page("a" * size) for size in sizes]
+    kept, too_long = fit_to_read(pages)
+    assert [i for i, p in enumerate(pages) if any(p is x for x in too_long)] == left_out
+    assert [id(p) for p in kept] == [id(p) for i, p in enumerate(pages) if i not in left_out]
+
+
+async def test_pages_too_long_for_the_stronger_model_get_one_try(conn: Conn, ai: Claude) -> None:
+    """Its price for them alone is more than a whole run may spend."""
+    await set_limit(conn, "run", Decimal("0.50"))
+    ai.replies = [reply(answer("$99/month", "99", "USD"))]
+    fact = (await find(conn, [page(TEXT + "a" * 300_000)], asks()))["a"]
+    assert fact.status == "unknown" and ai.models == [CHEAP]
 
 
 async def test_a_blocked_page_is_never_not_found(conn: Conn, ai: Claude) -> None:

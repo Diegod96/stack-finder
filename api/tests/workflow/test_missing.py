@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from stack_finder import ai, reader, workflow
-from stack_finder.ai import AIError, facts
+from stack_finder.ai import AIError, claude, facts, spending
 from stack_finder.ai.claude import CHEAP, STRONG
 from stack_finder.db import Conn
 from stack_finder.shapes import (
@@ -43,6 +43,7 @@ class Beta:
         self.models: list[str] = []
         self.questions: list[str] = []
         self.hang = False
+        self.count_money = False  # set aside what the real call would
         self.hanging = asyncio.Event()
         for p in world.products:
             if p.id == "beta":
@@ -83,7 +84,12 @@ class Beta:
         reply = self.replies[model]
         if isinstance(reply, Exception):
             raise reply
-        await self.world._spend(conn, scope, purpose)  # pyright: ignore[reportPrivateUsage]
+        if self.count_money:
+            sent = claude._estimate(model, [content])  # pyright: ignore[reportPrivateUsage]
+            call = await spending.set_aside(conn, scope, purpose, model, sent)
+            await spending.record_cost(conn, call, COST)
+        else:
+            await self.world._spend(conn, scope, purpose)  # pyright: ignore[reportPrivateUsage]
         ids = [a["id"] for a in asked]
         wrong = {"page": 1, "quote": "Beta is Postgres", "value": "yes", "currency": None}
         return {
@@ -210,6 +216,26 @@ async def test_a_page_that_failed_is_not_a_page_that_does_not_say(beta: Beta, go
     report = (await go()).report
     assert report.products[1].plans[0].features["postgres"].status == "unknown"
     assert len(beta.models) == 3
+
+
+@pytest.mark.parametrize("too_long", [[MORE], [DOCS, MORE]])
+async def test_a_page_too_long_to_read_does_not_stop_a_run(
+    beta: Beta, go: Go, too_long: list[str]
+) -> None:
+    """The real size check and estimate, for a tool with a page as long as an API reference."""
+    beta.text |= dict.fromkeys(too_long, "Beta is fast. " * 90_000)
+    beta.count_money = True
+    for _ in range(2):  # what we did not read is never remembered as not said
+        beta.models.clear()
+        run = await go()
+        assert run.status == "done" and run.report.decision.pick == "gamma/small"
+        fact = run.report.products[1].plans[0].features["postgres"]
+        assert fact.status == "unknown"
+        assert (
+            fact.note == f"No proof on the pages we read. Too long to read: {', '.join(too_long)}"
+        )
+        assert beta.models == ([CHEAP] if DOCS not in too_long else [])
+        assert any(f"Too long to read: {too_long[0]}" in e.message for e in run.events)
 
 
 async def test_only_open_questions_are_asked(beta: Beta, go: Go) -> None:
