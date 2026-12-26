@@ -270,6 +270,8 @@ $25
 
 / month
 
+Everything in the Free Plan, plus:
+
 - 100,000 monthly active users
 
   then $0.00325 per MAU
@@ -415,6 +417,13 @@ AuthKit includes email + password, social login, passkeys, MFA, magic auth, and 
 | Feature       | Price  |
 | ------------- | ------ |
 | Custom domain | $99/mo |
+
+<!-- page: https://workos.com/docs/authkit/passkeys -->
+# Passkeys
+
+## Passkey configuration
+
+> **Developers should configure an [AuthKit custom domain](https://workos.com/docs/custom-domains/authkit) before enabling passkeys in production**. Passkeys are bound to the domain they were registered on. Adding the domain later would prevent the usage of passkeys that were registered on the old domain.
 
 <!-- page: https://workos.com/docs/authkit/users-organizations -->
 # Users and Organizations

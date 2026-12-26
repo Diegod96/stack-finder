@@ -186,6 +186,8 @@ The Basic tier remains unchanged at $15/month for 10,000 emails.
 | 10 – 100M emails / month | $0.14 per 1,000 emails | $0.17 per 1,000 emails | $0.18 per 1,000 emails |
 | \> 100M emails / month | $0.11 per 1,000 emails | $0.12 per 1,000 emails | $0.13 per 1,000 emails |
 
+\3. New SES accounts and account x region combinations with no metered SES activity since June 1, 2025 will start on the Essentials plan beginning July 21, 2026. You can upgrade or switch to à-la-carte pricing at any time.
+
 ### Compare plans
 
 Send transactional and marketing email at scale using the SES API, SMTP interface, or an AWS SDK.
@@ -197,6 +199,17 @@ Send transactional and marketing email at scale using the SES API, SMTP interfac
 | Service / Feature | Price | Additional charges |
 | --- | --- | --- |
 | Outbound email | $0.10 / 1,000 emails | $0.12 per GB of attachment data sent 1 |
+
+<!-- page: https://docs.aws.amazon.com/ses/latest/dg/pricing-plans.html -->
+# Pricing plans
+
+## Choose and manage your plan
+
+You select and manage your pricing plan on the Amazon SES console **Pricing plan** page. Plans apply for each account and each AWS Region, so you manage your plan separately in each Region where you use Amazon SES.
+
+### Changing or canceling your plan
+
++ **Cancel your plan** – Choose **Cancel plan** to return to à la carte pricing.
 
 <!-- page: https://docs.aws.amazon.com/ses/latest/dg/smtp-credentials.html -->
 # Obtaining Amazon SES SMTP credentials using IAM

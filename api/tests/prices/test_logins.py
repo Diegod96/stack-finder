@@ -91,6 +91,9 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("supabase-auth", "pro", "price sso", ("0", 1), "charged by SSO MAU"),
     ("supabase-auth", "pro", "limit sso_users", 50, "| Pro | 50 |"),
     ("supabase-auth", "pro", "price sso-users", ("0.015", 1), "per SSO MAU"),
+    ("supabase-auth", "pro", "feature mfa", True, "Everything in the Free Plan"),
+    ("supabase-auth", "pro", "feature mfa", True, "$75 per month for first project"),
+    ("supabase-auth", "pro", "feature social_login", True, "Everything in the Free Plan"),
     ("supabase-auth", "", "feature organizations", None, ""),
     ("google-identity-platform", "", "price users-50k", ("0.0055", 1), "50,000 count to 100,000"),
     ("google-identity-platform", "", "price users-100k", ("0.0046", 1), "100,000 count to"),
@@ -106,6 +109,9 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("workos-authkit", "", "price teams", ("0", 1), "no limit to the number of organizations"),
     ("workos-authkit", "", "price sso-1", ("125", 1), "$125/ea"),
     ("workos-authkit", "", "feature organizations", True, "members"),
+    ("workos-authkit", "pay-as-you-go", "feature passkeys", None, ""),
+    ("workos-authkit", "pay-as-you-go-domain", "feature passkeys", True, "before enabling"),
+    ("workos-authkit", "pay-as-you-go-domain", "price base", ("99", 1), "Custom domain | $99/mo"),
 ]
 
 
@@ -297,6 +303,16 @@ def test_clerk_is_not_free_for_a_launch_with_teams() -> None:
     # Without teams, their number changes nothing.
     alone = decided("launch", uses=["clerk"])
     assert (alone.pick, alone.results[0].bill.usd) == ("clerk/hobby", 0)
+
+
+def test_passkeys_from_workos_count_its_custom_domain() -> None:
+    """WorkOS says to set up its custom domain, $99 a month, before passkeys in production."""
+    passkeys = TEAMS.model_copy(
+        update={"id": "passkeys", "label": "Passkeys", "test": FeatureTest(feature="passkeys")}
+    )
+    assert decided("side_project", TEAMS, passkeys).pick == "clerk/pro"  # $25
+    launch = decided("launch", TEAMS, passkeys)
+    assert (launch.pick, launch.results[0].bill.usd) == ("workos-authkit/pay-as-you-go-domain", 99)
 
 
 def test_auth0_moves_up_a_size_and_has_one_for_a_launch() -> None:

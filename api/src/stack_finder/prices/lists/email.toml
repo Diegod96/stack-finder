@@ -253,6 +253,7 @@ smtp = { url = "https://docs.aws.amazon.com/ses/latest/dg/smtp-credentials.html"
 events = { url = "https://docs.aws.amazon.com/ses/latest/dg/monitor-sending-activity-using-notifications.html", covers = "docs" }
 receive = { url = "https://docs.aws.amazon.com/ses/latest/dg/receiving-email.html", covers = "docs" }
 new_account = { url = "https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html", covers = "docs" }
+plans = { url = "https://docs.aws.amazon.com/ses/latest/dg/pricing-plans.html", covers = "docs" }
 
 [product.features]
 smtp = { value = true, from = "pricing", quote = "Send transactional and marketing email at scale using the SES API, SMTP interface, or an AWS SDK.", section = "Compare plans", also = [{ from = "smtp", quote = "You need Amazon SES SMTP credentials to access the SES SMTP interface.", section = "Obtaining Amazon SES SMTP credentials using IAM" }], note = "Use the SES SMTP interface. The other choice, Mail Manager SMTP, also charges for processing each email" }
@@ -276,9 +277,12 @@ note = "A new account can send only 200 emails a day, and only to addresses you 
 id = "a-la-carte"
 name = "À la carte"
 prices = [
-  { id = "emails", label = "Emails", kind = "usage", metric = "emails", units = 0.001, value = 0.1, from = "pricing", quote = "Outbound email $0.10 / 1,000 emails $0.12 per GB of attachment data", section = "À la carte pricing", under = "", also = [{ from = "pricing", quote = "With Amazon SES à la carte pricing, you pay only for what you use with no minimum fees or mandatory service usage.", section = "À la carte pricing" }], note = "New accounts start on Essentials. Switch to à la carte in the SES console to get this price. Attachments cost $0.12 a GB more" },
+  { id = "emails", label = "Emails", kind = "usage", metric = "emails", units = 0.001, value = 0.1, from = "pricing", quote = "Outbound email $0.10 / 1,000 emails $0.12 per GB of attachment data", section = "À la carte pricing", under = "", also = [{ from = "pricing", quote = "With Amazon SES à la carte pricing, you pay only for what you use with no minimum fees or mandatory service usage.", section = "À la carte pricing" }], note = "Attachments cost $0.12 a GB more" },
 ]
 limits = []
+good_to_know = [
+  { under = "", from = "pricing", quote = "New SES accounts and account x region combinations with no metered SES activity since June 1, 2025 will start on the Essentials plan beginning July 21, 2026.", section = "Amazon SES Pricing Plans", also = [{ from = "pricing", quote = "0 – 10M emails1 / month $0.16 per 1,000 emails2", section = "Amazon SES Pricing Plans" }, { from = "pricing", quote = "Outbound email $0.10 / 1,000 emails", section = "À la carte pricing" }, { from = "plans", quote = "Cancel your plan – Choose Cancel plan to return to à la carte pricing.", section = "Changing or canceling your plan" }, { from = "plans", quote = "You select and manage your pricing plan on the Amazon SES console Pricing plan page. Plans apply for each account and each AWS Region, so you manage your plan separately in each Region where you use Amazon SES.", section = "Choose and manage your plan" }], note = "A new account starts on the Essentials plan, at $0.16 per 1,000 emails. To pay $0.10, choose “Cancel plan” on the “Pricing plan” page of the SES console, once for each AWS region" },
+]
 
 [[product.plans]]
 id = "essentials"

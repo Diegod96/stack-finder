@@ -35,7 +35,9 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("aiven-postgres", "developer", "feature always_on", True, "not automatically powered off"),
     ("aiven-postgres", "startup-4", "feature always_on", True, "of at least 99.99%"),
     ("aiven-postgres", "startup-4", "feature always_on", True, "Startup, Business and Premium"),
+    ("aiven-postgres", "startup-4", "feature always_on", True, "Power off free services"),
     ("aiven-postgres", "hobbyist", "feature backups", True, "Single backup only"),
+    ("aiven-postgres", "developer", "feature backups", True, "recovery | Single backup only"),
     ("aiven-postgres", "startup-4", "past storage_gb", "pay_as_you_go", "business needs | Not"),
     ("aiven-postgres", "free developer", "feature eu_region", True, "Europe or North America"),
     ("aiven-postgres", "hobbyist startup-4", "feature us_region", True, "do-nyc"),
@@ -74,6 +76,8 @@ CASES: list[tuple[str, str, str, object, str]] = [
     ("cockroachdb", "", "above transfer-150t", 150 * TIB, "Over 150 TiB"),
     ("digitalocean-postgres", "basic-1gb", "feature us_region", True, "a single 1 GB node"),
     ("digitalocean-postgres", "basic-1gb", "feature us_region", True, "--region nyc1 --size"),
+    ("digitalocean-postgres", "basic-2gb", "feature us_region", True, '"db-s-1vcpu-2gb" region'),
+    ("digitalocean-postgres", "basic-4gb", "feature us_region", True, '"db-s-2vcpu-4gb"'),
     ("digitalocean-postgres", "", "price storage", ("0.215", 10), GIB_PRICE),
     ("digitalocean-postgres", "", "sold_in storage", 10 * GIB, "10 GiB increments"),
     ("digitalocean-postgres", "basic-1gb", "limit storage_gb", 10 * GIB, "10 GiB - 30 GiB"),
@@ -231,9 +235,27 @@ def test_audited_facts_are_right_and_proven(
 
 @pytest.mark.parametrize(("plan", "usable"), [("free", 14), ("developer", 9), ("hobbyist", 19)])
 def test_aiven_says_how_many_connections_an_app_can_use(plan: str, usable: int) -> None:
-    """What the plan allows, less the six that Aiven may keep for itself."""
-    note = f"Your app can count on {usable} connections"
-    check_note(PAGES, "aiven-postgres", plan, "good_to_know 0", note, "for a total of six")
+    """What the plan allows, less the six that Aiven may keep for itself. It is no promise."""
+    for note, words in (
+        (f"Plan for at most {usable} connections", "for a total of six"),
+        ("may use more", "can also use non-reserved connections"),
+        ("an upper limit, not a guarantee", "an upper limit, not a guarantee"),
+    ):
+        check_note(PAGES, "aiven-postgres", plan, "good_to_know 0", note, words)
+
+
+@pytest.mark.parametrize(
+    ("plans", "where", "note", "words"),
+    [
+        ("", "feature session_locks", "name neither", "runs unmodified open source"),
+        ("", "feature listen_notify", "name neither", "runs unmodified open source"),
+        ("startup-4", "feature always_on", "planned maintenance", "Periodic Maintenance Updates"),
+        ("startup-4", "feature always_on", "urgent fixes", "Critical Bug fixes"),
+    ],
+)
+def test_aiven_notes_say_what_we_worked_out(plans: str, where: str, note: str, words: str) -> None:
+    for said in ("We worked it out", note):
+        check_note(PAGES, "aiven-postgres", plans, where, said, words)
 
 
 def test_what_the_pages_do_not_say_of_one_plan_is_unknown() -> None:
@@ -247,9 +269,7 @@ def test_what_the_pages_do_not_say_of_one_plan_is_unknown() -> None:
     }
     assert unknown == {
         ("digitalocean-postgres/basic-1gb", "eu_region"),
-        ("digitalocean-postgres/basic-2gb", "us_region"),
         ("digitalocean-postgres/basic-2gb", "eu_region"),
-        ("digitalocean-postgres/basic-4gb", "us_region"),
         ("digitalocean-postgres/basic-4gb", "eu_region"),
         ("aiven-postgres/hobbyist", "always_on"),
         ("aiven-postgres/free", "us_region"),  # "Europe or North America"

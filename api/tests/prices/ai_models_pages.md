@@ -479,7 +479,10 @@ In certain cases, your input and output data (such as conversations, documents, 
 
 # Opt out of Mistral Studio and API data training (via the Admin panel)
 You may opt out of data training for **Mistral Studio** and related **API services** by following the steps below:
+1. In the [Admin panel](https://admin.mistral.ai/), open the **Privacy** menu in the left-hand navigation bar.
 2. Under the `Anonymous improvement data` section, **disable** the toggle to prevent API calls and related data from being used to improve Mistral’s services.
+
+🔑 **Vibe and API opt-out toggles are separate.** Opting out of one does not opt you out of the other — you must configure each toggle individually.
 
 <!-- page: https://api-docs.deepseek.com/quick_start/pricing/ -->
 ## Model Details[​](https://api-docs.deepseek.com/quick_start/pricing/#model-details)
