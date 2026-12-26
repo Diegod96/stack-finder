@@ -275,6 +275,49 @@ async def test_the_link_shows_the_names_in_the_tip(conn: Conn, ai: Claude) -> No
 
 
 @pytest.mark.parametrize(
+    ("note", "tip", "fine"),
+    [
+        # Those with "saved" are from saved runs.
+        ("Paid by card", "Before launch, switch on subscriptions in your account.", 0),  # saved
+        ("Paid by card", "Enable subscriptions.", 0),
+        ("Paid by card", "You must turn subscriptions on first.", 0),
+        ("Backups are an extra you switch on", "Switch on subscriptions.", 0),
+        ("Backups are an extra you switch on", "Switch on backups before launch.", 1),
+        ("Backups are an extra you switch on", "Backups cost more. Turn them on if you can.", 1),
+        (
+            "It trains on data until you turn that off",
+            "Before use, disable the training toggle.",
+            1,
+        ),
+        ("Up to 3 kinds of account", "Choose which accounts you switch on, up to 3.", 1),  # saved
+        ("Allows 15 and keeps up to 6", "The plan allows 15 and keeps 6 for itself.", 0),  # saved
+        ("Allows 15 and keeps at least 3", "It allows 15 and keeps three of them.", 0),  # saved
+        ("Allows 15 and keeps up to 6", "The plan allows 15 and keeps up to 6 for itself.", 1),
+        ("It keeps up to 6, and on this plan it keeps 6", "The plan keeps 6 for itself.", 1),
+        ("Up to 3 kinds of account", "Use no more than 3 kinds of account.", 1),  # saved
+        ("Up to 3 kinds of account", "Past 3 kinds you pay more.", 1),
+        ("Up to 3 kinds of account", "It covers all three needs.", 1),
+        ("At most 1,000 emails", "Send 1,000 emails or fewer.", 1),
+        ("At most 1,000 emails", "You get 1,000 emails.", 0),
+    ],
+)
+async def test_a_tip_says_no_more_than_its_facts(
+    conn: Conn, ai: Claude, note: str, tip: str, fine: int
+) -> None:
+    report = sample_report()
+    pick = report.decision.pick
+    product, plan = next((p, x) for p in report.products for x in p.plans if x.id == pick)
+    assert plan.prices[0].price
+    proof = plan.prices[0].price.evidence[0].model_copy(update={"quote": "As the page says"})
+    plan.features = {}
+    plan.good_to_know = [YesNoFact(status="verified", value=True, evidence=[proof], note=note)]
+    good = {"why": f"{product.name} was picked.", "setup_tip": "Start.", "setup_tip_url": None}
+    ai.replies = [message(good | {"setup_tip": tip}), message(good)]
+    await explain(conn, "run", report.project, report.products, report.decision)
+    assert ai.models == ([CHEAP] if fine else [CHEAP, STRONG])
+
+
+@pytest.mark.parametrize(
     ("levels", "words", "fine"),
     [
         # The first two are from saved runs.
