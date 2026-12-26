@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { Category, Decision, Flip, Metric, Need, Product, Project, Size } from "@/api";
 import {
   amount,
@@ -122,11 +122,16 @@ function NeedRow(props: {
   // An answer from the person settles the question.
   const edit = (change: Partial<Need>) =>
     props.onChange({ ...need, ...change, source: "person", question: null });
+  const title = useRef<HTMLHeadingElement>(null);
+  function answer(level: "must" | "not_needed") {
+    edit({ level });
+    title.current?.focus();
+  }
   const answers = known?.whatIf?.questions[need.id];
   return (
     <li className={`need ${need.source}`}>
       <div className="spread">
-        <h3 id={id}>{need.label}</h3>
+        <h3 id={id} ref={title} tabIndex={-1}>{need.label}</h3>
         <span className="source">
           <Icon name={SOURCE_ICONS[need.source]} />
           {SOURCES[need.source]}
@@ -186,10 +191,10 @@ function NeedRow(props: {
           </p>
           {budget === null && (
             <div className="row">
-              <button type="button" className="small" onClick={() => edit({ level: "must" })}>
+              <button type="button" className="small" onClick={() => answer("must")}>
                 Yes, must have
               </button>
-              <button type="button" className="small" onClick={() => edit({ level: "not_needed" })}>
+              <button type="button" className="small" onClick={() => answer("not_needed")}>
                 No
               </button>
             </div>
@@ -254,7 +259,7 @@ export function Amounts(props: {
           <p className="sub">
             These amounts are guesses{memory.length > 0 && ", except memory the project asks for"}. Drag or
             type to change one, and it counts as exact.
-            {known && " The blue stretch is where today’s answer holds."}
+            {sliders.some((metric) => known?.whatIf?.zones[metric]) && " The blue stretch is where today’s answer holds."}
           </p>
         </div>
         <Choice

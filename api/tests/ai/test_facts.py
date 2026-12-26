@@ -236,6 +236,146 @@ Webhooks are included on every plan. Audit logs are not on all plans.
 """
 
 
+@pytest.mark.parametrize("prefix", ["Price (USD) ", "$"])
+@pytest.mark.parametrize(
+    ("rate", "quoted", "monthly", "yearly"),
+    [
+        ("240/year", "240", False, True),
+        ("240/month", "240", True, False),
+        ("240/user/year", "240/user", False, True),
+        ("240/month/user or 240/year/user", "240", False, False),
+        ("240/user/year or 240/user/month", "240", False, False),
+        ("240/month/user or 240/year/user", "240/month/user", True, False),
+        ("240/year/user, optional support costs $240/month", "240", False, True),
+    ],
+)
+def test_json_price_period(
+    prefix: str, rate: str, quoted: str, monthly: bool, yearly: bool
+) -> None:
+    data = [
+        {"name": "Pro", "price": prefix + rate, "support": "$240/month"},
+        {"name": "Team", "price": prefix + "240/month"},
+    ]
+    source = page(json.dumps(data))
+    source.sections[0].heading = None
+    quote = '"price": "' + prefix + quoted
+    check = check_quote(quote, source, "Pro")
+    assert check.ok
+    for question, ok in [("Monthly price?", monthly), ("Yearly price?", yearly)]:
+        ask = FactAsk(id="a", plan_name="Pro", question=question, answer="money")
+        result = proves(quote, "240", "USD", ask, source, check.section, {"Pro", "Team"})
+        assert (result is not None) == ok
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+@pytest.mark.parametrize("labeled", [False, True])
+@pytest.mark.parametrize(
+    ("rate", "quoted", "currency", "expected"),
+    [
+        ("$240/month/user or ($240/year/user)", "$240", "USD", None),
+        ("$240/month/user or just $240/year/user", "$240", "USD", None),
+        ("$240/month/user or$240/year/user plan", "$240", "USD", None),
+        ("$240/month/user vs$240/year/user plan", "$240", "USD", None),
+        ("$240/month/user or`$240`/year/user plan", "$240", "USD", None),
+        ("$240/month/user or$240/year/user plan", "$240/month/user", "USD", "month"),
+        ("$240/month/user or XX$240/year/user plan", "$240", "USD", None),
+        ("$240/month/user or a $240/year/user plan", "$240", "USD", None),
+        ("$240/month/user or a $240/year/user subscription", "$240", "USD", None),
+        ("$240/month/user or A$240/year/user", "$240", "USD", "month"),
+        ("$240/month/user or a **$240**/year/user", "$240", "USD", None),
+        ("$240/month/user or A**$240**/year/user", "$240", "USD", "month"),
+        ("$240/month/user including support or $240/year/user", "$240", "USD", None),
+        ("$240/month/user with storage included or $240/year/user", "$240", "USD", None),
+        ("$240/month/user with free setup or $240/year/user", "$240", "USD", None),
+        ("$240/month/user with support or $240/year/user", "$240/month", "USD", "month"),
+        ("$240/month/user or $250/year/user including support", "$240", "USD", "month"),
+        ("$240/month/user or only $240/year/user", "$240", "USD", None),
+        ("$240/month/user vs $240/year/user", "$240", "USD", None),
+        ("$240/month/user or alternatively $240/year/user", "$240", "USD", None),
+        ("$240/month/user if you prefer $240/year/user", "$240", "USD", None),
+        ("$240/month/user vs $240/year/user", "$240/month/user", "USD", "month"),
+        ("$240/month/user or just €240/year/user", "$240", "USD", "month"),
+        ("$240/month/user vs $250/year/user", "$240", "USD", "month"),
+        ("$240/mo/user or (per yr) $240/yr/user", "$240", "USD", None),
+        ("$240/mo/user / $240/yr/user", "$240", "USD", None),
+        ("$240/mo/user / $240/yr/user", "$240/mo/user", "USD", "month"),
+        ("$240/mo / support $240/yr", "$240/mo", "USD", "month"),
+        ("$240/mo / support $250/yr", "$240", "USD", "month"),
+        ("$240/yr / (per mo) $240", "$240", "USD", None),
+        ("$240/month or $240 billed yearly", "$240", "USD", None),
+        ("$240/month or $240 billed yearly", "$240 billed yearly", "USD", "year"),
+        ("$240 billed yearly or $240/month", "$240", "USD", None),
+        ("$240 billed yearly", "$240 billed yearly", "USD", "year"),
+        ("$240 paid annually", "$240", "USD", "year"),
+        ("$240 paid monthly", "$240 paid monthly", "USD", "month"),
+        ("$240/user billed yearly", "$240/user", "USD", "year"),
+        ("$240/month or $240 billed monthly", "$240", "USD", "month"),
+        ("$240/month or $250 billed yearly", "$240", "USD", "month"),
+        ("$240/month/user or ($240/year/user)", "$240/month/user", "USD", "month"),
+        ("$240/month or yearly $240/year", "$240", "USD", None),
+        ("$240/user/month or billed annually: $240.00/user/year", "$240/user", "USD", None),
+        ("$240/month or annual billing: $240.00", "$240", "USD", None),
+        ("€240/year (billed annually) or monthly: €240.00/month", "€240", "EUR", None),
+        ("$240/month or yearly A$240/year", "$240", "USD", "month"),
+        ("$240/month or ($250/year) or yearly $240.00/year", "$240", "USD", None),
+        ("$240/month or yearly CA$240/year", "$240", "USD", "month"),
+        ("$240/month or billed annually: $250/year", "$240", "USD", "month"),
+        ("$240 USD/year", "$240", "USD", "year"),
+        ("$240 CAD/month", "$240 CAD", "CAD", "month"),
+        ("$240 AUD/month", "$240 AUD", "AUD", "month"),
+        ("$240 CAD/year", "$240 CAD", "CAD", "year"),
+        ("$240 CAD/month", "$240 CAD", "USD", None),
+        ("$240 AUD/month", "$240 AUD", "USD", None),
+        ("$240 USD/year/user", "$240", "USD", "year"),
+        ("€240/month/user or €240/year/user", "€240", "EUR", None),
+        ("€240/month/user or €240/year/user", "€240/month/user", "EUR", "month"),
+        ("CA$240/year/seat or CA$240/month/seat", "CA$240", "CAD", None),
+        ("£240/person/month or GBP 240.00/person/year", "£240", "GBP", None),
+        ("€240/month/user or 240 EUR/year/user", "€240", "EUR", None),
+        ("€240/month/user or $240/year/user", "€240", "EUR", "month"),
+        ("$240/month/user or CA$240/year/user", "$240", "USD", "month"),
+        ("€240/month/user or 240 GBP/year/user", "€240", "EUR", "month"),
+        ("€240/month/user, $240/year/user or €240/year/user", "€240", "EUR", None),
+        ("$240 CAD/year", "$240", "USD", None),
+        ("$240/month/user or $240 CAD/year/user", "$240", "USD", "month"),
+    ],
+)
+def test_marked_price_period(
+    as_json: bool, labeled: bool, rate: str, quoted: str, currency: str, expected: str | None
+) -> None:
+    if as_json:
+        source = page(json.dumps({"Pro": {"price": rate}}, ensure_ascii=False))
+        source.sections[0].heading = None
+        quote = '"price": "' + quoted
+    else:
+        source = page(PROOF.replace("$25/month", rate))
+        quote = "Price | " + quoted
+    if not labeled or not rate.startswith(quoted):
+        quote = quoted
+    check = check_quote(quote, source, "Pro")
+    assert check.ok
+    for period in ("month", "year"):
+        ask = FactAsk(id="a", plan_name="Pro", question=f"Price per {period}?", answer="money")
+        result = proves(quote, "240", currency, ask, source, check.section, {"Pro", "Team"})
+        assert (result is not None) == (period == expected)
+
+
+@pytest.mark.parametrize("period", ["month", "year"])
+@pytest.mark.parametrize(
+    "alternative", ["$240/year/user", "($240/year/user)", "yearly $240/year/user"]
+)
+def test_json_price_period_explicit_alternative(period: str, alternative: str) -> None:
+    source = page(json.dumps({"Pro": {"price": "$240/month/user or " + alternative}}))
+    source.sections[0].heading = None
+    quote = f"$240/{period}/user"
+    check = check_quote(quote, source, "Pro")
+    assert check.ok
+    for question in ("month", "year"):
+        ask = FactAsk(id="a", plan_name="Pro", question=f"Price per {question}?", answer="money")
+        result = proves(quote, "240", "USD", ask, source, check.section, {"Pro"})
+        assert (result is not None) == (question == period)
+
+
 @pytest.mark.parametrize(
     ("cell", "quoted", "monthly", "yearly"),
     [
@@ -277,8 +417,23 @@ Webhooks are included on every plan. Audit logs are not on all plans.
         ),
         ("240/month, optional support (extra) 240/year", "240", True, False),
         ("240/year, optional support (extra) 240/month", "240", False, True),
+        ("240/month or (240/year)", "240", False, False),
+        ("240/month or yearly billing: 240/year", "240", False, False),
+        ("240/year or (monthly: 240)", "240", False, False),
+        ("$240/month, annual support costs $240/year", "$240", True, False),
+        ("240/month or yearly support costs 240/year", "240", True, False),
         ("240/month or 240/year", "240/month", True, False),
         ("240/month or 240/year", "240", False, False),
+        ("240/month/user or 240/year/user", "240", False, False),
+        ("240/year/seat, or 240.00/month/seat", "240", False, False),
+        ("240/month/user, 250/month/user or 240/year/user", "240", False, False),
+        ("240/month/user or 250/year/user", "240", True, False),
+        ("240 per month per person or 240 per year per person", "240", False, False),
+        ("240/month/user or 240/year/user", "240/month/user", True, False),
+        ("240/month/user, optional support 240/year/user", "240", True, False),
+        ("$240/month/user or $240/year/user", "$240", False, False),
+        ("$240/user/month or $240/user/year", "$240/user", False, False),
+        ("$240/month/user or $240/year/user", "$240/month/user", True, False),
         ("__240__/user/year", "__240__", False, True),
         ("__240__/user/year", "__240__/user/year", False, True),
         ("240/user/year", "240/user", False, True),

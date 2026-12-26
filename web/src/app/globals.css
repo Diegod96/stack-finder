@@ -102,7 +102,8 @@ small {
   font-size: 12px;
   font-weight: 400;
 }
-:focus-visible {
+:focus-visible,
+#proof-title:focus {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
@@ -299,8 +300,9 @@ button.link:hover:not(:disabled) {
 .choice label {
   position: relative;
   flex: 1;
+  min-width: 0;
   text-align: center;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .choice input {
   position: absolute;
@@ -312,7 +314,10 @@ button.link:hover:not(:disabled) {
   cursor: pointer;
 }
 .choice label > span {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
   padding: 5px 14px;
   border-radius: 999px;
   color: var(--soft);
@@ -325,7 +330,6 @@ button.link:hover:not(:disabled) {
 .choice input:checked + span {
   background: var(--card);
   color: var(--ink);
-  font-weight: 620;
   box-shadow: 0 0 0 1px var(--control);
 }
 .choice input:focus-visible + span {
@@ -645,12 +649,27 @@ main > .change {
 
 /* Setup */
 #category + .choice {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(118px, 100%), 1fr));
+  border-radius: 12px;
   margin-top: 12px;
+}
+#category + .choice label > span {
+  min-height: 40px;
+  padding-inline: 6px;
+  border-radius: 9px;
+}
+.tools-loading {
+  display: grid;
+  place-items: center;
+  min-height: 134px;
+  margin-top: 14px;
+  background: var(--sunk);
+  border-radius: 11px;
 }
 .tools {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
   gap: 10px;
   margin-top: 14px;
 }
@@ -678,6 +697,23 @@ main > .change {
   margin: 0;
   accent-color: var(--blue);
 }
+.plain :is(input, button, summary, select, [tabindex]) {
+  scroll-margin-bottom: min(45dvh, 210px);
+}
+.run-notice {
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.run-notice .risk {
+  color: var(--warn);
+  font-weight: 600;
+}
+.run-notice .refusal {
+  color: var(--bad);
+  max-height: 15dvh;
+  overflow: auto;
+}
 .go {
   position: sticky;
   bottom: 0;
@@ -692,7 +728,8 @@ main > .change {
 }
 .go button {
   flex: none;
-  min-height: 40px;
+  min-width: 164px;
+  min-height: 44px;
 }
 
 /* Progress */
@@ -1414,6 +1451,10 @@ code {
 .plans td {
   height: 1px;
 }
+.cell .status {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .cell {
   flex-direction: column;
   align-items: flex-start;
@@ -1531,7 +1572,6 @@ code {
   z-index: 4;
   width: 100cqw;
   padding: 16px 20px 20px;
-  border-left: 3px solid var(--blue);
   background: var(--page);
 }
 .sides {
@@ -1675,12 +1715,22 @@ pre {
     padding: 14px 12px 16px;
   }
   .go {
+    padding: 8px 0 max(8px, env(safe-area-inset-bottom));
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
   }
   .choice {
     display: flex;
+  }
+  .choice:has(input[name="side"]):has(label:nth-of-type(4)) {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: 12px;
+  }
+  .choice:has(input[name="side"]) label > span {
+    border-radius: 9px;
   }
   .choice label > span,
   .choice.small label > span {

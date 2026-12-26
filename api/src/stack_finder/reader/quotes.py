@@ -7,7 +7,7 @@ import re
 from collections.abc import Iterator
 
 from ..shapes import Page, QuoteCheck, Section
-from .text import TABLE_RULE, is_json, tokens
+from .text import TABLE_RULE, is_json, price_tokens, tokens
 
 Tokens = tuple[str, ...]
 
@@ -85,15 +85,44 @@ def _names(text: Tokens, plan: Tokens) -> bool | None:
 
 
 def _under_plan(section: Section, want: Tokens, plan: Tokens) -> bool:
-    if section.heading is None and is_json(section.text):
-        return any(_has(tokens(part), want) for part in _json_objects(section.text, plan))
-    under_heading = _under_heading(section, plan)
-    prose, tables = _split_tables(section.text)
-    if any(_in_table(table, want, plan, under_heading) for table in tables):
-        return True
-    return (under_heading or _is_about(want, plan)) and any(
-        _in_prose(block, want, plan, under_heading) for block in prose
-    )
+    return next(_locations(section, want, plan, 0), None) is not None
+
+
+def quote_locations(
+    quote: str, page: Page, plan_name: str | None, offset: int
+) -> Iterator[tuple[str, int]]:
+    """Original source and token index of a quoted token, restricted to its own table cell."""
+    want = tokens(quote)
+    plan = _strip_plan_words(tokens(plan_name)) if plan_name is not None else None
+    if 0 <= offset < len(want) and plan != ():
+        for section in page.sections:
+            yield from _locations(section, want, plan, offset)
+
+
+def _locations(
+    section: Section, want: Tokens, plan: Tokens | None, offset: int
+) -> Iterator[tuple[str, int]]:
+    text = section.text
+    if section.heading is None and is_json(text):
+        ranges = _json_ranges(text, plan) if plan else [(0, len(text))]
+        for left, right in ranges:
+            for start in _find(tokens(text[left:right]), want):
+                # Retain enclosing objects, including fields beyond a separately named child.
+                yield text, len(tokens(text[:left])) + start + offset
+        return
+    under_heading = bool(plan) and _under_heading(section, plan)
+    prose, tables = _split_tables(text)
+    for table in tables:
+        yield from _table_locations(table, want, plan, under_heading, offset)
+    if not plan or under_heading or _is_about(want, plan):
+        for block in prose:
+            starts = (
+                _prose_starts(block, want, plan, under_heading)
+                if plan
+                else _find(tokens(block), want)
+            )
+            for start in starts:
+                yield block, start + offset
 
 
 def _under_heading(section: Section, plan: Tokens) -> bool:
@@ -107,6 +136,23 @@ def _under_heading(section: Section, plan: Tokens) -> bool:
     return False
 
 
+def quote_tails(quote: str, page: Page, plan_name: str) -> Iterator[str]:
+    """Continue a shortened quote only inside its plan's JSON value or table cell."""
+    if len(page.sections) != 1 or not is_json(page.sections[0].text):
+        yield from table_quote_tails(quote, page, plan_name)
+        return
+    want, plan = tokens(quote), _strip_plan_words(tokens(plan_name))
+    if not want or not plan:
+        return
+    text = page.sections[0].text
+    for left, right in _json_ranges(text, plan):
+        words = tokens(text[left:right])
+        for start in _find(words, want):
+            end = start + len(want)
+            stop = next((i for i in range(end, len(words)) if words[i] == '"'), len(words))
+            yield price_tokens(text[left:right], end, stop)
+
+
 def table_quote_tails(quote: str, page: Page, plan_name: str) -> Iterator[str]:
     """Words and symbols after the quote in the very same plan-owned table cell."""
     want, plan = tokens(quote), _strip_plan_words(tokens(plan_name))
@@ -115,11 +161,13 @@ def table_quote_tails(quote: str, page: Page, plan_name: str) -> Iterator[str]:
     for section in page.sections:
         _, tables = _split_tables(section.text)
         for table in tables:
-            for tail in _table_tails(table, want, plan, _under_heading(section, plan)):
-                yield " ".join(tail)
+            for cell, index in _table_locations(
+                table, want, plan, _under_heading(section, plan), len(want) - 1
+            ):
+                yield price_tokens(cell, index + 1)
 
 
-def _in_prose(block: str, want: Tokens, plan: Tokens, under_heading: bool) -> bool:
+def _prose_starts(block: str, want: Tokens, plan: Tokens, under_heading: bool) -> Iterator[int]:
     # A sentence can run over a line break, but not into the next paragraph, bullet or heading.
     words: list[tuple[str, int]] = []
     paragraph = 0
@@ -137,6 +185,7 @@ def _in_prose(block: str, want: Tokens, plan: Tokens, under_heading: bool) -> bo
         end = start + len(want)
         if not (under_heading or new_sentence(start) or text[start - 1] in ";:"):
             continue
+        match = start
         while not new_sentence(start):
             start -= 1
         while not new_sentence(end):
@@ -147,8 +196,7 @@ def _in_prose(block: str, want: Tokens, plan: Tokens, under_heading: bool) -> bo
             sentence[i + len(plan)] for i in _find(sentence, plan) if i + len(plan) < len(sentence)
         }
         if all(word in _AFTER_SUBJECT | _DESCRIBES or word in ".!?,;" for word in after):
-            return True
-    return False
+            yield match
 
 
 def _is_about(want: Tokens, plan: Tokens) -> bool:
@@ -159,44 +207,50 @@ def _is_about(want: Tokens, plan: Tokens) -> bool:
     return want[: len(plan)] == plan and bool(after) and after[0] in _AFTER_SUBJECT
 
 
-def _in_table(rows: list[list[Tokens]], want: Tokens, plan: Tokens, under_heading: bool) -> bool:
-    return next(_table_tails(rows, want, plan, under_heading), None) is not None
+def _table_locations(
+    table: list[list[str]], want: Tokens, plan: Tokens | None, under_heading: bool, offset: int
+) -> Iterator[tuple[str, int]]:
+    for cells, label_size in _owned_rows(table, plan, under_heading):
+        words = tuple(t for cell in cells for t in tokens(cell))
+        for start in _find(words, want):
+            if start + len(want) <= label_size:
+                continue  # A label alone cannot prove a plan's value.
+            index = start + offset
+            for cell in cells:
+                if index < len(tokens(cell)):
+                    yield cell, index
+                    break
+                index -= len(tokens(cell))
 
 
-def _row_tails(row: list[Tokens], want: Tokens) -> Iterator[Tokens]:
-    """A quote may span cells. Only the last cell can complete it."""
-    for start in _find(tuple(t for cell in row for t in cell), want):
-        end = start + len(want)
-        for cell in row:
-            if end <= len(cell):
-                yield cell[end:]
-                break
-            end -= len(cell)
-
-
-def _table_tails(
-    rows: list[list[Tokens]], want: Tokens, plan: Tokens, under_heading: bool
-) -> Iterator[Tokens]:
+def _owned_rows(
+    table: list[list[str]], plan: Tokens | None, under_heading: bool
+) -> Iterator[tuple[list[str], int]]:
+    if not plan:
+        for cells in table:
+            yield cells, 0
+        return
+    rows = [[tokens(cell) for cell in cells] for cells in table]
     header = rows[0]
     columns = [i for i, cell in enumerate(header) if _names(cell, plan)]
     if columns:
-        for row in rows:
+        for row, cells in zip(rows, table, strict=True):
             if row is not header and not row[-1]:
                 continue  # a merged cell can shift the row, so its columns prove nothing
             for i in columns:
                 cell = row[i] if i < len(row) else ()
                 label = row[0] if i else ()
-                # The label alone proves nothing: "Backups" can be there with a "No".
                 if cell:
-                    for j in _find(label + cell, want):
-                        end = j + len(want) - len(label)
-                        if end > 0:
-                            yield cell[end:]
+                    yield ([cells[0], cells[i]] if i else [cells[i]]), len(label)
         return
-    named = [row for row in rows[1:] if _row_names(row, header, plan)]
+    named = [
+        cells
+        for row, cells in zip(rows[1:], table[1:], strict=True)
+        if _row_names(row, header, plan)
+    ]
     if named:
-        for row in named:
-            yield from _row_tails(row, want)
+        for cells in named:
+            yield cells, 0
         return
     titles = {word for cell in header for word in cell}
     if (
@@ -206,7 +260,7 @@ def _table_tails(
     ):
         return  # the table is about other plans, whatever the heading above it says
     if under_heading:
-        yield from _row_tails([cell for row in rows for cell in row], want)
+        yield [cell for row in table for cell in row], 0
 
 
 def _row_names(row: list[Tokens], header: list[Tokens], plan: Tokens) -> bool:
@@ -236,10 +290,10 @@ def _row_names(row: list[Tokens], header: list[Tokens], plan: Tokens) -> bool:
     return False
 
 
-def _split_tables(text: str) -> tuple[list[str], list[list[list[Tokens]]]]:
+def _split_tables(text: str) -> tuple[list[str], list[list[list[str]]]]:
     lines = text.splitlines()
     prose: list[str] = []
-    tables: list[list[list[Tokens]]] = []
+    tables: list[list[list[str]]] = []
     start = i = 0
     while i < len(lines):
         if i > start and "|" in lines[i] and "|" in lines[i - 1] and TABLE_RULE.match(lines[i]):
@@ -249,7 +303,11 @@ def _split_tables(text: str) -> tuple[list[str], list[list[list[Tokens]]]]:
             prose.append("\n".join(lines[start : i - 1]))
             rows = [_cells(line) for line in [lines[i - 1], *lines[i + 1 : end]]]
             # A blank header may have the real one below it. A row with numbers is not one.
-            if len(rows) > 1 and not any(rows[0]) and not _has_digit(rows[1]):
+            if (
+                len(rows) > 1
+                and not any(map(tokens, rows[0]))
+                and not _has_digit(list(map(tokens, rows[1])))
+            ):
                 rows.pop(0)
             tables.append(rows)
             start = i = end
@@ -263,11 +321,11 @@ def _has_digit(row: list[Tokens]) -> bool:
     return any(t[0].isdigit() for cell in row for t in cell)
 
 
-def _cells(line: str) -> list[Tokens]:
+def _cells(line: str) -> list[str]:
     line = line.strip().removeprefix("|")
     if line.endswith("|") and not line.endswith("\\|"):
         line = line[:-1]
-    return [tokens(cell) for cell in re.split(r"(?<!\\)\|", line)]
+    return re.split(r"(?<!\\)\|", line)
 
 
 class _Object:
@@ -278,12 +336,12 @@ class _Object:
         self.others: list[tuple[int, int]] = []  # objects inside it with a name of their own
 
 
-def _json_objects(text: str, plan: Tokens) -> list[str]:
+def _json_ranges(text: str, plan: Tokens) -> list[tuple[int, int]]:
     """The source text of every object that is named after the plan, or stored under its name.
 
     Objects inside it that have another name are left out, such as a region or an upgrade.
     """
-    found: list[str] = []
+    found: list[tuple[int, int]] = []
     stack: list[_Object] = []
     word, key = "", ""
     for part in _JSON_PART.finditer(text):
@@ -298,7 +356,7 @@ def _json_objects(text: str, plan: Tokens) -> list[str]:
             if closed.ours:
                 start = closed.start
                 for other_start, other_end in [*closed.others, (part.end(), 0)]:
-                    found.append(text[start:other_start])
+                    found.append((start, other_start))
                     start = other_end
             if stack and closed.named and not closed.ours:
                 stack[-1].others.append((closed.start, part.end()))

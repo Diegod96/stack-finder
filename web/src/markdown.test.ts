@@ -26,9 +26,20 @@ const sample = (file: string) =>
 const report: Report = sample("report");
 const launch: Decision = sample("decisions").launch;
 
+test("exports the same evidence warning for an old saved recommendation", () => {
+  const saved = structuredClone(report);
+  saved.recorded = false;
+  const { plan } = findPlan(saved.products, saved.decision.pick!);
+  plan.prices_checked_at = "2001-01-01T00:00:00Z";
+  assert.match(decisionMarkdown(saved, saved.decision), /Price evidence is over 30 days old/);
+  plan.prices_checked_at = null;
+  assert.match(decisionMarkdown(saved, saved.decision), /A price check date is missing/);
+  assert.doesNotMatch(decisionMarkdown(report, report.decision), /of a real project/);
+});
+
 test("the file holds the inputs, pick, reasons, table and dated quotes", () => {
   const file = decisionMarkdown(report, report.decision);
-  assert.match(file, /From a recorded run of a real project, \d+ Dec 2026/);
+  assert.match(file, /From a recorded run, \d+ Dec 2026/);
   assert.match(file, /\*\*Harbor 1 GB\*\*, \$20\.35 a month/);
   assert.match(file, /Runner-up: Juniper Postgres Pro 1 GB, \$25\.00 a month/);
   assert.match(file, /At 26\.6 GB of data transfer/);

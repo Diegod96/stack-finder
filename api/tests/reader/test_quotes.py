@@ -4,8 +4,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from stack_finder.reader import check_quote, table_quote_tails
-from stack_finder.reader.text import split_sections
+from stack_finder.reader import check_quote, quote_locations, quote_tails, table_quote_tails, tokens
+from stack_finder.reader.text import price_tokens, split_sections
 from stack_finder.shapes import Page, ReaderSettings
 
 
@@ -164,6 +164,15 @@ def test_plan_name_must_end_at_a_cell_boundary() -> None:
     assert check_quote("$33", sizes, "PS-10 arm64").problem == "wrong_plan"
 
 
+def test_price_tokens_preserve_prefix_spacing_and_markdown() -> None:
+    source = "a **$30** fee or A**$30** or XX$30"
+    assert price_tokens(source, 0) == "a $ 30 fee or a$ 30 or xx$ 30"
+    assert price_tokens(source, 1, 2) == "$"
+    assert price_tokens(source, 6, 7) == "a$"
+    assert price_tokens("or[$240](https://example.org)/year", 0) == "or $ 240 / year"
+    assert price_tokens("vs`$240`/year", 0) == "vs $ 240 / year"
+
+
 def test_table_quote_tails_stay_in_the_quoted_plans_cell() -> None:
     source = page("""| Feature | Team | Pro |
 | --- | --- | --- |
@@ -209,6 +218,17 @@ def test_json_source() -> None:
     assert check_quote('"monthly": 1', api, "Standard 2GB").problem == "not_on_page"
     assert check_quote('"monthly": 40', api, "Pro").ok
     assert check_quote('"monthly": 12.0', api, None).ok
+
+
+def test_json_quote_tails_stop_at_the_value_and_respect_nested_plan_names() -> None:
+    source = page(
+        '{"Pro":{"price":"$240/month/user","support":"$240/year",'
+        '"upgrade":{"name":"Plus","price":"$240/day"}},"Team":{"price":"$240/year"}}'
+    )
+    assert list(quote_tails('"price":"$240', source, "Pro")) == ["/ month / user"]
+    assert list(quote_tails("$240/month/user", source, "Pro")) == [""]
+    assert list(quote_tails("$240", source, "Team")) == ["/ year"]
+    assert list(quote_tails("$240", source, "Free")) == []
 
 
 def test_sections_know_their_headings_and_ignore_code() -> None:
@@ -286,3 +306,18 @@ def test_quote_spanning_sentences_checks_both_for_other_plans() -> None:
     text = "## Pro\nIntro. Pro Plus costs more. Support is included."
     assert check_quote("more. Support", page(text), "Pro").problem == "wrong_plan"
     assert check_quote("Support", page(text), "Pro").ok
+
+
+def test_quote_locations_keep_the_actual_price_cell_and_case() -> None:
+    table = page(
+        "| Plan | Price | Extra |\n|---|---|---|\n| Pro | A$30 | EUR 8 |\n| Big | $30 | EUR 8 |"
+    )
+    assert list(quote_locations("$30 EUR", table, "Pro", 1)) == [(" A$30 ", 2)]
+    assert list(quote_locations("Price $25", page(COLUMNS), "Pro", 2)) == [(" **$25**/month ", 1)]
+
+
+def test_quote_locations_keep_the_parent_object_after_a_named_upgrade() -> None:
+    source = '{"name":"Pro","upgrade":{"name":"Big","monthly":30},"monthly":30}'
+    assert list(quote_locations('"monthly":30', page(source), "Pro", 4)) == [
+        (source, len(tokens(source)) - 2)
+    ]

@@ -1,12 +1,13 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import type { Category } from "@/api";
 import { ABOUT } from "@/categories";
 import { chosen, type Setup } from "@/flow";
 import { Amounts, Needs } from "./inputs";
 import { Choice, Icon, Logo, ProjectLine, useHeading } from "./ui";
 
-/** What we found in the project, and what to compare. Nothing has been spent yet. */
+/** What we found in the project, and what to compare. A previous start may still be unconfirmed. */
 export function SetupView(props: {
   setup: Setup;
   starting: boolean;
@@ -20,6 +21,11 @@ export function SetupView(props: {
   const { setup, starting, onEdit } = props;
   const { project, products, category } = setup;
   const heading = useHeading();
+
+  const warning = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (props.unsure && !starting) warning.current?.focus({ preventScroll: true });
+  }, [props.unsure, starting]);
 
   const size = setup.sizes.find((s) => s.name === setup.size)!;
   const start = setup.startSizes.find((s) => s.name === setup.size)!;
@@ -76,7 +82,7 @@ export function SetupView(props: {
           <p className="sub">
             From our hand-kept list of {ABOUT[category].noun}s. Untick any you do not want to see.
           </p>
-          {products.state === "loading" && <p className="empty" role="status">Loading the list</p>}
+          {products.state === "loading" && <p className="tools-loading sub" role="status">Loading the list</p>}
           {products.state === "failed" && (
             <div className="change bad" role="alert">
               <p>The list did not load. {products.why}</p>
@@ -117,19 +123,25 @@ export function SetupView(props: {
           )}
         </section>
 
-        {props.error && <p role="alert" className="change bad">{props.error}</p>}
-        {props.unsure && (
-          <p role="alert" className="change warn">
-            We lost the answer when starting the run, so it may be going without this page. Starting another
-            could pay for the research twice.
-          </p>
-        )}
         <div className="go">
-          <p className="sub">
-            We read the vendors’ pages for missing facts. Each run has a spending limit, and stops when it is
-            reached.
-          </p>
-          <button type="button" className="primary" disabled={!picked || starting} onClick={props.onStart}>
+          <div className="run-notice" id="run-notice">
+            {props.error && <p role="alert" className="refusal">{props.error}</p>}
+            {props.unsure ? (
+              <p ref={warning} tabIndex={-1} className="risk">
+                The earlier run may still be going. Starting another could make us pay twice for research.
+              </p>
+            ) : !props.error && (
+              <p className="sub">We pay for research up to a limit per run. Your monthly tool budget is separate.</p>
+            )}
+          </div>
+          <button
+            type="button"
+            className="primary"
+            disabled={!picked || starting}
+            aria-describedby="run-notice"
+            aria-busy={starting}
+            onClick={props.onStart}
+          >
             {starting ? "Starting" : props.unsure ? "Start another run" : `Compare ${picked} ${picked === 1 ? "tool" : "tools"}`}
             <Icon name="arrow" />
           </button>

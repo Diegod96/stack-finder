@@ -60,15 +60,19 @@ async def list_products(conn: Conn, category: Category | None = None) -> list[Pr
     return [
         x.product.model_copy(
             update={
-                "plans": [
-                    _from_file(x, plan, saved.get(plan.id)) or saved[plan.id].plan
-                    for plan in x.product.plans
-                ]
+                "plans": [current_plan(x, plan, saved.get(plan.id)) for plan in x.product.plans]
             }
         )
         for x in listings().values()
         if category in (None, x.product.category)
     ]
+
+
+def current_plan(listing: Listing, plan: Plan, saved: Version | None) -> Plan:
+    """Preview the plan adopt_file would publish without writing anything."""
+    if saved is None:
+        return plan
+    return _from_file(listing, plan, saved) or saved.plan
 
 
 def _from_file(listing: Listing, plan: Plan, saved: Version | None) -> Plan | None:

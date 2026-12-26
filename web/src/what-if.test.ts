@@ -57,12 +57,26 @@ test("questions, other sizes and the budget are all answered by the API", async 
   nothing.inputs.needs.find((n) => n.id === "budget")!.level = "must";
   const edited = structuredClone(report.sizes);
   edited.find((s) => s.name === "launch")!.usage.memory_gb = { value: 5, low: 5, high: 5 };
-  const found = await askWhatIf(nothing, report.sizes, edited, async (i) => (asked.push(i), report.decision));
+  const below = { ...report.decision.flip!, to_value: 3 };
+  const yes = { ...report.decision, summary: "Backups required" };
+  const no = { ...report.decision, summary: "Backups optional" };
+  const found = await askWhatIf(nothing, report.sizes, edited, async (i) => {
+    asked.push(i);
+    const backups = i.needs.find((n) => n.id === "backups")!;
+    if (backups.level === "must") return yes;
+    if (backups.level === "not_needed") return no;
+    const transfer = i.size.usage.transfer_gb;
+    if (transfer.low < transfer.value && transfer.high === transfer.value) return { ...report.decision, flip: below };
+    return report.decision;
+  });
   assert.equal(found.noBudget, report.decision);
   assert.ok(asked.some((i) => i.needs.find((n) => n.id === "budget")!.level === "not_needed"));
   assert.equal(asked.find((i) => i.size.name === "launch")!.size.usage.memory_gb.value, 5);
   assert.deepEqual(Object.keys(found.sizes).sort(), ["demo", "launch"]);
   assert.deepEqual(Object.keys(found.questions), ["backups"]);
+  assert.equal(found.questions.backups.yes, yes);
+  assert.equal(found.questions.backups.no, no);
+  assert.equal(found.zones.transfer_gb?.below, below);
   assert.equal(found.zones.transfer_gb?.above, report.decision.flip);
 });
 

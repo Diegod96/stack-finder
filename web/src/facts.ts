@@ -181,8 +181,27 @@ export function planName(products: Product[], id: string): string {
 export function headline(decision: Decision, products: Product[]): string {
   if (decision.outcome === "tie") return "a tie";
   if (!decision.pick) return "no verified fit";
-  const { usd } = result(decision, decision.pick).bill;
-  return planName(products, decision.pick) + (usd === null ? "" : `, ${money(usd)}`);
+  return headlineForPlan(decision, products, decision.pick);
+}
+
+export function changeFeedback(before: Decision, after: Decision, products: Product[]): string {
+  if (after.outcome === "tie") {
+    return `Tied now: ${after.tied.map((id) => headlineForPlan(after, products, id)).join(" and ")}.`;
+  }
+  if (!after.pick) return `No verified fit. ${after.summary}`;
+  if (before.pick === after.pick && before.outcome === after.outcome && before.decided_by === after.decided_by) {
+    const was = result(before, after.pick).bill.usd;
+    const now = result(after, after.pick).bill.usd;
+    if (was === null || now === null) return `Now ${headline(after, products)}. Bill unavailable.`;
+    if (was === now) return "Same pick, same bill.";
+    if (money(was) === money(now)) return "Same pick. The bill changed by less than a cent.";
+  }
+  return `Was ${headline(before, products)}. Now ${headline(after, products)}.`;
+}
+
+function headlineForPlan(decision: Decision, products: Product[], id: string): string {
+  const { usd } = result(decision, id).bill;
+  return planName(products, id) + (usd === null ? "" : `, ${money(usd)}`);
 }
 
 export function result(decision: Decision, planId: string): PlanResult {
@@ -360,6 +379,16 @@ const PAST = {
   unknown: ", then unknown",
 };
 
+function coversAllAmounts(prices: Price[]): boolean {
+  let covered = 0;
+  for (const p of [...prices].sort((a, b) => (a.above?.value ?? 0) - (b.above?.value ?? 0))) {
+    if ((p.above && p.above.value == null) || (p.up_to && p.up_to.value == null)) return false;
+    if ((p.above?.value ?? 0) > covered) return false;
+    covered = Math.max(covered, p.up_to?.value ?? Infinity);
+  }
+  return covered === Infinity;
+}
+
 export function amountCell(plan: Plan, metric: Metric): Cell {
   const name = METRICS[metric].name;
   const limits = plan.limits.filter((l) => l.metric === metric);
@@ -371,7 +400,8 @@ export function amountCell(plan: Plan, metric: Metric): Cell {
   if (!facts.length) {
     return { status: "unknown", text: "Unknown", quotes: [], notes: [`${name} is not listed.`] };
   }
-  const status = worst(facts.map((f) => f.status));
+  const incomplete = !limits.length && prices.every(freeToUse) && !coversAllAmounts(prices);
+  const status = worst([...facts.map((f) => f.status), ...(incomplete ? ["unknown" as const] : [])]);
   const known = limits.filter((l) => l.value.status === "verified" && l.value.value != null);
   const usage = prices.flatMap((p) => {
     if (!p.price) return justShare(p) ?? [];
@@ -386,9 +416,9 @@ export function amountCell(plan: Plan, metric: Metric): Cell {
         return amount(metric, l.value.value!) + (past ?? "");
       })
       .join("; ");
-  } else if (!limits.length && prices.every(freeToUse) && prices.some((p) => !p.up_to)) {
+  } else if (!limits.length && status === "verified" && prices.every(freeToUse)) {
     text = "No limit";
-  } else if (!limits.length && usage.length) {
+  } else if (!limits.length && usage.length && !(incomplete && prices.some((p) => !p.up_to))) {
     text = usage.join(" + ");
   }
   const quotes = [
@@ -398,7 +428,7 @@ export function amountCell(plan: Plan, metric: Metric): Cell {
     ]),
     ...prices.flatMap(priceQuotes),
   ];
-  const missing = facts.some((f) => f.status === "unknown") ? [`${name}: not fully stated.`] : [];
+  const missing = incomplete || facts.some((f) => f.status === "unknown") ? [`${name}: not fully stated.`] : [];
   return {
     status,
     text,
@@ -453,11 +483,28 @@ export function tableMetrics(products: Product[], category: Category): Metric[] 
   );
 }
 
+export function priceAge(checked: string | null | undefined, asOf: number) {
+  if (!checked) return "unknown";
+  const days = (asOf - Date.parse(checked)) / 86_400_000;
+  if (!Number.isFinite(days)) return "unknown";
+  return days > 30 ? "expired" : days > 7 ? "warning" : "fresh";
+}
+
+export function priceAgeNotice(report: Report, decision: Decision, openedAt: number) {
+  const asOf = report.recorded ? Date.parse(report.created_at) : openedAt;
+  const selected = decision.pick ? [decision.pick] : decision.tied;
+  const ages = selected.map((id) => priceAge(findPlan(report.products, id).plan.prices_checked_at, asOf));
+  return ages.includes("expired")
+    ? "Price evidence is over 30 days old. Verify prices before relying on this historical result."
+    : ages.includes("unknown") ? "A price check date is missing."
+    : ages.includes("warning") ? "Price evidence is over 7 days old. Check before buying." : null;
+}
+
 export function oldPrice(row: PlanResult): string | null {
   if (!row.price_warning) return null;
   return row.price_age_days === null
     ? "Prices were never checked"
-    : `Prices are ${row.price_age_days} days old`;
+    : `Prices are ${row.price_age_days} days old at evaluation`;
 }
 
 export function vendorCurrencies(plan: Plan): string[] {

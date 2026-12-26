@@ -4,11 +4,11 @@ The question's own words matter here: it must name the feature, and the unit for
 """
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from decimal import Decimal
 from typing import Any, NamedTuple
 
-from ..reader import check_quote, is_json, plain, table_quote_tails, tokens
+from ..reader import check_quote, is_json, plain, price_tokens, quote_locations, quote_tails, tokens
 from ..shapes import FactAsk, Money, Page
 
 _NUMBER = r"\d+(?:[.,]\d+)*+"
@@ -436,14 +436,19 @@ def _charges(text: str) -> list[tuple[Decimal | None, str | None]]:
     return found
 
 
-_PERIOD = re.compile(
-    r"\s*(?:/|per\b|an?\b|each\b)?\s*(hour|hr|day|dai|week|month|mo\b|year|yr|annu)", re.I
-)
+_PERIOD_NAME = r"(hour|hr|day|dai|week|month|mo\b|year|yr|annu)"
+_PERIOD = re.compile(r"\s*(?:/|per\b|an?\b|each\b)?\s*" + _PERIOD_NAME, re.I)
 _BARE_AMOUNT = re.compile(rf"({_NUMBER})\s*(?=$|/|per\b)")
-_BARE_PERIOD = re.compile(
-    r"(?:\s*(?:/|per\b)\s*(?:user|seat|person)\b)?" + _PERIOD.pattern + r"\w*", re.I
+_PERSON = r"(?:\s*(?:/|per\b)\s*(?:user|seat|person)\b)?"
+_RATE_PERIOD = re.compile(
+    _PERSON + r"(?:\s*(?:billed|paid)\s+)?" + _PERIOD.pattern + r"\w*" + _PERSON, re.I
 )
-_OR_AMOUNT = re.compile(rf"\s*(?:,\s*(?:or\s+)?|or\s+)\$?\s*({_NUMBER})", re.I)
+_NEXT_PRICE = re.compile(rf"(?:{_CHARGE.pattern})|(?P<bare>{_NUMBER})")
+_SEPARATE_CHARGE = re.compile(
+    r"\b(?:support|onboarding|setup|installation|add[ -]?on|overage|storage|backups?|training)\b"
+    r"\s*(?:\(\s*extra\s*\)\s*)?(?:(?:costs?|fee|price|from|at|is|of|for)\s+)*[:=-]?\s*$",
+    re.I,
+)
 _PER = re.compile(
     rf"\s*(?:/|\b(?:per|an?|each|every)\b)[\s-]*(?:additional\s+|extra\s+)?"
     rf"(?:({_NUMBER})[\s-]*)?([A-Za-z]+)",
@@ -453,50 +458,121 @@ _PERIODS = {"hr": "hour", "dai": "day", "mo": "month", "yr": "year", "annu": "ye
 
 
 def _periods(text: str) -> set[str]:
-    found: list[str] = re.findall(r"\b(hour|hr|day|dai|week|month|mo\b|year|yr|annu)", text.lower())
+    found: list[str] = re.findall(r"\b" + _PERIOD_NAME, text.lower())
     return {_PERIODS.get(p, p) for p in found}
 
 
-def _wrong_period(charge: tuple[Decimal, str], question: str, around: str) -> bool:
-    """ "$240/year" is not a monthly price."""
-    asked = _periods(question)
-    for m in _CHARGE.finditer(around):
-        after = _PERIOD.match(around, m.end())
-        if asked and after and charge in _charges(m[0]) and not _periods(after[1]) & asked:
-            return True
-    return False
+def _dollar_tails(quote: str, page: Page, plan: str, currency: str) -> Iterator[str]:
+    # A standalone "$240" also matches the last two tokens of "CA$240".
+    for text, start in quote_locations(quote, page, plan, 0):
+        words = tokens(text)
+        before = words[:start]
+        mark = price_tokens(text, start, start + 1)
+        # A plain dollar sign can take its currency from the quote ("$240 CAD").
+        # Only an attached source prefix adds a separate currency constraint.
+        if mark != "$" and _currency(mark.upper()) != currency:
+            continue
+        tail = words[start + len(tokens(quote)) :]
+        codes = (word.upper() for word in before[-1:] + tail[:1])
+        if any(re.fullmatch(_CODE, code) and code != currency for code in codes):
+            continue
+        yield price_tokens(text, start + len(tokens(quote))).partition('"')[0]
 
 
-def _bare_period_ok(quote: str, number: str, a: FactAsk, page: Page) -> bool:
-    # Preserve the old fallback for plain amounts without a stated period.
+def _marked_period_ok(
+    charge: tuple[Decimal, str], a: FactAsk, quote: str, around: str, page: Page
+) -> bool:
+    """Check the quoted rate first. Only use surrounding prose when no cell holds it."""
+    asked = _periods(a.question)
+    if not asked:
+        return True
+    for match in _CHARGE.finditer(quote):
+        if charge not in _charges(match[0]):
+            continue
+        after = quote[match.end() :]
+        if suffix := _RATE_PERIOD.match(after):
+            if not _periods(suffix[1]) & asked:
+                return False
+            continue
+        # The leading dollar sign qualifies only the first price in a multi-price quote.
+        if a.plan_name and match.start() == 0 and quote.startswith("$"):
+            tails = list(_dollar_tails(quote, page, a.plan_name, charge[1]))
+            if not tails:
+                return False
+        else:
+            tails = list(quote_tails(quote, page, a.plan_name)) if a.plan_name else []
+        if tails:
+            if not _continued_rate_ok(after, tails, charge, asked, True):
+                return False
+        else:
+            for m in _CHARGE.finditer(around):
+                period = _RATE_PERIOD.match(around, m.end())
+                if period and charge in _charges(m[0]) and not _periods(period[1]) & asked:
+                    return False
+    return True
+
+
+def _bare_period_ok(
+    quote: str, number: str, a: FactAsk, page: Page, charge: tuple[Decimal, str]
+) -> bool:
     # An underscore-wrapped amount needs affirmative evidence of the rate.
     plain_amount = bool(_BARE_AMOUNT.search(quote))
     asked = _periods(a.question)
     if not asked:
         return plain_amount
     after = quote.partition(number)[2].replace("_", " ")
-    if suffix := _BARE_PERIOD.match(after):
+    if suffix := _RATE_PERIOD.match(after):
         return bool(_periods(suffix[1]) & asked)
+    tails = quote_tails(quote, page, a.plan_name) if a.plan_name else iter(())
+    return _continued_rate_ok(after, tails, charge, asked, plain_amount)
 
+
+def _continued_rate_ok(
+    after: str,
+    tails: Iterable[str],
+    charge: tuple[Decimal, str],
+    asked: set[str],
+    proven: bool,
+) -> bool:
     # The quote may stop after the amount or partway through "/user/year".
-    # Only continue it within the cell where this plan's quote actually ended.
-    proven = plain_amount
-    if a.plan_name:
-        for tail in table_quote_tails(quote, page, a.plan_name):
-            text = f"{after} {tail}".strip()
-            if not (period := _BARE_PERIOD.match(text)):
-                continue
-            if not _periods(period[1]) & asked:
+    for tail in tails:
+        text = f"{after} {tail}".strip()
+        text = text.upper()
+        if code := re.match(_CODE, text):
+            if code[0] != charge[1]:
                 return False
-            if period.end() == len(text):
-                proven = True
-            other = _OR_AMOUNT.match(text, period.end())
-            if (
-                other
-                and _read(other[1]) == _read(number)
-                and (alternative := _BARE_PERIOD.match(text, other.end()))
-                and not _periods(alternative[1]) & asked
-            ):
+            text = text[code.end() :]
+        if not (period := _RATE_PERIOD.match(text)):
+            continue
+        if not _periods(period[1]) & asked:
+            return False
+        if period.end() == len(text):
+            proven = True
+        pos = period.end()
+        # Scan the same cell or JSON value, regardless of the words joining two offers.
+        # A separately named service can have its own rate without qualifying this price.
+        for other in _NEXT_PRICE.finditer(text, pos):
+            between = text[pos : other.start()]
+            if _SEPARATE_CHARGE.search(between):
+                pos = other.end()
+                continue
+            if other["bare"]:
+                same = _read(other["bare"]) == charge[0]
+            else:
+                # An unrecognized prefix (including "or$" without a space) does not
+                # establish that this is a different currency. Require an explicit rate.
+                same = any(
+                    amount == charge[0] and currency in (None, charge[1])
+                    for amount, currency in _charges(other[0])
+                )
+            if alternative := _RATE_PERIOD.match(text, other.end()):
+                periods = _periods(alternative[1])
+                pos = alternative.end()
+            else:
+                # "or annual billing: $240" only names the period before the price.
+                periods = _periods(between)
+                pos = other.end()
+            if same and periods - asked:
                 return False
     return proven
 
@@ -532,6 +608,12 @@ def _money(
 ) -> Money | None:
     charge = (amount, currency)
     charges = _charges(quote)
+    # A row label and a marked price can be quoted without their separating pipe.
+    # Recover the full cell so the usual currency, size and trial checks still apply.
+    if not places and a.plan_name and (mark := _CHARGE.search(quote)) and mark.start():
+        if next(quote_tails(quote, page, a.plan_name), None) is not None:
+            split = quote[: mark.start()] + " | " + quote[mark.start() :]
+            around, places = _around(split, a.plan_name, page)
     if amount == 0 and re.search(r"\btrial\b", around, re.I):
         return None
     topic, asked = _topic(a), _asked(a)
@@ -541,7 +623,7 @@ def _money(
             charge in _charges(p.text) and _is_about(p, topic) and not _wrong_size(charge, asked, p)
             for p in places
         )
-        and not _wrong_period(charge, a.question, around)
+        and _marked_period_ok(charge, a, quote, around, page)
     )
     if not charges:
         # "Price (USD) | 25": one bare number, and the quote itself names the currency.
@@ -550,7 +632,7 @@ def _money(
             len(re.findall(_NUMBER, quote)) == len(bare) == 1
             and _read(bare[0]) == amount
             and _currency(quote) == currency
-            and _bare_period_ok(quote, bare[0], a, page)
+            and _bare_period_ok(quote, bare[0], a, page, charge)
             and (not topic or _mentions(quote, topic))
             and not _wrong_size(charge, asked, _Place(_visible(quote), []))
             and not any(_wrong_size(charge, asked, p) for p in places if bare[0] in p.text)

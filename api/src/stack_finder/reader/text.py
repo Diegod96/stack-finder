@@ -29,12 +29,37 @@ def plain(markdown: str) -> str:
     return _BULLET.sub("", html.unescape(_TAG.sub(" ", text)))
 
 
+def _token_text(markdown: str) -> str:
+    lines = (li for li in markdown.splitlines() if not ("|" in li and TABLE_RULE.match(li)))
+    return plain("\n".join(lines)).translate(_SAME).casefold()
+
+
 @lru_cache(maxsize=1024)
 def tokens(markdown: str) -> tuple[str, ...]:
     """Words, whole numbers and symbols. "$5" is never found inside "$50" or "$5.25"."""
-    lines = (li for li in markdown.splitlines() if not ("|" in li and TABLE_RULE.match(li)))
-    text = plain("\n".join(lines)).translate(_SAME).casefold()
-    return tuple(t for t in _TOKEN.findall(text) if t not in _FORMATTING)
+    return tuple(t for t in _TOKEN.findall(_token_text(markdown)) if t not in _FORMATTING)
+
+
+def price_tokens(markdown: str, start: int, stop: int | None = None) -> str:
+    """Keep attached currency prefixes intact. An article in "a $5 plan" is a separate word."""
+    text = _token_text(markdown)
+    matches = [m for m in _TOKEN.finditer(text) if m[0] not in _FORMATTING]
+    parts: list[str] = []
+    for i, token in enumerate(matches[start:stop], start):
+        if (
+            token[0] == "$"
+            and i
+            and matches[i - 1][0] not in {"or", "vs"}
+            and re.fullmatch("[a-z]{1,2}", matches[i - 1][0])
+        ):
+            gap = text[matches[i - 1].end() : token.start()]
+            if not gap.strip("*_~`"):
+                if parts:
+                    parts.pop()
+                parts.append(matches[i - 1][0] + "$")
+                continue
+        parts.append(token[0])
+    return " ".join(parts)
 
 
 def is_json(text: str) -> bool:

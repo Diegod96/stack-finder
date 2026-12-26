@@ -21,7 +21,7 @@ from ..stories import cleanup_expired_stories
 from . import store
 from .job import NOT_CHECKED, name_of, refresh_rates, run
 from .logos import save_logos
-from .read import says, where_it_was
+from .read import says, source_says, where_it_was
 from .vendors import PRICE_PARTS, Listing, Slot, facts, listings, money, shown, with_facts
 
 # Its text is only there after JavaScript has run. The site exists for tests like this one.
@@ -151,11 +151,12 @@ async def _correct(args: argparse.Namespace) -> None:
     if not listing or not source:
         raise CommandError("The plan and the page must both be in lists/")
     async with connect(database_url()) as conn, page_reader(conn):
-        await store.adopt_file(conn, listing)
         version = (await store.published(conn, listing.product.id)).get(args.plan)
+        listed = next((p for p in listing.product.plans if p.id == args.plan), None)
+        current = store.current_plan(listing, listed, version) if listed else None
         slot = Slot("price", args.price)
-        old = dict(facts(version.plan)).get(slot) if version else None
-        if not version or not isinstance(old, MoneyFact):
+        old = dict(facts(current)).get(slot) if current else None
+        if not current or not isinstance(old, MoneyFact):
             raise CommandError(f"There is no price {args.price} on {args.plan}")
         if not says(args.quote, args.amount, args.currency):
             raise CommandError(f"The quote does not say {args.amount} {args.currency}")
@@ -167,9 +168,12 @@ async def _correct(args: argparse.Namespace) -> None:
         for e in (old if old.evidence else _in_file(listing, args.plan, slot)).evidence:
             if e.url == page.url:
                 page = where_it_was(page, e)
-        found = check_quote(args.quote, page, listing.under.get((args.plan, slot)))
+        under = listing.under.get((args.plan, slot))
+        found = check_quote(args.quote, page, under)
         if not found.ok:
             raise CommandError(f"The quote does not prove it: {found.problem}")
+        if not source_says(args.quote, args.amount, args.currency, page, under):
+            raise CommandError(f"The page does not say {args.amount} {args.currency}")
         rates = {} if args.currency == "USD" else await refresh_rates(conn)
         proof = Evidence(
             quote=args.quote, url=page.url, section=found.section, checked_at=page.fetched_at
@@ -180,6 +184,11 @@ async def _correct(args: argparse.Namespace) -> None:
             evidence=[proof],
             note=old.note,
         )
+        # Adopting a changed file can publish plans. Wait until the evidence has passed.
+        await store.adopt_file(conn, listing)
+        version = (await store.published(conn, listing.product.id)).get(args.plan)
+        if not version or version.plan != current:
+            raise CommandError("The plan changed in the meantime. Try again")
         plan = with_facts(version.plan, {slot: fact})
         if not await store.publish(conn, plan, replacing=version, by_person=True):
             raise CommandError("The plan changed in the meantime. Try again")
