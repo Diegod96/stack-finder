@@ -222,3 +222,28 @@ def test_another_plan_nearby_is_not_this_plan(text: str, quote: str, plan: str) 
 def test_a_subheading_that_only_describes_the_plan_still_counts() -> None:
     text = "## Pro\n\n### What's included\n\n- 5 seats\n- 10 GB\n"
     assert check_quote("10 GB", page(text), "Pro").ok
+
+
+def test_repeated_quotes_can_belong_to_a_later_sentence() -> None:
+    text = "## Pro\n" + "Pro Plus costs money. " * 100
+    assert check_quote("costs", page(text), "Pro").problem == "wrong_plan"
+    assert check_quote("costs", page(text + "Pro costs less."), "Pro").section == "Pro"
+
+
+@pytest.mark.parametrize(
+    ("body", "ok"),
+    [
+        ("Intro. Pro Plus Legacy costs more.", False),
+        ("Intro! Pro Plus\nLegacy costs more.", False),
+        ("Intro? Pro Plus Legacy\n\nCosts more.", True),
+        ("Intro. Costs more on Pro Plus", True),
+    ],
+)
+def test_multiword_plan_in_prose(body: str, ok: bool) -> None:
+    assert check_quote("costs more", page("## Pro Plus\n" + body), "Pro Plus").ok is ok
+
+
+def test_quote_spanning_sentences_checks_both_for_other_plans() -> None:
+    text = "## Pro\nIntro. Pro Plus costs more. Support is included."
+    assert check_quote("more. Support", page(text), "Pro").problem == "wrong_plan"
+    assert check_quote("Support", page(text), "Pro").ok
