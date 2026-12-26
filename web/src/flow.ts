@@ -51,7 +51,13 @@ export type Flow =
       offline: boolean;
       error?: string;
     }
-  | { step: "report"; report: Report; setup?: Setup };
+  | { step: "report"; report: Report; runId?: string; setup?: Setup };
+
+/** Leaving during a POST can lose the only copy of the run ID. */
+export function busy(flow: Flow): boolean {
+  return flow.step === "reading" || (flow.step === "setup" && flow.starting) ||
+    (flow.step === "running" && !flow.error && (!flow.run || flow.run.status === "running"));
+}
 
 export type FlowApi = {
   createProject(source: ProjectSource, signal: AbortSignal): Promise<Project>;
@@ -181,7 +187,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         const run = await api.getRun(runId, signal);
         if (signal.aborted) return;
         if (run.status === "done" && run.report) {
-          return set({ step: "report", report: run.report, setup });
+          return set({ step: "report", report: run.report, runId, setup });
         }
         const error = run.status === "done" ? "The run finished, but its report is missing." : undefined;
         set({ step: "running", runId, run, setup, offline: false, error });
@@ -214,6 +220,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     },
 
     async readProject(text: string) {
+      if (busy(flow)) return;
       if (!text.trim()) {
         // An empty box never replaces a run or a report that is on the page.
         if (flow.step === "start") set({ step: "start", error: "Paste a link or describe your project first." });
@@ -226,6 +233,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
           api.createProject(toSource(text), signal),
           api.getCategories(signal),
         ]);
+        if (!categories.length) throw new Error("There are no tools available to compare yet.");
         const sizes = await api.getSizes(project.id, categories[0], signal);
         if (signal.aborted) return;
         const setup: Setup = {
@@ -247,6 +255,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     },
 
     async openDemo() {
+      if (busy(flow)) return;
       const signal = begin();
       set({ step: "reading", what: "demo" });
       try {
@@ -302,6 +311,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
 
     /** Back to the needs and tools, with every edit kept, also those made in the report. */
     back(edits?: Pick<Setup, "needs" | "sizes" | "size">) {
+      if (busy(flow)) return;
       if ((flow.step !== "running" && flow.step !== "report") || !flow.setup) return;
       const before = flow.setup;
       const setup = { ...before, ...edits };
@@ -310,8 +320,9 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         const all = before.sizes.find((s) => s.name === size.name);
         return { ...size, usage: { ...all?.usage, ...size.usage } };
       });
+      const unsure = flow.step === "running" && flow.run?.status === "running";
       begin();
-      set({ step: "setup", setup, starting: false });
+      set({ step: "setup", setup, starting: false, unsure });
     },
   };
 }

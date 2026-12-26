@@ -6,10 +6,27 @@ import { ProgressView } from "@/components/progress";
 import { ReportView } from "@/components/report-view";
 import { SetupView } from "@/components/setup";
 import { Icon } from "@/components/ui";
-import { createFlow, sizesFor, toSource, type Flow } from "@/flow";
+import { busy, createFlow, sizesFor, toSource, type Flow } from "@/flow";
 
 const KINDS = { github: "GitHub link", site: "Live site", description: "Description" };
-const START: Flow = { step: "start" };
+const READING = {
+  github: "Reading public project files…",
+  site: "Reading site metadata…",
+  description: "Reading your description…",
+};
+
+function route(flow: Flow) {
+  const id = flow.step === "running" || flow.step === "report" ? flow.runId : undefined;
+  if (id) return `?run=${encodeURIComponent(id)}`;
+  if (flow.step === "report" || (flow.step === "reading" && flow.what === "demo")) return "?demo=1";
+  return "";
+}
+
+function currentRoute() {
+  const query = new URLSearchParams(location.search);
+  const run = query.get("run");
+  return run ? `?run=${encodeURIComponent(run)}` : query.get("demo") === "1" ? "?demo=1" : "";
+}
 
 function toggleTheme() {
   const root = document.documentElement;
@@ -21,29 +38,59 @@ function toggleTheme() {
 
 export default function Home() {
   const [control] = useState(() => createFlow(api));
-  const flow = useSyncExternalStore(control.subscribe, control.get, () => START);
+  const flow = useSyncExternalStore<Flow | null>(control.subscribe, control.get, () => null);
   const [text, setText] = useState("");
+  const [previousRun, setPreviousRun] = useState("");
 
-  // The run's id is in the address, so a reload in the middle of a run finds it again.
+  // Only saved run IDs and the public demo go into history. Back and Forward never start research.
   useEffect(() => {
-    const id = new URLSearchParams(location.search).get("run");
-    if (id) control.resume(id);
-    return () => control.reset();
+    function restore() {
+      const current = control.get();
+      if (currentRoute() === route(current)) return;
+      if (current.step === "setup" && current.starting) {
+        history.pushState(null, "", location.pathname);
+        return;
+      }
+      const target = currentRoute();
+      if (current.step === "running" && busy(current)) setPreviousRun(route(current));
+      else setPreviousRun((previous) => previous === target ? "" : previous);
+      control.reset();
+      const id = new URLSearchParams(location.search).get("run");
+      if (id) void control.resume(id);
+      else if (target === "?demo=1") void control.openDemo();
+    }
+    restore();
+    window.addEventListener("popstate", restore);
+    return () => {
+      window.removeEventListener("popstate", restore);
+      control.reset();
+    };
   }, [control]);
-  const runId =
-    flow.step === "running" ? flow.runId : flow.step === "report" && flow.report.id !== "demo" ? flow.report.id : null;
+
   useEffect(() => {
-    if (flow === START || (flow.step === "start" && !flow.error)) return;
-    history.replaceState(null, "", runId ? `?run=${encodeURIComponent(runId)}` : location.pathname);
-  }, [flow, runId]);
+    if (!flow || flow !== control.get() || (flow.step === "reading" && flow.what === "demo")) return;
+    if (flow.step === "start" && flow.error && currentRoute() === "?demo=1") {
+      history.replaceState(null, "", location.pathname);
+      return;
+    }
+    const next = route(flow);
+    if (currentRoute() !== next) history.pushState(null, "", next || location.pathname);
+  }, [flow, control]);
 
-  function startAgain() {
-    history.replaceState(null, "", location.pathname);
-    control.reset();
-  }
+  const starting = flow?.step === "setup" && flow.starting;
+  useEffect(() => {
+    if (!starting) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [starting]);
 
+  if (!flow) return <main className="frame" role="status">Opening Stack Finder…</main>;
   const reading = flow.step === "reading" ? flow.what : null;
-  const busy = !!reading || (flow.step === "setup" && flow.starting);
+  const locked = busy(flow);
   return (
     <>
       <header className="top">
@@ -67,6 +114,8 @@ export default function Home() {
               <input
                 id="project"
                 required
+                disabled={locked}
+                aria-describedby={flow.step === "start" ? "project-use" : undefined}
                 maxLength={20000}
                 autoComplete="off"
                 spellCheck={false}
@@ -76,11 +125,15 @@ export default function Home() {
               />
               {text.trim() && <span className="badge">{KINDS[toSource(text).kind]}</span>}
             </span>
-            <button className="primary" disabled={busy}>
+            <button
+              className={flow.step === "start" ? "primary" : undefined}
+              disabled={locked}
+              aria-busy={reading === "project"}
+            >
               {reading === "project" ? "Reading" : "Read project"}
             </button>
           </form>
-          <button type="button" onClick={control.openDemo} disabled={busy}>
+          <button type="button" onClick={control.openDemo} disabled={locked} aria-busy={reading === "demo"}>
             {reading === "demo" ? "Opening" : "Open the demo"}
           </button>
           <button type="button" className="ghost" onClick={toggleTheme} aria-label="Switch between light and dark">
@@ -89,12 +142,17 @@ export default function Home() {
         </div>
       </header>
       <main className="frame">
+        {previousRun && !locked && route(flow) !== previousRun && (
+          <p className="change warn">
+            <a href={previousRun}>Check the earlier run</a> before starting another. Research may still be in progress.
+          </p>
+        )}
         {flow.step === "start" && flow.error && <p role="alert" className="change bad">{flow.error}</p>}
         {reading && (
           <p role="status" className="card pad">
             {reading === "demo"
               ? "Opening the demo, a recorded run of a real project"
-              : "Reading your project. We only read a few files, and never run any code."}
+              : READING[toSource(text).kind]}
           </p>
         )}
         {flow.step === "start" && <Welcome />}
@@ -117,7 +175,7 @@ export default function Home() {
             flow={flow}
             onBack={() => control.back()}
             onRetry={() => control.resume(flow.runId)}
-            onReset={startAgain}
+            onReset={control.reset}
           />
         )}
         {flow.step === "report" && (
@@ -143,8 +201,8 @@ function Welcome() {
       </p>
       <ol>
         <li>
-          <strong>Paste your project</strong>
-          <span>A public GitHub link, a live site or a few words about it.</span>
+          <strong>Describe your project</strong>
+          <span id="project-use">We read public GitHub files, site metadata or your description and save the project. We never run your code.</span>
         </li>
         <li>
           <strong>Check what it needs</strong>
@@ -155,7 +213,6 @@ function Welcome() {
           <span>With its cost, the runner-up and what would change it.</span>
         </li>
       </ol>
-      <p className="sub">Just looking? Open the demo. It is a recorded run of a real project.</p>
     </section>
   );
 }

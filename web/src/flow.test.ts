@@ -271,3 +271,55 @@ test("only kinds with tools are offered, and a run gets only its own amounts", a
   assert.equal(size.usage.emails.value, 7);
   assert.deepEqual(size.usage.storage_gb, setup.sizes.find((s) => s.name === size.name)!.usage.storage_gb);
 });
+
+test("project and demo actions cannot interrupt a start or active research, even offline", async () => {
+  for (const action of ["demo", "project"] as const) {
+    const { flow, sent } = world({}, [new Error("offline"), run(), run({ status: "done", report })]);
+    await flow.readProject("words");
+    const seen: string[] = [];
+    flow.subscribe(() => {
+      const state = flow.get();
+      if ((state.step === "setup" && state.starting) || state.step === "running") {
+        seen.push(state.step === "setup" ? "starting" : state.offline ? "offline" : state.runId);
+        if (action === "demo") void flow.openDemo();
+        else void flow.readProject("another project");
+        void flow.startRun();
+      }
+    });
+    await flow.startRun();
+    assert.deepEqual(seen, ["starting", "r1", "offline", "r1"]);
+    assert.equal(sent.length, 1);
+    at(flow, "report");
+  }
+});
+
+test("checking a missing run again only looks it up and keeps the requested run link", async () => {
+  const { flow, sent } = world({}, [problem(404, "Missing"), run({ status: "done", report })]);
+  await flow.resume("r1");
+  assert.equal(at(flow, "running").run, undefined);
+  await flow.resume("r1");
+  assert.equal(at(flow, "report").runId, "r1");
+  assert.equal(sent.length, 0);
+});
+
+test("a missing lookup after acceptance keeps the spending warning when returning to setup", async () => {
+  const { flow, sent } = world({}, [problem(404, "Missing")]);
+  await flow.readProject("words");
+  await flow.startRun();
+  assert.equal(at(flow, "running").runId, "r1");
+  flow.back();
+  assert.equal(at(flow, "setup").unsure, true);
+  assert.equal(sent.length, 1);
+});
+
+test("an empty catalog makes no size request or run", async () => {
+  let requested = false;
+  const { flow, sent } = world({
+    getCategories: async () => [],
+    getSizes: async () => { requested = true; return []; },
+  });
+  await flow.readProject("words");
+  assert.match(at(flow, "start").error!, /no tools available/);
+  assert.equal(requested, false);
+  assert.equal(sent.length, 0);
+});

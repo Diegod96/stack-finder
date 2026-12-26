@@ -24,7 +24,9 @@ const nameOf = (side: Side) => (side === "needs_met" ? "Needs met" : METRICS[sid
 /** Beside the lines of the chart, where only a short label fits. */
 function mark(side: Side, value: number): string {
   if (side === "needs_met" || !value) return number(value);
-  if (side.endsWith("_gb")) return amount(side, value);
+  if (side.endsWith("_gb")) {
+    return `${new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 3 }).format(value)} GB`;
+  }
   if (side === "prompt_ktok") value *= 1000;
   return new Intl.NumberFormat("en-US", { notation: "compact" }).format(value);
 }
@@ -46,15 +48,24 @@ function verdict(dot: Dot): string {
 
 export function Chart(props: {
   products: Product[];
+  reportId: string;
   decision: Decision;
-  onProof: (planId: string, column: string) => void;
+  onProof: (planId: string, column: string, origin: HTMLButtonElement) => void;
 }) {
   const { products, decision } = props;
   const sides = ABOUT[decision.inputs.category].chart;
-  const [side, setSide] = useState<Side>(sides[0]);
+  const metricKey = `chart:${props.reportId}`;
+  const [side, setSide] = useState<Side>(() => {
+    try {
+      return sides.find((s) => s === sessionStorage.getItem(metricKey)) ?? sides[0];
+    } catch {
+      return sides[0];
+    }
+  });
   const [chosen, setChosen] = useState<string>();
   const dots: Dot[] = [];
   const out: { row: PlanResult; why: string; column: string }[] = [];
+  const must = new Set(decision.inputs.needs.filter((n) => n.level === "must").map((n) => n.id));
   for (const row of decision.results) {
     const point = row.chart?.[side];
     const { product, plan } = findPlan(products, row.plan_id);
@@ -74,18 +85,23 @@ export function Chart(props: {
       out.push({
         row,
         why: metered ? `You pay for all ${what}, so there is no set amount to plot.` : `No ${what} amount is stated.`,
-        column: side,
+        column: side === "needs_met" ? "result" : side,
       });
     } else {
-      const must = decision.inputs.needs.filter((n) => n.level === "must").map((n) => n.id);
       // The proof that rules it out, not a fact that is only unknown.
       const wanted = row.status === "fails" ? "fail" : "unknown";
-      const blocked = row.checks.find((c) => c.status === wanted && must.includes(c.need_id));
+      const blocked = row.checks.find((c) => c.status === wanted && must.has(c.need_id));
       const column = row.status === "price_too_old" ? "age" : blocked ? `need:${blocked.need_id}` : "result";
       out.push({ row, why: row.reasons.join(" "), column });
     }
   }
   const active = dots.find((d) => d.id === chosen) ?? dots.find((d) => d.id === decision.pick) ?? dots[0];
+  const samePoint = dots.filter((d) => d.cost === active.cost && d.gets === active.gets);
+  const counts = (Object.keys(RESULTS) as PlanResult["status"][]).map((status) => {
+    const count = out.filter(({ row }) => row.status === status).length;
+    const reason = status === "fits" ? "without a plotted amount" : RESULTS[status].toLowerCase();
+    return count ? `${count} ${reason}` : "";
+  }).filter(Boolean);
   return (
     <section className="card pad" aria-labelledby="value">
       <div className="spread">
@@ -93,7 +109,7 @@ export function Chart(props: {
           <h2 id="value">Best buys</h2>
           <p className="sub">
             {dots.length} of {decision.results.length} plans plotted. No other plan on the chart costs less than a
-            best buy and gives as much.
+            best buy and gives as much. Use arrow keys to explore points or the plan list.
           </p>
         </div>
         {sides.length > 1 && (
@@ -103,7 +119,14 @@ export function Chart(props: {
             name="side"
             value={side}
             options={sides.map((value) => ({ value, label: nameOf(value) }))}
-            onChange={setSide}
+            onChange={(next) => {
+              setSide(next);
+              try {
+                sessionStorage.setItem(metricKey, next);
+              } catch {
+                // Chart selection still works when tab storage is disabled.
+              }
+            }}
           />
         )}
       </div>
@@ -126,10 +149,28 @@ export function Chart(props: {
                   : `That is above the cheapest plan on the chart with at least ${gives(side, active.gets)}.`}
               </p>
             </div>
+            {samePoint.length > 1 && (
+              <div className="row">
+                <span>{samePoint.length} plans share this point</span>
+                {samePoint.map((d) => (
+                  <button type="button" key={d.id} className="small" aria-pressed={d === active} onClick={() => setChosen(d.id)}>
+                    {d.name}
+                  </button>
+                ))}
+              </div>
+            )}
             <ul className="dots" aria-label="Plans on the chart">
-              {dots.map((d) => (
+              {dots.map((d, index) => (
                 <li key={d.id}>
-                  <button type="button" aria-pressed={d === active} onClick={() => setChosen(d.id)}>
+                  <button type="button" aria-pressed={d === active} onClick={() => setChosen(d.id)}
+                    tabIndex={d === active ? 0 : -1}
+                    onKeyDown={(e) => {
+                      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                      e.preventDefault();
+                      const next = (index + (e.key === "ArrowUp" ? -1 : 1) + dots.length) % dots.length;
+                      setChosen(dots[next].id);
+                      e.currentTarget.closest("ul")!.querySelectorAll("button")[next].focus();
+                    }}>
                     <Logo product={d.product} />
                     <span>{d.name}</span>
                     <span className="nums">
@@ -148,8 +189,8 @@ export function Chart(props: {
         <p className="empty">No plan can be plotted here. The reasons are below.</p>
       )}
       {out.length > 0 && (
-        <div className="left-out" id="left-out">
-          <h3>Not on the chart ({out.length})</h3>
+        <details className="left-out" id="left-out">
+          <summary>Not on the chart ({out.length}) · {counts.join(", ")}</summary>
           <ul>
             {out.map(({ row, why, column }) => {
               const { product, plan } = findPlan(products, row.plan_id);
@@ -169,15 +210,16 @@ export function Chart(props: {
                     </span>{" "}
                     {why}
                   </span>
-                  <button type="button" className="link" onClick={() => props.onProof(row.plan_id, column)}>
+                  <button type="button" className="link" onClick={(e) => props.onProof(row.plan_id, column, e.currentTarget)}>
                     See proof<span className="sr"> for {planName(products, row.plan_id)}</span>
                   </button>
                 </li>
               );
             })}
           </ul>
-        </div>
+        </details>
       )}
+      <a href="#plans">Compare all plans</a>
     </section>
   );
 }
@@ -229,8 +271,9 @@ function Plot(props: {
   const named = [...line.filter((d) => d.id === pick), ...line.filter((d) => d.id !== pick)];
   for (const d of named) {
     const text = d.id === pick ? `Pick: ${d.name}` : d.name;
-    const long = text.length * 6.8;
-    const left = Math.min(Math.max(2, x(d.cost) - long - 6), width - long);
+    const long = text.length * 8;
+    if (long + PAD.left + 8 > width) continue;
+    const left = Math.min(Math.max(PAD.left, x(d.cost) - long - 6), width - long - 4);
     const label = { text, left, right: left + long, y: y(d.gets) - 17 };
     const clash = names.some(
       (n) => Math.abs(n.y - label.y) < 17 && n.left < label.right + 6 && label.left < n.right + 6,
@@ -238,11 +281,17 @@ function Plot(props: {
     if (!clash) names.push(label);
   }
 
-  // The gap is the API's own "extra you pay", drawn back from the plan it belongs to.
-  const marked = dots.find((d) => d.id === shown) ?? props.active;
+  // Plans at the same coordinates share a target. Activation cycles through them.
+  const groups = new Map<string, Dot[]>();
+  for (const dot of dots) {
+    const key = `${dot.cost}:${dot.gets}`;
+    groups.set(key, [...(groups.get(key) ?? []), dot]);
+  }
+  const active = dots.find((d) => d.id === shown);
+  const marked = active ?? props.active;
+  // Draw the API’s “extra you pay” back from the plan it belongs to.
   const gap = marked.best ? null : { from: x(marked.cost - marked.extra), to: x(marked.cost), y: y(marked.gets) };
 
-  const active = dots.find((d) => d.id === shown);
   const near = active
     ? dots.filter(
         (d) => Math.abs(x(d.cost) - x(active.cost)) < 8 && Math.abs(y(d.gets) - y(active.gets)) < 8,
@@ -293,36 +342,51 @@ function Plot(props: {
                 </text>
               ))}
             </g>
-            {[...dots]
-              .sort((a, b) => Number(a.best) - Number(b.best))
-              .map((d) => (
-                <g
-                  key={d.id}
-                  className="point"
-                  tabIndex={0}
-                  role="button"
-                  aria-label={`${d.name}: ${gives(side, d.gets)}, ${money(d.cost)} a month. ${verdict(d)}`}
-                  aria-pressed={d === props.active}
-                  onClick={() => props.onChoose(d.id)}
-                  onKeyDown={(e) => {
-                    if (e.key !== "Enter" && e.key !== " ") return;
-                    e.preventDefault();
-                    props.onChoose(d.id);
-                  }}
-                  onPointerEnter={() => setShown(d.id)}
-                  onPointerLeave={() => setShown(undefined)}
-                  onFocus={() => setShown(d.id)}
-                  onBlur={() => setShown(undefined)}
-                >
-                  <circle cx={x(d.cost)} cy={y(d.gets)} r={14} fill="transparent" />
-                  <circle
-                    className={d.best ? "dot-mark best" : "dot-mark"}
-                    cx={x(d.cost)}
-                    cy={y(d.gets)}
-                    r={d.best ? 6.5 : 5}
-                  />
-                </g>
-              ))}
+            {[...groups.values()]
+              .sort(([a], [b]) => Number(a.best) - Number(b.best))
+              .map((group, index, points) => {
+                const d = group[0];
+                const selected = group.includes(props.active);
+                const choose = () => props.onChoose(group[(group.indexOf(props.active) + 1) % group.length].id);
+                return (
+                  <g
+                    key={d.id}
+                    className="point"
+                    tabIndex={selected ? 0 : -1}
+                    role="button"
+                    aria-label={`${group.map((item) => item.name).join(", ")}: ${gives(side, d.gets)}, ${money(d.cost)} a month. ${verdict(d)}`}
+                    aria-pressed={selected}
+                    onClick={choose}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        choose();
+                      } else if (["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp"].includes(e.key)) {
+                        e.preventDefault();
+                        const delta = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1;
+                        const next = (index + delta + points.length) % points.length;
+                        props.onChoose(points[next][0].id);
+                        e.currentTarget.ownerSVGElement!.querySelectorAll<SVGGElement>(".point")[next].focus();
+                      }
+                    }}
+                    onPointerEnter={() => setShown(d.id)}
+                    onPointerLeave={() => setShown(undefined)}
+                    onFocus={() => setShown(d.id)}
+                    onBlur={() => setShown(undefined)}
+                  >
+                    <circle cx={x(d.cost)} cy={y(d.gets)} r={14} fill="transparent" />
+                    <circle
+                      className={d.best ? "dot-mark best" : "dot-mark"}
+                      cx={x(d.cost)}
+                      cy={y(d.gets)}
+                      r={d.best ? 6.5 : 5}
+                    />
+                    {group.length > 1 && (
+                      <text x={x(d.cost) + 8} y={y(d.gets) - 7}>{group.length}</text>
+                    )}
+                  </g>
+                );
+              })}
           </svg>
         )}
         {active && (
@@ -330,6 +394,8 @@ function Plot(props: {
             className="pop"
             aria-hidden="true"
             style={{
+              maxWidth: "100%",
+              overflowWrap: "anywhere",
               left: Math.max(0, Math.min(width - 230, x(active.cost) - 115)),
               ...(y(active.gets) > HEIGHT / 2
                 ? { bottom: HEIGHT - y(active.gets) + 16 }

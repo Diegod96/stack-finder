@@ -30,7 +30,7 @@ import { RESULT_ICONS } from "./chart";
 import { Icon, Logo, Out, Status } from "./ui";
 
 /** One open cell. `jump` is new each time a link elsewhere on the page asks for it. */
-export type OpenCell = { planId: string; column: string; jump: number };
+export type OpenCell = { planId: string; column: string; jump: number; origin?: HTMLButtonElement };
 
 type Column =
   | { id: string; title: string; kind: "result" }
@@ -125,19 +125,20 @@ export function PlanTable(props: {
   const opener = useRef<HTMLButtonElement>(null);
   const [hidden, setHidden] = useState(0);
   const [passed, setPassed] = useState(0);
-  const jump = open?.jump ?? 0;
+  const jump = open?.jump;
 
-  // A "See proof" link somewhere else on the page brings the person here.
+  // Focus the proof itself so the next Tab reaches Close instead of the rest of the row.
   useEffect(() => {
-    if (!jump) return;
+    if (jump === undefined) return;
     const box = scroll.current;
     const cell = opener.current;
     if (!cell) return;
     if (box) box.scrollLeft = cell.parentElement!.offsetLeft - box.querySelector("th")!.offsetWidth - 8;
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    cell.focus({ preventScroll: true });
-    cell.scrollIntoView({ block: "center", inline: "nearest", behavior: still ? "auto" : "smooth" });
-  }, [jump]);
+    const target = document.getElementById("proof-title") ?? cell;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "center", inline: "nearest", behavior: still ? "auto" : "smooth" });
+  }, [jump, open?.planId, open?.column, narrow]);
 
   // Another size is a new answer, so the results and costs come back into view.
   const size = decision.inputs.size.name;
@@ -182,7 +183,9 @@ export function PlanTable(props: {
   }
 
   function close() {
-    opener.current?.focus({ preventScroll: true });
+    const target = open?.origin?.isConnected ? open.origin : opener.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center", inline: "nearest" });
     onOpen(undefined);
   }
 
@@ -193,32 +196,33 @@ export function PlanTable(props: {
   useEffect(() => {
     if (gone) onOpen(undefined);
   }, [gone, onOpen]);
+  const warnings = new Map<string, string[]>();
+  for (const row of decision.results) {
+    const old = oldPrice(row);
+    if (!old) continue;
+    const checked = findPlan(products, row.plan_id).plan.prices_checked_at;
+    const label = checked ? `${old}, checked ${day(checked)}` : old;
+    warnings.set(label, [...(warnings.get(label) ?? []), planName(products, row.plan_id)]);
+  }
   const shared = { report, decision, columns, open, opener, onOpen, onClose: close };
   return (
     <section className="card" aria-labelledby="plans">
       <div className="pad">
-        <h2 id="plans">Compare all plans</h2>
+        <h2 id="plans" tabIndex={-1}>Compare all plans</h2>
+        <a href="#after-plans">Skip comparison</a>
         <p className="sub">
-          {fits} of {decision.results.length} plans fit. We compared {products.map((p) => p.name).join(", ")}.{" "}
+          {fits} of {decision.results.length} plans fit.{" "}
           {narrow
             ? "Open a plan to see its facts, then a fact to see the vendor’s own words."
-            : "Open any cell to see your need beside the vendor’s own words."}
+            : "Select a value for its source. Use arrow keys to move between values."}
           {unset && " Budget is not set."}
         </p>
-        {decision.results.map((row) => {
-          const old = oldPrice(row);
-          return (
-            old && (
-              <p key={row.plan_id} className="aged">
-                <Icon name="clock" />
-                <span>
-                  <strong>{planName(products, row.plan_id)}:</strong> {old.toLowerCase()}. After 30 days a plan
-                  cannot be picked.
-                </span>
-              </p>
-            )
-          );
-        })}
+        {warnings.size > 0 && (
+          <details>
+            <summary className="warning">Older prices ({[...warnings.values()].flat().length} plans). Prices over 30 days old are ineligible at evaluation.</summary>
+            {[...warnings].map(([label, names]) => <p key={label}>{label}: {names.join(", ")}</p>)}
+          </details>
+        )}
         <div className="table-key">
           <ul className="key">
             <li><Status status="verified">: quote found on the vendor’s page</Status></li>
@@ -256,6 +260,9 @@ export function PlanTable(props: {
 function WideTable(props: Shared & { passed: number; onFirst: () => void }) {
   const { report, decision, columns, open, opener, onOpen, onClose, passed } = props;
   const { products } = report;
+  const [position, setPosition] = useState({ row: 0, col: 0 });
+  const currentRow = Math.min(position.row, decision.results.length - 1);
+  const currentColumn = Math.min(position.col, columns.length - 1);
   return (
     <table className="plans">
       <thead>
@@ -277,7 +284,7 @@ function WideTable(props: Shared & { passed: number; onFirst: () => void }) {
         </tr>
       </thead>
       <tbody>
-        {decision.results.map((row) => {
+        {decision.results.map((row, rowIndex) => {
           const { plan, product } = findPlan(products, row.plan_id);
           const shown = open?.planId === row.plan_id ? columns.find((c) => c.id === open.column) : undefined;
           return (
@@ -293,7 +300,7 @@ function WideTable(props: Shared & { passed: number; onFirst: () => void }) {
                     </span>
                   </span>
                 </th>
-                {columns.map((column) => {
+                {columns.map((column, colIndex) => {
                   const here = shown === column;
                   return (
                     <td key={column.id}>
@@ -301,6 +308,27 @@ function WideTable(props: Shared & { passed: number; onFirst: () => void }) {
                         type="button"
                         ref={here ? opener : undefined}
                         className="cell"
+                        title={column.title}
+                        tabIndex={rowIndex === currentRow && colIndex === currentColumn ? 0 : -1}
+                        onFocus={(e) => {
+                          setPosition({ row: rowIndex, col: colIndex });
+                          const box = e.currentTarget.closest(".scroll")!;
+                          const left = box.querySelector("th")!.getBoundingClientRect().right;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          if (rect.left < left) box.scrollLeft -= left - rect.left + 4;
+                          else if (rect.right > box.getBoundingClientRect().right - 30) {
+                            box.scrollLeft += rect.right - box.getBoundingClientRect().right + 30;
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape" && here) return onClose();
+                          const dx = Number(e.key === "ArrowRight") - Number(e.key === "ArrowLeft");
+                          const dy = Number(e.key === "ArrowDown") - Number(e.key === "ArrowUp");
+                          if ((!dx && !dy) || e.altKey || e.ctrlKey || e.metaKey) return;
+                          e.preventDefault();
+                          const rows = e.currentTarget.closest("tbody")!.querySelectorAll("tr:not(.proof-row)");
+                          rows[rowIndex + dy]?.querySelectorAll<HTMLButtonElement>(".cell")[colIndex + dx]?.focus();
+                        }}
                         aria-expanded={here}
                         aria-controls={here ? "proof" : undefined}
                         onClick={() =>
@@ -392,6 +420,7 @@ function PlanList({ report, decision, columns, open, opener, onOpen, onClose }: 
                         type="button"
                         ref={here ? opener : undefined}
                         className="fact"
+                        onKeyDown={(e) => e.key === "Escape" && here && onClose()}
                         aria-expanded={here}
                         aria-controls={here ? "proof" : undefined}
                         onClick={() => onOpen(here ? undefined : { planId: id, column: column.id, jump: 0 })}
@@ -463,15 +492,11 @@ function Proof(props: {
 }) {
   const { row, column, report, decision, onClose } = props;
   const cell = cellFor(column, row, report);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  });
   return (
-    <div id="proof" className="proof" role="region" aria-label="Proof">
+    <div id="proof" className="proof" role="region" aria-labelledby="proof-title"
+      onKeyDown={(e) => e.key === "Escape" && onClose()}>
       <div className="spread">
-        <h3>
+        <h3 id="proof-title" tabIndex={-1}>
           {planName(report.products, row.plan_id)}: {column.title}
         </h3>
         <button type="button" className="small" onClick={onClose}>
@@ -502,7 +527,7 @@ function Proof(props: {
             <p key={n}>{n}</p>
           ))}
           {column.kind === "result"
-            ? !cell.notes.length && <p>Every must-have is proven, and the prices are recent enough.</p>
+            ? !cell.notes.length && <p>At evaluation, every must-have was proven and prices were recent enough.</p>
             : !cell.quotes.length && <p className="sub">There is no quote to show.</p>}
         </section>
       </div>
@@ -555,7 +580,7 @@ function ProjectSide({ column, row, decision }: { column: Column; row: PlanResul
   if (column.kind === "age") {
     return (
       <>
-        <p className="lead">{row.price_age_days == null ? "Never checked" : (oldPrice(row) ?? "Checked in the last 7 days")}</p>
+        <p className="lead">{row.price_age_days == null ? "Never checked" : (oldPrice(row) ?? "Checked within 7 days of evaluation")}</p>
         <p>We warn you after 7 days. After 30 days a plan cannot be picked until its price is checked again.</p>
       </>
     );

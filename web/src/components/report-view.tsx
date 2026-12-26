@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { decide, type DecisionInputs, type Need, type Report, type Size } from "@/api";
-import { amount, day, headline, LEVELS, METRICS, money, planName } from "@/facts";
+import { amount, changeFeedback, day, headline, LEVELS, METRICS, money, planName } from "@/facts";
 import { ABOUT } from "@/categories";
 import { decisionMarkdown } from "@/markdown";
 import { askWhatIf, type WhatIf } from "@/what-if";
@@ -32,8 +32,33 @@ export function ReportView(props: {
     return { inputs, sizes: (props.sizes ?? report.sizes).map((s) => (s.name === inputs.size.name ? inputs.size : s)) };
   });
   const [choices, setChoices] = useState(first);
+  const [confirmed, setConfirmed] = useState({ choices: first, past: [] as Choices[] });
+  const storageKey = `scenario:${report.id}:${report.created_at}`;
+  const [saved, setSaved] = useState<Choices | null>(() => {
+    try {
+      const stored = sessionStorage.getItem(storageKey);
+      if (!stored) return null;
+      const copy: Choices = JSON.parse(stored);
+      if (copy.inputs.category !== first.inputs.category || !Array.isArray(copy.inputs.needs)) return null;
+      if (!first.sizes.every((size) => copy.sizes.some((s) => s.name === size.name && s.usage))) return null;
+      return copy;
+    } catch {
+      return null;
+    }
+  });
+  const [storageError, setStorageError] = useState(false);
+  function remember(value: Choices | null) {
+    try {
+      if (value) sessionStorage.setItem(storageKey, JSON.stringify(value));
+      else sessionStorage.removeItem(storageKey);
+      setSaved(value);
+      setStorageError(false);
+    } catch {
+      setStorageError(true);
+    }
+  }
   const [past, setPast] = useState<Choices[]>([]);
-  const [change, setChange] = useState<{ label: string; before: string }>();
+  const [change, setChange] = useState<{ label: string; before: typeof decision }>();
   const [state, setState] = useState<"ready" | "working" | "failed">("ready");
   const [asked, setAsked] = useState<{ decision: typeof decision; found: WhatIf }>();
   const [open, setOpen] = useState<OpenCell>();
@@ -73,17 +98,20 @@ export function ReportView(props: {
   // Hints for an earlier answer are never shown beside a new one.
   const whatIf = state === "ready" && asked?.decision === decision ? asked.found : undefined;
 
-  async function send(next: Choices) {
+  async function send(next: Choices, history = past) {
+    setOpen(undefined);
     clearTimeout(drag.current?.timer);
     drag.current = undefined;
     latest.current?.abort();
     const stop = (latest.current = new AbortController());
     setChoices(next);
+    setPast(history);
     setState("working");
     try {
       const answer = await decide(report.id, next.inputs, stop.signal);
       if (stop.signal.aborted) return;
       setDecision(answer);
+      setConfirmed({ choices: next, past: history });
       setState("ready");
     } catch {
       if (!stop.signal.aborted) setState("failed");
@@ -92,14 +120,16 @@ export function ReportView(props: {
 
   function commit(label: string, change: Partial<Choices>, dragKey?: string) {
     const next = { ...choices, ...change };
-    if (!dragKey || drag.current?.key !== dragKey) setPast([...past, choices]);
-    setChange({ label, before: headline(decision, products) });
-    if (!dragKey) return void send(next);
+    const history = dragKey && drag.current?.key === dragKey ? past : [...past, choices];
+    setChange({ label, before: decision });
+    if (!dragKey) return void send(next, history);
+    setOpen(undefined);
+    setPast(history);
     clearTimeout(drag.current?.timer);
     latest.current?.abort();
     setChoices(next);
     setState("working");
-    drag.current = { key: dragKey, timer: setTimeout(() => send(next), 250) };
+    drag.current = { key: dragKey, timer: setTimeout(() => send(next, history), 250) };
   }
 
   function setSize(label: string, size: Size, dragKey?: string) {
@@ -139,26 +169,25 @@ export function ReportView(props: {
   }
 
   function undo() {
-    setPast(past.slice(0, -1));
     setChange(undefined);
-    send(past[past.length - 1]);
+    send(past[past.length - 1], past.slice(0, -1));
   }
 
   function startOver() {
-    setPast([]);
     setChange(undefined);
-    send(first);
+    send(first, []);
   }
 
-  function showProof(planId: string, column: string) {
-    setOpen({ planId, column, jump: ++jumps.current });
+  function showProof(planId: string, column: string, origin: HTMLButtonElement) {
+    setOpen({ planId, column, jump: ++jumps.current, origin });
   }
 
   const now = headline(decision, products);
   const start = report.sizes.find((s) => s.name === inputs.size.name) ?? first.inputs.size;
   const known = { decision, products, whatIf, current: state === "ready" };
   const file = `${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project"}-${inputs.category.replace("_", "-")}-decision.md`;
-  const stale = state === "ready" ? "stack" : "stack stale";
+  const pending = state !== "ready";
+  const previous = pending && <p className="aged">Last confirmed results. Your edits are not reflected below.</p>;
 
   return (
     <article className="stack">
@@ -170,7 +199,7 @@ export function ReportView(props: {
             </h1>
             {report.recorded && (
               <span className="badge amber">
-                Recorded run of a real project, {day(report.created_at)}. It cost {money(report.research_cost_usd)}
+                Recorded run, {day(report.created_at)}. Price ages stay fixed to that date.
               </span>
             )}
           </div>
@@ -184,61 +213,72 @@ export function ReportView(props: {
           )}
           <button
             type="button"
-            className="primary"
+            className={saving ? undefined : "primary"}
             aria-expanded={saving}
             aria-controls="save"
             disabled={state !== "ready"}
             onClick={() => setSaving(!saving)}
           >
             <Icon name={saving ? "close" : "save"} />
-            {saving ? "Close the file" : "Save decision"}
+            {saving ? "Close preview" : "Preview export"}
           </button>
         </div>
       </header>
 
       {saving && state === "ready" && <SavePanel key={now} name={file} text={decisionMarkdown(report, decision)} />}
 
-      <div className={stale} aria-busy={state === "working"}>
-        <Answer
-          report={report}
-          decision={decision}
-          noBudget={whatIf?.noBudget ?? null}
-          onPrefer={(id) =>
-            commit(id ? `You chose ${planName(products, id)}` : "Your choice was cleared", {
-              inputs: { ...inputs, preferred_plan_id: id },
-            })
-          }
-          onProof={showProof}
-          onBudget={setBudget}
-        />
+      <div className="stack" aria-busy={state === "working"}>
+        {previous}
+        <div inert={pending}>
+          <Answer
+            report={report}
+            decision={decision}
+            noBudget={whatIf?.noBudget ?? null}
+            onPrefer={(id) =>
+              commit(id ? `You chose ${planName(products, id)}` : "Your choice was cleared", {
+                inputs: { ...inputs, preferred_plan_id: id },
+              })
+            }
+            onProof={showProof}
+            onBudget={setBudget}
+          />
+        </div>
       </div>
 
-      <div role="status" className={change && state !== "failed" ? "change" : "sr"}>
-        {change && state !== "failed" && (
-          <>
-            <p>
-              <strong>{change.label}.</strong>{" "}
-              {state === "working"
-                ? "Working it out."
-                : now === change.before
-                  ? "Same answer, same bill."
-                  : `Was ${change.before}. Now ${now}.`}
-            </p>
-            <span className="row">
-              <button type="button" className="link" onClick={undo}>Undo</button>
-              <button type="button" className="link" onClick={startOver}>Start over</button>
-            </span>
-          </>
-        )}
-      </div>
-      {state === "failed" && (
-        <div role="alert" className="change bad">
-          <p>
-            <strong>Your last change did not go through.</strong> The answer here is for your earlier choices.
-          </p>
-          <button type="button" onClick={() => send(choices)}>Try again</button>
+      <div className="stack" id="recalculate" tabIndex={-1}>
+        <div role="status" className={state === "working" || (state === "ready" && change) ? "change" : "sr"}>
+          {state === "working" ? "Recalculating from saved facts…" : state === "ready" && change && (
+            <p><strong>{change.label}.</strong> {changeFeedback(change.before, decision, products)}</p>
+          )}
         </div>
-      )}
+        {state === "failed" && (
+          <div role="alert" className="change bad">
+            <p>Recalculation failed. Results still show your last confirmed choices.</p>
+            <button type="button" onClick={() => send(choices)}>Try again</button>
+            <button type="button" onClick={() => {
+              setChoices(confirmed.choices);
+              setPast(confirmed.past);
+              setChange(undefined);
+              setState("ready");
+            }}>Revert edits</button>
+          </div>
+        )}
+        <div className="row">
+          {past.length > 0 && <button type="button" className="link" onClick={undo}>Undo</button>}
+          {(past.length > 0 || choices !== first) && (
+            <button type="button" className="link" onClick={startOver}>Start over</button>
+          )}
+          <span className="sub">Links open the original run. Edits are temporary unless you keep a copy in this tab.</span>
+          <button type="button" className="link" disabled={pending || saved === choices} onClick={() => remember(choices)}>
+            {saved === choices ? "Kept in this tab" : "Keep these inputs in this tab"}
+          </button>
+          {saved && <>
+            {saved !== choices && <button type="button" className="link" onClick={() => commit("Restored inputs", saved)}>Restore kept inputs</button>}
+            <button type="button" className="link" onClick={() => remember(null)}>Forget kept inputs</button>
+          </>}
+          {storageError && <span role="alert">Could not update this tab’s saved inputs.</span>}
+        </div>
+      </div>
 
       <Amounts
         sizes={sizes}
@@ -266,15 +306,20 @@ export function ReportView(props: {
         onChange={setNeed}
       />
 
-      <div className={stale} aria-busy={state === "working"}>
-        <Chart products={products} decision={decision} onProof={showProof} />
-        <Growth report={report} decision={decision} sizes={sizes} whatIf={whatIf} onSize={switchSize} />
+      {pending && (
+        <p className="aged">
+          Comparisons are paused until your edits are confirmed. <a href="#recalculate">Return to edits</a>
+        </p>
+      )}
+      <div className="stack" aria-busy={state === "working"} inert={pending} style={pending ? { display: "none" } : undefined}>
+        <Chart reportId={report.id} products={products} decision={decision} onProof={showProof} />
+        <Growth report={report} decision={decision} sizes={confirmed.choices.sizes} whatIf={whatIf} onSize={switchSize} />
         <PlanTable report={report} decision={decision} open={open} onOpen={setOpen} />
       </div>
-      <Stories report={report} />
+      <div id="after-plans" tabIndex={-1}><Stories report={report} /></div>
 
       <footer className="sub">
-        Facts from {day(report.created_at)}. Code picks the winner. Changing a need or a size uses no AI and
+        Facts from {day(report.created_at)}. Recalculating does not fetch new prices. Changing a need or a size uses no AI and
         costs nothing.
       </footer>
     </article>

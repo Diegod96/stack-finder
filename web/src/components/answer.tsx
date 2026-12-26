@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { useState } from "react";
 import type { Decision, Report } from "@/api";
 import {
   costCell,
@@ -8,9 +8,9 @@ import {
   goodToKnow,
   headline,
   money,
-  oldPrice,
   planLabel,
   planName,
+  priceAgeNotice,
   priceWords,
   result,
   vendorCurrencies,
@@ -24,14 +24,26 @@ export function Answer(props: {
   /** Set when nothing fits: what the API picks once the budget is taken away. */
   noBudget: Decision | null;
   onPrefer: (planId: string | null) => void;
-  onProof: (planId: string, column: string) => void;
+  onProof: (planId: string, column: string, origin: HTMLButtonElement) => void;
   onBudget: (usd: number) => void;
 }) {
   const { report, decision } = props;
   const { products } = report;
   const { category, size } = decision.inputs;
+  const [openedAt] = useState(() => Date.now());
+  const ageNotice = priceAgeNotice(report, decision, openedAt);
+  const basis = decision === report.decision
+    ? `Snapshot from ${day(report.created_at)}`
+    : report.recorded ? `Recalculated as of ${day(report.created_at)}` : "Recalculated from saved prices";
+  const context = (
+    <>
+      <span className="sub">{ABOUT[category].title}, {size.label.toLowerCase()} · {basis}</span>
+      {ageNotice && <span className="aged">{ageNotice}</span>}
+      <a href="#plans">Compare all plans</a>
+    </>
+  );
   const cost = (id: string) => costCell(result(decision, id), findPlan(products, id).plan).text;
-  const about = `${ABOUT[category].title}, ${size.label.toLowerCase()}`;
+
   const openNeeds = decision.open_needs ?? [];
   const flip =
     decision.flip?.sentence ??
@@ -68,9 +80,9 @@ export function Answer(props: {
         <div className="hero-body">
           <p className="row">
             <span className="badge blue"><Icon name="help" />Tie for first</span>
-            <span className="sub">{about}</span>
+            {context}
           </p>
-          <h2 id="answer" className="hero-title">It’s a tie. Which do you prefer?</h2>
+          <h2 id="answer" className="hero-title">Which do you prefer?</h2>
           <p className="hero-why">{decision.summary}</p>
           <div className="row">
             {decision.tied.map((id) => (
@@ -94,8 +106,7 @@ export function Answer(props: {
       <section className="card hero" aria-labelledby="answer">
         <div className="hero-body">
           <p className="row">
-            <span className="badge amber"><Icon name="split" />No verified fit</span>
-            <span className="sub">{about}</span>
+            {context}
           </p>
           <h2 id="answer" className="hero-title">No {ABOUT[category].noun} is proven to fit</h2>
           <p className="hero-why">{decision.summary}</p>
@@ -114,7 +125,13 @@ export function Answer(props: {
                 (words?.setup_tip ??
                 "Try turning off a must-have you can live without, or change the project size.")
               )}{" "}
-              <a href="#left-out">See what failed or is unknown</a>
+              <a href="#left-out" onClick={() => {
+                const reasons = document.querySelector<HTMLDetailsElement>("#left-out");
+                if (reasons) {
+                  reasons.open = true;
+                  reasons.querySelector("summary")?.focus();
+                }
+              }}>See what failed or is unknown</a>
             </p>
           </div>
         </div>
@@ -126,17 +143,14 @@ export function Answer(props: {
   const { plan, product } = findPlan(products, decision.pick);
   const row = result(decision, decision.pick);
   const words = explanationFor(report, decision);
-  const old = oldPrice(row);
   const foreign = vendorCurrencies(plan).length > 0;
   const proofs = goodToKnow(plan);
   return (
     <section className="card hero" aria-labelledby="answer">
-      <div className="hero-body with-art">
-        <Art />
+      <div className="hero-body">
         <p className="row">
-          <span className="badge green"><Icon name="check" />Use this</span>
-          <span className="sub">{about}</span>
-          <button type="button" className="link" onClick={() => props.onProof(plan.id, "cost")}>
+          {context}
+          <button type="button" className="link" onClick={(e) => props.onProof(plan.id, "cost", e.currentTarget)}>
             See the price quotes
           </button>
         </p>
@@ -160,45 +174,42 @@ export function Answer(props: {
           {plan.prices_checked_at ? `Prices checked ${day(plan.prices_checked_at)}.` : "Prices were never checked."}{" "}
           <Out href={product.url}>Visit {product.name}</Out>
         </p>
-        {old && (
-          <p className="aged"><Icon name="clock" />{old}. Check them before you buy.</p>
+        <p className="hero-why">{decision.summary}</p>
+        {words?.why && (
+          <details className="sub">
+            <summary>How the AI explained this result</summary>
+            <p>{words.why}</p>
+          </details>
         )}
-        <p className="hero-why">
-          {decision.summary} {words?.why}
-        </p>
         {proofs.length > 0 && (
-          <p className="sub">
-            Proof:{" "}
-            {proofs.map(({ evidence: { quote, url } }) => (
-              // A row of a table or of the vendor's data means little on its own, so only its link.
-              <Fragment key={quote}>
-                {/^[A-Z]/.test(quote) && `“${quote}” `}
-                <Out href={url}>{url.replace(/^https?:\/\//, "")}</Out>{" "}
-              </Fragment>
+          <details className="sub">
+            <summary>Supporting quotes ({proofs.length})</summary>
+            {proofs.map(({ evidence }, index) => (
+              <p key={index}>“{evidence.quote}” <Out href={evidence.url}>Source, {day(evidence.checked_at)}</Out></p>
             ))}
-          </p>
+          </details>
         )}
         <p className="sub">
-          Code picked the plan from saved facts.{words?.why && " AI wrote the explanation afterwards."}
+          {decision.decided_by === "person" ? "You chose this plan from a tie." : "Code picked the plan from saved facts."}
         </p>
         {decision.decided_by === "person" && (
           <button type="button" className="small" onClick={() => props.onPrefer(null)}>
-            You settled a tie. Choose again
+            Choose again
           </button>
         )}
-        <div className="tip">
-          <Icon name="bulb" />
-          <p>
-            <strong>Setup tip:</strong>{" "}
-            {!words ? (
-              "none written for this pick yet."
-            ) : words.setup_tip_url ? (
-              <Out href={words.setup_tip_url}>{words.setup_tip}</Out>
-            ) : (
-              words.setup_tip
-            )}
-          </p>
-        </div>
+        {words?.setup_tip && (
+          <div className="tip">
+            <Icon name="bulb" />
+            <p>
+              <strong>Setup tip:</strong>{" "}
+              {words.setup_tip_url ? (
+                <Out href={words.setup_tip_url}>{words.setup_tip}</Out>
+              ) : (
+                words.setup_tip
+              )}
+            </p>
+          </div>
+        )}
       </div>
       <dl className="hero-notes">
         <div>
@@ -220,20 +231,5 @@ export function Answer(props: {
         {research}
       </dl>
     </section>
-  );
-}
-
-/** Three stacked layers. Decoration only. */
-function Art() {
-  return (
-    <svg className="art" viewBox="0 0 320 220" aria-hidden="true">
-      {[132, 98, 64].map((y) => (
-        <g key={y} transform={`translate(170 ${y})`}>
-          <path className="side" d="M-92 0v14L0 60l92-46V0L0 46Z" />
-          <path className="top" d="M0-46 92 0 0 46-92 0Z" />
-        </g>
-      ))}
-      <path className="edge" d="m140 64 22 11 40-24" />
-    </svg>
   );
 }

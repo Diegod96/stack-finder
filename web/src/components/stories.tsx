@@ -9,53 +9,53 @@ export function Stories({ report }: { report: Report }) {
   const failed = quiet.filter((p) => report.stories_failed?.includes(p.id));
   const none = quiet.filter((p) => !failed.includes(p));
   const names = (products: Report["products"]) => products.map((p) => p.name).join(", ");
+  if (!told.length && !failed.length) return null;
   return (
     <section className="card pad" aria-labelledby="stories">
       <h2 id="stories">What people say</h2>
       <p className="sub">Links to other people’s experiences. They never change the pick.</p>
       {told.length > 0 && (
-        <ul className="stories">
-          {told.map((product) => (
-            <li key={product.id}>
-              <h3 className="named">
-                <Logo product={product} />
-                {product.name}
-              </h3>
-              <ul>
-                {stories
-                  .filter((s) => s.product_id === product.id)
-                  .map((s) => (
-                    <li key={s.url}>
-                      <Out href={s.url}>{s.title}</Out>
-                      <span className="row sub">
-                        {STORY_SOURCES[s.source]}
-                        <time dateTime={s.published_at}>{day(s.published_at)}</time>
-                        {s.has_referral && (
-                          <span className="badge amber" title="The writer may be paid if you sign up">
-                            Referral link
-                          </span>
-                        )}
-                      </span>
-                    </li>
-                  ))}
-              </ul>
-            </li>
-          ))}
-        </ul>
+        <details>
+          <summary>{stories.length} stories about {told.length} tools</summary>
+          <ul className="stories">
+            {told.map((product) => (
+              <li key={product.id}>
+                <h3 className="named">
+                  <Logo product={product} />
+                  {product.name}
+                </h3>
+                <ul>
+                  {stories
+                    .filter((s) => s.product_id === product.id)
+                    .map((s) => (
+                      <li key={s.url}>
+                        <Out href={s.url}>{s.title}</Out>
+                        <span className="row sub">
+                          {STORY_SOURCES[s.source]}
+                          <time dateTime={s.published_at}>{day(s.published_at)}</time>
+                          {s.has_referral && (
+                            <span className="badge amber" title="The writer may be paid if you sign up">
+                              Referral link
+                            </span>
+                          )}
+                        </span>
+                      </li>
+                    ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
-      {!told.length && !failed.length ? (
-        <p className="empty">No stories were saved with this report.</p>
-      ) : (
-        quiet.length > 0 && (
-          <div className="foot-note">
-            {failed.length > 0 && <p>Could not load stories for {names(failed)}.</p>}
-            {none.length > 0 && (
-              <p>
-                {report.stories_failed ? "None found" : "None saved"} for {names(none)}.
-              </p>
-            )}
-          </div>
-        )
+      {quiet.length > 0 && (
+        <div className="foot-note">
+          {failed.length > 0 && <p>Could not load stories for {names(failed)}.</p>}
+          {none.length > 0 && (
+            <p>
+              {report.stories_failed ? "None found" : "None saved"} for {names(none)}.
+            </p>
+          )}
+        </div>
       )}
     </section>
   );

@@ -16,7 +16,44 @@ export function ProgressView(props: {
   const heading = useHeading();
 
   const events = run?.events ?? [];
-  const status = error ? "failed" : (run?.status ?? "running");
+  const resume = (
+    <p>
+      <a href={`?run=${encodeURIComponent(props.flow.runId)}`}>Resume this run</a>
+      {" · "}Save this link to check progress without starting another run.
+    </p>
+  );
+  const recovery = (
+    <div className="row">
+      {error && <button type="button" onClick={props.onRetry}>Check again</button>}
+      {setup ? (
+        <button type="button" className="primary" onClick={props.onBack}>Change needs or tools</button>
+      ) : (
+        <button type="button" className="primary" onClick={props.onReset}>Start again</button>
+      )}
+    </div>
+  );
+  if (!run || error) {
+    return (
+      <article className="stack">
+        <header className="intro">
+          <h1 ref={heading} tabIndex={-1}>
+            {error ? "Run unavailable" : "Looking up this run"}
+          </h1>
+          {error ? (
+            <p role="alert">{error} Checking again only looks up this run.</p>
+          ) : (
+            <p role="status" className="sub">
+              {offline ? "We lost touch with the server. We’ll keep checking." : "Checking status. No new research will start."}
+            </p>
+          )}
+        </header>
+        {run && <p>Last reported research cost: {money(run.cost_usd)} of {money(run.limit_usd)}.</p>}
+        {offline && resume}
+        {error && recovery}
+      </article>
+    );
+  }
+  const status = run.status;
   const last = events.at(-1);
   const first = firstToolCost(events);
   const tools = setup ? chosen(setup) : [];
@@ -39,7 +76,7 @@ export function ProgressView(props: {
         </p>
       </header>
 
-      {status === "stopped_at_limit" && run && (
+      {status === "stopped_at_limit" && (
         <div role="alert" className="change warn">
           <p>
             <strong>
@@ -51,7 +88,7 @@ export function ProgressView(props: {
       )}
       {status === "failed" && (
         <div role="alert" className="change bad">
-          <p>{error ?? run?.error ?? "Something went wrong."}</p>
+          <p>{run.error ?? "Something went wrong."}</p>
         </div>
       )}
       {offline && (
@@ -59,62 +96,47 @@ export function ProgressView(props: {
           <p>We lost touch with the server. The run may still be going, so we keep checking.</p>
         </div>
       )}
-      {status !== "running" && (
-        <div className="row">
-          {error && <button type="button" onClick={props.onRetry}>Check again</button>}
-          {setup ? (
-            <button type="button" className="primary" onClick={props.onBack}>Change needs or tools</button>
-          ) : (
-            <button type="button" className="primary" onClick={props.onReset}>Start again</button>
-          )}
-        </div>
-      )}
+      {status === "running" ? resume : recovery}
 
       <div className="columns">
         <section className="card pad" aria-labelledby="steps">
-          <h2 id="steps">Steps</h2>
-          <ol className="stages">
-            {stages(events, status).map(({ step, label, state }) => (
-              <li key={step} className={state} aria-current={state === "now" ? "step" : undefined}>
-                <span className="stage-dot" aria-hidden="true">
-                  {state === "done" && <Icon name="check" />}
-                  {state === "stopped" && <Icon name="no" />}
-                </span>
-                <span>
-                  {label}
-                  <span className="sr">
-                    {{ done: ", done", now: ", in progress", waiting: ", not started", stopped: ", stopped here" }[state]}
+          <h2 id="steps">{events.length ? "Steps" : "Research"}</h2>
+          {events.length > 0 && (
+            <ol className="stages">
+              {stages(events, status).map(({ step, label, state }) => (
+                <li key={step} className={state} aria-current={state === "now" ? "step" : undefined}>
+                  <span className="stage-dot" aria-hidden="true">
+                    {state === "done" && <Icon name="check" />}
+                    {state === "stopped" && <Icon name="no" />}
                   </span>
-                  {step === "first_tool" && first !== null && (
-                    <small>The first tool cost {money(first)} to check</small>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ol>
+                  <span>
+                    {label}
+                    <span className="sr">
+                      {{ done: ", done", now: ", in progress", waiting: ", not started", stopped: ", stopped here" }[state]}
+                    </span>
+                    {step === "first_tool" && first !== null && (
+                      <small>The first tool cost {money(first)} to check</small>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
           <div className="foot-note">
             <div className="spread">
               <span>Research cost so far</span>
-              {run ? (
-                <strong>
-                  {money(run.cost_usd)} of {money(run.limit_usd)}
-                </strong>
-              ) : (
-                <span>Not known yet</span>
-              )}
+              <strong>{money(run.cost_usd)} of {money(run.limit_usd)}</strong>
             </div>
-            {run && (
-              <span className="meter" aria-hidden="true">
-                <i style={{ width: `${run.limit_usd ? Math.min(100, (run.cost_usd / run.limit_usd) * 100) : 0}%` }} />
-              </span>
-            )}
+            <span className="meter" aria-hidden="true">
+              <i style={{ width: `${run.limit_usd ? Math.min(100, (run.cost_usd / run.limit_usd) * 100) : 0}%` }} />
+            </span>
             <p className="sub">This is what the research costs us. It is not part of any tool’s price.</p>
           </div>
         </section>
 
         <section className="card pad" aria-labelledby="news">
           <h2 id="news">{tools.length ? "Tools" : "What happened"}</h2>
-          <p role="status" className="sub">{last?.message ?? "Waiting for the first news."}</p>
+          <p role="status" className="sub">{last?.message ?? (status === "running" ? "Waiting for the first update." : "No steps were recorded.")}</p>
           {tools.length ? <Tools tools={tools} events={events} /> : <Log events={events} />}
           {tools.length > 0 && events.length > 0 && (
             <details>

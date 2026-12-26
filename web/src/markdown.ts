@@ -16,6 +16,7 @@ import {
   number,
   oldPrice,
   planName,
+  priceAgeNotice,
   result,
   RESULTS,
   SOURCES,
@@ -59,10 +60,12 @@ export function decisionMarkdown(report: Report, decision: Decision): string {
   const add = (...blocks: string[]) => out.push(...blocks);
 
   add(`# Choosing ${about.article} ${about.noun} for ${plain(project.name)}`);
-  if (report.recorded) add(`**From a recorded run of a real project, ${day(report.created_at)}.**`);
+  if (report.recorded) add(`**From a recorded run, ${day(report.created_at)}.**`);
   add(`Facts as of ${day(report.created_at)}. ${plain(project.summary)}`);
 
   add("## The answer");
+  const notice = priceAgeNotice(report, decision, Date.now());
+  if (notice) add(`**${notice}**`);
   if (decision.pick) {
     const row = result(decision, decision.pick);
     add(`**${name(decision.pick)}**, ${costCell(row, findPlan(products, decision.pick).plan).text} a month`);

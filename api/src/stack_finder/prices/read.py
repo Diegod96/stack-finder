@@ -1,11 +1,12 @@
 """Reads one fact again from a page that changed, without AI."""
 
 import re
+from collections.abc import Iterator
 from decimal import Decimal
 from hashlib import sha256
 from typing import NamedTuple
 
-from ..reader import check_quote
+from ..reader import check_quote, plain, quote_locations, tokens
 from ..shapes import AnyFact, Evidence, MoneyFact, Page, Section
 from .vendors import Rates, money
 
@@ -14,11 +15,27 @@ _NUMBER = r"\d+(?:,\d{3})*(?:\.\d+)?"
 _PRICE = re.compile(
     rf'(?P<mark>[$€£]\s?|"(?:hourly|monthly|monthly_cost|hourly_cost)"\s*:\s*)(?P<n>{_NUMBER})'
 )
-_SIGNS = {"$": "USD", "€": "EUR", "£": "GBP"}
-_CODE = re.compile(r"\b(?:USD|EUR|GBP)\b")
-_CODE_FIRST = re.compile(rf"\b(USD|EUR|GBP)\s*({_NUMBER})")
-_CODE_LAST = re.compile(rf"({_NUMBER})\s*(USD|EUR|GBP)\b")
-_CENTS = re.compile(rf"({_NUMBER})\s?¢")
+_SIGNS = {"$": "USD", "€": "EUR", "£": "GBP", "₹": "INR"}
+_DOLLARS = {
+    "us": "USD",
+    "ca": "CAD",
+    "c": "CAD",
+    "a": "AUD",
+    "au": "AUD",
+    "nz": "NZD",
+    "hk": "HKD",
+    "sg": "SGD",
+}
+_CODES = set(
+    "usd eur gbp cad aud nzd sgd hkd chf jpy cny inr brl mxn sek nok dkk pln czk krw zar".split()
+)
+_FIELDS = {'" monthly " :', '" hourly " :', '" monthly cost " :', '" hourly cost " :'}
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+_JSON_CURRENCY = re.compile(r'" currency(?: ?code)? " : " ([a-z]{3}) "')
+_QUANTITY_UNIT = re.compile(
+    r"[kmgtp]?i?b|v?cpus?|v?cores?|gpus?|seats?|users?|requests?|projects?|instances?|"
+    r"nodes?|units?|credits?|hours?|days?|months?|years?|%"
+)
 _WORD = re.compile(r"\w+|[^\w\s]")
 _NOT_TEXT = re.compile(r"[*`|#~\\]|^\s*[-+•]\s+|^[\s|:-]+$", re.MULTILINE)
 _LINK = re.compile(r"!?\[([^\[\]]*)\]\([^()\s]*\)")
@@ -107,17 +124,93 @@ def new_price(
 
 
 def says(quote: str, amount: Decimal, currency: str) -> bool:
-    """Does the quote give this amount, in this currency?"""
-    codes = set(_CODE.findall(quote))
-    found = {(_amount(n), code) for code, n in _CODE_FIRST.findall(quote)}
-    found |= {(_amount(n), code) for n, code in _CODE_LAST.findall(quote)}
-    found |= {(_amount(n) / 100, "USD") for n in _CENTS.findall(quote)}
-    for price in _PRICE.finditer(quote):
-        # A price field in JSON has no sign. It is in dollars unless the quote names a currency.
-        sign = _SIGNS.get(price["mark"][0])
-        if sign or len(codes) < 2:
-            found.add((_amount(price["n"]), sign or next(iter(codes), "USD")))
-    return (amount, currency) in found
+    """Each amount has one set of marks. A bare dollar sign defaults to USD."""
+    return next(_quoted_prices(quote, amount, currency), None) is not None
+
+
+def _quoted_prices(quote: str, amount: Decimal, currency: str) -> Iterator[int]:
+    for i, word in enumerate(tokens(quote)):
+        if re.fullmatch(_NUMBER, word) and _matches(quote, i, amount, currency):
+            yield i
+
+
+def _matches(text: str, i: int, amount: Decimal, currency: str) -> bool:
+    words = tokens(text)
+    if i >= len(words) or not re.fullmatch(_NUMBER, words[i]):
+        return False
+    before, after = words[:i], words[i + 1 :]
+    cents = bool(after) and after[0] == "¢"
+    if _amount(words[i]) / (100 if cents else 1) != amount:
+        return False
+    marks: set[str] = set()
+    sign = before[-1] if before and before[-1] in _SIGNS else None
+    if sign:
+        before = before[:-1]
+        if sign == "$" and before and before[-1] in _DOLLARS:
+            # Tokens fold case and whitespace. Only an attached prefix like A$ counts.
+            prefix = before[-1]
+            left = plain(text).split("$")[before.count("$")]
+            if left.rstrip("*_`~\\").endswith(prefix.upper()):
+                marks.add(_DOLLARS[prefix])
+                before = before[:-1]
+        elif sign != "$":
+            marks.add(_SIGNS[sign])
+    # In "$30 CAD 8 GB", CAD belongs to the price, not the capacity.
+    if before and before[-1] in _CODES and (sign or not _quantity(words, i)):
+        marks.add(before[-1].upper())
+    if cents:
+        after = after[1:]
+    suffix = next(iter(after), "")
+    if suffix in _CODES and (len(after) == 1 or not after[1][0].isdigit() or _quantity(after, 1)):
+        marks.add(suffix.upper())
+    field = any(" ".join(before[-5:]).endswith(key) for key in _FIELDS)
+    if not (marks or sign or cents or field):
+        return False
+    if "currency" in words or "currencycode" in words:
+        marks.update(_object_currencies(text, i))
+    return (marks or {"USD"}) == {currency}
+
+
+def _quantity(words: tuple[str, ...], i: int) -> bool:
+    return i + 1 < len(words) and bool(_QUANTITY_UNIT.fullmatch(words[i + 1]))
+
+
+def _object_currencies(text: str, price: int) -> set[str]:
+    """The price's direct object only. A quote can start inside that object."""
+    # Keep token indices stable without treating braces in descriptions as structure.
+    words = tokens(_JSON_STRING.sub(lambda m: m[0].replace("{", "(").replace("}", ")"), text))
+    stack: list[set[str]] = [set()]
+    owner = stack[0]
+    for i, word in enumerate(words):
+        if i == price:
+            owner = stack[-1]
+        if word == "{":
+            stack.append(set())
+        elif word == "}":
+            if stack.pop() is owner and i > price:
+                break
+            if not stack:
+                stack.append(set())
+        elif word in {"currency", "currencycode"}:
+            for size in (7, 8):
+                code = _JSON_CURRENCY.fullmatch(" ".join(words[i - 1 : i - 1 + size]))
+                if code:
+                    stack[-1].add(code[1].upper())
+    return owner
+
+
+def source_says(quote: str, amount: Decimal, currency: str, page: Page, under: str | None) -> bool:
+    """Every occurrence of the selected quoted price must agree in its original context."""
+    for offset in _quoted_prices(quote, amount, currency):
+        found = False
+        for text, i in quote_locations(quote, page, under, offset):
+            if not _matches(text, i, amount, currency):
+                break
+            found = True
+        else:
+            if found:
+                return True
+    return False
 
 
 def _amount(number: str) -> Decimal:
