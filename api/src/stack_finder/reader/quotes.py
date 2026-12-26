@@ -160,7 +160,7 @@ def _in_table(rows: list[list[Tokens]], want: Tokens, plan: Tokens, under_headin
         return False
     named = [row for row in rows[1:] if _row_names(row, header, plan)]
     if named:
-        return any(_has(sum(row, ()), want) for row in named)
+        return any(_has(tuple(t for cell in row for t in cell), want) for row in named)
     titles = {word for cell in header for word in cell}
     if (
         len(header) > 2  # its columns could be other plans
@@ -168,7 +168,7 @@ def _in_table(rows: list[list[Tokens]], want: Tokens, plan: Tokens, under_headin
         or any(_names(cell, plan) is False for cell in [*header, *(row[0] for row in rows)])
     ):
         return False  # the table is about other plans, whatever the heading above it says
-    return under_heading and _has(sum((cell for row in rows for cell in row), ()), want)
+    return under_heading and _has(tuple(t for row in rows for cell in row for t in cell), want)
 
 
 def _row_names(row: list[Tokens], header: list[Tokens], plan: Tokens) -> bool:
@@ -188,8 +188,13 @@ def _row_names(row: list[Tokens], header: list[Tokens], plan: Tokens) -> bool:
             continue
         if _names(row[i], plan):
             return True
-        if any(sum(row[i:j], ()) == plan for j in range(i + 2, len(row) + 1)):
-            return True
+        name = row[i]
+        for j in range(i + 1, len(row)):
+            if name != plan[: len(name)]:
+                break
+            name += row[j]
+            if name == plan:
+                return True
     return False
 
 
