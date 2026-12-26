@@ -2,6 +2,7 @@ import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -25,6 +26,21 @@ from stack_finder.workflow import steps
 from stack_finder.workflow.missing import Missing, with_found
 
 from .conftest import COST, World, finished, limit_error, product, proof, request, two_days_ago, yes
+
+
+@pytest.mark.parametrize("status", ["running", "failed", "stopped_at_limit", "done"])
+async def test_only_done_runs_look_up_a_report(db: Conn, status: str) -> None:
+    await db.execute(
+        "insert into runs (id, request, status) values ('r', %s, %s)",
+        [Jsonb(request().model_dump(mode="json")), status],
+    )
+    await db.execute("insert into spend_limits (scope, limit_usd) values ('r', 0.50)")
+    with patch.object(db, "execute", wraps=db.execute) as execute:
+        run = await workflow.get_run(db, "r")
+
+    assert run and run.status == status and run.report is None
+    reads = [call for call in execute.await_args_list if "from reports" in call.args[0].lower()]
+    assert len(reads) == (1 if status == "done" else 0)
 
 
 async def test_a_whole_run_over_http(
