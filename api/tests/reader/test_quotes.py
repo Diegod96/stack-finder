@@ -147,6 +147,30 @@ def test_plans_in_rows(quote: str, plan: str, ok: bool) -> None:
     assert check_quote(quote, page(ROWS), plan).ok is ok
 
 
+def test_plan_name_must_end_at_a_cell_boundary() -> None:
+    sizes = page(r"""## Sizes
+
+| SKU | Kind | Region | Price |
+| --- | --- | --- | --- |
+| PS-10 | arm64 | US West | $30 |
+| PS-10 | | US West | $31 |
+| PS-10 | arm64 | US West Plus | $32 |
+| PS-10 | arm64 \| US West | | $33 |
+""")
+    assert check_quote("US West | $30", sizes, "PS-10 arm64 US West").section == "Sizes"
+    assert check_quote("$31", sizes, "PS-10 US West").ok
+    assert check_quote("$31", sizes, "PS-10 arm64 US West").problem == "wrong_plan"
+    assert check_quote("$32", sizes, "PS-10 arm64 US West").problem == "wrong_plan"
+    assert check_quote("$33", sizes, "PS-10 arm64").problem == "wrong_plan"
+
+
+def test_table_under_plan_keeps_cell_order() -> None:
+    fees = page("## Pro\n\nCurrency | Fee\n--- | ---\nUSD | $1\nEUR | €2\n")
+    assert check_quote("EUR | €2", fees, "Pro").section == "Pro"
+    assert check_quote("USD | €2", fees, "Pro").problem == "not_on_page"
+    assert check_quote("EUR | €2", fees, "Pro Plus").problem == "wrong_plan"
+
+
 def test_server_cards_without_headings() -> None:
     text = "## Servers\n\nCPX02\n\n1 GB\n\n€ 5.49\n\nCPX12\n\n2 GB\n\n€ 9.99\n\n"
     text += "### Notes\n\nExcl. VAT\n"
