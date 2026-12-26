@@ -148,6 +148,16 @@ def test_a_new_account_is_told_what_it_cannot_do_yet(
     check_note(PAGES, product, "", f"good_to_know {which}", note, words)
 
 
+def test_ses_says_how_to_get_the_lower_price() -> None:
+    for note, words in (
+        ("starts on the Essentials plan", "will start on the Essentials plan"),
+        ("at $0.16 per 1,000", "$0.16 per 1,000 emails"),
+        ("“Cancel plan”", "return to à la carte pricing"),
+        ("once for each AWS region", "separately in each Region"),
+    ):
+        check_note(PAGES, "amazon-ses", "a-la-carte", "good_to_know 1", note, words)
+
+
 def test_ses_says_what_it_keeps_for_a_newsletter() -> None:
     for note, words in (
         ("one contact list with up to 20 topics", "Only one contact list"),

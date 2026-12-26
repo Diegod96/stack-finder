@@ -553,8 +553,8 @@ limits = [
   { metric = "sso_users", value = 50, from = "sso", quote = "| Pro | 50 | $0.015 per SSO MAU |", section = "Pricing", past = { value = "pay_as_you_go", from = "sso", quote = "If you are on a paid plan and have Spend Cap disabled or your organization is on Team Plan or above, you will pay for any overages.", under = "", section = "Exceeding Quotas", note = "Once you switch off the spend cap, which is on by default" } },
 ]
 [product.plans.features]
-social_login = { value = true, from = "pricing", quote = "Social OAuth providers | Included in", section = "Free" }
-mfa = { value = true, from = "pricing", quote = "Basic Multi-Factor AuthAbout Basic Multi-Factor Auth | Included in", under = "", section = "Free", also = [{ from = "pricing", quote = "Advanced Multi-Factor Auth - PhoneAbout Advanced Multi-Factor Auth - Phone | Not included in | $75 per month", section = "Free" }], note = "With an app that makes codes. Codes by text message cost $75 a month more" }
+social_login = { value = true, from = "pricing", quote = "Everything in the Free Plan, plus:", under = "", section = "Pro", also = [{ from = "pricing", quote = "Social OAuth providers | Included in free", section = "Free" }] }
+mfa = { value = true, from = "pricing", quote = "Everything in the Free Plan, plus:", under = "", section = "Pro", also = [{ from = "pricing", quote = "Basic Multi-Factor Auth | Included in free", section = "Free" }, { from = "pricing", quote = "Advanced Multi-Factor Auth - PhoneAbout Advanced Multi-Factor Auth - Phone | Not included in | $75 per month for first projectthen $10 per month per additional projects", section = "Free" }], note = "With an app that makes codes. Codes by text message cost $75 a month more for the first project" }
 enterprise_sso = { value = true, from = "pricing", quote = "Single Sign-On (SAML 2.0) | 50 includedthen $0.015 per MAU", section = "Free", note = "This is for SAML. A company that uses OpenID Connect can sign in as a custom provider instead, says its page on those" }
 
 [[product]]
@@ -607,11 +607,11 @@ checked = 2026-12-25T07:39:00Z
 
 [product.sources]
 pricing = { url = "https://workos.com/pricing", covers = "prices" }
+passkeys = { url = "https://workos.com/docs/authkit/passkeys", covers = "docs" }
 organizations = { url = "https://workos.com/docs/authkit/users-organizations", covers = "docs" }
 
 [product.features]
 social_login = { value = true, from = "pricing", quote = "AuthKit includes email + password, social login, passkeys, MFA, magic auth, and enterprise SSO", section = "AuthKit (User Management)" }
-passkeys = { value = true, from = "pricing", quote = "AuthKit includes email + password, social login, passkeys, MFA, magic auth, and enterprise SSO", section = "AuthKit (User Management)", also = [{ from = "pricing", quote = "Custom domain | $99/mo", section = "Custom Domain" }], note = "WorkOS advises its custom domain for this, which costs $99 a month" }
 mfa = { value = true, from = "pricing", quote = "AuthKit includes email + password, social login, passkeys, MFA, magic auth, and enterprise SSO", section = "AuthKit (User Management)", note = "With an app that makes codes, not text messages" }
 organizations = { value = true, from = "organizations", quote = "An organization contains users as members.", section = "Organization memberships", also = [{ from = "organizations", quote = "organizations can define their own custom roles, which are assignable only within the context of the organization.", section = "Custom roles" }] }
 enterprise_sso = { value = true, from = "pricing", quote = "AuthKit includes email + password, social login, passkeys, MFA, magic auth, and enterprise SSO", section = "AuthKit (User Management)" }
@@ -630,3 +630,23 @@ prices = [
 limits = [
   { metric = "monthly_users", value = 1000000, from = "pricing", quote = "First 1M MAUs | Free", under = "", section = "AuthKit (User Management)", past = { value = "pay_as_you_go", from = "pricing", quote = "Each additional 1M MAUs | $2,500/mo", under = "", section = "AuthKit (User Management)" } },
 ]
+[product.plans.features]
+passkeys = { note = "WorkOS includes passkeys, but says to set up its custom domain before real users get them. The other plan here has that domain in its price" }
+
+[[product.plans]]
+id = "pay-as-you-go-domain"
+name = "Pay as You Go with a custom domain"
+prices = [
+  { id = "base", label = "Custom domain", value = 99, from = "pricing", quote = "Custom domain | $99/mo", under = "", section = "Custom Domain" },
+  { id = "users", label = "Users past 1 million, for each million", kind = "usage", metric = "monthly_users", value = 2500, units = 0.000001, from = "pricing", quote = "Each additional 1M MAUs | $2,500/mo", under = "", section = "AuthKit (User Management)", sold_in = { value = 1000000, from = "pricing", quote = "Each additional 1M MAUs", under = "", section = "AuthKit (User Management)" } },
+  { id = "teams", label = "Teams", kind = "usage", metric = "teams", value = 0, from = "organizations", quote = "There is no limit to the number of organizations you can create in WorkOS.", under = "", section = "Organizations", also = [{ from = "pricing", quote = "First 1M MAUs | Free", section = "AuthKit (User Management)" }], note = "Charged for each user, not for each team" },
+  { id = "sso-1", label = "Companies with their own sign-in, 1 to 15", kind = "usage", metric = "sso_connections", value = 125, from = "pricing", quote = "1–15 | $125/ea", under = "", section = "Single Sign-On", up_to = { value = 15, from = "pricing", quote = "1–15", under = "", section = "Single Sign-On" } },
+  { id = "sso-16", label = "Companies with their own sign-in, 16 to 30", kind = "usage", metric = "sso_connections", value = 100, from = "pricing", quote = "16–30 | $100/ea", under = "", section = "Single Sign-On", above = { value = 15, from = "pricing", quote = "16–30", under = "", section = "Single Sign-On" }, up_to = { value = 30, from = "pricing", quote = "16–30", under = "", section = "Single Sign-On" } },
+  { id = "sso-31", label = "Companies with their own sign-in, 31 to 50", kind = "usage", metric = "sso_connections", value = 80, from = "pricing", quote = "31–50 | $80/ea", under = "", section = "Single Sign-On", above = { value = 30, from = "pricing", quote = "31–50", under = "", section = "Single Sign-On" }, up_to = { value = 50, from = "pricing", quote = "31–50", under = "", section = "Single Sign-On" } },
+  { id = "sso-51", label = "Companies with their own sign-in, 51 to 100", kind = "usage", metric = "sso_connections", value = 65, from = "pricing", quote = "51–100 | $65/ea", under = "", section = "Single Sign-On", above = { value = 50, from = "pricing", quote = "51–100", under = "", section = "Single Sign-On" }, up_to = { value = 100, from = "pricing", quote = "51–100", under = "", section = "Single Sign-On" } },
+]
+limits = [
+  { metric = "monthly_users", value = 1000000, from = "pricing", quote = "First 1M MAUs | Free", under = "", section = "AuthKit (User Management)", past = { value = "pay_as_you_go", from = "pricing", quote = "Each additional 1M MAUs | $2,500/mo", under = "", section = "AuthKit (User Management)" } },
+]
+[product.plans.features]
+passkeys = { value = true, from = "pricing", quote = "AuthKit includes email + password, social login, passkeys, MFA, magic auth, and enterprise SSO", under = "", section = "AuthKit (User Management)", also = [{ from = "passkeys", quote = "Developers should configure an AuthKit custom domain before enabling passkeys in production.", section = "Passkey configuration" }, { from = "passkeys", quote = "Adding the domain later would prevent the usage of passkeys that were registered on the old domain.", section = "Passkey configuration" }], note = "Set up the custom domain first. Passkeys made before that stop working" }

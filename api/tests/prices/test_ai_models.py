@@ -155,6 +155,15 @@ NOTES = [
         "until you turn that off",
         "your input and output data",
     ),
+    *(
+        ("mistral", "ministral-3-3b glm-5-3-flash mistral-large-4", where, note, words)
+        for where in ("good_to_know 0", "feature no_training")
+        for note, words in (
+            ("“Anonymous improvement data”", "Under the Anonymous improvement data section"),
+            ("Privacy", "open the Privacy menu"),
+            ("does not cover the API", "toggles are separate"),
+        )
+    ),
     ("mistral", "glm-5-3-flash", "good_to_know 1", "one month's notice", "Third-party models"),
 ]
 

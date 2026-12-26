@@ -615,6 +615,8 @@ Every Aiven for PostgreSQL service reserves three connections for superuser acce
 
 ## Reserved connections[​](https://aiven.io/docs/products/postgresql/reference/pg-connection-limits#reserved-connections)
 
+Reserved connections guarantee that Aiven always has capacity available. Service management can also use non-reserved connections. Monitoring can use them too, up to a fixed connection limit that it never goes over. The remaining capacity is therefore an upper limit, not a guarantee for your applications.
+
 When you size [connection pools](https://aiven.io/docs/products/postgresql/howto/manage-pool), subtract six from `max_connections`. This keeps the combined pool size within the limit on any service.
 
 <!-- page: https://www.vultr.com/resources/faq/ -->
@@ -626,6 +628,12 @@ The $2.50 IPv6 only sandbox plan is intended for general platform testing and it
 <!-- page: https://aiven.io/docs/platform/concepts/service-pricing -->
 #### Aiven for PostgreSQL and Aiven for MySQL[​](https://aiven.io/docs/platform/concepts/service-pricing#aiven-for-postgresql-and-aiven-for-mysql)
 
+- A single node
+- 1 CPU per virtual machine
+- 1 GB RAM
+- up to 8 GB disk storage
+- Monitoring for metrics and logs
+- Backups
 - For PostgreSQL: `max_connections` limit set to `20`
 
 # Service pricing
@@ -843,6 +851,43 @@ Aiven will provide the Cloud Services with a Monthly Uptime Percentage of at lea
 ## Service Credits
 
 If the Downtime is caused by a failure in Aiven's software or operations, the Cloud Services of Startup, Business and Premium levels are provided with the Service Credits covering thirty (30) times the amount of the Downtime Period that exceeds the amount of the Downtime Period allowed by the SLO. The amount of the Service Credits provided to the Customer for Downtime Periods having taken place during a calendar month may not exceed in aggregate the value of the fees charged from the Customer for the same Cloud Services during the three (3) preceding calendar months.
+
+# Aiven Service Level Agreement
+
+## Exemptions
+
+The Downtime caused by the following events shall not be taken into account when calculating the Monthly Uptime Percentage:
+
+3. Periodic Maintenance Updates, which shall not occur more often than once (1) per calendar month;
+4. Critical Bug fixes and Security Updates;
+
+<!-- page: https://docs.digitalocean.com/reference/terraform/reference/resources/database_cluster/ -->
+# digitalocean_database_cluster
+
+## Create a new database cluster based on a backup of an existing cluster.
+
+```hcl
+resource "digitalocean_database_cluster" "doby" {
+  name       = "dobydb"
+  engine     = "pg"
+  version    = "15"
+  size       = "db-s-1vcpu-2gb"
+  region     = "nyc1"
+  node_count = 1
+  tags       = ["production"]
+}
+```
+
+<!-- page: https://docs.digitalocean.com/products/databases/postgresql/reference/api/ -->
+# PostgreSQL API Reference
+
+### cURL
+
+```bash
+curl -X POST \
+  -d '{"name": "backend", "engine": "pg", "version": "14", "region": "nyc3", "size": "db-s-2vcpu-4gb", "num_nodes": 2, "storage_size_mib": 61440, "tags": ["production"], "do_settings": {"service_cnames": ["db.example.com", "database.myapp.io"]}}' \
+  "https://api.digitalocean.com/v2/databases"
+```
 
 <!-- page: https://www.vultr.com/api/ -->
 # Account
