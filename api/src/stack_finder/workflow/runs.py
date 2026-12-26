@@ -64,8 +64,10 @@ async def get_run(conn: Conn, run_id: str) -> Run | None:
     events = await conn.execute(
         "select event from run_events where run_id = %s order by seq", [run_id]
     )
-    saved = await conn.execute("select report from reports where run_id = %s", [run_id])
-    report = await saved.fetchone() if status == "done" else None
+    report = None
+    if status == "done":
+        saved = await conn.execute("select report from reports where run_id = %s", [run_id])
+        report = await saved.fetchone()
     return Run(
         id=run_id,
         status=status,
