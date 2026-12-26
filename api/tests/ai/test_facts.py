@@ -279,6 +279,15 @@ Webhooks are included on every plan. Audit logs are not on all plans.
         ("240/year, optional support (extra) 240/month", "240", False, True),
         ("240/month or 240/year", "240/month", True, False),
         ("240/month or 240/year", "240", False, False),
+        ("__240__/user/year", "__240__", False, True),
+        ("__240__/user/year", "__240__/user/year", False, True),
+        ("240 per seat per month", "240", True, False),
+        ("__240__/month, or __240__/year", "__240__", False, False),
+        ("__240__/month or 240.00/year", "__240__", False, False),
+        ("240/year or 240.00/month", "240", False, False),
+        ("240/month, or 240.00/year", "240/month", True, False),
+        ("__240__/unknown", "__240__", False, False),
+        ("__240__/unknown", "__240__/unknown", False, False),
     ],
 )
 @pytest.mark.parametrize("separator", [" | ", " "])
