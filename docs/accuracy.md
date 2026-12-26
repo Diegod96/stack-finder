@@ -61,7 +61,7 @@ We aimed for no wrong fact marked "verified", seven sound picks and no false sen
 | AI cost of all seven runs | $0.0172 | $0.0306 | $0.0059 | $0.0363 |
 
 - **In each round, two new checkers** read every new or changed fact and every sentence. The other facts kept their earlier result. In the last round that was 41 facts, plus 10 others by each checker.
-- **nextcrm-app had moved** to a [newer commit](https://github.com/pdovhomilja/nextcrm-app/tree/dbfdff6f01afaa8000a15e4dadac017b9918c62c) in the last two rounds. Its needs did not change.
+- **nextcrm-app had moved to newer code in all three rounds.** Round 1 read commit [`4cd7de28`](https://github.com/pdovhomilja/nextcrm-app/tree/4cd7de283909ea7cb1534a4735c52952fbc3c578), and rounds 2 and 3 read [`dbfdff6f`](https://github.com/pdovhomilja/nextcrm-app/tree/dbfdff6f01afaa8000a15e4dadac017b9918c62c). Between those two, no change in its code changed its needs. The needs we found since the blind test, tools and fixed JSON answers, were already in the code that the blind test read. Our fixes found them, not the newer code. The other six projects were read at the same commit every time.
 - **One fix broke something.** For about 20 minutes, database runs on the live site stopped with no report, because #77 added a vendor page of 1.2 million characters. The last round found it, and #78 fixed it.
 - **Two picks changed:** openship now gets Aiven Developer at $5. For databasement two 1 GB servers tie at $5, Linode Nanode and Vultr.
 
