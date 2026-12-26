@@ -127,8 +127,9 @@ def _in_prose(block: str, want: Tokens, plan: Tokens, under_heading: bool) -> bo
         while not new_sentence(end):
             end += 1
         # "Pro Plus costs $50" can be in the text about Pro.
+        sentence = text[start:end]
         after = {
-            text[i + len(plan)] for i in _find(text[:end], plan) if start <= i < end - len(plan)
+            sentence[i + len(plan)] for i in _find(sentence, plan) if i + len(plan) < len(sentence)
         }
         if all(word in _AFTER_SUBJECT | _DESCRIBES or word in ".!?,;" for word in after):
             return True
