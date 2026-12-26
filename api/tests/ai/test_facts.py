@@ -667,7 +667,7 @@ async def test_the_words_never_call_a_nice_need_a_must(conn: Conn, ai: Claude) -
     right = (
         "meets every must need. It also makes automatic backups.",
         "meets every must need, and the nice-to-have automatic backups.",
-        "makes backups, but you must switch them on.",
+        "makes backups, but you must look after them.",
     )
     for level in ("nice", "unknown", "must"):
         backups.level = level
