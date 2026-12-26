@@ -22,6 +22,10 @@ from .claude import CHEAP, STRONG, WARM, ask
 from .proof import names_another_plan, proves
 
 ASKS_PER_CALL = 20
+# The most text to send to each model, for all of a tool's pages together. A call sets aside what
+# it could cost: $0.25 for this much with the cheap model, and $0.49 with the strong one. A run may
+# spend $0.50. The longest set of pages in use is PayPal's, at about 320,000.
+MOST_TEXT = {CHEAP: 350_000, STRONG: 155_000}
 _NOT_STATED = "The pages do not say"
 _NOT_PROVEN = "No answer could be proven with a quote"
 # The notes of an unknown fact that say something about the pages, and not about a call that broke.
@@ -136,6 +140,24 @@ class _Proven(NamedTuple):
     evidence: Evidence
 
 
+def fit_to_read(pages: list[Page]) -> tuple[list[Page], list[Page]]:
+    """The pages to send, and the longest ones, left out until the others fit. Never half a page."""
+    kept, too_long = [*pages], list[Page]()
+    while _size(kept) > MOST_TEXT[CHEAP]:
+        longest = max(range(len(kept)), key=lambda i: _size([kept[i]]))
+        too_long.append(kept.pop(longest))
+    return kept, too_long
+
+
+def _size(pages: list[Page]) -> int:
+    """In bytes of JSON, as the estimate of a call's cost counts."""
+    return sum(len(json.dumps(_text(page), ensure_ascii=False).encode()) for page in pages)
+
+
+def _text(page: Page) -> str:
+    return "".join(section.text for section in page.sections)
+
+
 async def find_facts(
     conn: Conn, scope: str, product: Product, pages: list[Page], asks: list[FactAsk]
 ) -> dict[str, AnyFact]:
@@ -156,7 +178,8 @@ async def find_facts(
         proven: dict[str, list[_Proven]] = {a.id: [] for a in left}
         reply = None
         for model in (CHEAP, STRONG):
-            if not left:
+            # The first try still counts when a second one would cost too much.
+            if not left or (model == STRONG and _size(good) > MOST_TEXT[STRONG]):
                 break
             reply = await _ask(conn, scope, model, product, good, left)
             unsure: list[FactAsk] = []
@@ -191,7 +214,7 @@ async def _ask(
             "source": {
                 "type": "text",
                 "media_type": "text/plain",
-                "data": "".join(section.text for section in page.sections),
+                "data": _text(page),
             },
         }
         for number, page in enumerate(pages, 1)

@@ -878,15 +878,20 @@ resource "digitalocean_database_cluster" "doby" {
 }
 ```
 
-<!-- page: https://docs.digitalocean.com/products/databases/postgresql/reference/api/ -->
-# PostgreSQL API Reference
+<!-- page: https://docs.digitalocean.com/reference/pydo/reference/databases/create_cluster/ -->
+# pydo.databases.create_cluster()
 
-### cURL
+## Show Request Sample
 
-```bash
-curl -X POST \
-  -d '{"name": "backend", "engine": "pg", "version": "14", "region": "nyc3", "size": "db-s-2vcpu-4gb", "num_nodes": 2, "storage_size_mib": 61440, "tags": ["production"], "do_settings": {"service_cnames": ["db.example.com", "database.myapp.io"]}}' \
-  "https://api.digitalocean.com/v2/databases"
+```python
+create_req = {
+  "name": "backend",
+  "engine": "pg",
+  "version": "14",
+  "region": "nyc3",
+  "size": "db-s-2vcpu-4gb",
+  "num_nodes": 2,
+  "storage_size_mib": 61440,
 ```
 
 <!-- page: https://www.vultr.com/api/ -->
