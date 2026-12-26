@@ -281,6 +281,10 @@ Webhooks are included on every plan. Audit logs are not on all plans.
         ("240/month or 240/year", "240", False, False),
         ("__240__/user/year", "__240__", False, True),
         ("__240__/user/year", "__240__/user/year", False, True),
+        ("240/user/year", "240/user", False, True),
+        ("240 per seat per year", "240 per seat", False, True),
+        ("240/month, 240/year", "240", False, False),
+        ("240/month or $240/year", "240", False, False),
         ("240 per seat per month", "240", True, False),
         ("__240__/month, or __240__/year", "__240__", False, False),
         ("__240__/month or 240.00/year", "__240__", False, False),
@@ -303,6 +307,20 @@ def test_price_period_in_the_plans_own_cell(
         ask = FactAsk(id="a", plan_name="Pro", question=question, answer="money")
         result = proves(quote, "240", "USD", ask, source, check.section, {"Pro", "Team"})
         assert (result is not None) == ok
+
+
+@pytest.mark.parametrize("separator", [" | ", " "])
+@pytest.mark.parametrize("neighbor", ["50/year", "240/month"])
+@pytest.mark.parametrize("cell", ["__240__/month, 240/year", "__240__/month or $240/year"])
+def test_price_period_in_another_plan_cannot_complete_ambiguous_evidence(
+    separator: str, neighbor: str, cell: str
+) -> None:
+    source = page(PROOF.replace("25 | 50 |", f"{cell} | {neighbor} |"))
+    quote = f"Price (USD){separator}__240__"
+    check = check_quote(quote, source, "Pro")
+    assert check.ok
+    ask = FactAsk(id="a", plan_name="Pro", question="Monthly price?", answer="money")
+    assert proves(quote, "240", "USD", ask, source, check.section, {"Pro", "Team"}) is None
 
 
 @pytest.mark.parametrize(

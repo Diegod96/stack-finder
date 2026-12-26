@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from decimal import Decimal
 from typing import Any, NamedTuple
 
-from ..reader import check_quote, is_json, plain, tokens
+from ..reader import check_quote, is_json, plain, table_quote_tails, tokens
 from ..shapes import FactAsk, Money, Page
 
 _NUMBER = r"\d+(?:[.,]\d+)*+"
@@ -443,8 +443,7 @@ _BARE_AMOUNT = re.compile(rf"({_NUMBER})\s*(?=$|/|per\b)")
 _BARE_PERIOD = re.compile(
     r"(?:\s*(?:/|per\b)\s*(?:user|seat|person)\b)?" + _PERIOD.pattern + r"\w*", re.I
 )
-_OR_AMOUNT = re.compile(rf"\s*(?:,\s*)?\bor\s+({_NUMBER})", re.I)
-_CELL_END = re.compile(r"\s*(?:\||$)")
+_OR_AMOUNT = re.compile(rf"\s*(?:,\s*(?:or\s+)?|or\s+)\$?\s*({_NUMBER})", re.I)
 _PER = re.compile(
     rf"\s*(?:/|\b(?:per|an?|each|every)\b)[\s-]*(?:additional\s+|extra\s+)?"
     rf"(?:({_NUMBER})[\s-]*)?([A-Za-z]+)",
@@ -475,25 +474,22 @@ def _bare_period_ok(quote: str, number: str, a: FactAsk, page: Page) -> bool:
     asked = _periods(a.question)
     if not asked:
         return plain_amount
-    quote = quote.replace("_", " ")  # underscores separate tokens in check_quote
-    suffix = _BARE_PERIOD.match(quote, quote.index(number) + len(number))
-    if suffix:
+    after = quote.partition(number)[2].replace("_", " ")
+    if suffix := _BARE_PERIOD.match(after):
         return bool(_periods(suffix[1]) & asked)
 
-    # A shortened quote can omit the period and the table separators. Recheck
-    # each extension under this plan so a support fee or another plan cannot
-    # supply the period. An explicit suffix above picks just one alternative.
-    matching: set[str] = set()
-    conflicting: set[str] = set()
-    for section in page.sections:
-        text = _visible(section.text).replace("_", " ")
-        for m in re.finditer(_NUMBER, text):
-            if m[0] != number or not (period := _BARE_PERIOD.match(text, m.end())):
+    # The quote may stop after the amount or partway through "/user/year".
+    # Only continue it within the cell where this plan's quote actually ended.
+    proven = plain_amount
+    if a.plan_name:
+        for tail in table_quote_tails(quote, page, a.plan_name):
+            text = f"{after} {tail}".strip()
+            if not (period := _BARE_PERIOD.match(text)):
                 continue
             if not _periods(period[1]) & asked:
-                conflicting.add(period[0])
-            elif not plain_amount and _CELL_END.match(text, period.end()):
-                matching.add(period[0])
+                return False
+            if period.end() == len(text):
+                proven = True
             other = _OR_AMOUNT.match(text, period.end())
             if (
                 other
@@ -501,12 +497,8 @@ def _bare_period_ok(quote: str, number: str, a: FactAsk, page: Page) -> bool:
                 and (alternative := _BARE_PERIOD.match(text, other.end()))
                 and not _periods(alternative[1]) & asked
             ):
-                conflicting.add(text[m.end() : alternative.end()])
-
-    def belongs(endings: set[str]) -> bool:
-        return any(check_quote(f"{quote} {ending}", page, a.plan_name).ok for ending in endings)
-
-    return not belongs(conflicting) and (plain_amount or belongs(matching))
+                return False
+    return proven
 
 
 def _wrong_size(charge: tuple[Decimal, str], question: str, place: _Place) -> bool:

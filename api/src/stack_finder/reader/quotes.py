@@ -4,6 +4,7 @@ When it is not clear whose quote it is, the answer is no. A fact is then unknown
 """
 
 import re
+from collections.abc import Iterator
 
 from ..shapes import Page, QuoteCheck, Section
 from .text import TABLE_RULE, is_json, tokens
@@ -86,22 +87,36 @@ def _names(text: Tokens, plan: Tokens) -> bool | None:
 def _under_plan(section: Section, want: Tokens, plan: Tokens) -> bool:
     if section.heading is None and is_json(section.text):
         return any(_has(tokens(part), want) for part in _json_objects(section.text, plan))
-    # The closest heading that mentions the plan decides.
-    under_heading = False
-    for heading in [section.heading, *reversed(section.parents)]:
-        words = tokens(heading or "")
-        named = _names(words, plan)
-        rest = set(words) - _FILLER
-        if named is not None or not rest or not rest <= _DESCRIBES:
-            under_heading = bool(named)
-            break
-
+    under_heading = _under_heading(section, plan)
     prose, tables = _split_tables(section.text)
     if any(_in_table(table, want, plan, under_heading) for table in tables):
         return True
     return (under_heading or _is_about(want, plan)) and any(
         _in_prose(block, want, plan, under_heading) for block in prose
     )
+
+
+def _under_heading(section: Section, plan: Tokens) -> bool:
+    # The closest heading that mentions the plan decides.
+    for heading in [section.heading, *reversed(section.parents)]:
+        words = tokens(heading or "")
+        named = _names(words, plan)
+        rest = set(words) - _FILLER
+        if named is not None or not rest or not rest <= _DESCRIBES:
+            return bool(named)
+    return False
+
+
+def table_quote_tails(quote: str, page: Page, plan_name: str) -> Iterator[str]:
+    """Words and symbols after the quote in the very same plan-owned table cell."""
+    want, plan = tokens(quote), _strip_plan_words(tokens(plan_name))
+    if not want or not plan:
+        return
+    for section in page.sections:
+        _, tables = _split_tables(section.text)
+        for table in tables:
+            for tail in _table_tails(table, want, plan, _under_heading(section, plan)):
+                yield " ".join(tail)
 
 
 def _in_prose(block: str, want: Tokens, plan: Tokens, under_heading: bool) -> bool:
@@ -145,6 +160,23 @@ def _is_about(want: Tokens, plan: Tokens) -> bool:
 
 
 def _in_table(rows: list[list[Tokens]], want: Tokens, plan: Tokens, under_heading: bool) -> bool:
+    return next(_table_tails(rows, want, plan, under_heading), None) is not None
+
+
+def _row_tails(row: list[Tokens], want: Tokens) -> Iterator[Tokens]:
+    """A quote may span cells. Only the last cell can complete it."""
+    for start in _find(tuple(t for cell in row for t in cell), want):
+        end = start + len(want)
+        for cell in row:
+            if end <= len(cell):
+                yield cell[end:]
+                break
+            end -= len(cell)
+
+
+def _table_tails(
+    rows: list[list[Tokens]], want: Tokens, plan: Tokens, under_heading: bool
+) -> Iterator[Tokens]:
     header = rows[0]
     columns = [i for i, cell in enumerate(header) if _names(cell, plan)]
     if columns:
@@ -155,20 +187,26 @@ def _in_table(rows: list[list[Tokens]], want: Tokens, plan: Tokens, under_headin
                 cell = row[i] if i < len(row) else ()
                 label = row[0] if i else ()
                 # The label alone proves nothing: "Backups" can be there with a "No".
-                if cell and any(j + len(want) > len(label) for j in _find(label + cell, want)):
-                    return True
-        return False
+                if cell:
+                    for j in _find(label + cell, want):
+                        end = j + len(want) - len(label)
+                        if end > 0:
+                            yield cell[end:]
+        return
     named = [row for row in rows[1:] if _row_names(row, header, plan)]
     if named:
-        return any(_has(tuple(t for cell in row for t in cell), want) for row in named)
+        for row in named:
+            yield from _row_tails(row, want)
+        return
     titles = {word for cell in header for word in cell}
     if (
         len(header) > 2  # its columns could be other plans
         or titles & _PLAN_COLUMN
         or any(_names(cell, plan) is False for cell in [*header, *(row[0] for row in rows)])
     ):
-        return False  # the table is about other plans, whatever the heading above it says
-    return under_heading and _has(tuple(t for row in rows for cell in row for t in cell), want)
+        return  # the table is about other plans, whatever the heading above it says
+    if under_heading:
+        yield from _row_tails([cell for row in rows for cell in row], want)
 
 
 def _row_names(row: list[Tokens], header: list[Tokens], plan: Tokens) -> bool:
