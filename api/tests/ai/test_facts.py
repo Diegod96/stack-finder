@@ -246,6 +246,10 @@ Webhooks are included on every plan. Audit logs are not on all plans.
         ("240", "240", True, True),
         ("from 240/year", "from 240", False, True),
         ("from **240**/year", "from 240", False, True),
+        ("__240__/year", "240", False, True),
+        ("__240__/year", "__240__/year", False, True),
+        ("_240_/month", "240", True, False),
+        ("_240_/month", "_240_/month", True, False),
         ("240/month and optional support costs $240/year", "240", True, False),
         (
             "Base plan from **240**/month, optional support costs 240/year",

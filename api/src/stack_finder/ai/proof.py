@@ -439,6 +439,7 @@ def _charges(text: str) -> list[tuple[Decimal | None, str | None]]:
 _PERIOD = re.compile(
     r"\s*(?:/|per\b|an?\b|each\b)?\s*(hour|hr|day|dai|week|month|mo\b|year|yr|annu)", re.I
 )
+_EMPHASIZED_AMOUNT = re.compile(rf"(?<!\w)(__?)({_NUMBER})\1(?!\w)")
 _PERIOD_WORD = re.compile(_PERIOD.pattern + r"\w*", re.I)
 _OR_AMOUNT = re.compile(rf"\s+or\s+({_NUMBER})", re.I)
 _PER = re.compile(
@@ -478,7 +479,7 @@ def _wrong_bare_period(quote: str, number: str, a: FactAsk, page: Page) -> bool:
     # another plan or an unrelated support fee cannot supply the period.
     endings: set[str] = set()
     for section in page.sections:
-        text = _visible(section.text)
+        text = _EMPHASIZED_AMOUNT.sub(r"\2", _visible(section.text))
         for m in re.finditer(_NUMBER, text):
             if m[0] != number or not (period := _PERIOD_WORD.match(text, m.end())):
                 continue
@@ -540,6 +541,7 @@ def _money(
     )
     if not charges:
         # "Price (USD) | 25": one bare number, and the quote itself names the currency.
+        quote = _EMPHASIZED_AMOUNT.sub(r"\2", quote)
         bare = re.findall(rf"({_NUMBER})\s*(?=$|/|per\b)", quote)
         proven = (
             len(re.findall(_NUMBER, quote)) == len(bare) == 1
