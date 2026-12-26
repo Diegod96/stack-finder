@@ -55,11 +55,12 @@ from. With `our guess`, nothing in the project asks for it: we only assume that 
 that, and never that the project wants, needs, uses or chose it. The levels are ours: never say \
 that the project marked or listed a need.
 - `setup_tip`: the one thing most likely to stop this project when it sets up the picked tool. \
-Say what to do and why it matters here. Take the first of these that is in `facts`: something to \
-ask for, switch on, switch off, add or connect before it works; a cap or warning in a `note`, on \
-something that is a must or under `good to know`; how to set up a must; an amount where the use \
-is close to `plan_gives`. Do not only restate a price, a limit or a feature. Do not bring up \
-anything the project does not need.
+Say what to do and why it matters here. Take the first of these that is in `facts`: a step that a \
+`note` or `quote` says to take; a cap or warning in a `note`, on something that is a must or under \
+`good to know`; an amount where the use is close to `plan_gives`. Name a step in the tool only if \
+a `note` or `quote` says to take it. That the tool offers something does not show that you must \
+switch it on. Do not only restate a price, a limit or a feature. Do not bring up anything the \
+project does not need.
 - `setup_tip_url`: the `url` beside the quote that proves the tip, or null. That quote must show \
 every name in the tip. A code for a place does not show the place's name.
 
@@ -72,7 +73,8 @@ do not write as if the project is new to it. Never write about the plan the proj
 even that it is not known, changes or stays. `assumed_use` is our guess at an amount. Never say \
 the project uses that much: call it assumed.
 
-Use only what is in the JSON. Copy numbers exactly and add no others.
+Use only what is in the JSON. Copy numbers exactly and add no others. Keep words like "up to", \
+"at least" and "about" with their number: "up to 6" is not "6".
 """
 
 SCHEMA: dict[str, Any] = {
@@ -169,6 +171,32 @@ _USES = re.compile(
     re.IGNORECASE,
 )
 _A_GUESS = re.compile(r"\b(?:assum\w+|estimat\w+|guess\w*|expect\w*|if)\b", re.IGNORECASE)
+# Tells the reader to switch something on or off. "The accounts you switch on" does not.
+_SWITCH_IT = re.compile(
+    r"(?:^|[.!?,;:] |\b(?:and|then|first|must|should|(?:need|have) to) )"
+    r"(?:(?:switch|turn)(?: (?!to\b|on\b|off\b)[\w'-]+){0,5} (?:on|off)|(?:en|dis)able"
+    r"|(?:de)?activate)\b",
+    re.IGNORECASE,
+)
+_SWITCHES = re.compile(
+    r"\b(?:switch|turn|toggle|(?:en|dis)able|(?:de)?activat|off\b"
+    r"|opt(?:s|ed|ing)?[- ](?:in|out)\b)",
+    re.IGNORECASE,
+)
+_NUMBER = r"\d+(?:,\d{3})*(?:\.\d+)?"
+_WORDS: tuple[str, ...] = tuple("two three four five six seven eight nine ten".split())
+_ROUGHLY = re.compile(
+    r"\b(?:up to|at (?:least|most)|(?:no|not) (?:more|less|fewer) than|about|around|roughly"
+    rf"|approximately|nearly|almost) \$?({_NUMBER})",
+    re.IGNORECASE,
+)
+# Said close to a number, these also tell that it is a bound or not exact.
+_NOT_EXACT = re.compile(
+    r"\b(?:up to|most|least|more|less|fewer|lower|higher|about|around|roughly|approximately|nearly"
+    r"|almost|max\w*|min\w*|limit\w*|cap\w*|within|under|below|over|past|above|beyond|exceed\w*"
+    r"|as (?:many|much|long|few|little) as)\b",
+    re.IGNORECASE,
+)
 _ONLY_NICE = re.compile(
     r"\bnice\b|\boptional\b|\bnot (?:a must|required)\b|(?:\bnot|n't) strictly\b",
     re.IGNORECASE,
@@ -242,6 +270,8 @@ async def explain(
             and not _claims_unshown(words, project, products, decision)
             and not _tells_a_guess(words, assumed)
             and not _says_too_much(words, decision)
+            and not _invents_a_switch(result.setup_tip, facts["pick"])
+            and not _drops_a_hedge(words, text)
             and _numbers(words) <= _numbers(text)
         ):
             if not _proves(result.setup_tip_url, result.setup_tip, facts["pick"]):
@@ -266,6 +296,47 @@ def _says_too_much(words: str, decision: Decision) -> bool:
         or (unproven and _CHEAPEST.search(said) and not _PROVEN.search(said))
         for said in _sentences(words)
     )
+
+
+def _invents_a_switch(tip: str, pick: dict[str, Any] | None) -> bool:
+    """Does it say to switch something on or off, when no fact about that thing says so?"""
+    tool = _stems(pick["tool"].casefold()) if pick else set[str]()
+    switches = [
+        _stems(told.casefold())
+        for fact in (pick["facts"] if pick else [])
+        if _SWITCHES.search(
+            told := " ".join(
+                [fact["about"], fact.get("note", ""), *(q["quote"] for q in fact["proof"])]
+            )
+        )
+    ]
+    for match in _SWITCH_IT.finditer(tip):
+        # "Switch on backups in your account" and "switch backups on" are about backups.
+        thing = match[0] + re.split(r"[,;:.]", tip[match.end() :])[0]
+        if re.search(r"\b(?:it|them|this|that|these|those)\b", thing):
+            thing = tip
+        named = _stems(_SWITCHES.sub("", thing.casefold())) - tool
+        named = {word for word in named if len(word) > 2}  # Not "on" or "if"
+        if not any(named & told for told in switches):
+            return True
+    return False
+
+
+def _drops_a_hedge(words: str, text: str) -> bool:
+    """Is a number that the facts give only as "up to 6" or "about 6" told as just 6?"""
+    text = re.sub(r"https?://[^\s\"]+", "", text)
+    rough = _numbers(" ".join(_ROUGHLY.findall(text))) - _numbers(_ROUGHLY.sub("", text))
+    # "Keeps six" says the same as "keeps 6". "All three needs" counts something else.
+    spelled = rf"(?<!\ball )(?<!\bthe )(?<!\bthese )\b({'|'.join(_WORDS)})\b"
+    words = re.sub(spelled, lambda m: str(_WORDS.index(m[0]) + 2), words)
+    for part in re.split(r"[;:]|[,.!?](?!\d)", words):
+        # Each number with the words up to the numbers beside it, at most four on each side.
+        between = re.split(rf"({_NUMBER})", part)
+        for i in range(1, len(between), 2):
+            near = between[i - 1].split()[-4:] + between[i + 1].split()[:4]
+            if _numbers(between[i]) <= rough and not _NOT_EXACT.search(" ".join(near)):
+                return True
+    return False
 
 
 def _proves(url: str | None, tip: str, pick: dict[str, Any] | None) -> bool:
@@ -479,7 +550,7 @@ def _dollars(usd: Decimal) -> str:
 
 
 def _numbers(text: str) -> set[Decimal]:
-    found = re.findall(r"\d+(?:,\d{3})*(?:\.\d+)?", text)
+    found = re.findall(_NUMBER, text)
     return {Decimal(n.replace(",", "")) for n in found}
 
 
