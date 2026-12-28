@@ -156,7 +156,7 @@ async def create_project(who: SignedIn, source: ProjectSource) -> Project:
 @app.post("/api/runs", status_code=202)
 async def create_run(who: SignedIn, request: StartRequest) -> Run:
     """Start a recommendation. Poll GET /api/runs/{id} for progress."""
-    async with as_member(who, fresh=True, starts=True) as (conn, owner_id):
+    async with as_member(who, fresh=True) as (conn, owner_id):
         project = await _project(conn, request.project_id, owner_id)
         project.needs = _edited(project.needs, request.needs)
         run = RunRequest(
@@ -165,8 +165,9 @@ async def create_run(who: SignedIn, request: StartRequest) -> Run:
             size=_size(request.size, request.category),
             product_ids=request.product_ids,
         )
-        saved = await workflow.save_run(conn, run, owner_id=owner_id, session_id=who.session)
-    workflow.start_run(saved.id, database_url())  # now that they were checked again and it is saved
+        saved = await workflow.save_run(conn, run, owner_id=owner_id)
+    # Only now, as they were checked again after it was saved. Until this it cannot do any work.
+    workflow.start_run(saved.id, database_url(), who.session)
     return saved
 
 

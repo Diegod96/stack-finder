@@ -13,6 +13,7 @@ import httpx
 import psycopg
 import pytest
 from fastapi import HTTPException
+from psycopg import AsyncConnection
 
 from stack_finder import ai as ai_folder
 from stack_finder import auth, prices, projects, reader, workflow
@@ -95,11 +96,101 @@ async def test_a_run_is_saved_before_it_starts(
     db: Conn, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await save_project(db, request().project)
-    seen: list[str] = []
-    monkeypatch.setattr(workflow, "start_run", lambda id, _: seen.append(id))
+    seen: list[tuple[str, str]] = []
+    monkeypatch.setattr(workflow, "start_run", lambda id, _, session: seen.append((id, session)))
     async with acting_as(A) as client:
         run = (await client.post("/api/runs", json=body(request()))).json()
-    assert seen == [run["id"]] and await saved(db) == [1, 1]
+    assert seen == [(run["id"], "sess_a")] and await saved(db) == [1, 1]
+
+
+@pytest.mark.parametrize(
+    ("how", "status"),
+    [
+        ("nothing", 202),
+        ("token", 401),
+        ("removed", 403),
+        ("revoked", 401),
+        ("outage", 503),
+        ("revoked, asked by another tab", 401),
+        ("outage, seen by another tab", 503),
+        ("lost connection", 500),
+    ],
+)
+async def test_a_start_that_is_refused_after_it_was_saved_never_spends(
+    how: str,
+    status: int,
+    db: Conn,
+    db_url: str,
+    world: World,
+    clerk: Clerk,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The commit itself is slow, and access ends before it returns. Then all is well again, and
+    our Worker asks for the runs that are not finished."""
+    await save_project(db, request().project)
+    real = AsyncConnection.commit
+    slow = 0
+
+    async def commit(conn: Any) -> None:
+        nonlocal slow
+        await real(conn)
+        if slow or not (await db.execute("select from runs")).rowcount:
+            return await db.rollback()
+        slow += 1
+        await db.rollback()
+        if how == "token":
+            clock.now += 61
+        elif how == "removed":
+            await remove_a(db)
+        elif how == "lost connection":
+            raise psycopg.OperationalError("canary")
+        elif how != "nothing":
+            await sign_in_ends(how, clerk, clock)
+
+    monkeypatch.setattr(AsyncConnection, "commit", commit)
+    async with acting_as(A) as client:
+        answer = await client.post("/api/runs", json=body(request()))
+    monkeypatch.setattr(AsyncConnection, "commit", real)
+    assert slow == 1 and answer.status_code == status
+    found = await (await db.execute("select id, session_id from runs")).fetchone()
+    await db.commit()
+    assert found  # it was saved, and that cannot be undone for certain
+    if status == 202:
+        assert (await finished(db, found[0])).status == "done"
+        return
+    assert found[0] not in answer.text and found[1] is None
+    assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("run ")]
+
+    clerk.broken, clerk.status["sess_a"] = None, "active"
+    await db.execute("update members set disabled_at = null where id = %s", [A_ID])
+    await db.commit()
+    asked = clerk.asked.copy()
+    async with acting_as(None) as cloud:
+        assert (await cloud.get("/api/unfinished-runs")).json() == [found[0]]
+        assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("run ")]
+        await db.execute("update runs set created_at = created_at - interval '1 min'")
+        await db.commit()
+        await cloud.get("/api/unfinished-runs")
+        run = await finished(db, found[0])
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
+    assert run.status == "failed" and run.cost_usd == 0 and run.report is None
+    assert world.untouched() and clerk.asked == asked
+
+
+async def test_asking_what_is_unfinished_does_not_end_a_run_that_is_just_starting(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await save_project(db, request().project)
+    real = workflow.start_run
+
+    async with acting_as(None) as cloud, acting_as(A) as client:
+        waiting: list[tuple[str, str, str | None]] = []
+        monkeypatch.setattr(workflow, "start_run", lambda *args: waiting.append(args))
+        started = (await client.post("/api/runs", json=body(request()))).json()
+        assert (await cloud.get("/api/unfinished-runs")).json() == [started["id"]]
+        real(*waiting[0])
+        assert (await finished(db, started["id"])).status == "done"
 
 
 # --- While Clerk is asked for the last time -----------------------------------
@@ -155,7 +246,8 @@ async def test_a_run_whose_member_is_removed_while_clerk_is_asked(
 ) -> None:
     """The check itself, as this one may be the last before a paid request."""
     await save_project(db, request().project)
-    run = await workflow.save_run(db, request(), owner_id=A_ID, session_id=A.session)
+    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    await db.execute("update runs set session_id = %s", [A.session])
     await db.commit()
     still_allowed = runs._still_allowed  # pyright: ignore[reportPrivateUsage]
     await still_allowed(run.id, db_url)
@@ -275,7 +367,8 @@ async def test_nothing_is_bought_when_the_sign_in_ends_during_the_last_look(
     """Through the real code that reserves the money and asks Claude."""
     monkeypatch.setattr(runs, "ASK_AGAIN_S", 0.01)
     await save_project(db, request().project)
-    run = await workflow.save_run(db, request(), owner_id=A_ID, session_id=A.session)
+    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    await db.execute("update runs set session_id = %s", [A.session])
     await db.commit()
     real_look, real_connect = runs._starter, runs.connect  # pyright: ignore[reportPrivateUsage]
     looks = left = 0

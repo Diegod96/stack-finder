@@ -111,6 +111,13 @@ async def until(done: Callable[[], object]) -> None:
             await asyncio.sleep(0.005)
 
 
+async def until_it_has_a_session(db: Conn) -> None:
+    async with asyncio.timeout(20):
+        while not (await db.execute("select from runs where session_id is not null")).rowcount:
+            await db.commit()
+            await asyncio.sleep(0.005)
+
+
 async def written(db: Conn) -> int:
     """Rows that a request could have added."""
     tables = ("projects", "runs", "imports", "ai_calls", "run_events", "page_cache")
@@ -921,6 +928,7 @@ async def test_a_run_from_before_sign_ins_does_no_more_work(
 ) -> None:
     await db.execute("select pg_advisory_lock(hashtextextended('checkpoint tables', 0))")
     started = await start(db, request(), db_url=db_url)
+    await until_it_has_a_session(db)
     await db.execute("update runs set session_id = null")
     await db.execute("select pg_advisory_unlock_all()")
     await db.commit()

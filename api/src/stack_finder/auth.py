@@ -240,22 +240,18 @@ SignedIn = Annotated[Principal, Depends(signed_in)]
 
 
 @asynccontextmanager
-async def as_member(
-    who: Principal, *, fresh: bool = False, starts: bool = False
-) -> AsyncIterator[tuple[Conn, UUID]]:
+async def as_member(who: Principal, *, fresh: bool = False) -> AsyncIterator[tuple[Conn, UUID]]:
     """A connection and the owner id. 403 for a stranger or a former member.
 
     Both checks are made again before anything is saved, and again before anything is sent back,
-    because what is in between may have taken long. `starts` leaves out the last: a run that is
-    saved is answered, or they would start and pay for another. It checks access itself.
+    because what is in between may have taken long, also saving itself. So what was saved can
+    still be refused, and must do no harm by then.
     """
     await check_session(who, fresh=fresh)
     async with connect(database_url()) as conn:  # commits, unless something is raised
         yield conn, await owner(conn, who)
         await check_access(who, lambda: owner(conn, who))
         await conn.commit()
-        if starts:
-            return
         await conn.set_autocommit(True)  # so that leaving the connection waits for nothing
         await check_access(who, lambda: owner(conn, who))
 

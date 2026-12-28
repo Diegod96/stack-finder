@@ -126,7 +126,7 @@ async def save_project(conn: Conn, project: Project, owner_id: UUID = A_ID) -> N
 async def start(conn: Conn, request: RunRequest, *, db_url: str) -> Run:
     """A's project, and a run for it."""
     await save_project(conn, request.project)
-    run = await workflow.save_run(conn, request, owner_id=A_ID, session_id=A.session)
+    run = await workflow.save_run(conn, request, owner_id=A_ID)
     await conn.commit()
-    workflow.start_run(run.id, db_url)
+    workflow.start_run(run.id, db_url, A.session)
     return run

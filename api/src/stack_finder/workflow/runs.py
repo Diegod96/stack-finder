@@ -42,17 +42,20 @@ class CannotSay(Exception):
     """Whether access is over is not known now. Ask again later."""
 
 
-async def save_run(conn: Conn, request: RunRequest, *, owner_id: UUID, session_id: str) -> Run:
+async def save_run(conn: Conn, request: RunRequest, *, owner_id: UUID) -> Run:
     """Add a run and its spending limit. The caller commits, and only then calls `start_run`.
+
+    It has no session yet, and without one a run does no work and ends as failed. So one that is
+    saved and then refused, or cut off before `start_run`, can never spend, whatever happens next.
 
     Its spending limit is `STACK_FINDER_RUN_LIMIT_USD` or `DEFAULT_RUN_LIMIT_USD`.
     """
     limit_usd = Decimal(os.environ.get("STACK_FINDER_RUN_LIMIT_USD") or DEFAULT_RUN_LIMIT_USD)
     run_id = uuid4().hex
     await conn.execute(
-        "insert into runs (id, request, status, owner_id, project_id, session_id) "
-        "values (%s, %s, 'running', %s, %s, %s)",
-        [run_id, Jsonb(request.model_dump(mode="json")), owner_id, request.project.id, session_id],
+        "insert into runs (id, request, status, owner_id, project_id) "
+        "values (%s, %s, 'running', %s, %s)",
+        [run_id, Jsonb(request.model_dump(mode="json")), owner_id, request.project.id],
     )
     await ai.set_limit(conn, run_id, limit_usd)
     return Run(
@@ -112,7 +115,13 @@ async def unfinished_runs(conn: Conn) -> list[str]:
 async def resume_unfinished_runs(db_url: str) -> list[str]:
     """Resume every owned run still marked `running`. Returns resumed run ids."""
     async with connect(db_url) as conn:
-        ids = [id for id in await unfinished_runs(conn) if id not in _tasks]
+        ids = await unfinished_runs(conn)
+        # One without a session may be about to get it. If not, it is ended here a minute later.
+        rows = await conn.execute(
+            "select id from runs where session_id is null and created_at > now() - interval '1 min'"
+        )
+        starting = {id for (id,) in await rows.fetchall()}
+    ids = [id for id in ids if id not in _tasks.keys() | starting]
     for id in ids:
         start_run(id, db_url)
     return ids
@@ -126,11 +135,12 @@ async def stop_background_runs() -> None:
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def start_run(run_id: str, db_url: str) -> None:
-    """Work on a saved run in the background, unless this process already does."""
+def start_run(run_id: str, db_url: str, session_id: str | None = None) -> None:
+    """Work on a saved run in the background, unless this process already does. A new one needs the
+    session that may pay for it."""
     if run_id in _tasks:
         return
-    task = asyncio.create_task(_run(run_id, db_url), name=f"run {run_id}")
+    task = asyncio.create_task(_run(run_id, db_url, session_id), name=f"run {run_id}")
     _tasks[run_id] = task
     task.add_done_callback(lambda done: _forget(run_id, done))
 
@@ -142,9 +152,14 @@ def _forget(run_id: str, done: asyncio.Task[None]) -> None:
         log.error("run %s could not be ended: %s", run_id, broke(error))
 
 
-async def _run(run_id: str, db_url: str) -> None:
+async def _run(run_id: str, db_url: str, session_id: str | None) -> None:
     """Work until the run is over. When cancelled it stays `running`, and is resumed later."""
     try:
+        if session_id:
+            async with connect(db_url) as conn:
+                await conn.execute(
+                    "update runs set session_id = %s where id = %s", [session_id, run_id]
+                )
         await _work(run_id, db_url)
     except Exception as error:
         log.error("run %s failed: %s", run_id, broke(error))
