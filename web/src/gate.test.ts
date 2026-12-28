@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { Readable } from "node:stream";
 import { after, beforeEach, test } from "node:test";
+import { getCloneableBody } from "next/dist/server/body-streams.js";
 import { unstable_doesMiddlewareMatch as matches } from "next/experimental/testing/server.js";
 import * as route from "./app/api/[...path]/route.ts";
 import { MOST_BODY } from "./gate.ts";
+import { register } from "./instrumentation.ts";
 import { config, proxy } from "./proxy.ts";
 
 const pair = () => generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -47,7 +50,7 @@ const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("bas
 function token(claims: object = {}, head: object = {}, key: KeyObject = ours.privateKey) {
   const now = Math.floor(Date.now() / 1000);
   const text = [
-    b64({ alg: "RS256", typ: "JWT", kid: "test", ...head }),
+    b64({ alg: "RS256", typ: "JWT", cat: "cl_B7d4PD111AAA", kid: "test", ...head }),
     b64({
       v: 2, iss: settings.CLERK_ISSUER, aud: "stack-finder", azp: APP, sub: "user_a", sid: "sess_a",
       iat: now, nbf: now, exp: now + 60, ...claims,
@@ -136,43 +139,45 @@ test("any other method or address does not exist, signed in or not", async () =>
 test("only a session that we can prove gets in", async () => {
   const now = Math.floor(Date.now() / 1000);
   const [head, body] = token().split(".");
-  const hmac = `${b64({ alg: "HS256", typ: "JWT" })}.${body}`;
+  const session = { typ: "JWT", cat: "cl_B7d4PD111AAA" };
+  const hmac = `${b64({ alg: "HS256", ...session })}.${body}`;
   const bad: Record<string, string> = {
     none: "", empty: "__session=", words: "__session=a.b.c", quoted: `__session="${token()}"`,
     twice: `__session=${token()}; __session=${token()}`, "other name": `__session_x=${token()}`,
-    "no signature": `__session=${head}.${body}.`, "alg none": `__session=${b64({ alg: "none", typ: "JWT" })}.${body}.AA`,
+    "no signature": `__session=${head}.${body}.`, "alg none": `__session=${b64({ alg: "none", ...session })}.${body}.AA`,
     "our key as a password": `__session=${hmac}.${createHmac("sha256", pem).update(hmac).digest("base64url")}`,
     "changed after signing": `__session=${head}.${b64({ sub: "user_b" })}.${token().split(".")[2]}`,
   };
-  const heads = { typ: "at+jwt", cat: "cl_B7d4PD222AAA", crit: ["x"], alg: "RS512" };
-  for (const [name, value] of Object.entries(heads)) bad[name] = `__session=${token({}, { [name]: value })}`;
-  bad["no typ"] = `__session=${token({}, { typ: undefined })}`;
+  const heads: Record<string, unknown[]> = {
+    alg: ["RS512"], typ: [undefined, "at+jwt"], crit: [["x"]],
+    cat: [undefined, "", "cl_B7d4PD222AAA", "cl_B7d4PD333AAA", "cl_B7d4PD444AAA", ["cl_B7d4PD111AAA"]],
+  };
+  for (const [name, values] of Object.entries(heads))
+    for (const value of values) bad[`${name} ${JSON.stringify(value)}`] = `__session=${token({}, { [name]: value })}`;
   bad["another key"] = `__session=${token({}, {}, pair().privateKey)}`;
   const claims: Record<string, unknown[]> = {
-    iss: [undefined, "https://other.invalid"], aud: [undefined, "other", []],
+    iss: [undefined, "https://other.invalid"], aud: [undefined, "other", [], ["stack-finder"]],
     azp: [undefined, "https://localhost:40000", "http://localhost:40001", APP + "/"],
-    sub: [undefined, "", "mch_a", ["user_a"]], sid: [undefined, "", "oat_a", ["sess_a"]],
-    sts: ["pending"], typ: ["access"], type: ["m2m_token"], token_type: ["oauth_token"],
-    exp: [undefined, now - 1, now, String(now + 60)], nbf: [undefined, now + 30], iat: [undefined, now + 30],
+    sub: [undefined, "", "mch_a", "user_", "user_é", "user_a\n", ["user_a"]],
+    sid: [undefined, "", "oat_a", "sess_", "sess_é", "sess_a\n", ["sess_a"]],
+    sts: ["pending", null], typ: ["access"], type: ["m2m_token"], token_type: ["oauth_token"],
+    exp: [undefined, now - 1, now, String(now + 60)], nbf: [undefined, now + 30], iat: [undefined, now + 3],
   };
   for (const [name, values] of Object.entries(claims))
-    for (const value of values) bad[`${name} ${value}`] = `__session=${token({ [name]: value })}`;
+    for (const value of values) bad[`${name} ${JSON.stringify(value)}`] = `__session=${token({ [name]: value })}`;
 
   for (const [why, cookie] of Object.entries(bad)) {
     await bothRefuse(() => ask("/api/runs/a", {}, cookie), 401, why);
     await bothRefuse(() => ask("/api/runs", { method: "POST", body: "{}" }, cookie), 401, why);
     await refused(proxy(ask("/?run=a", {}, cookie)), 401, why);
   }
-  for (const claim of [{ aud: ["stack-finder"] }, { sts: "active" }, { iat: now + 3 }])
-    assert.equal((await call(ask("/api/session", {}, `__session=${token(claim)}`))).status, 200);
-  const clerk = token({}, { cat: "cl_B7d4PD111AAA" });
-  assert.equal((await call(ask("/api/session", {}, `__session=${clerk}`))).status, 200);
+  assert.equal((await call(ask("/api/session", {}, `__session=${token({ sts: "active" })}`))).status, 200);
 });
 
 test("nothing opens while a setting is missing or wrong", async () => {
   const wrong: Record<string, string[]> = {
     API_URL: ["", "api", "http://api.test", settings.API_URL + "/", "https://u:p@api.test"],
-    API_TOKEN: [""], CLERK_ISSUER: [""], CLERK_AUDIENCE: [""],
+    API_TOKEN: [""], CLERK_ISSUER: [""], CLERK_AUDIENCE: ["", "other"],
     APP_ORIGIN: ["", "*", "http://app.test", APP + "/"],
     API_INTERNAL_TOKEN: [settings.API_TOKEN],
     CLERK_JWT_KEY: [
@@ -282,4 +287,13 @@ test("nothing is written to the log", async (t) => {
   process.env.CLERK_JWT_KEY = "nonsense";
   proxy(ask("/"));
   assert.equal(spies.reduce((sum, spy) => sum + spy.mock.callCount(), 0), 0);
+});
+
+test("Next's own warning about a large body leaves out the address", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  register();
+  const large = Object.assign(Readable.from([Buffer.alloc(9)]), { url: "/api/runs?canary" });
+  await getCloneableBody(large as never, 8).cloneBodyStream().resume().toArray();
+  console.warn("something else", 1);
+  assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [["A request body was too large"], ["something else", 1]]);
 });

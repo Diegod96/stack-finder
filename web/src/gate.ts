@@ -68,7 +68,7 @@ function readSettings(): Settings {
   try {
     const { API_TOKEN: apiToken, CLERK_ISSUER: issuer, CLERK_AUDIENCE: audience } = env;
     const pem = env.CLERK_JWT_KEY?.trim();
-    if (!apiToken || !issuer || !audience || apiToken === env.API_INTERNAL_TOKEN) throw new Error();
+    if (!apiToken || !issuer || audience !== "stack-finder" || apiToken === env.API_INTERNAL_TOKEN) throw new Error();
     if (!pem?.startsWith("-----BEGIN PUBLIC KEY-----")) throw new Error(); // never a private one
     const key = createPublicKey(pem);
     if (key.asymmetricKeyType !== "rsa" || key.asymmetricKeyDetails!.modulusLength! < 2048) throw new Error();
@@ -96,9 +96,8 @@ function valid(token: string, { key, issuer, audience, origin }: Settings): bool
   const [head, body, signature] = token.split(".");
   try {
     const { alg, typ, cat, crit } = json(head);
-    if (alg !== "RS256" || typ !== "JWT" || crit !== undefined) return false;
-    // Clerk's mark for a session. Its other tokens carry another one.
-    if (cat !== undefined && cat !== "cl_B7d4PD111AAA") return false;
+    // `cat` is Clerk's mark for a session. The same key also signs its other tokens.
+    if (alg !== "RS256" || typ !== "JWT" || cat !== "cl_B7d4PD111AAA" || crit !== undefined) return false;
     if (!verify("RSA-SHA256", Buffer.from(`${head}.${body}`), key, Buffer.from(signature, "base64url")))
       return false;
     const claims = json(body);
@@ -106,7 +105,7 @@ function valid(token: string, { key, issuer, audience, origin }: Settings): bool
     const now = Date.now() / 1000;
     return (
       iss === issuer &&
-      (Array.isArray(aud) ? aud : [aud]).includes(audience) &&
+      aud === audience &&
       azp === origin &&
       typeof sub === "string" && /^user_\w+$/.test(sub) &&
       typeof sid === "string" && /^sess_\w+$/.test(sid) &&
@@ -115,7 +114,7 @@ function valid(token: string, { key, issuer, audience, origin }: Settings): bool
       [exp, nbf, iat].every(Number.isFinite) &&
       Number(exp) > now &&
       Number(nbf) <= now &&
-      Number(iat) <= now + 5 // Clerk's clock may be a little ahead. It allows for that in nbf only
+      Number(iat) <= now
     );
   } catch {
     return false;
