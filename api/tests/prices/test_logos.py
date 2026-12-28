@@ -19,7 +19,8 @@ from stack_finder.prices import add_commands, list_products, logos, store, vendo
 from stack_finder.shapes import Category, Project, ProjectSource, Report, RunRequest
 from stack_finder.sizes import SIZES
 
-from ..conftest import A_ID, start
+from ..conftest import start
+from ..people import A_ID
 from .conftest import VENDORS
 
 PNG = (logos.FOLDER / "neon.png").read_bytes()

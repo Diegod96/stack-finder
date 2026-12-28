@@ -21,7 +21,13 @@ make web
 make ports   # where to open it
 ```
 
-Every project and run belongs to a member, and signing in is not built yet. Until it is, only the demo opens, and the API refuses to read a project or start a run.
+Every project and run belongs to a member, and signing in is not finished: the API checks it, but the page does not have it yet. Until then the API refuses every request from the page, the demo's too.
+
+The two bundled reports can be served alone, with no sign-in, database or keys. Run this in place of `make api`, with the API's port from `make ports`:
+
+```
+cd api && uv run uvicorn stack_finder.demo:app --port 30000
+```
 
 ## Run it in containers
 
@@ -45,7 +51,7 @@ make clean   # delete this checkout's database, containers and images
 
 ## Hosting
 
-**Do not deploy this version.** Signing in is not built, and `cloud/` still asks for `/api/sizes` and `/api/unfinished-runs` without the proof that they now need, so the API would not start there.
+**Do not deploy this version.** Signing in is not finished. The API refuses anything that does not prove itself, and the page and `cloud/` do not do that yet.
 
 The page is on Vercel, the API and page reader are on Cloudflare Containers, and the database is on Neon. All of it is private.
 
@@ -60,6 +66,7 @@ The page is on Vercel, the API and page reader are on Cloudflare Containers, and
 - Cloudflare runs the price job every day at 10:15 UTC. `npx wrangler@4.177.0 tail` and the dashboard show its log. Plans it holds keep their old price until someone decides: `cd api && DATABASE_URL=... uv run stack-finder prices held`, then `approve` or `reject`.
 - `cloud/src/index.js` allows 20 runs a day. Each run also has its own AI spending limit.
 - Cloudflare's secrets are `DATABASE_URL` (Neon's direct address, not the pooled one), `API_TOKEN` and `READER_TOKEN`. `ANTHROPIC_API_KEY` is optional. Vercel's are `API_URL` and the same `API_TOKEN`.
+- The API also needs these, and refuses every request while one is missing: `API_INTERNAL_TOKEN` (what Cloudflare proves itself with, never the same as `API_TOKEN`), `CLERK_SECRET_KEY`, `CLERK_JWT_KEY` (the public key, as PEM), `CLERK_ISSUER`, `CLERK_AUDIENCE` (`stack-finder`, which Clerk must be told to put in its session tokens) and `APP_ORIGIN` (the page's address, such as `https://example.com`). `STACK_FINDER_BUILD_ID` names the build.
 - A deploy reaches the containers once they have gone to sleep, so it can take a few minutes.
 
 ## License

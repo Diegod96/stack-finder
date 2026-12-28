@@ -824,6 +824,12 @@ class Run(Shape):
     error: str | None = None
 
 
+class Session(Shape):
+    """How long the person's sign-in can still be used without a new token. Nothing about them."""
+
+    expires_at: int = Field(description="Seconds since 1970")
+
+
 class NeedEdit(Shape):
     """A person's answer to one saved need. Everything else about the need stays as it was found."""
 

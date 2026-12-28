@@ -7,14 +7,11 @@ from typing import Any
 
 import psycopg
 import pytest
-from fastapi.routing import APIRoute
 from httpx import ASGITransport, AsyncClient
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from stack_finder import workflow
-from stack_finder.app import app
-from stack_finder.auth import identity, internal, signed_in
+from stack_finder import demo, workflow
 from stack_finder.db import Conn, migrate
 from stack_finder.prices import store, vendors
 from stack_finder.sample import demo_report, sample_decisions, sample_report
@@ -38,7 +35,7 @@ from stack_finder.shapes import (
     Size,
 )
 
-from .conftest import A_ID, B_ID, A, ActAs
+from .people import A_ID, B_ID, A, acting_as, settings
 
 SAMPLE_PROJECT = Path(__file__).parent / "fixtures" / "sample-project"
 QUOTE = Evidence(
@@ -188,7 +185,7 @@ async def test_database_holds_shapes(db: Conn, db_url: str) -> None:
     report = sample_report()
     await _seed(db)
     await db.execute(
-        "insert into reports (id, run_id, report) values ('run a', 'run a', %s)",
+        "insert into reports (id, run_id, report) values ('run-a', 'run-a', %s)",
         [Jsonb(report.model_dump(mode="json"))],
     )
     row = await (await db.execute("select report from reports")).fetchone()
@@ -198,15 +195,15 @@ async def test_database_holds_shapes(db: Conn, db_url: str) -> None:
 async def _seed(conn: Conn) -> None:
     """One project for A and one for B, and a run for A's."""
     project = sample_report().project.model_dump(mode="json")
-    for id, owner in (("project a", A_ID), ("project b", B_ID)):
+    for id, owner in (("project-a", A_ID), ("project-b", B_ID)):
         await conn.execute(
             "insert into projects (id, project, owner_id) values (%s, %s, %s)",
             [id, Jsonb(project | {"id": id}), owner],
         )
     await conn.execute(
         "insert into runs (id, request, status, owner_id, project_id) "
-        "values ('run a', %s, 'done', %s, 'project a')",
-        [Jsonb({"project": {"id": "project a"}}), A_ID],
+        "values ('run-a', %s, 'done', %s, 'project-a')",
+        [Jsonb({"project": {"id": "project-a"}}), A_ID],
     )
     await conn.commit()
 
@@ -217,7 +214,7 @@ async def _seed(conn: Conn) -> None:
         ("insert into projects (id, project) values ('p', '{}')", "has_an_owner"),
         (
             "insert into projects "
-            "values ('project a', jsonb_build_object('id', 'project a'), now(), {b})",
+            "values ('project-a', jsonb_build_object('id', 'project-a'), now(), {b})",
             "projects_pkey",
         ),
         (
@@ -230,14 +227,14 @@ async def _seed(conn: Conn) -> None:
             "insert into runs (id, request, status, owner_id) values ('r', '{}', 'done', {a})",
             "foreign key",
         ),
-        ("{run} values ('r', '{ab}', 'running', {b}, 'project a')", "foreign key"),
+        ("{run} values ('r', '{ab}', 'running', {b}, 'project-a')", "foreign key"),
         ("{run} values ('r', '{ab}', 'running', {b}, 'nope')", "is_about_its_project"),
-        ("{run} values ('r', '{ab}', 'running', {b}, 'project b')", "is_about_its_project"),
+        ("{run} values ('r', '{ab}', 'running', {b}, 'project-b')", "is_about_its_project"),
         ("insert into reports (id, report) values ('x', '{}')", "belongs_to_its_run"),
-        ("insert into reports values ('x', 'run a', '{}')", "belongs_to_its_run"),
-        ("update runs set owner_id = {b}, project_id = 'project b'", "never changes"),
-        ("update projects set owner_id = {b} where id = 'project a'", "never changes"),
-        ("update projects set owner_id = null where id = 'project a'", "never changes"),
+        ("insert into reports values ('x', 'run-a', '{}')", "belongs_to_its_run"),
+        ("update runs set owner_id = {b}, project_id = 'project-b'", "never changes"),
+        ("update projects set owner_id = {b} where id = 'project-a'", "never changes"),
+        ("update projects set owner_id = null where id = 'project-a'", "never changes"),
         ("delete from runs", "belongs_to_its_run"),  # its report must go first
         ("delete from members", "foreign key"),
     ],
@@ -246,12 +243,12 @@ async def test_the_database_refuses_what_has_no_owner_or_another_one(
     db: Conn, write: str, why: str
 ) -> None:
     await _seed(db)
-    await db.execute("insert into reports values ('run a', 'run a', '{}')")
+    await db.execute("insert into reports values ('run-a', 'run-a', '{}')")
     await db.commit()
     run = "insert into runs (id, request, status, owner_id, project_id)"
     for name, value in {
         "{run}": run,
-        "{ab}": '{"project": {"id": "project a"}}',
+        "{ab}": '{"project": {"id": "project-a"}}',
         "{a}": f"'{A_ID}'",
         "{b}": f"'{B_ID}'",
     }.items():
@@ -280,7 +277,7 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
             found = [
                 await (
                     await conn.execute(
-                        "select to_jsonb(t) - 'owner_id' - 'project_id' "
+                        "select to_jsonb(t) - '{owner_id,project_id,session_id}'::text[] "
                         f"from {name} t order by 1".encode()
                     )
                 ).fetchall()
@@ -290,7 +287,7 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
             return found
 
         before = await rows()
-        assert await migrate(old_url) == ["0005_ownership.sql"]
+        assert await migrate(old_url) == ["0005_ownership.sql", "0006_sessions.sql"]
         assert await migrate(old_url) == []
         assert await rows() == before
         owners = "select owner_id from projects union all select owner_id from runs"
@@ -348,68 +345,14 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
         )
 
 
-def test_every_route_is_closed_unless_it_is_listed_here() -> None:
-    def needs(dependant: Any) -> set[Any]:
-        return {dependant.call}.union(*(needs(d) for d in dependant.dependencies))
-
-    assert all(isinstance(route, APIRoute) for route in app.routes)  # so no /docs
-    routes = {
-        f"{method} {route.path}": needs(route.dependant) & {signed_in, internal, identity}
-        for route in app.routes
-        if isinstance(route, APIRoute)
-        for method in route.methods or ()
-    }
-    open_for_fixed_reports = {"GET /api/reports/{report_id}", "POST /api/decide"}
-    assert all(routes.values())
-    assert {n for n, guards in routes.items() if guards == {identity}} == open_for_fixed_reports
-    assert {n for n, guards in routes.items() if internal in guards} == {"GET /api/unfinished-runs"}
-
-
-async def test_saying_who_you_are_proves_nothing(
-    db: Conn, db_url: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The app as it is deployed: nothing in it is replaced here."""
-    assert not app.dependency_overrides
-    monkeypatch.setenv("DATABASE_URL", db_url)
-    await _seed(db)
-    forged = {
-        "authorization": f"Bearer {A.subject}",
-        "x-stack-user-token": A.subject,
-        "x-user-id": A.subject,
-        "x-owner-id": str(A_ID),
-        "cookie": f"__session={A.subject}",
-    }
-    who = {"issuer": A.issuer, "subject": A.subject, "owner_id": str(A_ID)}
-    size = sample_report().sizes[0].model_dump(mode="json")
-    start = {"project_id": "project a", "category": "database", "size": size}
-    calls: list[tuple[str, str, dict[str, Any] | None]] = [
-        ("GET", "/api/categories", None),
-        ("GET", "/api/products", None),
-        ("GET", "/api/sizes", None),
-        ("GET", "/api/sizes?project_id=project a&category=database", None),
-        ("GET", "/api/runs/run a", None),
-        ("GET", "/api/reports/run a", None),
-        ("GET", "/api/unfinished-runs", None),
-        ("POST", "/api/projects", {"kind": "description", "text": "An app"}),
-        ("POST", "/api/runs", start),
-        ("POST", "/api/runs", start | who),
-        ("POST", "/api/decide", {"report_id": "run a", "size": size}),
-    ]
-    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
-        for how, url, sent in calls:
-            url += ("&" if "?" in url else "?") + "subject=user_a"
-            answer = await client.request(how, url, json=sent, headers=forged)
-            assert answer.status_code == 401, (how, url, answer.text)
-        for id in ("demo", "sample"):
-            assert (await client.get(f"/api/reports/{id}", headers=forged)).status_code == 200
-
-
 async def test_the_demo_needs_no_database_no_ai_and_never_goes_stale(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    for name in ("DATABASE_URL", "ANTHROPIC_API_KEY"):
+    for name in ("DATABASE_URL", "ANTHROPIC_API_KEY", *settings()):
         monkeypatch.delenv(name, raising=False)
-    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+    async with AsyncClient(transport=ASGITransport(demo.app), base_url="http://test") as client:
+        for other in ("reports/nope", "session", "categories", "products", "sizes", "health"):
+            assert (await client.get(f"/api/{other}")).status_code == 404
         report = (await client.get("/api/reports/demo")).json()
         saved, picks = report["decision"], set[str]()
         for size in report["sizes"]:
@@ -434,12 +377,9 @@ def test_the_demo_shows_a_plan_ruled_out_by_the_lock_with_both_proofs() -> None:
     assert failed and all(c.evidence for c in failed)
 
 
-async def test_api_serves_the_sample(
-    db_url: str, monkeypatch: pytest.MonkeyPatch, act_as: ActAs
-) -> None:
+async def test_api_serves_the_sample(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", db_url)
-    act_as(A)
-    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+    async with acting_as(A) as client:
         report = (await client.get("/api/reports/sample")).json()
         body = {"report_id": "sample", "size": report["sizes"][2]}
         decision = await client.post("/api/decide", json=body)
@@ -476,15 +416,14 @@ async def test_api_serves_the_sample(
 
 
 async def test_a_category_with_no_tools_is_not_offered_and_breaks_nothing(
-    db: Conn, db_url: str, monkeypatch: pytest.MonkeyPatch, act_as: ActAs
+    db: Conn, db_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", db_url)
-    act_as(A)
     await _seed(db)
     listed = {i: x for i, x in vendors.listings().items() if x.product.category == "database"}
     for module in (vendors, store):
         monkeypatch.setattr(module, "listings", lambda: listed)
-    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+    async with acting_as(A) as client:
         assert (await client.get("/api/categories")).json() == ["database"]
         for category in METRICS:
             products = await client.get("/api/products", params={"category": category})
@@ -495,7 +434,7 @@ async def test_a_category_with_no_tools_is_not_offered_and_breaks_nothing(
         usage = {m: size["usage"][m] for m in METRICS["payments"]}
         body = {"report_id": "sample", "size": size | {"usage": usage}}
         assert (await client.post("/api/decide", json=body)).status_code == 422
-        run = {"project_id": "project a", "category": "payments", "size": size}
+        run = {"project_id": "project-a", "category": "payments", "size": size}
         got: dict[str, Any] = {}
         try:
             created = await client.post("/api/runs", json=run)

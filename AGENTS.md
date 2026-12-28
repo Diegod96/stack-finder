@@ -37,7 +37,8 @@ Build what the plan asks for. No extra layers, settings or features "for later".
 
 ## Where things live
 - `api/src/stack_finder/shapes.py`: every shape that crosses a folder. Run `make types` after a change so the page's types match.
-- `api/src/stack_finder/auth.py`: who is asking. A new route takes `SignedIn` and looks things up with the owner id from `as_member`, or is refused by a test in `api/tests/test_base.py`.
+- `api/src/stack_finder/gate.py`: what a request must prove before any route sees it. `auth.py`: whether they are a member, and their limits. A route for members does all its work inside `as_member`, with the owner id it gives. Add every new route to the calls in `api/tests/test_access.py`, which try each one as nobody, a stranger, a former member and another member.
+- `api/tests/people.py`: made-up members with signed tokens, and a stand-in for Clerk. `api/tests/serve.py` runs the real API with them, offline, for tests of several layers.
 - `api/src/stack_finder/migrations/`: tables. Add a new numbered file; never edit one that is on `main`.
 - `reader/`, `ai/`, `prices/`, `rules/`, `projects/`: one job each. Other folders import only from the folder's `__init__.py`, which holds its agreed functions.
 - `api/src/stack_finder/categories/`, `api/src/stack_finder/prices/lists/` and `web/src/categories/`: what differs for each kind of tool, one file each. A category with no tools in its list is not offered on the page.

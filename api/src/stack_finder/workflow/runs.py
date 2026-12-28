@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
+from fastapi import HTTPException
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langsmith import tracing_context
@@ -14,23 +15,29 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from .. import ai, stories
+from ..auth import Principal, check_session
 from ..db import Conn, connect
 from ..shapes import Report, Run, RunEvent, RunRequest
 from ..sizes import sizes_for
-from .steps import STOPPED, CannotRun, State, Steps, products_of
+from .steps import ENDED, STOPPED, CannotRun, State, Steps, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
 TOOLS_AT_ONCE = 4
 LONGEST_RUN = timedelta(hours=1)  # so a stuck run cannot keep a rented container awake
+ASK_AGAIN_S = 5  # when Clerk cannot say whether the sign-in is still good
 
 # Runs with no owner, or whose owner is no longer a member, are left alone: no work, no spending.
 _OWNED = "runs r join members m on m.id = r.owner_id and m.disabled_at is null"
+
+_ENDED_WHY = f"{ENDED}. Sign in and start a new run."
 
 log = logging.getLogger(__name__)
 _tasks: dict[str, asyncio.Task[None]] = {}
 
 
-async def start_run(conn: Conn, request: RunRequest, *, owner_id: UUID, db_url: str) -> Run:
+async def start_run(
+    conn: Conn, request: RunRequest, *, owner_id: UUID, session_id: str, db_url: str
+) -> Run:
     """Create a run row, schedule background execution, and return the initial Run.
 
     Its spending limit is `STACK_FINDER_RUN_LIMIT_USD` or `DEFAULT_RUN_LIMIT_USD`.
@@ -38,9 +45,9 @@ async def start_run(conn: Conn, request: RunRequest, *, owner_id: UUID, db_url: 
     limit_usd = Decimal(os.environ.get("STACK_FINDER_RUN_LIMIT_USD") or DEFAULT_RUN_LIMIT_USD)
     run_id = uuid4().hex
     await conn.execute(
-        "insert into runs (id, request, status, owner_id, project_id) "
-        "values (%s, %s, 'running', %s, %s)",
-        [run_id, Jsonb(request.model_dump(mode="json")), owner_id, request.project.id],
+        "insert into runs (id, request, status, owner_id, project_id, session_id) "
+        "values (%s, %s, 'running', %s, %s, %s)",
+        [run_id, Jsonb(request.model_dump(mode="json")), owner_id, request.project.id, session_id],
     )
     await ai.set_limit(conn, run_id, limit_usd)  # commits both
     _start(run_id, db_url)
@@ -152,25 +159,44 @@ async def _work(run_id: str, db_url: str) -> None:
             row = await rows.fetchone()
             if row is None or row[1] != "running":
                 return
-            rows = await conn.execute(
-                "select 1 from run_events where run_id = %s and event->>'message' = %s",
-                [run_id, STOPPED],
-            )
-            if await rows.fetchone():  # a tool that was cut off must not be paid for after all
-                await _finish(conn, run_id, "stopped_at_limit")
-                return
+            if await _finish_stopped(conn, run_id):
+                return  # a tool that was cut off must not be paid for after all
         request = RunRequest.model_validate(row[0])
         left = row[2] + LONGEST_RUN - datetime.now(UTC)
         limit = asyncio.timeout(left.total_seconds())
+        ai.only_while(lambda: _still_allowed(run_id, db_url))
         try:
             async with limit:
+                await ai.check_allowed()
                 await _follow_steps(run_id, request, saver, db_url)
+        except ai.NotAllowed:
+            async with connect(db_url) as conn:
+                await _finish(conn, run_id, "failed", _ENDED_WHY)
         except TimeoutError:
             if not limit.expired():
                 raise
             async with connect(db_url) as conn:
                 why = "The run took too long and was stopped. Start a new run to try again."
                 await _finish(conn, run_id, "failed", why)
+
+
+async def _still_allowed(run_id: str, db_url: str) -> None:
+    """Whether the member and the sign-in that started the run are still active. While Clerk cannot
+    say, the run waits, spending nothing, until its hour is over."""
+    while True:
+        async with connect(db_url) as conn:
+            rows = await conn.execute(
+                f"select m.issuer, m.subject, r.session_id from {_OWNED} where r.id = %s", [run_id]
+            )
+            row = await rows.fetchone()
+        if row is None or row[2] is None:
+            raise ai.NotAllowed
+        try:
+            return await check_session(Principal(*row))
+        except HTTPException as refused:
+            if refused.status_code != 503:
+                raise ai.NotAllowed from None
+        await asyncio.sleep(ASK_AGAIN_S)
 
 
 async def _follow_steps(
@@ -198,9 +224,10 @@ async def _follow_steps(
 async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> None:
     if state.get("stopped"):
         async with connect(db_url) as conn:
-            await _finish(conn, run_id, "stopped_at_limit")
+            await _finish_stopped(conn, run_id)
         return
     products = products_of(state)
+    await ai.check_allowed()
     try:
         # Its own connection: the report must be saved also when this one is lost.
         async with connect(db_url) as conn:
@@ -208,6 +235,7 @@ async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> 
     except Exception as error:
         log.warning("run %s: skipping stories: %s", run_id, error)
         found = stories.FoundStories([], [p.id for p in products])
+    await ai.check_allowed()
     async with connect(db_url) as conn:
         report = Report.model_validate(
             {
@@ -229,6 +257,21 @@ async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> 
             [run_id, run_id, Jsonb(report.model_dump(mode="json"))],
         )
         await _finish(conn, run_id, "done")  # in the same transaction as the report
+
+
+async def _finish_stopped(conn: Conn, run_id: str) -> bool:
+    """False when nothing has stopped it."""
+    rows = await conn.execute(
+        "select event->>'message' from run_events "
+        "where run_id = %s and event->>'message' in (%s, %s)",
+        [run_id, STOPPED, ENDED],
+    )
+    why = {message for (message,) in await rows.fetchall()}
+    if ENDED in why:
+        await _finish(conn, run_id, "failed", _ENDED_WHY)
+    elif why:
+        await _finish(conn, run_id, "stopped_at_limit")
+    return bool(why)
 
 
 async def _finish(conn: Conn, run_id: str, status: str, error: str | None = None) -> None:

@@ -1,14 +1,41 @@
-"""Who is asking, and what is theirs. Nobody is signed in yet, so only `FIXED` in app.py is open."""
+"""Who is asking, and what is theirs. `gate.py` calls `verify` before any route sees a request.
 
+A member is asked about at Clerk and in our own table for every request. Only Clerk's yes is kept,
+and for `YES_LASTS_S` at most.
+"""
+
+import asyncio
+import logging
+import os
+import time
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Annotated
+from functools import lru_cache
+from math import inf
+from re import fullmatch
+from typing import Annotated, NamedTuple
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import Depends, HTTPException
+import httpx
+import jwt
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
+from fastapi import Depends, HTTPException, Request
 
 from .db import Conn, connect, database_url
+
+YES_LASTS_S = 10
+CLERK_MAY_TAKE_S = 3
+REQUESTS_PER_MINUTE = 120
+IMPORTS_PER_DAY = 10
+LONGEST_TOKEN = 4096  # what a browser keeps in a cookie
+SESSION_TOKEN = "cl_B7d4PD111AAA"  # what Clerk puts in the header of each, and of nothing else
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -17,38 +44,224 @@ class Principal:
 
     issuer: str
     subject: str
+    session: str
+    expires_at: float = inf  # of the token, in seconds. A run has no token, only the session
 
 
-def identity() -> Principal | None:
-    """None until sign-in is built. Tests replace this function in their own process. It must never
-    believe a header, a setting or a request that says who someone is without proof."""
-    return None
+class Settings(NamedTuple):
+    internal_token: str
+    clerk_secret: str
+    key: RSAPublicKey
+    issuer: str
+    audience: str
+    origin: str
 
 
-def signed_in(who: Annotated[Principal | None, Depends(identity)]) -> Principal:
-    if who is None:
+def settings() -> Settings | None:
+    """None when anything is missing or malformed. Then every request is refused."""
+    return _read(
+        *(
+            os.environ.get(name, "").strip()
+            for name in (
+                "API_INTERNAL_TOKEN",
+                "CLERK_SECRET_KEY",
+                "CLERK_JWT_KEY",
+                "CLERK_ISSUER",
+                "CLERK_AUDIENCE",
+                "APP_ORIGIN",
+            )
+        )
+    )
+
+
+@lru_cache(maxsize=1)
+def _read(
+    token: str, secret: str, pem: str, issuer: str, audience: str, origin: str
+) -> Settings | None:
+    if not all((token, secret, pem, issuer, audience, origin)):
+        return None
+    try:
+        key = load_pem_public_key(pem.replace("\\n", "\n").encode())
+        scheme, host, *_ = urlsplit(origin)
+    except (ValueError, UnsupportedAlgorithm):
+        return None
+    if not isinstance(key, RSAPublicKey) or key.key_size < 2048:
+        return None
+    if scheme not in ("http", "https") or not host or origin != f"{scheme}://{host}":
+        return None
+    return Settings(token, secret, key, issuer, audience, origin)
+
+
+def verify(token: str) -> Principal | None:
+    """The person a Clerk session token was made for, or None for anything else."""
+    ours = settings()
+    if ours is None or len(token) > LONGEST_TOKEN:
+        return None
+    try:
+        found = jwt.decode_complete(
+            token,
+            ours.key,
+            algorithms=["RS256"],
+            issuer=ours.issuer,
+            audience=ours.audience,
+            options={
+                "require": ["exp", "iat", "nbf", "iss", "aud", "sub", "sid", "azp", "v"],
+                "strict_aud": True,
+            },
+        )
+    except (jwt.PyJWTError, ValueError, RecursionError):
+        return None
+    header, claims = found["header"], found["payload"]
+    # Clerk signs other tokens with the same key, so what kind it is matters too.
+    other_type = any(
+        claims.get(name) not in (None, "session", "session_token")
+        for name in ("typ", "type", "token_type")
+    )
+    if (
+        header.get("typ") != "JWT"
+        or header.get("cat") != SESSION_TOKEN
+        or other_type
+        or claims["v"] != 2
+        or claims.get("sts", "active") != "active"
+        or claims["azp"] != ours.origin
+        or not _is_id("user", claims["sub"])
+        or not _is_id("sess", claims["sid"])
+    ):
+        return None
+    who = Principal(ours.issuer, claims["sub"], claims["sid"], int(claims["exp"]))
+    return who if time.time() < who.expires_at else None
+
+
+def _is_id(kind: str, value: object) -> bool:
+    return isinstance(value, str) and bool(fullmatch(rf"{kind}_[A-Za-z0-9_]+", value))
+
+
+# --- Is the sign-in still good? -----------------------------------------------
+
+type _Session = tuple[str, str, str]  # issuer, subject, session
+
+transport: httpx.AsyncBaseTransport | None = None  # tests put a stand-in for Clerk here
+_yes: dict[_Session, float] = {}  # when we asked, for each that was active
+_asking: dict[_Session, asyncio.Task[None]] = {}
+
+
+async def check_session(who: Principal, *, fresh: bool = False) -> None:
+    """401 when the session is over, 503 when Clerk cannot say. Requests that arrive together share
+    one question. `fresh` never takes an earlier answer."""
+    key = who.issuer, who.subject, who.session
+    asked = _yes.get(key, -inf)
+    recent = time.monotonic() - asked < YES_LASTS_S and time.time() < who.expires_at
+    if recent and not fresh:
+        return
+    task = _asking.get(key)
+    if task is None:
+        task = _asking[key] = asyncio.create_task(_ask_clerk(key))
+        task.add_done_callback(lambda _: _asking.pop(key, None))
+    await asyncio.shield(task)  # one that gives up does not take the answer from the others
+
+
+async def _ask_clerk(key: _Session) -> None:
+    started = time.monotonic()
+    for old in [k for k, asked in _yes.items() if k == key or started - asked >= YES_LASTS_S]:
+        del _yes[old]
+    _, subject, session = key
+    ours = settings()
+    unknown = HTTPException(503, "Your sign-in could not be checked. Try again.")
+    if ours is None:
+        raise unknown
+    try:
+        async with (
+            asyncio.timeout(CLERK_MAY_TAKE_S),
+            httpx.AsyncClient(transport=transport, trust_env=False) as http,
+        ):
+            reply = await http.get(
+                f"https://api.clerk.com/v1/sessions/{session}",
+                headers={"authorization": f"Bearer {ours.clerk_secret}"},
+            )
+        told = None  # there is no such session
+        if reply.status_code != 404:
+            if reply.status_code != 200:
+                raise ValueError
+            found = reply.json()
+            told = found["id"], found["user_id"], found["status"]
+    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError):
+        log.warning("Clerk could not say whether a session is active")
+        raise unknown from None
+    if told != (session, subject, "active"):
+        raise HTTPException(401, "Sign in again")
+    _yes[key] = started
+
+
+# --- Members ------------------------------------------------------------------
+
+
+def signed_in(request: Request) -> Principal:
+    who = request.scope.get("stack_finder.who")
+    if not isinstance(who, Principal):
         raise HTTPException(401, "Sign in first")
     return who
 
 
-def internal() -> None:
-    """For routes that only our own service may call. Refuses everyone until it can prove itself."""
-    raise HTTPException(401, "Not allowed")
+def internal(request: Request) -> None:
+    """For routes that only our own service may call, never for a person."""
+    if request.scope.get("stack_finder.internal") is not True:
+        raise HTTPException(401, "Not allowed")
 
 
-Anyone = Annotated[Principal | None, Depends(identity)]
 SignedIn = Annotated[Principal, Depends(signed_in)]
 
 
 @asynccontextmanager
-async def as_member(who: Principal) -> AsyncIterator[tuple[Conn, UUID]]:
-    """A connection and the owner id, looked up each time. 403 for a stranger or a former member."""
-    async with connect(database_url()) as conn:
-        found = await conn.execute(
-            "select id from members where issuer = %s and subject = %s and disabled_at is null",
-            [who.issuer, who.subject],
-        )
-        row = await found.fetchone()
-        if row is None:
-            raise HTTPException(403, "You are not a member")
-        yield conn, row[0]
+async def as_member(who: Principal, *, fresh: bool = False) -> AsyncIterator[tuple[Conn, UUID]]:
+    """A connection and the owner id. 403 for a stranger or a former member.
+
+    Both checks are made again at the end, before anything is saved or sent back, because the work
+    in between may have taken long.
+    """
+    await check_session(who, fresh=fresh)
+    async with connect(database_url()) as conn:  # commits, unless something is raised
+        yield conn, await owner(conn, who)
+        await check_session(who)
+        await owner(conn, who)
+
+
+async def owner(conn: Conn, who: Principal) -> UUID:
+    found = await conn.execute(
+        "select id from members where issuer = %s and subject = %s and disabled_at is null",
+        [who.issuer, who.subject],
+    )
+    row = await found.fetchone()
+    if row is None:
+        raise HTTPException(403, "You are not a member")
+    return row[0]
+
+
+# --- Limits -------------------------------------------------------------------
+
+# ponytail: in memory, so it holds for one process, which is all there is. A restart forgets it.
+_recent: dict[tuple[str, str], deque[float]] = {}
+
+
+def count_request(who: Principal) -> None:
+    """Every request of a person counts, in all their tabs, before any work is done for it."""
+    now = time.monotonic()
+    times = _recent.setdefault((who.issuer, who.subject), deque())
+    while times and now - times[0] >= 60:
+        times.popleft()
+    if len(times) >= REQUESTS_PER_MINUTE:
+        raise HTTPException(429, "Too many requests. Wait a minute and try again.")
+    times.append(now)
+
+
+async def count_import(conn: Conn, owner_id: UUID) -> None:
+    """Reading a project counts whether or not it works, and is counted before it starts."""
+    added = await conn.execute(
+        "insert into imports (owner_id, day, used) "
+        "values (%s, (now() at time zone 'utc')::date, 1) "
+        "on conflict (owner_id, day) do update set used = imports.used + 1 "
+        "where imports.used < %s returning used",
+        [owner_id, IMPORTS_PER_DAY],
+    )
+    if await added.fetchone() is None:
+        why = f"You can read {IMPORTS_PER_DAY} projects a day. Try again tomorrow."
+        raise HTTPException(429, why)

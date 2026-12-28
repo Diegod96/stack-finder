@@ -1,6 +1,8 @@
 """Keeps AI calls under a limit: set money aside first, then record what the call cost."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from decimal import Decimal
 from weakref import WeakKeyDictionary
 
@@ -12,6 +14,26 @@ _SPENT = (
 )
 # Tasks that share a connection also share its transaction, so they take turns.
 _turns: WeakKeyDictionary[Conn, asyncio.Lock] = WeakKeyDictionary()
+
+
+# Who the work is for may lose access while it goes on. Set for a run, and for all it starts.
+_still_allowed: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar(
+    "still_allowed", default=None
+)
+
+
+class NotAllowed(SpendLimitReached):
+    """Raised before a call for someone whose sign-in is over. The call is not made."""
+
+
+def only_while(still_allowed: Callable[[], Awaitable[None]]) -> None:
+    """From now on in this task, ask this before each paid call. It raises NotAllowed for a no."""
+    _still_allowed.set(still_allowed)
+
+
+async def check_allowed() -> None:
+    if still_allowed := _still_allowed.get():
+        await still_allowed()
 
 
 async def set_limit(conn: Conn, scope: str, limit_usd: Decimal) -> None:
@@ -34,6 +56,7 @@ async def spent(conn: Conn, scope: str) -> Decimal:
 
 async def set_aside(conn: Conn, scope: str, purpose: str, model: str, estimate_usd: Decimal) -> int:
     """Reserve a high estimate and return the call's id, or raise SpendLimitReached."""
+    await check_allowed()
     async with _turns.setdefault(conn, asyncio.Lock()):
         await conn.commit()
         try:

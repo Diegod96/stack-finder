@@ -1,17 +1,23 @@
-"""The HTTP API."""
+"""The HTTP API. Nothing gets here without passing gate.py."""
 
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from psycopg import DataError
 from psycopg.types.json import Jsonb
+from starlette.exceptions import HTTPException as RoutingError
 
 from . import prices, projects, rules, workflow
-from .auth import Anyone, SignedIn, as_member, internal, signed_in
+from .auth import SignedIn, as_member, check_session, count_import, internal, owner, settings
 from .db import Conn, connect, database_url
+from .gate import Gate
 from .sample import demo_report, sample_report
 from .shapes import (
     BudgetTest,
@@ -27,20 +33,27 @@ from .shapes import (
     Report,
     Run,
     RunRequest,
+    Session,
     Size,
     StartRequest,
 )
 from .sizes import SIZES, for_category, starting_sizes
 
-# Files that come with the code: about nobody's project, and never read from the database. The only
-# answers for someone who is not signed in.
+log = logging.getLogger(__name__)
+
+# Files that come with the code: about nobody's project, and never read from the database.
 FIXED = {"demo": demo_report, "sample": sample_report}
 
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
+    # These write whole addresses, with ids in them, for every request.
+    for name in ("uvicorn.access", "httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     url = os.environ.get("DATABASE_URL")
-    if url:
+    if settings() is None:
+        log.warning("Sign-in is not set up, so every request is refused and no run goes on")
+    elif url:
         await workflow.resume_unfinished_runs(url)
     try:
         yield
@@ -53,7 +66,44 @@ app = FastAPI(
     separate_input_output_schemas=False,
     lifespan=_lifespan,
     openapi_url=None,  # no /docs either. `stack-finder openapi` writes the description
+    redirect_slashes=False,
 )
+app.add_middleware(Gate)
+
+
+@app.exception_handler(405)
+async def _not_that_way(_: Request, __: RoutingError) -> JSONResponse:
+    return JSONResponse({"detail": "Not Found"}, 404)
+
+
+@app.exception_handler(RequestValidationError)
+async def _not_valid(_: Request, error: RequestValidationError) -> JSONResponse:
+    """What is wrong and where, without sending back what was sent."""
+    wrong = [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in error.errors()]
+    return JSONResponse({"detail": wrong}, 422)
+
+
+@app.exception_handler(DataError)
+@app.exception_handler(UnicodeEncodeError)
+async def _not_text(_: Request, __: Exception) -> JSONResponse:
+    """Such as a NUL, which is valid JSON but which Postgres cannot keep."""
+    return JSONResponse({"detail": "The request has characters that cannot be used"}, 422)
+
+
+@app.get("/api/health", include_in_schema=False, dependencies=[Depends(internal)])
+async def get_health() -> dict[str, str | int]:
+    """For cloud/, before it sends anything here: which build this is, and that it has owners."""
+    build = os.environ.get("STACK_FINDER_BUILD_ID")
+    if not build:
+        raise HTTPException(503, "This build has no id")
+    return {"build": build, "ownership": 1}
+
+
+@app.get("/api/session")
+async def get_session(who: SignedIn) -> Session:
+    """Always asks Clerk again. For a page that shows something private, to know it still may."""
+    async with as_member(who, fresh=True):
+        return Session(expires_at=int(who.expires_at))
 
 
 @app.get("/api/sizes")
@@ -90,8 +140,8 @@ async def get_products(who: SignedIn, category: Category | None = None) -> list[
 @app.post("/api/projects")
 async def create_project(who: SignedIn, source: ProjectSource) -> Project:
     """Read a project and save it. 422 with a plain reason when it cannot be read."""
-    async with as_member(who):
-        pass  # nothing is read for a stranger, and no connection is held while reading
+    async with as_member(who) as (conn, owner_id):  # not held while reading
+        await count_import(conn, owner_id)
     try:
         project = await projects.read_project(source)
     except projects.ProjectNotReadable as error:
@@ -101,14 +151,13 @@ async def create_project(who: SignedIn, source: ProjectSource) -> Project:
             "insert into projects (id, project, owner_id) values (%s, %s, %s)",
             [project.id, Jsonb(project.model_dump(mode="json")), owner_id],
         )
-        await conn.commit()
     return project
 
 
 @app.post("/api/runs", status_code=202)
 async def create_run(who: SignedIn, request: StartRequest) -> Run:
     """Start a recommendation. Poll GET /api/runs/{id} for progress."""
-    async with as_member(who) as (conn, owner_id):
+    async with as_member(who, fresh=True) as (conn, owner_id):
         project = await _project(conn, request.project_id, owner_id)
         project.needs = _edited(project.needs, request.needs)
         run = RunRequest(
@@ -117,7 +166,11 @@ async def create_run(who: SignedIn, request: StartRequest) -> Run:
             size=_size(request.size, request.category),
             product_ids=request.product_ids,
         )
-        return await workflow.start_run(conn, run, owner_id=owner_id, db_url=database_url())
+        await check_session(who)  # again, as this saves the run and starts to pay for it
+        await owner(conn, who)
+        return await workflow.start_run(
+            conn, run, owner_id=owner_id, session_id=who.session, db_url=database_url()
+        )
 
 
 @app.get("/api/unfinished-runs", include_in_schema=False, dependencies=[Depends(internal)])
@@ -140,22 +193,23 @@ async def get_run(who: SignedIn, run_id: str) -> Run:
 
 
 @app.get("/api/reports/{report_id}")
-async def get_report(who: Anyone, report_id: str) -> Report:
-    """A finished report. `demo` and `sample` are always there, for everyone."""
-    if report_id in FIXED:
-        return FIXED[report_id]()
-    async with as_member(signed_in(who)) as (conn, owner_id):
-        report = await workflow.get_report(conn, report_id, owner_id)
-    if report is None:
-        raise HTTPException(404, "No such report")
-    return report
+async def get_report(who: SignedIn, report_id: str) -> Report:
+    """A finished report. `demo` and `sample` are always there, for every member."""
+    async with as_member(who) as (conn, owner_id):
+        return await _report(conn, report_id, owner_id)
 
 
 @app.post("/api/decide")
-async def decide(who: Anyone, request: DecideRequest) -> Decision:
+async def decide(who: SignedIn, request: DecideRequest) -> Decision:
     """Recalculate a report with edited needs or size. No AI calls."""
-    report = await get_report(who, request.report_id)
+    async with as_member(who) as (conn, owner_id):
+        return decided(await _report(conn, request.report_id, owner_id), request)
+
+
+def decided(report: Report, request: DecideRequest) -> Decision:
     saved = report.decision.inputs
+    if not all(size.covers(saved.category) for size in report.sizes):
+        raise HTTPException(422, "This report's sizes are about another kind of tool")
     inputs = DecisionInputs(
         category=saved.category,
         needs=_edited(saved.needs, request.needs),
@@ -165,6 +219,15 @@ async def decide(who: Anyone, request: DecideRequest) -> Decision:
     )
     now = report.created_at if report.recorded else datetime.now(UTC)
     return rules.decide(report.products, inputs, report.sizes, now)
+
+
+async def _report(conn: Conn, report_id: str, owner_id: UUID) -> Report:
+    if report_id in FIXED:
+        return FIXED[report_id]()
+    report = await workflow.get_report(conn, report_id, owner_id)
+    if report is None:
+        raise HTTPException(404, "No such report")
+    return report
 
 
 async def _project(conn: Conn, project_id: str, owner_id: UUID) -> Project:
