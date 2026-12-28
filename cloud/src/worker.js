@@ -184,15 +184,15 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
           );
         }
         this.mustBeWarm(); // it can have stopped, or be replaced, while we counted
-        // A 4xx says that nothing was started, so nothing may wake the API later because of it.
-        // After anything else a run may be going on, also when no answer came.
-        let refused = false;
+        let status; // stays empty when no answer came
         try {
           const response = await this.send(path, init);
-          refused = response.status >= 400 && response.status < 500;
+          ({ status } = response);
           return await onlyJson(response);
         } finally {
-          if (starts && !refused) await this.lookLater();
+          // 202: a run began. 4xx: none did. Anything else is unclear, so look, but wake nothing.
+          const refused = status >= 400 && status < 500;
+          if (starts && !refused) await this.lookLater({ owed: status === 202 });
         }
       });
     }
@@ -216,7 +216,7 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
       }
     }
 
-    // For the reader's door: is the API that asks one that has proved itself? Never starts anything.
+    // Is the API that runs one that has proved itself? Never starts or stops anything.
     // An API that has just started goes on with its runs at once, so this waits for its proof.
     async isVerified() {
       if (!isOpen(this.env) || !this.ctx.container.running) return false;
@@ -235,40 +235,68 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
     // The API answers before a run is over. Look in on it until none are left, so the container
     // stays awake, and comes back if it stopped. When the API starts, it goes on with unfinished
     // runs. It also ends any run that takes over an hour.
-    async lookLater() {
-      this.looks = (this.looks ?? 0) + 1;
-      // An alarm counts only while this is here, and only for the release that set it.
-      await this.ctx.storage.put("looking", this.env.STACK_FINDER_BUILD_ID);
-      await this.ctx.storage.setAlarm(Date.now() + CHECK_EVERY_MS);
+    //
+    // The plan is stored, because an object can be lost at any time:
+    //   at        when to look. An alarm that comes earlier is an old one
+    //   asked     when a look was last asked for. A run that was unclear then may show up a bit later
+    //   owed      when we last knew of a run that is not over. Only this lets a look start the API
+    //   failures  in a row
+    async plan() {
+      const plan = await this.ctx.storage.get("looking");
+      return plan?.build === this.env.STACK_FINDER_BUILD_ID ? plan : { failures: 0 };
+    }
+
+    async setPlan(plan) {
+      await this.ctx.storage.put("looking", { ...plan, build: this.env.STACK_FINDER_BUILD_ID });
+      await this.ctx.storage.setAlarm(plan.at);
+    }
+
+    // Never puts off a look that is planned. What is not `owed` leaves what was known as it is.
+    async lookLater({ owed = false } = {}) {
+      const plan = await this.plan();
+      const now = Date.now();
+      plan.at ??= now + CHECK_EVERY_MS;
+      await this.setPlan({ ...plan, asked: now, ...(owed && { owed: now, failures: 0 }) });
     }
 
     async alarm() {
-      const { storage } = this.ctx;
       if (!isOpen(this.env)) return;
-      if ((await storage.get("looking")) !== this.env.STACK_FINDER_BUILD_ID) return;
-      let failures = (await storage.get("failures")) ?? 0;
-      const { looks } = this;
+      const { storage, container } = this.ctx;
+      const { at, owed } = await this.plan();
+      const began = Date.now();
+      if (at === undefined) return;
+      if (at > began) return storage.setAlarm(at); // in case the one that came was the only one
+      if (!owed && !container.running) return storage.delete("looking");
+
+      let unfinished;
       try {
-        await this.ready();
+        if (owed) await this.ready();
+        else if (!(await this.isVerified())) throw new Error("not the right build, or no answer");
         const signal = AbortSignal.timeout(10_000);
         const response = await this.send("/api/unfinished-runs", { signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const unfinished = await response.json();
-        if (!Array.isArray(unfinished)) throw new Error("not a list");
-        failures = 0;
-        if (unfinished.length) await this.lookLater();
-        // Unless a run was started in the meantime, a late or repeated alarm now does nothing.
-        else if (this.looks === looks) await storage.delete("looking");
+        const said = await response.json();
+        if (!Array.isArray(said)) throw new Error("not a list");
+        unfinished = said.length;
       } catch {
         console.error("could not check on the runs");
-        if (++failures < MOST_FAILURES) await this.lookLater();
-        else {
-          failures = 0;
-          await storage.delete("looking");
-          await storage.deleteAlarm();
-        }
       }
-      await storage.put("failures", failures);
+
+      const plan = await this.plan(); // it can have changed while we asked
+      const now = Date.now();
+      if (unfinished === undefined) plan.failures += 1;
+      else {
+        plan.failures = 0;
+        if (unfinished) plan.owed = now;
+        // None are left, unless one was accepted after we asked.
+        else if (!(plan.owed >= began)) delete plan.owed;
+      }
+      const goOn = unfinished === undefined || plan.owed || plan.asked + CHECK_EVERY_MS > now;
+      if (goOn && plan.failures < MOST_FAILURES) await this.setPlan({ ...plan, at: now + CHECK_EVERY_MS });
+      else {
+        await storage.delete("looking");
+        await storage.deleteAlarm();
+      }
     }
   }
 
@@ -324,25 +352,26 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
       await this.ready();
     }
 
+    // It can ask for a page and nothing else. Checked here and not at the gateway, because during a
+    // deploy the call can come through the gateway of an older version.
     async fetch(request) {
+      const { env } = this;
+      const allowed =
+        request.method === "POST" &&
+        new URL(request.url).pathname === "/v2/scrape" &&
+        same(request, env.READER_TOKEN) &&
+        (await env.API.getByName("one").isVerified());
+      if (!allowed) return new Response(null, { status: 403 });
       const body = await request.text();
       await this.checked();
       return this.send("/v2/scrape", { method: "POST", body });
     }
   }
 
-  // What the API reaches at http://reader.internal. It can ask for a page and nothing else.
+  // What the API reaches at http://reader.internal.
   class ReaderGateway extends WorkerEntrypoint {
-    async fetch(request) {
-      const { env } = this;
-      const allowed =
-        isOpen(env) &&
-        request.method === "POST" &&
-        new URL(request.url).pathname === "/v2/scrape" &&
-        same(request, env.READER_TOKEN) &&
-        (await env.API.getByName("one").isVerified());
-      if (!allowed) return new Response(null, { status: 403 });
-      return env.READER.getByName("one").fetch(request);
+    fetch(request) {
+      return this.env.READER.getByName("one").fetch(request);
     }
   }
 

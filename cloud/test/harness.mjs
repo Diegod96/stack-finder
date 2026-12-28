@@ -168,7 +168,7 @@ export function offline({ env = {}, open = true, apiUrl } = {}) {
       if (pathname === "/api/unfinished-runs") return Response.json(this.unfinished);
       return this.reply(request);
     },
-    reply: () => Response.json({ ok: true }),
+    reply: ({ url }) => Response.json({ ok: true }, { status: url.endsWith("/api/runs") ? 202 : 200 }),
     async READER(request) {
       const { pathname } = new URL(request.url);
       return Response.json(pathname === "/health" ? { status: "ok" } : { markdown: "a page" });

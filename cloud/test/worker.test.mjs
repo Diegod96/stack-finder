@@ -82,7 +82,7 @@ for (const [method, paths] of [["GET", GETS], ["POST", POSTS]]) {
       const response = await world.fetch(
         call(path, { method, body, headers: { ...dirty, "x-stack-user-token": person } }),
       );
-      assert.equal(response.status, 200);
+      assert.equal(response.status, path === "/api/runs" ? 202 : 200);
       assert.equal(response.headers.get("cache-control"), "no-store");
       const [health, sent] = world.api.sent;
       assert.deepEqual(Object.fromEntries(health.headers), { authorization: "Bearer from-worker" });
@@ -416,6 +416,7 @@ const scrape = (headers) =>
     headers: { authorization: "Bearer for-reader", ...headers },
   });
 
+const OWED = { build: "build-1", at: START - 1, asked: START - 1, owed: START - 1, failures: 0 };
 for (const [name, make] of Object.entries(shut)) {
   test(`nothing wakes with ${name}`, async () => {
     const world = await make();
@@ -424,7 +425,9 @@ for (const [name, make] of Object.entries(shut)) {
       for (const place of [world.api, world.reader]) {
         place.container.running = running;
         place.lose();
-        place.data.set("looking", "build-1");
+        place.data.set("looking", OWED);
+        // Even the right build is left alone.
+        place.info = { image: world.images[place.name.toLowerCase()], labels: { build: "build-1" } };
       }
       world.api.alarmAt = START - 1;
       for (const path of GETS) await refused(await world.fetch(call(path)), 503);
@@ -437,13 +440,14 @@ for (const [name, make] of Object.entries(shut)) {
       await assert.rejects(world.env.API.getByName("one").updatePrices());
       assert.equal(await world.env.API.getByName("one").isVerified(), false);
       assert.equal((await world.gateway(scrape())).status, 403);
-      await assert.rejects(world.env.READER.getByName("one").fetch(scrape()));
+      assert.equal((await world.env.READER.getByName("one").fetch(scrape())).status, 403);
       assert.equal(await world.api.ring(), true); // the old alarm
       world.api.lose();
       await world.api.ring({ late: true }); // and its repeat, on a new object
       for (const place of [world.api, world.reader]) {
         assert.deepEqual([place.events, place.sent, place.execs, place.alarmAt], [[], [], [], null]);
-        assert.deepEqual([...place.data], [["looking", "build-1"]]);
+        assert.deepEqual([...place.data], [["looking", OWED]]);
+        assert.equal(place.inspections, 0);
       }
     }
   });
@@ -560,23 +564,81 @@ test("a warm API's refusals wake no reader and plan nothing", async () => {
   assert.equal(world.api.alarmAt, START + 60_000);
 });
 
-test("when it is not clear whether a run began, it is looked for", async () => {
-  for (const reply of [
-    () => new Response("crashed", { status: 500 }),
-    () => {
-      throw new Error("the connection broke");
-    },
-  ]) {
-    const world = await warm();
+// What a person can get instead of a 202 or a 4xx, without having been let in.
+const unclear = {
+  "the API fails before it knows the member": () => Response.json({ detail: "" }, { status: 503 }),
+  "the API crashes": () => new Response("crashed", { status: 500 }),
+  "the API says something else": () => Response.json({}),
+  "no answer comes": () => {
+    throw new Error("the connection broke");
+  },
+};
+// Warm, with nothing planned: the look that follows our own start is over.
+async function quiet() {
+  mock.timers.setTime(START);
+  const world = await warm();
+  mock.timers.setTime(START + 30_000);
+  await world.api.ring();
+  assert.equal(world.api.alarmAt, null);
+  return world;
+}
+const nextLook = async (world) => {
+  mock.timers.setTime(world.api.alarmAt);
+  await world.api.ring();
+};
+
+for (const [why, reply] of Object.entries(unclear)) {
+  const start = (world) => ask(world, PEOPLE.stranger, ["POST", "/api/runs", { project_id: "p1" }]);
+
+  test(`when ${why}, a look follows only while the API still runs`, async () => {
+    for (const lost of [false, true]) {
+      const world = await quiet();
+      world.reply = reply;
+      await start(world);
+      assert.equal(world.api.alarmAt, START + 60_000);
+      world.api.container.running = false;
+      if (lost) world.api.lose();
+      const before = structuredClone(world.api.events);
+      await nextLook(world);
+      await world.api.ring({ late: true });
+      assert.deepEqual(world.api.events, before);
+      assert.deepEqual([world.api.alarmAt, world.api.data.has("looking")], [null, false]);
+    }
+  });
+
+  test(`when ${why}, a run that did begin is found, and from then on it may wake the API`, async () => {
+    const world = await quiet();
     world.reply = reply;
-    mock.timers.tick(30_000);
-    await world.api.ring();
+    await start(world);
+    world.api.lose();
+    world.unfinished = [RUN];
+    await nextLook(world);
+    world.api.container.running = false;
+    world.api.lose();
+    await nextLook(world);
+    assert.equal(world.api.starts.length, 2);
+  });
+
+  test(`when ${why}, what was known about other runs does not change`, async () => {
+    const world = await quiet();
+    await world.fetch(post("/api/runs"));
+    const known = { ...world.api.data.get("looking"), failures: 7 };
+    world.api.data.set("looking", known);
+    world.reply = reply;
+    mock.timers.tick(10_000);
+    await start(world);
+    assert.deepEqual(world.api.data.get("looking"), { ...known, asked: known.asked + 10_000 });
+    assert.equal(world.api.alarmAt, known.at, "the look is not put off");
+
+    // None are left. The look for the unclear one goes on, but no longer starts the API.
+    await nextLook(world);
+    assert.equal(world.api.alarmAt, known.at + 30_000);
+    world.api.container.running = false;
+    await nextLook(world);
+    assert.equal(world.api.starts.length, 1);
     assert.equal(world.api.alarmAt, null);
-    assert.ok((await world.fetch(post("/api/runs"))).status >= 500);
-    assert.equal(world.api.alarmAt, Date.now() + 30_000);
-    assert.equal(world.api.data.get("looking"), "build-1");
-  }
-});
+  });
+}
 
 // --- Starting, and proving which build runs
 
@@ -712,14 +774,14 @@ test("only 20 runs start in a day, and the count outlives the object", async () 
     world.api.lose();
     await refused(await world.fetch(post("/api/runs")), 503); // not counted
     await world.prepare();
-    assert.equal((await world.fetch(post("/api/runs"))).status, 200);
+    assert.equal((await world.fetch(post("/api/runs"))).status, 202);
   }
   mock.timers.setTime(START + 30_000);
   await world.api.ring();
   await refused(await world.fetch(post("/api/runs")), 429);
   assert.equal(world.api.alarmAt, null, "a refused run plans nothing");
   mock.timers.setTime(Date.parse("2026-12-29T00:00:00Z"));
-  assert.equal((await world.fetch(post("/api/runs"))).status, 200);
+  assert.equal((await world.fetch(post("/api/runs"))).status, 202);
 });
 
 test("a run is watched until it ends, also when the object and the container were lost", async () => {
@@ -756,13 +818,68 @@ test("an alarm that is late, repeated or from another release wakes nothing", as
   world.api.lose();
   await world.api.ring({ late: true });
 
-  world.api.data.set("looking", "build-0"); // set by the release before this one
-  await world.api.ring({ late: true });
-  world.api.data.delete("looking"); // or by one that did not say
-  world.api.alarmAt = START;
-  await world.api.ring();
+  // Set by the release before this one, or by one that only said its name.
+  for (const old of [{ ...OWED, build: "build-0" }, "build-1"]) {
+    world.api.data.set("looking", old);
+    world.api.alarmAt = START;
+    await world.api.ring();
+  }
   assert.equal(world.api.events.length, before);
   assert.equal(world.api.alarmAt, null);
+});
+
+test("an old alarm does not use a newer plan early, also on a new object", async () => {
+  const world = await quiet();
+  mock.timers.tick(1000);
+  await world.fetch(post("/api/runs"));
+  const { alarmAt } = world.api;
+  world.api.container.running = false;
+  const before = structuredClone(world.api.events);
+  for (const wait of [0, 29_999]) {
+    mock.timers.tick(wait);
+    world.api.lose();
+    world.api.alarmAt = null; // or was it the new one, a little early?
+    await world.api.ring({ late: true });
+    assert.deepEqual(world.api.events, before);
+    assert.equal(world.api.alarmAt, alarmAt, "the new one still comes");
+  }
+  world.api.lose();
+  mock.timers.tick(1);
+  await world.api.ring();
+  assert.equal(world.api.starts.length, 2);
+});
+
+test("our own start alone does not let an alarm start the API again", async () => {
+  const world = await warm();
+  world.api.container.running = false;
+  await nextLook(world);
+  assert.deepEqual([world.api.starts.length, world.api.alarmAt], [1, null]);
+});
+
+test("a look at an old API that still runs sends it nothing and leaves it alone", async () => {
+  const world = await warm();
+  world.api.info.image = "old@sha256:0";
+  world.api.lose();
+  world.api.sent.length = 0;
+  const before = structuredClone(world.api.events);
+  await nextLook(world);
+  assert.deepEqual([world.api.events, world.api.sent], [before, []]);
+});
+
+test("a run accepted while the last allowed look fails is not forgotten", async () => {
+  const world = await quiet();
+  await world.fetch(post("/api/runs"));
+  world.api.data.set("looking", { ...world.api.data.get("looking"), failures: 19 });
+  const { API } = world;
+  world.API = async function (request, place) {
+    if (!request.url.endsWith("/unfinished-runs")) return API.call(this, request, place);
+    world.API = API;
+    await world.fetch(post("/api/runs"));
+    return new Response(null, { status: 500 });
+  };
+  await nextLook(world);
+  assert.equal(world.api.alarmAt, Date.now() + 30_000);
+  assert.equal(world.api.data.get("looking").failures, 1);
 });
 
 test("a run that starts while an alarm looks is not forgotten", async () => {
@@ -779,7 +896,9 @@ test("a run that starts while an alarm looks is not forgotten", async () => {
   mock.timers.setTime(START + 30_000);
   await world.api.ring();
   assert.equal(world.api.alarmAt, START + 60_000);
-  assert.equal(world.api.data.get("looking"), "build-1");
+  world.api.container.running = false;
+  await nextLook(world);
+  assert.equal(world.api.starts.length, 2);
 });
 
 test("the alarm gives up after 20 failures in a row", async () => {
@@ -818,12 +937,20 @@ test("the reader opens only for a verified API that has the password", async () 
   world.api.info.image = "old@sha256:0";
   world.api.lose();
   assert.equal((await world.gateway(scrape())).status, 403, "another build asks");
-  assert.deepEqual(world.reader.events, []);
+  // The gateway of an older version passes everything on.
+  const direct = world.env.READER.getByName("one");
+  const late = scrape();
+  assert.equal((await direct.fetch(late)).status, 403);
+  assert.equal(late.bodyUsed, false);
+  asleep({ api: world.reader, reader: world.reader });
   assert.equal(world.api.starts.length, 1, "asking does not replace it");
 
   await world.prepare();
   assert.equal((await world.gateway(scrape())).status, 200);
   assert.deepEqual(world.reader.events, ["start", "stay 60000", "stay 60000", "exec"]);
+  assert.equal((await direct.fetch(scrape({ authorization: "" }))).status, 403);
+  const crawl = new Request("http://reader.internal/v2/crawl", { method: "POST", headers: scrape().headers });
+  assert.equal((await direct.fetch(crawl)).status, 403);
   assert.deepEqual(world.reader.starts[0].env, { FIRECRAWL_LOCAL_TOKEN: "for-reader" });
 });
 
