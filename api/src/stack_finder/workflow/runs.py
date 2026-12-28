@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -15,7 +16,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from .. import ai, stories
-from ..auth import Principal, check_session
+from ..auth import Principal, check_access, is_active
 from ..db import Conn, connect
 from ..logs import broke
 from ..permission import NotAllowed, check_allowed, only_while
@@ -35,6 +36,10 @@ _ENDED_WHY = f"{ENDED}. Sign in and start a new run."
 
 log = logging.getLogger(__name__)
 _tasks: dict[str, asyncio.Task[None]] = {}
+
+
+class CannotSay(Exception):
+    """Whether access is over is not known now. Ask again later."""
 
 
 async def save_run(conn: Conn, request: RunRequest, *, owner_id: UUID, session_id: str) -> Run:
@@ -191,15 +196,23 @@ async def _still_allowed(run_id: str, db_url: str) -> None:
     """Whether the member and the sign-in that started the run are still active. While Clerk cannot
     say, the run waits, spending nothing, until its hour is over."""
     while True:
-        async with connect(db_url) as conn:
-            try:
-                await check_session(await _starter(conn, run_id))
-                await _starter(conn, run_id)  # last, as Clerk can take long to answer
+        with suppress(CannotSay):
+            async with connect(db_url) as conn:
+                await conn.set_autocommit(True)  # so that leaving it waits for nothing
+                who = await _check_starter(conn, run_id)
+            if is_active(who):
                 return
-            except HTTPException as refused:
-                if refused.status_code != 503:
-                    raise NotAllowed from None
         await asyncio.sleep(ASK_AGAIN_S)
+
+
+async def _check_starter(conn: Conn, run_id: str) -> Principal:
+    """One try, which ends soon. NotAllowed for a no, and CannotSay when Clerk is out."""
+    who = await _starter(conn, run_id)
+    try:
+        await check_access(who, lambda: _starter(conn, run_id))
+    except HTTPException as refused:
+        raise (CannotSay if refused.status_code == 503 else NotAllowed) from None
+    return who
 
 
 async def _starter(conn: Conn, run_id: str) -> Principal:
@@ -249,28 +262,33 @@ async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> 
     except Exception as error:
         log.warning("run %s: skipping stories: %s", run_id, broke(error))
         found = stories.FoundStories([], [p.id for p in products])
-    await check_allowed()
-    async with connect(db_url) as conn:
-        report = Report.model_validate(
-            {
-                "id": run_id,
-                "recorded": False,
-                "created_at": state.get("decided_at"),
-                "project": request.project,
-                "products": products,
-                "sizes": sizes_for(request.category, request.project),
-                "decision": state.get("decision"),
-                "explanation": state.get("explanation"),
-                "stories": found.stories,
-                "stories_failed": found.failed,
-                "research_cost_usd": await ai.spent(conn, run_id),
-            }
-        )
-        await conn.execute(
-            "insert into reports (id, run_id, report) values (%s, %s, %s)",
-            [run_id, run_id, Jsonb(report.model_dump(mode="json"))],
-        )
-        await _finish(conn, run_id, "done")  # in the same transaction as the report
+    while True:
+        await check_allowed()  # waits here while Clerk cannot say, with no row locked
+        with suppress(CannotSay):
+            async with connect(db_url) as conn:
+                report = Report.model_validate(
+                    {
+                        "id": run_id,
+                        "recorded": False,
+                        "created_at": state.get("decided_at"),
+                        "project": request.project,
+                        "products": products,
+                        "sizes": sizes_for(request.category, request.project),
+                        "decision": state.get("decision"),
+                        "explanation": state.get("explanation"),
+                        "stories": found.stories,
+                        "stories_failed": found.failed,
+                        "research_cost_usd": await ai.spent(conn, run_id),
+                    }
+                )
+                await conn.execute(
+                    "insert into reports (id, run_id, report) values (%s, %s, %s)",
+                    [run_id, run_id, Jsonb(report.model_dump(mode="json"))],
+                )
+                await _finish(conn, run_id, "done")  # in the same transaction as the report
+                await _check_starter(conn, run_id)  # last before the commit
+            return
+        await asyncio.sleep(ASK_AGAIN_S)
 
 
 async def _finish_stopped(conn: Conn, run_id: str) -> bool:

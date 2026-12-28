@@ -20,6 +20,8 @@ MOST_BODY = 131_072
 MOST_QUERY = 8_192
 # Our ids are hex, or named like `sample`. Nothing encoded, empty or relative.
 PATH = re.compile(rb"(/[A-Za-z0-9_-]+)+")
+# Without a comma, which is how two headers are joined into one.
+JSON = re.compile(r"application/json\s*(;[^,]*)?", re.IGNORECASE)
 INTERNAL = {b"/api/health", b"/api/unfinished-runs"}
 
 log = logging.getLogger(__name__)
@@ -84,8 +86,8 @@ async def _checked(scope: Scope, receive: Receive) -> Receive:
         return receive
     if headers.getlist("origin") != [ours.origin]:
         raise HTTPException(403, "This request did not come from Stack Finder")
-    kind = headers.get("content-type", "").split(";")[0].strip().lower()
-    if kind != "application/json" or "content-encoding" in headers:
+    kinds = headers.getlist("content-type")
+    if len(kinds) != 1 or not JSON.fullmatch(kinds[0]) or "content-encoding" in headers:
         raise HTTPException(415, "Send plain JSON")
     return await _whole_body(receive)
 

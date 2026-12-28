@@ -9,7 +9,7 @@ import logging
 import os
 import time
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import lru_cache
@@ -30,6 +30,7 @@ from .db import Conn, connect, database_url
 
 YES_LASTS_S = 10
 CLERK_MAY_TAKE_S = 3
+CHECKS_AT_MOST = 3  # in a row, when each takes so long that its answer is too old
 REQUESTS_PER_MINUTE = 120
 IMPORTS_PER_DAY = 10
 AUDIENCE = "stack-finder"
@@ -149,17 +150,37 @@ _asking: dict[_Session, asyncio.Task[None]] = {}
 async def check_session(who: Principal, *, fresh: bool = False) -> None:
     """401 when the session or the token is over, 503 when Clerk cannot say. Requests that arrive
     together share one question. `fresh` never takes an earlier answer."""
-    _check_token(who)
-    key = who.issuer, who.subject, who.session
-    asked, ends = _yes.get(key, (-inf, -inf))
-    if not fresh and time.monotonic() - asked < YES_LASTS_S and time.time() < ends:
+    if is_active(who) and not fresh:
         return
+    key = who.issuer, who.subject, who.session
     task = _asking.get(key)
     if task is None:
         task = _asking[key] = asyncio.create_task(_ask_clerk(key, who.expires_at))
         task.add_done_callback(lambda _: _asking.pop(key, None))
     await asyncio.shield(task)  # one that gives up does not take the answer from the others
     _check_token(who)  # again, as it can end while we wait
+
+
+def is_active(who: Principal) -> bool:
+    """Whether Clerk's last yes still counts, at once and without asking. 401 when the token is
+    over. Someone else's newer question takes the yes away until it is answered."""
+    _check_token(who)
+    asked, ends = _yes.get((who.issuer, who.subject, who.session), (-inf, -inf))
+    return time.monotonic() - asked < YES_LASTS_S and time.time() < ends
+
+
+async def check_access(who: Principal, member: Callable[[], Awaitable[object]]) -> None:
+    """Both the session and the membership are good now, not each at its own moment. `member` looks
+    it up, and raises when it is over. 503 when that cannot be said in a few tries.
+
+    Save, send or pay right after this, with nothing in between that can wait.
+    """
+    for _ in range(CHECKS_AT_MOST):
+        await check_session(who)
+        await member()  # after Clerk, which can take long to answer. But so can this
+        if is_active(who):
+            return
+    raise HTTPException(503, "Your sign-in could not be checked. Try again.")
 
 
 def _check_token(who: Principal) -> None:
@@ -219,18 +240,24 @@ SignedIn = Annotated[Principal, Depends(signed_in)]
 
 
 @asynccontextmanager
-async def as_member(who: Principal, *, fresh: bool = False) -> AsyncIterator[tuple[Conn, UUID]]:
+async def as_member(
+    who: Principal, *, fresh: bool = False, starts: bool = False
+) -> AsyncIterator[tuple[Conn, UUID]]:
     """A connection and the owner id. 403 for a stranger or a former member.
 
-    Both checks are made again at the end, before anything is saved or sent back, because the work
-    in between may have taken long.
+    Both checks are made again before anything is saved, and again before anything is sent back,
+    because what is in between may have taken long. `starts` leaves out the last: a run that is
+    saved is answered, or they would start and pay for another. It checks access itself.
     """
     await check_session(who, fresh=fresh)
     async with connect(database_url()) as conn:  # commits, unless something is raised
         yield conn, await owner(conn, who)
-        await check_session(who)
-        await owner(conn, who)  # after Clerk, which can take long to answer
-        _check_token(who)
+        await check_access(who, lambda: owner(conn, who))
+        await conn.commit()
+        if starts:
+            return
+        await conn.set_autocommit(True)  # so that leaving the connection waits for nothing
+        await check_access(who, lambda: owner(conn, who))
 
 
 async def owner(conn: Conn, who: Principal) -> UUID:

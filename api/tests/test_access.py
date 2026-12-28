@@ -432,6 +432,29 @@ async def test_a_write_that_makes_no_sense(
 
 
 @pytest.mark.parametrize(
+    ("kinds", "status"),
+    [
+        (["application/json"], 200),
+        (["Application/JSON; charset=utf-8"], 200),
+        ([], 415),
+        (["application/json", "application/json"], 415),
+        (["application/json", "text/plain"], 415),
+        (["text/plain", "application/json"], 415),
+        (["application/json, application/json"], 415),
+        (["application/json; charset=utf-8, text/plain"], 415),
+        (["application/jsonp"], 415),
+    ],
+)
+async def test_a_write_says_once_that_it_is_json(kinds: list[str], status: int, db: Conn) -> None:
+    async with acting_as(A) as client:
+        sent = [("content-type", kind) for kind in kinds]
+        content = json.dumps(DESCRIPTION).encode()
+        answer = await client.post("/api/projects", content=content, headers=sent)
+        assert answer.status_code == status, answer.text
+        assert (await db.execute("select from projects")).rowcount == (status == 200)
+
+
+@pytest.mark.parametrize(
     "path",
     [
         "/",

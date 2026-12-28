@@ -156,7 +156,7 @@ async def create_project(who: SignedIn, source: ProjectSource) -> Project:
 @app.post("/api/runs", status_code=202)
 async def create_run(who: SignedIn, request: StartRequest) -> Run:
     """Start a recommendation. Poll GET /api/runs/{id} for progress."""
-    async with as_member(who, fresh=True) as (conn, owner_id):
+    async with as_member(who, fresh=True, starts=True) as (conn, owner_id):
         project = await _project(conn, request.project_id, owner_id)
         project.needs = _edited(project.needs, request.needs)
         run = RunRequest(
