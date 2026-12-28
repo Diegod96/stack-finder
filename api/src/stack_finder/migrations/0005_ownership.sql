@@ -32,6 +32,7 @@ alter table reports
 
 -- An old project or run gets an owner only after a person wrote down the proof here. The proof is
 -- found outside this database: what a row says about itself proves nothing. Blank text is refused.
+-- The proof is for the row as it was, so nothing else in it can change at the same time.
 create table legacy_claims (
     item text not null check (item in ('projects', 'runs')),
     id text not null,
@@ -45,15 +46,17 @@ create table legacy_claims (
 );
 
 create function keep_owner() returns trigger language plpgsql as $$
+declare
+    given text[] := '{owner_id,project_id}';
 begin
     if old.owner_id is null and exists (
         select from legacy_claims c
         where c.item = tg_table_name and c.id = old.id and c.owner_id = new.owner_id
             and (to_jsonb(old) ->> 'status' is distinct from 'running' or c.spend_proof is not null)
-    ) then
+    ) and (to_jsonb(new) - given)::text = (to_jsonb(old) - given)::text then
         return new;
     end if;
-    raise exception '% %: an owner is only set with a proof in legacy_claims, and never changes',
+    raise exception '% %: an owner is only set on its own, with a proof in legacy_claims, and never changes',
         tg_table_name, old.id;
 end $$;
 create trigger keep_owner before update on projects for each row

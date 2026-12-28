@@ -280,7 +280,8 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
             found = [
                 await (
                     await conn.execute(
-                        f"select to_jsonb(t) - 'owner_id' - 'project_id' from {name} t".encode()
+                        "select to_jsonb(t) - 'owner_id' - 'project_id' "
+                        f"from {name} t order by 1".encode()
                     )
                 ).fetchall()
                 for name in tables
@@ -318,6 +319,11 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
         await refused("has_an_owner", "update runs set status = 'done' where id = 'cut off'")
         await write(claim, "projects", "p", A_ID, None)
         await refused("with a proof", own_project, B_ID)  # the proof was for someone else
+        for repair in (
+            'project = \'{"id": "p", "name": ""}\'',
+            "id = 'q', project = '{\"id\": \"q\"}'",
+        ):
+            await refused("with a proof", own_project.replace(" where", f", {repair} where"), A_ID)
         await write(own_project, A_ID)
         await refused("with a proof", own_run, A_ID, "done")  # each run needs its own
         await write(claim, "runs", "done", A_ID, None)
@@ -331,7 +337,11 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
         await refused("with a proof", own_run, A_ID, "cut off")
         assert await workflow.unfinished_runs(conn) == []
         await write("update legacy_claims set spend_proof = 'the bill' where id = 'cut off'")
+        for change in ("status = 'done'", "id = 'r'", "request = request || '{\"size\": 1}'"):
+            both = own_run.replace(" where", f", {change} where")
+            await refused("with a proof", both, A_ID, "cut off")
         await write(own_run, A_ID, "cut off")
+        assert await rows() == before
         assert await workflow.unfinished_runs(conn) == ["cut off"]
         await refused(
             "belongs_to_its_run", "update reports set run_id = 'done' where run_id is null"

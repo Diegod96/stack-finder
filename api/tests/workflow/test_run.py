@@ -691,6 +691,9 @@ async def test_an_old_project_that_names_another_never_gets_an_owner(
         before = await everything(db)
         with pytest.raises(psycopg.errors.CheckViolation, match="names_itself"):
             await db.execute("update projects set owner_id = %s", [A_ID])
+        with pytest.raises(psycopg.errors.RaiseException, match="on its own"):
+            repaired = 'project = project || \'{"id": "p3"}\''
+            await db.execute(f"update projects set owner_id = %s, {repaired}".encode(), [A_ID])
         with pytest.raises(psycopg.errors.ForeignKeyViolation):
             await db.execute("update runs set owner_id = %s, project_id = 'p3'", [A_ID])
         async with app.router.lifespan_context(app):
@@ -700,6 +703,54 @@ async def test_an_old_project_that_names_another_never_gets_an_owner(
                     assert (await client.get(f"/api/{path}")).status_code == 404
                 assert (await client.post("/api/runs", json=body(wanted))).status_code == 404
         assert await everything(db) == before
+        assert not world.asked and not world.explained and not world.refreshed
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["status = 'running'", "request = request || '{\"product_ids\": []}'", "id = 'other'"],
+)
+async def test_a_claim_changes_nothing_but_the_owner(
+    old_url: str, world: World, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """Or a run that was done could be started again with no proof of what it spent."""
+    monkeypatch.setenv("DATABASE_URL", old_url)
+    wanted = request()
+    async with await psycopg.AsyncConnection.connect(old_url, autocommit=True) as db:
+        await db.execute(
+            "insert into projects (id, project) values ('p1', %s)",
+            [Jsonb(wanted.project.model_dump(mode="json"))],
+        )
+        await db.execute(
+            "insert into runs (id, request, status) values ('r', %s, 'done')",
+            [Jsonb(wanted.model_dump(mode="json"))],
+        )
+        await db.execute("insert into spend_limits values ('r', 1)")
+        await migrate(old_url)
+        await db.execute(
+            "insert into members (id, issuer, subject) values (%s, %s, %s)",
+            [A_ID, A.issuer, A.subject],
+        )
+        for item, id in (("projects", "p1"), ("runs", "r")):
+            await db.execute(
+                "insert into legacy_claims (item, id, owner_id, proof, approved_by) "
+                "values (%s, %s, %s, 'where it is', 'an operator')",
+                [item, id, A_ID],
+            )
+        await db.execute("update projects set owner_id = %s", [A_ID])
+        before = await everything(db)
+        claim = "update runs set owner_id = %s, project_id = 'p1'"
+        for _ in range(2):
+            with pytest.raises(psycopg.errors.RaiseException, match="on its own"):
+                await db.execute(f"{claim}, {change}".encode(), [A_ID])
+            async with app.router.lifespan_context(app):
+                assert await workflow.resume_unfinished_runs(old_url) == []
+        assert await everything(db) == before
+
+        await db.execute(claim.encode(), [A_ID])
+        assert await workflow.resume_unfinished_runs(old_url) == []
+        run = await workflow.get_run(db, "r", A_ID)
+        assert run and run.status == "done"
         assert not world.asked and not world.explained and not world.refreshed
 
 
@@ -759,9 +810,19 @@ async def test_a_budget_that_nobody_gave_needs_an_amount(
                 assert (await decide(level=level, max_usd_per_month=None)).status_code == status
             nothing = (await decide(level="must", max_usd_per_month=0)).json()
             assert nothing["outcome"] == "no_verified_fit"
-            assert (await decide(level="must", max_usd_per_month=50)).json()["pick"] == "beta/small"
+            for level in ("must", "nice"):
+                fifty = (await decide(level=level, max_usd_per_month=50)).json()
+                assert fifty["pick"] == "beta/small"
+                given = fifty["inputs"]["needs"][-1]
+                assert given["why"] == "You set this budget." and given["source"] == "person"
+                assert Decimal(given["test"]["max_usd_per_month"]) == 50
             turned_off = await decide(level="not_needed")
             assert turned_off.status_code == 200 and turned_off.json()["pick"] == "beta/small"
+            assert turned_off.json()["inputs"]["needs"][-1]["why"] == need.why
+            typed = await decide(level="not_needed", max_usd_per_month=0 if created is zero else 50)
+            # An amount for an open budget was typed. One that was off already stays as it was.
+            why = "You set this budget." if saved == "unknown" else need.why
+            assert typed.json()["inputs"]["needs"][-1]["why"] == why
 
 
 async def test_only_owned_runs_go_on_after_a_restart(
