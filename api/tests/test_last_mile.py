@@ -23,6 +23,7 @@ from stack_finder.workflow import runs
 from .ai.conftest import Claude, ai, message
 from .conftest import save_project, start
 from .people import A_ID, A, Clerk, acting_as, token
+from .prices.conftest import nested
 from .reader.test_pages import Reader, scraped
 from .test_access import DESCRIPTION, SIZE, Clock, clock, until, written
 from .workflow.conftest import World, body, finished, request, two_days_ago, world
@@ -284,12 +285,6 @@ async def until_blocked(db: Conn) -> None:
 # --- What a run writes down when it goes wrong --------------------------------
 
 
-def nested(kind: type[Exception]) -> Exception:
-    error = kind("canary-outer")
-    error.__cause__ = ValueError("canary-inner")
-    return error
-
-
 async def test_the_log_never_says_what_an_error_said(
     db: Conn,
     db_url: str,
@@ -329,7 +324,8 @@ async def test_the_log_never_says_what_an_error_said(
         assert said in caplog.text
     for text in (caplog.text, *(r.model_dump_json() for r in ran)):
         assert "canary" not in text
+    assert ".py" not in "\n".join(caplog.messages)  # no line of code, and no path
 
 
 def _breaks(*_: Any) -> Any:
-    raise nested(OSError)
+    raise nested(OSError)  # canary, for a log that shows the line

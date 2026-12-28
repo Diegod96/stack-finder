@@ -8,6 +8,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -21,7 +22,7 @@ from stack_finder.sizes import SIZES
 
 from ..conftest import start
 from ..people import A_ID
-from .conftest import VENDORS
+from .conftest import VENDORS, nested
 
 PNG = (logos.FOLDER / "neon.png").read_bytes()
 OLD = (logos.FOLDER / "vultr.png").read_bytes()
@@ -99,7 +100,7 @@ async def test_a_logo_is_saved_from_the_address_that_was_checked(
 
 
 def no_answer(request: httpx.Request) -> httpx.Response:
-    raise httpx.ConnectTimeout("too slow")
+    raise httpx.ConnectTimeout("canary")
 
 
 def moved(to: str) -> Answer:
@@ -209,7 +210,17 @@ def test_the_command_fails_when_a_logo_does(
     add_commands(parser)
     args = parser.parse_args(["logos"])
     assert args.run(args) == 1
-    assert "neon.png: failed, there is no earlier one: too slow" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "neon.png: failed, there is no earlier one: the site was too slow" in printed
+    assert "canary" not in printed
+
+
+async def test_a_failed_download_never_says_what_the_error_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logos, "_download", AsyncMock(side_effect=nested(httpx.ConnectError)))
+    (said,) = await logos.save_logos(acme(), tmp_path)
+    assert said == "acme.png: failed, there is no earlier one: ConnectError from ValueError"
 
 
 # For the three oldest categories. Any other logo must come from the site of the product itself.

@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import logging
 import os
 import sys
 from collections.abc import AsyncIterator
@@ -10,9 +11,9 @@ from pathlib import Path
 import pytest
 
 from stack_finder.db import Conn
-from stack_finder.prices import add_commands, cli, list_products, refresh, store
+from stack_finder.prices import add_commands, cli, job, list_products, refresh, store
 
-from .conftest import DOCS, PRICES, Web
+from .conftest import DOCS, PRICES, Web, nested
 
 SERVER = f"""#!{sys.executable}
 import os, socket, sys, time
@@ -157,6 +158,59 @@ async def test_a_failure_is_in_the_exit_code_and_the_rest_goes_on(
     web.edit("$21", "$22")
     code, said = await job()
     assert code == 1 and "acme-db: could not be checked" in said and "published" not in said
+
+
+@pytest.mark.parametrize(
+    ("place", "said"),
+    [
+        ("page", "acme-db: could not be checked: OSError from ValueError"),
+        ("answer", "kept the last facts. OSError from ValueError"),
+        ("stories", "Expired stories could not be deleted: OSError from ValueError"),
+        ("reader", "firecrawl-local could not be started: OSError from ValueError"),
+        ("job", "Something went wrong: OSError from ValueError at prices.cli:"),
+    ],
+)
+async def test_the_job_never_says_what_an_error_said(
+    place: str,
+    said: str,
+    db: Conn,
+    db_url: str,
+    web: Web,
+    reader: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setattr(asyncio.SelectorEventLoop, "add_signal_handler", lambda *_: None)
+    await refresh(db)
+    web.edit("$20 / month", "Only 22 dollars")
+
+    async def breaks(*_: object, **__: object) -> None:
+        raise nested(OSError)  # canary, for output that shows the line
+
+    if place == "answer":
+        web.ai_error = nested(OSError)
+    else:
+        where = {
+            "page": (job, "_check"),
+            "stories": (cli, "cleanup_expired_stories"),
+            "reader": (asyncio, "create_subprocess_exec"),
+            "job": (cli, "run"),
+        }[place]
+        monkeypatch.setattr(*where, breaks)
+    parser = argparse.ArgumentParser()
+    add_commands(parser)
+    args = parser.parse_args(["run"])
+    code = await asyncio.to_thread(args.run, args)
+    printed = "".join(capfd.readouterr())
+    assert code == (0 if place == "answer" else 1) and said in printed
+    assert ("could not check acme-db: OSError from ValueError at prices.job:" in caplog.text) == (
+        place == "page"
+    )
+    for text in (printed, caplog.text):
+        assert "canary" not in text and "Traceback" not in text and "test_cli" not in text
 
 
 async def test_the_commands(

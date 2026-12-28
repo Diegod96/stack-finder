@@ -9,6 +9,7 @@ from stack_finder.prices.job import run
 from .conftest import PRICES, VENDORS, Web
 
 OTHER = VENDORS[VENDORS.index("[[product]]") :].replace("acme-db", "other-db")
+REFUSED = "the database refused it, RaiseException"
 
 
 @pytest.fixture
@@ -24,7 +25,7 @@ async def refuse(db: Conn, table: str, when: str, timing: str = "") -> None:
     """Postgres refuses these rows, at once or only when the transaction is committed."""
     await db.execute(
         "create or replace function refuse() returns trigger language plpgsql "
-        "as $$ begin raise exception 'refused'; end $$"
+        "as $$ begin raise exception 'canary'; end $$"
     )
     kind = "constraint trigger refuse after" if timing else "trigger refuse before"
     await db.execute(
@@ -48,7 +49,7 @@ async def test_a_tool_whose_list_cannot_be_saved_does_not_stop_the_others(
     two.edit("$20", "$21")
     said = await run(db)
     assert len(said) == 2
-    assert said[0].startswith("acme-db: could not be checked") and "refused" in said[0]
+    assert said[0] == f"acme-db: could not be checked: {REFUSED}"
     assert said[1] == "other-db/small: published, base 20 USD -> 21 USD"
     assert await amounts(db) == {"other-db/small": 21}
 
@@ -71,7 +72,7 @@ async def test_what_was_rolled_back_is_not_called_published(
     two.edit("$20", "$21")
     said = await run(db)
     assert len(said) == 2
-    assert said[0].startswith("acme-db: could not be checked") and "refused" in said[0]
+    assert said[0] == f"acme-db: could not be checked: {REFUSED}"
     assert said[1] == "other-db/small: published, base 20 USD -> 21 USD"
     assert await amounts(db) == {"acme-db/small": 20, "other-db/small": 21}  # the last good price
 
@@ -94,7 +95,8 @@ async def test_a_lost_connection_is_reported_with_what_was_saved_before(db: Conn
     two.edit("$20", "$21")
     said = await run(db)
     assert said[0] == "acme-db/small: published, base 20 USD -> 21 USD"
-    assert len(said) == 2 and said[1].startswith("other-db: could not be checked")
+    assert len(said) == 2
+    assert said[1].startswith("other-db: could not be checked: the database connection was lost, ")
 
 
 @pytest.mark.parametrize("now", ["$24", "$40", "$20"], ids=["publish", "hold", "drop hold"])

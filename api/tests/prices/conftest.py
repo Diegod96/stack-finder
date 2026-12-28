@@ -144,6 +144,13 @@ class Web:
         self.now += timedelta(days=1)
 
 
+def nested(kind: type[Exception]) -> Exception:
+    """Nothing that it says, or that its cause says, may be logged or printed."""
+    error = kind("canary-outer")
+    error.__cause__ = ValueError("canary-inner")
+    return error
+
+
 @pytest.fixture
 def web(monkeypatch: pytest.MonkeyPatch) -> Web:
     rates = "<Cube time='2026-12-02'><Cube currency='USD' rate='1.20'/></Cube>"

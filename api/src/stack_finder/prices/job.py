@@ -10,10 +10,12 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import NamedTuple
 
+import psycopg
+
 from .. import ai
 from ..categories import OFFERS, WANTED
 from ..db import Conn
-from ..logs import broke
+from ..logs import broke, kind_of
 from ..permission import NotAllowed
 from ..reader import check_quote, read_pages
 from ..shapes import (
@@ -106,9 +108,14 @@ async def run(conn: Conn, product_ids: list[str] | None = None) -> list[str]:
 
 async def _not_checked(conn: Conn, listing: Listing, error: Exception) -> str:
     log.error("could not check %s: %s", listing.product.id, broke(error))
-    if not conn.closed:  # a lost connection cannot be rolled back
+    why = kind_of(error)
+    if conn.closed:  # and so cannot be rolled back
+        why = f"the database connection was lost, {why}"
+    else:
         await conn.rollback()
-    return f"{listing.product.id}: {NOT_CHECKED}: {error!r}"
+        if isinstance(error, psycopg.Error):
+            why = f"the database refused it, {why}"
+    return f"{listing.product.id}: {NOT_CHECKED}: {why}"
 
 
 async def _due(conn: Conn, listing: Listing) -> list[PageRequest]:
@@ -184,7 +191,7 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
         raise
     except Exception as error:  # no key, no money left, or no answer: try again tomorrow
         await conn.rollback()
-        why = "AI limit reached" if isinstance(error, SpendLimitReached) else repr(error)
+        why = "AI limit reached" if isinstance(error, SpendLimitReached) else kind_of(error)
         said.append(f"{id}: the AI could not read a changed page, kept the last facts. {why}")
         answers = {}
     if await _read_since(conn, id, good):

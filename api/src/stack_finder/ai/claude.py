@@ -38,6 +38,10 @@ class AIError(RuntimeError):
     """The AI could not be used: no key, the service failed, or its reply was no good twice."""
 
 
+class AnthropicKeyNotSet(AIError):
+    """Its name says it, as job output has only that."""
+
+
 def _client(key: str) -> anthropic.AsyncAnthropic:
     """No hidden retries, so every call is counted. The key goes only to Anthropic."""
     return anthropic.AsyncAnthropic(
@@ -58,7 +62,7 @@ async def ask(
     """The reply as JSON, or None when it was cut off, refused or did not fit the schema."""
     key = os.environ.get("ANTHROPIC_API_KEY")
     if not key:
-        raise AIError("ANTHROPIC_API_KEY is not set. Add it to .env to use the AI.")
+        raise AnthropicKeyNotSet("ANTHROPIC_API_KEY is not set. Add it to .env to use the AI.")
     # The same for every tool, so the first call warms the cache for the rest.
     instructions: list[TextBlockParam] = [{"type": "text", "text": system, "cache_control": WARM}]
     call_id = await set_aside(
