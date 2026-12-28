@@ -173,21 +173,33 @@ test("a token that is forged, spoiled, old or of another kind is 401 and wakes n
     "changed claims": `${head}.${token({ sub: "user_b" }).split(".")[1]}.${signature}`,
     "no typ": token({}, { typ: undefined }),
     "an access token": token({}, { typ: "at+jwt" }),
+    "no cat": token({}, { cat: undefined }),
+    "another cat": token({}, { cat: "cl_B7d4PD222AAA" }),
+    "cat in other letters": token({}, { cat: "cl_b7d4pd111aaa" }),
+    "cat as a list": token({}, { cat: ["cl_B7d4PD111AAA"] }),
+    "cat as a claim": token({ cat: "cl_B7d4PD111AAA" }, { cat: undefined }),
+    "cat added after signing": [head, ...token({}, { cat: undefined }).split(".").slice(1)].join("."),
     "a header to obey": token({}, { crit: ["exp"] }),
     issuer: token({ iss: "https://other.test.invalid" }),
     audience: token({ aud: "other" }),
     "no audience": token({ aud: undefined }),
+    "a list of one audience": token({ aud: ["stack-finder"] }),
     "several audiences": token({ aud: ["stack-finder", "other"] }),
     azp: token({ azp: "http://localhost:44434" }),
     "no azp": token({ azp: undefined }),
     "no sub": token({ sub: undefined }),
     "a machine": token({ sub: "mch_a" }),
     "a list for a sub": token({ sub: ["user_a"] }),
+    "only the start of a sub": token({ sub: "user_" }),
+    "a sub beyond ASCII": token({ sub: "user_é" }),
+    "a sid beyond ASCII": token({ sid: "sess_é" }),
+    "a sid of another kind": token({ sid: "user_a" }),
     "no sid": token({ sid: undefined }),
     "empty sid": token({ sid: "" }),
     "another kind": token({ token_type: "access_token" }),
     "another use": token({ token_use: "m2m" }),
     pending: token({ sts: "pending" }),
+    "sts null": token({ sts: null }),
     expired: token({ exp: now }),
     "no exp": token({ exp: undefined }),
     "exp as text": token({ exp: String(now + 60) }),
@@ -205,6 +217,8 @@ test("a token that is forged, spoiled, old or of another kind is 401 and wakes n
   await refused(await world.fetch(call("/api/sizes", { headers: cookieOnly })), 401);
   asleep(world);
 
+  const active = { "x-stack-user-token": token({ sts: "active" }) };
+  assert.equal((await world.fetch(call("/api/sizes", { headers: active }))).status, 200);
   mock.timers.setTime(START + 59_999);
   assert.equal((await world.fetch(call("/api/sizes", { headers: { "x-stack-user-token": good } }))).status, 200);
   mock.timers.setTime(START + 60_000);

@@ -48,7 +48,8 @@ export function token(claims = {}, header = {}, key = keys.privateKey) {
     exp: now + 60,
     ...claims,
   };
-  const signed = `${encode({ alg: "RS256", typ: "JWT", kid: "test", ...header })}.${encode(all)}`;
+  const head = { alg: "RS256", typ: "JWT", cat: "cl_B7d4PD111AAA", kid: "test", ...header };
+  const signed = `${encode(head)}.${encode(all)}`;
   return `${signed}.${sign("sha256", Buffer.from(signed), key).toString("base64url")}`;
 }
 

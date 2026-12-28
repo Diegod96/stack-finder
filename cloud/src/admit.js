@@ -1,6 +1,7 @@
 // Decides which calls may go on. Everything here happens before a container can wake.
 
 const AUDIENCE = "stack-finder";
+const SESSION = "cl_B7d4PD111AAA"; // Clerk puts this category in the header of session tokens only
 const MOST_QUERY = 8192; // bytes, without the "?"
 const MOST_BODY = 131_072; // bytes
 const MOST_TOKEN = 8192;
@@ -112,7 +113,8 @@ async function isSession(token, env) {
   try {
     const [head, body, signature] = token.split(".");
     const header = parse(bytesOf(head));
-    if (header.alg !== "RS256" || header.typ !== "JWT" || "crit" in header) return false;
+    if (header.alg !== "RS256" || header.typ !== "JWT" || header.cat !== SESSION) return false;
+    if ("crit" in header) return false;
     const signed = new TextEncoder().encode(`${head}.${body}`);
     if (!(await crypto.subtle.verify(key.algorithm.name, key, bytesOf(signature), signed))) return false;
 
