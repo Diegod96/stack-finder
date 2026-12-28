@@ -1,8 +1,9 @@
 // Runs offline. Keys and sign-ins are made here, and the "API" is a server in this process.
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { after, beforeEach, test } from "node:test";
 import { getCloneableBody } from "next/dist/server/body-streams.js";
@@ -128,7 +129,7 @@ test("any other method or address does not exist, signed in or not", async () =>
     "/api", "/api/", "/api/health", "/api/unfinished-runs", "/api/openapi.json", "/api/runs/", "/api/runs/a/",
     "/api/runs/a/b", "/api//runs/a", "/api/runs/a/progress-grant", "/api/runs/%61", "/api/runs/a%2Fb",
     "/api/runs/%2e%2e%2fhealth", "/api/runs/a.b", "/api/runs/a;b", "/api/runs/a%00", "/api/runs/%zz",
-    "/api/reports/é", "/api/reports/" + "a".repeat(129), "/api/Sizes", "/api/x/../health",
+    "/api/reports/é", "/api/reports/" + "a".repeat(129), "/api/Sizes",
   ]) {
     await bothRefuse(() => ask(path), 404, path);
     await bothRefuse(() => ask(path, {}, ""), 404, path);
@@ -295,5 +296,71 @@ test("Next's own warning about a large body leaves out the address", async (t) =
   const large = Object.assign(Readable.from([Buffer.alloc(9)]), { url: "/api/runs?canary" });
   await getCloneableBody(large as never, 8).cloneBodyStream().resume().toArray();
   console.warn("something else", 1);
-  assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [["A request body was too large"], ["something else", 1]]);
+  const odd = { toString: () => assert.fail("read as text") };
+  console.warn(odd);
+  assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [["A request body was too large"], ["something else", 1], [odd]]);
+});
+
+// Next changes an address before our code sees it, so these are sent byte for byte to a real server.
+// NEXT_MODE=dev tries the dev server instead, which cannot run next to `make web`.
+test("through Next itself, a refused address reaches nobody and a tidied one gains nothing", async (t) => {
+  const mode = process.env.NEXT_MODE ?? "start";
+  const next = "node_modules/.bin/next";
+  const { PATH, HOME, TMPDIR } = process.env;
+  const env = { PATH, HOME, TMPDIR, NEXT_TELEMETRY_DISABLED: "1", ...settings } as unknown as NodeJS.ProcessEnv;
+  const cwd = new URL("..", import.meta.url);
+  if (mode === "start") assert.equal(spawnSync(next, ["build"], { cwd, env }).status, 0, "next build");
+  const server = spawn(next, [mode, "-H", "127.0.0.1", "--port", "0"], { cwd, env });
+  t.after(() => server.kill());
+  let log = "";
+  await new Promise<unknown>((ready) => {
+    server.on("exit", ready);
+    server.stdout.on("data", (text) => /Ready in/.test((log += text)) && ready(0));
+    server.stderr.resume();
+  });
+  const port = Number(/Local: +http:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1]);
+
+  async function raw(target: string, cookie = "") {
+    seen = [];
+    const socket = connect(port, "127.0.0.1");
+    socket.write(`GET ${target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\ncookie: ${cookie}\r\n\r\n`);
+    const [head] = Buffer.concat(await socket.toArray()).toString().split("\r\n\r\n");
+    const sent = seen.map((s) => `${s.method} ${s.url}`);
+    return { status: Number(head.split(" ")[1]), to: /^location: (.*)$/im.exec(head)?.[1], sent };
+  }
+  const signed = (target: string) => raw(target, `__session=${token()}`);
+
+  const query = (start: string, size: number, fill = "b") => "/api/sizes?" + start + fill.repeat(size - start.length);
+  for (const start of ["a=", "a=%41", "a=%41%42%43"]) {
+    const good = await signed(query(start, 8192));
+    assert.deepEqual([good.status, good.sent.length], [200, 1], start);
+    assert.deepEqual(await raw(query(start, 8192)), { status: 401, to: undefined, sent: [] }, start);
+  }
+  const refusals: [number, string[]][] = [
+    [413, [query("a=", 8193), query("a=%41", 8193), query("", 8193, "&"), query("_rsc=", 8193), query("nxtPa=", 8193),
+      "/api/sizes?a=" + "%41".repeat(2731)]],
+    [400, ["/api/sizes?a=%zz", "/api/sizes?a=%", "/api/sizes?a=%ff", "/api/sizes?%c3=1", "/api/runs/a#b",
+      "/api/sizes?a=1#" + "b".repeat(9000)]],
+    [404, ["/api/x/../health", "/api/runs/%2e%2e/health", "/_next/static/../../api/health", "/api/runs/a/.",
+      "/api/runs/a/b/..", "/api/runs/%61", "/api/runs/..%2fhealth", "/api/runs/a%23"]],
+  ];
+  for (const [status, targets] of refusals)
+    for (const target of targets)
+      for (const ask of [signed, raw])
+        assert.deepEqual(await ask(target), { status, to: undefined, sent: [] }, target.slice(0, 60));
+
+  // Next works these out by itself. What is left must be listed, needs a sign-in and is all that is sent.
+  for (const target of ["/api/x/../runs/a", "/api/x/%2e%2E/runs/a", "/api/./runs/a", "/../../api/runs/a",
+    "/_next/static/../../api/runs/a", "/_next/static/%2e%2e/%2e%2e/api/runs/a"]) {
+    assert.deepEqual(await signed(target), { status: 200, to: undefined, sent: ["GET /api/runs/a"] }, target);
+    assert.deepEqual(await raw(target), { status: 401, to: undefined, sent: [] }, target);
+  }
+  // It answers these with a redirect before proxy.ts runs. Nothing is sent on, and the new address is checked.
+  for (const [target, to, status] of [
+    ["//api/runs/a", "/api/runs/a", 401], ["/api//runs/a", "/api/runs/a", 401], ["/api\\runs\\a", "/api/runs/a", 401],
+    ["/api/x/..//runs/a", "/api/runs/a", 401], ["//api//health", "/api/health", 404], ["//evil.test/a", "/evil.test/a", 401],
+  ] as const) {
+    for (const ask of [signed, raw]) assert.deepEqual(await ask(target), { status: 308, to, sent: [] }, target);
+    assert.deepEqual(await raw(to), { status, to: undefined, sent: [] }, to);
+  }
 });

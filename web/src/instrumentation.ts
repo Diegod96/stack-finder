@@ -3,5 +3,7 @@
 export function register() {
   const warn = console.warn;
   console.warn = (...said: unknown[]) =>
-    String(said[0]).startsWith("Request body exceeded ") ? warn("A request body was too large") : warn(...said);
+    typeof said[0] === "string" && said[0].startsWith("Request body exceeded ")
+      ? warn("A request body was too large")
+      : warn(...said);
 }
