@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from ..db import Conn
+from ..permission import NotAllowed, check_allowed
 from ..shapes import FailureReason, Page, PageRequest
 from .text import plain, split_sections
 
@@ -48,7 +49,8 @@ class _Failed(Exception):
 async def read_pages(
     conn: Conn, requests: list[PageRequest], *, max_age_hours: float = 24
 ) -> list[Page]:
-    """One Page for each request, in order. Never raises for a page that fails.
+    """One Page for each request, in order. Never raises for a page that fails, only NotAllowed
+    when the paid backup may not be used any more. Pages that were read are saved first.
 
     Pages are fetched one at a time, at most 5 at once. `max_age_hours=0` skips the cache.
     """
@@ -62,11 +64,18 @@ async def read_pages(
                 return await _fetch(http, request)
 
         missing = [i for i, page in enumerate(pages) if page is None]
-        fetched = await asyncio.gather(*(fetch(requests[i]) for i in missing))
+        fetching = (fetch(requests[i]) for i in missing)
+        fetched = await asyncio.gather(*fetching, return_exceptions=True)
+    refused: BaseException | None = None
     for i, page in zip(missing, fetched, strict=True):
+        if isinstance(page, BaseException):
+            refused = page
+            continue
         pages[i] = page
         if page.status == "ok":
             await _save(conn, page)
+    if refused:
+        raise refused
     return [page for page in pages if page is not None]
 
 
@@ -109,12 +118,15 @@ async def _fetch(http: httpx.AsyncClient, request: PageRequest) -> Page:
                 raise
             try:
                 async with httpx.AsyncClient(timeout=None) as online:
+                    await check_allowed()  # this one is paid for, and the reader took its time
                     return await _scrape(online, request, backup_key=key)
             except _Failed as second:
                 # The reader's own reason says more about the page than the backup's.
                 raise _Failed(failed.reason, f"{failed}. Backup: {second}") from None
     except _Failed as failed:
         reason, detail = failed.reason, str(failed)
+    except NotAllowed:
+        raise
     except Exception as error:  # one odd page must not lose the others
         reason, detail = "error", f"{type(error).__name__}: {error}"
     return _failed_page(request, reason, detail)

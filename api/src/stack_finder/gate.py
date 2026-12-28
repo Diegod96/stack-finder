@@ -7,7 +7,6 @@ session token, which is verified here again. auth.py then asks whether they are 
 import hmac
 import logging
 import re
-import traceback
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
@@ -15,6 +14,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import auth
+from .logs import broke
 
 MOST_BODY = 131_072
 MOST_QUERY = 8_192
@@ -53,9 +53,7 @@ class Gate:
             answer = JSONResponse({"detail": refused.detail}, refused.status_code)
             await answer(scope, receive, private)
         except Exception as error:
-            # Where it broke and not what it said, which could hold an address or someone's text.
-            where = "".join(traceback.format_tb(error.__traceback__))
-            log.error("a request failed: %s\n%s", type(error).__name__, where)
+            log.error("a request failed: %s", broke(error))
             if not started:
                 answer = JSONResponse({"detail": "Something went wrong. Try again."}, 500)
                 await answer(scope, receive, private)

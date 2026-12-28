@@ -5,6 +5,7 @@ from decimal import Decimal
 import pytest
 
 from stack_finder.db import Conn
+from stack_finder.permission import NotAllowed
 from stack_finder.prices import job, list_products, read, refresh, store, vendors
 from stack_finder.prices.job import run
 from stack_finder.shapes import (
@@ -509,6 +510,18 @@ async def test_without_ai_the_price_stays_and_is_tried_again(
     web.answers["Small money"] = answer("22")
     await refresh(db)
     assert (await price(db)).amount == 22
+
+
+async def test_it_stops_as_a_whole_when_it_may_not_pay_any_more(db: Conn, web: Web) -> None:
+    await refresh(db)
+    before = await plan(db, "Small")
+    web.tomorrow()
+    web.edit("$20 / month", "Only 22 dollars")
+    web.ai_error = NotAllowed()
+    with pytest.raises(NotAllowed):
+        await refresh(db)
+    await db.rollback()
+    assert await plan(db, "Small") == before
 
 
 async def test_docs_are_read_once_a_week(db: Conn, web: Web) -> None:

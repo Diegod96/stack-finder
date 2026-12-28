@@ -17,6 +17,8 @@ from psycopg.types.json import Jsonb
 from .. import ai, stories
 from ..auth import Principal, check_session
 from ..db import Conn, connect
+from ..logs import broke
+from ..permission import NotAllowed, check_allowed, only_while
 from ..shapes import Report, Run, RunEvent, RunRequest
 from ..sizes import sizes_for
 from .steps import ENDED, STOPPED, CannotRun, State, Steps, products_of
@@ -35,10 +37,8 @@ log = logging.getLogger(__name__)
 _tasks: dict[str, asyncio.Task[None]] = {}
 
 
-async def start_run(
-    conn: Conn, request: RunRequest, *, owner_id: UUID, session_id: str, db_url: str
-) -> Run:
-    """Create a run row, schedule background execution, and return the initial Run.
+async def save_run(conn: Conn, request: RunRequest, *, owner_id: UUID, session_id: str) -> Run:
+    """Add a run and its spending limit. The caller commits, and only then calls `start_run`.
 
     Its spending limit is `STACK_FINDER_RUN_LIMIT_USD` or `DEFAULT_RUN_LIMIT_USD`.
     """
@@ -49,8 +49,7 @@ async def start_run(
         "values (%s, %s, 'running', %s, %s, %s)",
         [run_id, Jsonb(request.model_dump(mode="json")), owner_id, request.project.id, session_id],
     )
-    await ai.set_limit(conn, run_id, limit_usd)  # commits both
-    _start(run_id, db_url)
+    await ai.set_limit(conn, run_id, limit_usd)
     return Run(
         id=run_id,
         status="running",
@@ -110,7 +109,7 @@ async def resume_unfinished_runs(db_url: str) -> list[str]:
     async with connect(db_url) as conn:
         ids = [id for id in await unfinished_runs(conn) if id not in _tasks]
     for id in ids:
-        _start(id, db_url)
+        start_run(id, db_url)
     return ids
 
 
@@ -122,12 +121,20 @@ async def stop_background_runs() -> None:
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def _start(run_id: str, db_url: str) -> None:
+def start_run(run_id: str, db_url: str) -> None:
+    """Work on a saved run in the background, unless this process already does."""
     if run_id in _tasks:
         return
     task = asyncio.create_task(_run(run_id, db_url), name=f"run {run_id}")
     _tasks[run_id] = task
-    task.add_done_callback(lambda _: _tasks.pop(run_id, None))
+    task.add_done_callback(lambda done: _forget(run_id, done))
+
+
+def _forget(run_id: str, done: asyncio.Task[None]) -> None:
+    _tasks.pop(run_id, None)
+    # Otherwise Python logs all that it says.
+    if not done.cancelled() and (error := done.exception()):
+        log.error("run %s could not be ended: %s", run_id, broke(error))
 
 
 async def _run(run_id: str, db_url: str) -> None:
@@ -135,7 +142,7 @@ async def _run(run_id: str, db_url: str) -> None:
     try:
         await _work(run_id, db_url)
     except Exception as error:
-        log.exception("run %s failed", run_id)
+        log.error("run %s failed: %s", run_id, broke(error))
         why = f"Something went wrong ({type(error).__name__}). Start a new run to try again."
         if isinstance(error, CannotRun):
             why = str(error)
@@ -164,12 +171,12 @@ async def _work(run_id: str, db_url: str) -> None:
         request = RunRequest.model_validate(row[0])
         left = row[2] + LONGEST_RUN - datetime.now(UTC)
         limit = asyncio.timeout(left.total_seconds())
-        ai.only_while(lambda: _still_allowed(run_id, db_url))
+        only_while(lambda: _still_allowed(run_id, db_url))
         try:
             async with limit:
-                await ai.check_allowed()
+                await check_allowed()
                 await _follow_steps(run_id, request, saver, db_url)
-        except ai.NotAllowed:
+        except NotAllowed:
             async with connect(db_url) as conn:
                 await _finish(conn, run_id, "failed", _ENDED_WHY)
         except TimeoutError:
@@ -185,18 +192,25 @@ async def _still_allowed(run_id: str, db_url: str) -> None:
     say, the run waits, spending nothing, until its hour is over."""
     while True:
         async with connect(db_url) as conn:
-            rows = await conn.execute(
-                f"select m.issuer, m.subject, r.session_id from {_OWNED} where r.id = %s", [run_id]
-            )
-            row = await rows.fetchone()
-        if row is None or row[2] is None:
-            raise ai.NotAllowed
-        try:
-            return await check_session(Principal(*row))
-        except HTTPException as refused:
-            if refused.status_code != 503:
-                raise ai.NotAllowed from None
+            try:
+                await check_session(await _starter(conn, run_id))
+                await _starter(conn, run_id)  # last, as Clerk can take long to answer
+                return
+            except HTTPException as refused:
+                if refused.status_code != 503:
+                    raise NotAllowed from None
         await asyncio.sleep(ASK_AGAIN_S)
+
+
+async def _starter(conn: Conn, run_id: str) -> Principal:
+    """Who started the run, if they are still a member."""
+    rows = await conn.execute(
+        f"select m.issuer, m.subject, r.session_id from {_OWNED} where r.id = %s", [run_id]
+    )
+    row = await rows.fetchone()
+    if row is None or row[2] is None:
+        raise NotAllowed
+    return Principal(*row)
 
 
 async def _follow_steps(
@@ -227,15 +241,15 @@ async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> 
             await _finish_stopped(conn, run_id)
         return
     products = products_of(state)
-    await ai.check_allowed()
+    await check_allowed()
     try:
         # Its own connection: the report must be saved also when this one is lost.
         async with connect(db_url) as conn:
             found = await stories.fetch_stories(conn, products)
     except Exception as error:
-        log.warning("run %s: skipping stories: %s", run_id, error)
+        log.warning("run %s: skipping stories: %s", run_id, broke(error))
         found = stories.FoundStories([], [p.id for p in products])
-    await ai.check_allowed()
+    await check_allowed()
     async with connect(db_url) as conn:
         report = Report.model_validate(
             {

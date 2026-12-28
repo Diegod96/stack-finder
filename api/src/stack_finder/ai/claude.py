@@ -78,7 +78,7 @@ async def ask(
             )
     except anthropic.APIError as error:
         # We cannot tell what this cost, so the full estimate stays.
-        raise AIError(f"Claude did not answer: {error}") from error
+        raise AIError(f"Claude did not answer: {type(error).__name__}") from error
     if (cost := _cost(model, reply.usage)) is not None:
         await record_cost(conn, call_id, cost)
     return _json(reply)

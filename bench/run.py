@@ -43,6 +43,16 @@ CAPS: dict[str, dict[str, Any] | None] = {
     "docker-4gb": {"cpus": "0,1", "api": "1g", "reader": "3g"},
 }
 
+# Both answer the sample report without signing in, which the real app does not.
+APP = "stack_finder.demo:app"
+IN_DOCKER = {
+    "command": f"sh -c 'stack-finder migrate && exec uvicorn {APP} --host 0.0.0.0 --port 8000'",
+    "healthcheck": {
+        "test": 'python -c "from urllib.request import urlopen;'
+        " urlopen('http://127.0.0.1:8000/api/reports/sample')\""
+    },
+}
+
 # Only shell builtins, so that looking costs next to nothing.
 LOOK = r"""
 exec 9<> <(:)
@@ -255,7 +265,7 @@ def native(reader: str) -> Iterator[Running]:
                 raise SystemExit("the reader did not start")
             time.sleep(0.02)
         subprocess.run([bin / "stack-finder", "migrate"], check=True, **quiet)
-        serve = [bin / "uvicorn", "stack_finder.app:app", "--port", str(port)]
+        serve = [bin / "uvicorn", APP, "--port", str(port)]
         children.append(subprocess.Popen(serve, **quiet))
         ready(f"http://127.0.0.1:{port}/api/reports/sample")
         running = Running(f"http://127.0.0.1:{port}", [str(bin / "python")], watch, env)
@@ -291,6 +301,7 @@ def docker(caps: dict[str, Any]) -> Iterator[Running]:
         | ({"cpuset": caps["cpus"]} if "cpus" in caps else {})
         for part in ("api", "reader")
     }
+    limits["api"] |= IN_DOCKER
     port = os.environ["API_PORT"]
     env = os.environ | {"READER_TOKEN": os.urandom(16).hex()}
     watch = Watch()

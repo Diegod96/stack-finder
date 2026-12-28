@@ -32,6 +32,7 @@ YES_LASTS_S = 10
 CLERK_MAY_TAKE_S = 3
 REQUESTS_PER_MINUTE = 120
 IMPORTS_PER_DAY = 10
+AUDIENCE = "stack-finder"
 LONGEST_TOKEN = 4096  # what a browser keeps in a cookie
 SESSION_TOKEN = "cl_B7d4PD111AAA"  # what Clerk puts in the header of each, and of nothing else
 
@@ -53,7 +54,6 @@ class Settings(NamedTuple):
     clerk_secret: str
     key: RSAPublicKey
     issuer: str
-    audience: str
     origin: str
 
 
@@ -78,7 +78,7 @@ def settings() -> Settings | None:
 def _read(
     token: str, secret: str, pem: str, issuer: str, audience: str, origin: str
 ) -> Settings | None:
-    if not all((token, secret, pem, issuer, audience, origin)):
+    if not all((token, secret, pem, issuer, origin)) or audience != AUDIENCE:
         return None
     try:
         key = load_pem_public_key(pem.replace("\\n", "\n").encode())
@@ -89,7 +89,7 @@ def _read(
         return None
     if scheme not in ("http", "https") or not host or origin != f"{scheme}://{host}":
         return None
-    return Settings(token, secret, key, issuer, audience, origin)
+    return Settings(token, secret, key, issuer, origin)
 
 
 def verify(token: str) -> Principal | None:
@@ -103,7 +103,7 @@ def verify(token: str) -> Principal | None:
             ours.key,
             algorithms=["RS256"],
             issuer=ours.issuer,
-            audience=ours.audience,
+            audience=AUDIENCE,
             options={
                 "require": ["exp", "iat", "nbf", "iss", "aud", "sub", "sid", "azp", "v"],
                 "strict_aud": True,
@@ -141,7 +141,8 @@ def _is_id(kind: str, value: object) -> bool:
 type _Session = tuple[str, str, str]  # issuer, subject, session
 
 transport: httpx.AsyncBaseTransport | None = None  # tests put a stand-in for Clerk here
-_yes: dict[_Session, float] = {}  # when we asked, for each that was active
+# When we asked, for each that was active, and when the token that we asked for ends.
+_yes: dict[_Session, tuple[float, float]] = {}
 _asking: dict[_Session, asyncio.Task[None]] = {}
 
 
@@ -150,11 +151,12 @@ async def check_session(who: Principal, *, fresh: bool = False) -> None:
     together share one question. `fresh` never takes an earlier answer."""
     _check_token(who)
     key = who.issuer, who.subject, who.session
-    if not fresh and time.monotonic() - _yes.get(key, -inf) < YES_LASTS_S:
+    asked, ends = _yes.get(key, (-inf, -inf))
+    if not fresh and time.monotonic() - asked < YES_LASTS_S and time.time() < ends:
         return
     task = _asking.get(key)
     if task is None:
-        task = _asking[key] = asyncio.create_task(_ask_clerk(key))
+        task = _asking[key] = asyncio.create_task(_ask_clerk(key, who.expires_at))
         task.add_done_callback(lambda _: _asking.pop(key, None))
     await asyncio.shield(task)  # one that gives up does not take the answer from the others
     _check_token(who)  # again, as it can end while we wait
@@ -165,9 +167,9 @@ def _check_token(who: Principal) -> None:
         raise HTTPException(401, "Sign in again")
 
 
-async def _ask_clerk(key: _Session) -> None:
+async def _ask_clerk(key: _Session, ends: float) -> None:
     started = time.monotonic()
-    for old in [k for k, asked in _yes.items() if k == key or started - asked >= YES_LASTS_S]:
+    for old in [k for k, (asked, _) in _yes.items() if k == key or started - asked >= YES_LASTS_S]:
         del _yes[old]
     _, subject, session = key
     ours = settings()
@@ -194,7 +196,7 @@ async def _ask_clerk(key: _Session) -> None:
         raise unknown from None
     if told != (session, subject, "active"):
         raise HTTPException(401, "Sign in again")
-    _yes[key] = started
+    _yes[key] = started, ends
 
 
 # --- Members ------------------------------------------------------------------
@@ -226,8 +228,9 @@ async def as_member(who: Principal, *, fresh: bool = False) -> AsyncIterator[tup
     await check_session(who, fresh=fresh)
     async with connect(database_url()) as conn:  # commits, unless something is raised
         yield conn, await owner(conn, who)
-        await owner(conn, who)
-        await check_session(who)  # last, so that nothing slow comes after it
+        await check_session(who)
+        await owner(conn, who)  # after Clerk, which can take long to answer
+        _check_token(who)
 
 
 async def owner(conn: Conn, who: Principal) -> UUID:

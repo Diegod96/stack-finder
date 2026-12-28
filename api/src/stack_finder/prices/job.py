@@ -13,6 +13,8 @@ from typing import NamedTuple
 from .. import ai
 from ..categories import OFFERS, WANTED
 from ..db import Conn
+from ..logs import broke
+from ..permission import NotAllowed
 from ..reader import check_quote, read_pages
 from ..shapes import (
     CEILINGS,
@@ -95,13 +97,15 @@ async def run(conn: Conn, product_ids: list[str] | None = None) -> list[str]:
         mine = [pages[r.url, r.settings.model_dump_json()] for r in due[x.product.id]]
         try:
             said += await _check(conn, x, mine, rates)
+        except NotAllowed:
+            raise
         except Exception as error:
             said.append(await _not_checked(conn, x, error))
     return said
 
 
 async def _not_checked(conn: Conn, listing: Listing, error: Exception) -> str:
-    log.error("could not check %s", listing.product.id, exc_info=error)
+    log.error("could not check %s: %s", listing.product.id, broke(error))
     if not conn.closed:  # a lost connection cannot be rolled back
         await conn.rollback()
     return f"{listing.product.id}: {NOT_CHECKED}: {error!r}"
@@ -176,6 +180,8 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     }
     try:
         answers = await _ask(conn, x, [i for i in lost if i.plan.id not in missing], good)
+    except NotAllowed:
+        raise
     except Exception as error:  # no key, no money left, or no answer: try again tomorrow
         await conn.rollback()
         why = "AI limit reached" if isinstance(error, SpendLimitReached) else repr(error)
@@ -371,6 +377,7 @@ async def _ask(
     urls = {url for item in lost for url in _urls(item.last)}
     scope = f"prices:{datetime.now(UTC).date()}"
     await ai.set_limit(conn, scope, AI_LIMIT_USD)
+    await conn.commit()
     pages = [page for url, page in good.items() if url in urls]
     found = await ai.find_facts(conn, scope, x.product, pages, [*asks.values()])
     return {

@@ -103,7 +103,7 @@ async def statuses(client: httpx.AsyncClient, calls: list[Call]) -> list[int]:
     return [(await client.request(how, url, json=sent)).status_code for how, url, sent in calls]
 
 
-async def _until(done: Callable[[], object]) -> None:
+async def until(done: Callable[[], object]) -> None:
     async with asyncio.timeout(20):
         while True:
             if done():
@@ -513,7 +513,7 @@ async def test_the_ten_seconds_start_when_we_ask(clerk: Clerk, clock: Clock) -> 
     clerk.answering.clear()
     async with acting_as(A) as client:
         asking = asyncio.create_task(client.get("/api/categories"))
-        await _until(lambda: clerk.asked)
+        await until(lambda: clerk.asked)
         clock.now += 9
         clerk.answering.set()
         assert (await asking).status_code == 200
@@ -528,7 +528,7 @@ async def test_requests_that_arrive_together_share_a_question(clerk: Clerk) -> N
         first = asyncio.create_task(client.get("/api/session"))
         asking = [asyncio.create_task(client.get("/api/categories")) for _ in range(20)]
         asking.append(asyncio.create_task(other.get("/api/categories")))
-        await _until(lambda: clerk.asked.total() == 2)
+        await until(lambda: clerk.asked.total() == 2)
         await asyncio.sleep(0.05)
         first.cancel()  # the one that asked first gives up, and the rest still get their answer
         clerk.answering.set()
@@ -719,7 +719,7 @@ async def test_a_token_that_ends_while_clerk_is_asked(clerk: Clerk, clock: Clock
     ends = clock.now + 5
     over, renewed = (Principal(ISSUER, A.subject, A.session, at) for at in (ends, ends + 60))
     asking = [asyncio.create_task(auth.check_session(who)) for who in (over, over, renewed)]
-    await _until(lambda: clerk.asked)
+    await until(lambda: clerk.asked)
     clock.now = ends
     clerk.answering.set()
     first, second, third = await asyncio.gather(*asking, return_exceptions=True)
@@ -739,7 +739,7 @@ async def test_a_run_goes_on_after_the_token_that_started_it(
     async with acting_as(A) as client:
         started = await client.post("/api/runs", json=body(request()))
         assert started.status_code == 202
-        await _until(lambda: world.pages_read == 3)
+        await until(lambda: world.pages_read == 3)
         clock.now += 61
         world.slow_pages["beta"].set()
         assert (await finished(db, started.json()["id"])).status == "done"
@@ -795,7 +795,7 @@ async def test_a_run_pays_for_nothing_more_once_its_sign_in_ends(
     world.slow_pages = {"beta": asyncio.Event(), "gamma": asyncio.Event()}
     async with acting_as(A) as client:
         id = (await client.post("/api/runs", json=body(request()))).json()["id"]
-    await _until(lambda: world.pages_read == 3)  # one tool is paid for, two are being read
+    await until(lambda: world.pages_read == 3)  # one tool is paid for, two are being read
     if how == "revoked":
         clerk.status["sess_a"] = "revoked"
     else:
@@ -878,12 +878,12 @@ async def test_a_run_waits_while_clerk_cannot_say_and_pays_once(
     monkeypatch.setattr(workflow.runs, "ASK_AGAIN_S", 0.01)
     world.slow_pages = {"beta": asyncio.Event(), "gamma": asyncio.Event()}
     started = await start(db, request(), db_url=db_url)
-    await _until(lambda: world.pages_read == 3)
+    await until(lambda: world.pages_read == 3)
     clerk.broken, asked = httpx.Response(429), clerk.asked["sess_a"]
     clock.now += 10
     for ready in world.slow_pages.values():
         ready.set()
-    await _until(lambda: clerk.asked["sess_a"] > asked + 5)
+    await until(lambda: clerk.asked["sess_a"] > asked + 5)
     paid = await (await db.execute("select purpose from ai_calls")).fetchall()
     assert paid == [("facts:alpha",)]
     await db.commit()
@@ -923,6 +923,7 @@ async def test_a_member_who_is_removed_just_before_a_run_starts(
         await db.commit()
         return request().project
 
+    await save_project(db, request().project)
     monkeypatch.setattr("stack_finder.app._project", meanwhile)
     async with acting_as(A) as client:
         assert (await client.post("/api/runs", json=body(request()))).status_code == 403

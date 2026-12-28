@@ -15,6 +15,8 @@ from langgraph.types import Send
 
 from .. import ai, prices, reader, rules
 from ..db import Conn, connect
+from ..logs import broke
+from ..permission import NotAllowed, check_allowed
 from ..shapes import (
     Decision,
     DecisionInputs,
@@ -88,7 +90,7 @@ class Steps:
     async def _stop(self, conn: Conn, step: RunStep, error: SpendLimitReached) -> State:
         """No more paid calls. What other tools have already paid for is still finished."""
         self._stopped = True
-        await self._say(conn, step, ENDED if isinstance(error, ai.NotAllowed) else STOPPED)
+        await self._say(conn, step, ENDED if isinstance(error, NotAllowed) else STOPPED)
         return {"stopped": True}
 
     async def _say(
@@ -141,18 +143,18 @@ class Steps:
             looking = f"{product.name}: reading its pages for {_facts(count)}"
             await self._say(conn, step, looking, product.id)
             try:
-                await ai.check_allowed()  # some pages are read by a paid service
-            except ai.NotAllowed as error:
+                await check_allowed()
+                pages = await reader.read_pages(
+                    conn,
+                    [
+                        PageRequest(url=s.url, settings=s.settings)
+                        for s in product.sources
+                        # Price feeds are long and never describe features.
+                        if not (missing.only_features and s.kind == "data" and s.covers == "prices")
+                    ],
+                )
+            except NotAllowed as error:
                 return await self._stop(conn, step, error)
-            pages = await reader.read_pages(
-                conn,
-                [
-                    PageRequest(url=s.url, settings=s.settings)
-                    for s in product.sources
-                    # Price feeds are long and never describe features.
-                    if not (missing.only_features and s.kind == "data" and s.covers == "prices")
-                ],
-            )
             await conn.commit()
             if self._stopped:  # by another tool, while the pages were read
                 return {"stopped": True}
@@ -167,7 +169,7 @@ class Steps:
             except SpendLimitReached as error:
                 return await self._stop(conn, step, error)
             except ai.AIError as error:
-                log.warning("run %s: no AI for %s: %s", self.run_id, product.id, error)
+                log.warning("run %s: no AI for %s: %s", self.run_id, product.id, broke(error))
                 why = f"{product.name}: the AI could not be used, so {_facts(count)} stay unknown"
                 await self._say(conn, step, why, product.id)
                 return {}
@@ -211,13 +213,13 @@ class Steps:
             names = " and ".join(p.name for p in products if p.id in stale)
             await self._say(conn, "rechecking", f"Reading prices again: {names}")
             try:
-                await ai.check_allowed()
+                await check_allowed()
                 await prices.refresh(conn, [*stale])
-            except ai.NotAllowed as error:
+            except NotAllowed as error:
                 await conn.rollback()
                 return await self._stop(conn, "rechecking", error)
-            except Exception:  # the last good prices still stand
-                log.exception("run %s: could not read prices again", self.run_id)
+            except Exception as error:  # the last good prices still stand
+                log.error("run %s: could not read prices again: %s", self.run_id, broke(error))
                 await conn.rollback()
             listed = await prices.list_products(conn, category=self.request.category)
             fresh = {p.id: p for p in listed if p.id in stale}
@@ -260,10 +262,10 @@ class Steps:
                 explanation = await ai.explain(
                     conn, self.run_id, self.request.project, products_of(state), decision
                 )
-            except ai.NotAllowed as error:
+            except NotAllowed as error:
                 return await self._stop(conn, "explaining", error)
             except (ai.AIError, SpendLimitReached) as error:
-                log.warning("run %s: no explanation: %s", self.run_id, error)
+                log.warning("run %s: no explanation: %s", self.run_id, broke(error))
                 why = "the spending limit was reached"
                 if isinstance(error, ai.AIError):
                     why = "the AI could not be used"

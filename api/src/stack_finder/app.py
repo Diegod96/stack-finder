@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from starlette.exceptions import HTTPException as RoutingError
 
 from . import prices, projects, rules, workflow
-from .auth import SignedIn, as_member, check_session, count_import, internal, owner, settings
+from .auth import SignedIn, as_member, count_import, internal, settings
 from .db import Conn, connect, database_url
 from .gate import Gate
 from .sample import demo_report, sample_report
@@ -165,11 +165,9 @@ async def create_run(who: SignedIn, request: StartRequest) -> Run:
             size=_size(request.size, request.category),
             product_ids=request.product_ids,
         )
-        await owner(conn, who)  # both again, as this saves the run and starts to pay for it
-        await check_session(who)
-        return await workflow.start_run(
-            conn, run, owner_id=owner_id, session_id=who.session, db_url=database_url()
-        )
+        saved = await workflow.save_run(conn, run, owner_id=owner_id, session_id=who.session)
+    workflow.start_run(saved.id, database_url())  # now that they were checked again and it is saved
+    return saved
 
 
 @app.get("/api/unfinished-runs", include_in_schema=False, dependencies=[Depends(internal)])

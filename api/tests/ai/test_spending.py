@@ -9,6 +9,7 @@ from conftest import Claude, message
 from stack_finder.ai import AIError, set_limit, spent
 from stack_finder.ai.claude import CHEAP, STRONG, ask
 from stack_finder.db import Conn
+from stack_finder.permission import NotAllowed, only_while
 from stack_finder.shapes import SpendLimitReached
 
 SCHEMA: dict[str, Any] = {"type": "object"}
@@ -63,6 +64,7 @@ async def test_the_limit_holds_with_calls_in_parallel(
     estimate = await one_estimate(db)
     assert await spent(db, "run") == estimate
     await set_limit(db, "run", estimate * 4)
+    await db.commit()
 
     conns = [db if shared else await psycopg.AsyncConnection.connect(db_url) for _ in range(12)]
     results = await asyncio.gather(*(call(c) for c in conns), return_exceptions=True)
@@ -83,6 +85,7 @@ async def test_the_limit_holds_when_connections_read_old_totals(
     await call(db)
     estimate = await one_estimate(db)
     await set_limit(db, "run", estimate * 2)
+    await db.commit()
     conns = [await psycopg.AsyncConnection.connect(db_url) for _ in range(6)]
     for conn in conns:
         await conn.set_isolation_level(psycopg.IsolationLevel.REPEATABLE_READ)
@@ -113,6 +116,32 @@ async def test_a_failed_call_is_made_once_and_keeps_its_estimate(
     await db.rollback()  # even if the run fails now, the money is remembered
     async with await psycopg.AsyncConnection.connect(db_url) as other:
         assert await spent(other, "run") == await one_estimate(other) > 0
+
+
+@pytest.mark.parametrize("ends", [NotAllowed, asyncio.CancelledError])
+async def test_a_call_that_is_not_made_costs_nothing(
+    db: Conn, db_url: str, ai: Claude, ends: type[BaseException]
+) -> None:
+    await set_limit(db, "run", Decimal(1))
+    ai.replies = [message({}, usage=None)]
+    await call(db)
+    paid = await one_estimate(db)
+    asked = 0
+
+    async def allowed_only_at_first() -> None:
+        nonlocal asked
+        asked += 1
+        if asked == 2:  # once it is reserved
+            async with await psycopg.AsyncConnection.connect(db_url) as other:
+                assert await spent(other, "run") == paid * 2
+            raise ends
+
+    only_while(allowed_only_at_first)
+    with pytest.raises(ends):
+        await call(db)
+    assert asked == 2 and len(ai.asked) == 1
+    async with await psycopg.AsyncConnection.connect(db_url) as other:
+        assert await spent(other, "run") == paid  # what was sent still counts
 
 
 async def test_without_a_key_it_says_so(

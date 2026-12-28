@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from .. import ai, rules
 from ..categories import SUPPORTS, WANTED
 from ..db import Conn
+from ..logs import broke
 from ..shapes import (
     AnyFact,
     DecisionInputs,
@@ -150,8 +151,8 @@ async def recall(
                 [product.id, read],
             )
             silent = await rows.fetchall()
-    except psycopg.Error:  # then it is asked again
-        log.exception("could not look up what the pages of %s do not say", product.id)
+    except psycopg.Error as error:  # then it is asked again
+        log.error("no look at what the pages of %s do not say: %s", product.id, broke(error))
         return {}
     # Unknown looks the same for every kind of answer.
     return {
@@ -187,8 +188,8 @@ async def remember(
                 "values (%s, %s, %s, %s) on conflict do nothing",  # another run was first
                 silent,
             )
-    except psycopg.Error:
-        log.exception("could not remember what the pages of %s do not say", product.id)
+    except psycopg.Error as error:
+        log.error("did not save what the pages of %s do not say: %s", product.id, broke(error))
 
 
 def _fingerprint(pages: list[Page]) -> str | None:

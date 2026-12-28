@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from stack_finder.db import Conn
+from stack_finder.permission import NotAllowed, only_while
 from stack_finder.reader import check_quote, pages, read_pages
 from stack_finder.shapes import PageRequest, ReaderSettings
 
@@ -222,4 +223,26 @@ async def test_backup_is_used_only_with_a_key_and_only_it_sees_the_key(
     assert not any("fc-made-up" in head for head in reader.headers)
     assert all("authorization: bearer for-the-reader" in head for head in reader.headers[1:])
     assert not any("for-the-reader" in head for head in [reader.headers[0], *backup.headers])
+    server.close()
+
+
+async def test_a_no_to_the_backup_keeps_the_pages_that_were_read(
+    db: Conn, reader: Reader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup = Reader()
+    server = await asyncio.start_server(backup.handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setattr(pages, "BACKUP_URL", f"http://127.0.0.1:{port}/v2/scrape")
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "fc-made-up")
+    walled, fine = (f"https://a.example.com/{n}" for n in ("wall", "fine"))
+    reader.replies = {walled: scraped(BOT_WALL, 403, blocked=True), fine: scraped("$5")}
+
+    async def no() -> None:
+        raise NotAllowed
+
+    only_while(no)
+    with pytest.raises(NotAllowed):
+        await read_pages(db, ask(walled, fine))
+    assert not backup.asked
+    assert (await read_pages(db, ask(fine)))[0].from_cache
     server.close()

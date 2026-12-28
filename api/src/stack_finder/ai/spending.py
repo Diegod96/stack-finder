@@ -1,12 +1,11 @@
 """Keeps AI calls under a limit: set money aside first, then record what the call cost."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
-from contextvars import ContextVar
 from decimal import Decimal
 from weakref import WeakKeyDictionary
 
 from ..db import Conn
+from ..permission import check_allowed
 from ..shapes import SpendLimitReached
 
 _SPENT = (
@@ -16,35 +15,13 @@ _SPENT = (
 _turns: WeakKeyDictionary[Conn, asyncio.Lock] = WeakKeyDictionary()
 
 
-# Who the work is for may lose access while it goes on. Set for a run, and for all it starts.
-_still_allowed: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar(
-    "still_allowed", default=None
-)
-
-
-class NotAllowed(SpendLimitReached):
-    """Raised before a call for someone whose sign-in is over. The call is not made."""
-
-
-def only_while(still_allowed: Callable[[], Awaitable[None]]) -> None:
-    """From now on in this task, ask this before each paid call. It raises NotAllowed for a no."""
-    _still_allowed.set(still_allowed)
-
-
-async def check_allowed() -> None:
-    if still_allowed := _still_allowed.get():
-        await still_allowed()
-
-
 async def set_limit(conn: Conn, scope: str, limit_usd: Decimal) -> None:
-    """Set the most this scope may spend. Call before any AI call in it."""
-    async with _turns.setdefault(conn, asyncio.Lock()):
-        await conn.execute(
-            "insert into spend_limits (scope, limit_usd) values (%s, %s) "
-            "on conflict (scope) do update set limit_usd = excluded.limit_usd",
-            [scope, limit_usd],
-        )
-        await conn.commit()
+    """Set the most this scope may spend. Call before any AI call in it. The caller commits."""
+    await conn.execute(
+        "insert into spend_limits (scope, limit_usd) values (%s, %s) "
+        "on conflict (scope) do update set limit_usd = excluded.limit_usd",
+        [scope, limit_usd],
+    )
 
 
 async def spent(conn: Conn, scope: str) -> Decimal:
@@ -55,8 +32,11 @@ async def spent(conn: Conn, scope: str) -> Decimal:
 
 
 async def set_aside(conn: Conn, scope: str, purpose: str, model: str, estimate_usd: Decimal) -> int:
-    """Reserve a high estimate and return the call's id, or raise SpendLimitReached."""
-    await check_allowed()
+    """Reserve a high estimate and return the call's id, or raise SpendLimitReached.
+
+    Make the call right after this, with nothing in between that can wait.
+    """
+    await check_allowed()  # so that nothing is reserved while this waits
     async with _turns.setdefault(conn, asyncio.Lock()):
         await conn.commit()
         try:
@@ -86,7 +66,14 @@ async def set_aside(conn: Conn, scope: str, purpose: str, model: str, estimate_u
                 assert call
         finally:
             await conn.commit()  # if another task opened the transaction, ours was only part of it
-        return call[0]
+    try:
+        await check_allowed()  # again, as our turn can take long to come
+    except BaseException:  # the call is not made, so it costs nothing
+        async with _turns.setdefault(conn, asyncio.Lock()):
+            await conn.execute("delete from ai_calls where id = %s", [call[0]])
+            await conn.commit()
+        raise
+    return call[0]
 
 
 async def record_cost(conn: Conn, call_id: int, actual_usd: Decimal) -> None:
