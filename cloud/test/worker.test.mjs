@@ -54,8 +54,14 @@ async function refused(response, status) {
 function asleep(world) {
   for (const place of [world.api, world.reader]) {
     assert.deepEqual([place.events, place.sent, place.alarmAt], [[], [], null]);
+    assert.equal(place.inspections, 0);
     assert.equal(place.data.size, 0);
   }
+}
+async function warm(options) {
+  const world = offline(options);
+  await world.prepare();
+  return world;
 }
 const atWork = (place) => place.sent.map((r) => new URL(r.url).pathname).filter((p) => !p.endsWith("/health"));
 
@@ -64,7 +70,7 @@ const atWork = (place) => place.sent.map((r) => new URL(r.url).pathname).filter(
 for (const [method, paths] of [["GET", GETS], ["POST", POSTS]]) {
   for (const path of paths) {
     test(`${method} ${path} goes on with only our own proof and the person's`, async () => {
-      const world = offline();
+      const world = await warm();
       const dirty = {
         cookie: "__session=canary",
         "x-stack-owner": "canary",
@@ -217,6 +223,7 @@ test("a token that is forged, spoiled, old or of another kind is 401 and wakes n
   await refused(await world.fetch(call("/api/sizes", { headers: cookieOnly })), 401);
   asleep(world);
 
+  await world.prepare();
   const active = { "x-stack-user-token": token({ sts: "active" }) };
   assert.equal((await world.fetch(call("/api/sizes", { headers: active }))).status, 200);
   mock.timers.setTime(START + 59_999);
@@ -295,6 +302,7 @@ test("the limits on a body and a query are exact, with or without a length", asy
   assert.ok(pulled < 6, "it stops reading");
   asleep(world);
 
+  await world.prepare();
   assert.equal((await world.fetch(post("/api/projects", { body: text(131_072) }))).status, 200);
   assert.equal((await world.fetch(post("/api/projects", stream(131_072)))).status, 200);
   assert.equal((await world.api.sent.at(-1).arrayBuffer()).byteLength, 131_072);
@@ -313,7 +321,7 @@ test("the object checks a call again, so an older Worker cannot wake it", async 
 });
 
 test("only JSON comes back, and a redirect is never followed", async () => {
-  const world = offline();
+  const world = await warm();
   const canary = { "set-cookie": "canary=1", location: "http://canary.test/", server: "canary" };
   world.reply = () => Response.json({ detail: "No such run" }, { status: 404, headers: canary });
   const missing = await world.fetch(call(`/api/runs/${RUN}`));
@@ -354,6 +362,9 @@ test("over real HTTP, a body sent in pieces has the same limit", async () => {
   try {
     assert.equal(await send(['"', ..."a".repeat(140).split("").map((a) => a.repeat(1000)), '"']), 413);
     asleep(world);
+    assert.equal(await send(["{", "}"]), 503);
+    asleep(world);
+    await world.prepare();
     assert.equal(await send(["{", "}"]), 200);
   } finally {
     server.close();
@@ -386,7 +397,7 @@ const shut = {
 };
 for (const [name, value] of [
   ...Object.keys(settings)
-    .filter((name) => !["ANTHROPIC_API_KEY", "CLERK_SECRET_KEY"].includes(name))
+    .filter((name) => name !== "ANTHROPIC_API_KEY")
     .map((name) => [name, undefined]),
   ["API_TOKEN", " "],
   ["API_INTERNAL_TOKEN", settings.API_TOKEN],
@@ -422,6 +433,7 @@ for (const [name, make] of Object.entries(shut)) {
       const ours = { authorization: "Bearer from-worker" };
       await refused(await world.env.API.getByName("one").fetch(call("/api/sizes", { headers: ours })), 503);
       await world.scheduled();
+      await assert.rejects(world.prepare());
       await assert.rejects(world.env.API.getByName("one").updatePrices());
       assert.equal(await world.env.API.getByName("one").isVerified(), false);
       assert.equal((await world.gateway(scrape())).status, 403);
@@ -437,23 +449,150 @@ for (const [name, make] of Object.entries(shut)) {
   });
 }
 
+// --- Who is asking, and what they may cause
+
+// As the contract has it: A owns p1, RUN and its report, C was removed, a stranger never joined.
+const PEOPLE = { A: "user_a", B: "user_b", disabled: "user_c", stranger: "user_stranger" };
+const as = (sub) => ({ "x-stack-user-token": token({ sub, sid: sub.replace("user", "sess") }) });
+const ASKS = [
+  ...GETS.map((path) => () => ["GET", path]),
+  () => ["POST", "/api/projects", { text: "a" }],
+  () => ["POST", "/api/runs", { project_id: "p1" }],
+  () => ["POST", "/api/decide", { report_id: RUN }],
+].map((ask) => ask());
+const ask = (world, sub, [method, path, body]) =>
+  world.fetch(call(path, { method, headers: as(sub), body: body && JSON.stringify(body) }));
+
+// A stand-in with the API's rules, to see what its answers cause here. The real API gets the same
+// calls in the cross-layer tests.
+async function rules(request) {
+  const { pathname, searchParams } = new URL(request.url);
+  const claims = request.headers.get("x-stack-user-token").split(".")[1];
+  const { sub } = JSON.parse(Buffer.from(claims, "base64url"));
+  if (!["user_a", "user_b"].includes(sub)) return Response.json({ detail: "You are not a member" }, { status: 403 });
+  const sent = request.method === "POST" ? await request.json() : {};
+  const ids = [searchParams.get("project_id"), sent.project_id, sent.report_id, pathname.split("/")[3]];
+  if (sub !== "user_a" && ids.some((id) => ["p1", RUN].includes(id))) {
+    return Response.json({ detail: "No such thing" }, { status: 404 });
+  }
+  return Response.json({ ok: true }, { status: pathname === "/api/runs" ? 202 : 200 });
+}
+
+const cold = {
+  "was never started": async () => offline(),
+  "went to sleep": async () => {
+    const world = await warm();
+    world.api.container.running = false;
+    return world;
+  },
+  "runs, but has not proved itself to this object": async () => {
+    const world = await warm();
+    world.api.lose();
+    return world;
+  },
+  "runs an old build": async () => {
+    const world = await warm();
+    world.api.info.image = "old@sha256:0";
+    world.api.lose();
+    return world;
+  },
+};
+const state = ({ api, reader }) =>
+  structuredClone(
+    [api, reader].map((p) => [p.events, p.sent.length, p.inspections, p.alarmAt, p.execs.length, [...p.data]]),
+  );
+for (const [why, make] of Object.entries(cold)) {
+  test(`nobody's call wakes, asks, counts, plans or extends anything when the API ${why}`, async () => {
+    const world = await make();
+    const before = state(world);
+    const calls = Object.values(PEOPLE).flatMap((sub) => ASKS.map((one) => ask(world, sub, one)));
+    for (const response of await Promise.all(calls)) await refused(response, 503);
+    assert.deepEqual(state(world), before);
+  });
+}
+
+test("a call during a start is refused, and one whose API stops while it is counted sends nothing", async () => {
+  const world = offline();
+  const { API } = world;
+  const early = [];
+  world.API = async function (request, place) {
+    early.push(await ask(world, PEOPLE.A, ["POST", "/api/runs", { project_id: "p1" }]));
+    if (early.length < 3) throw new Error("not listening yet");
+    return API.call(this, request, place);
+  };
+  await world.prepare();
+  world.API = API;
+  assert.equal(early.length, 3);
+  for (const response of early) await refused(response, 503);
+  assert.equal(world.api.data.has("today"), false);
+  assert.deepEqual(atWork(world.api), []);
+
+  const { put } = world.api.storage;
+  const alarmAt = world.api.alarmAt;
+  mock.timers.setTime(START + 1000);
+  world.api.storage.put = async (key, value) => {
+    await put(key, value);
+    if (key === "today") world.api.container.running = false;
+  };
+  await refused(await world.fetch(post("/api/runs")), 503);
+  assert.deepEqual([atWork(world.api), world.api.starts.length, world.api.alarmAt], [[], 1, alarmAt]);
+});
+
+test("a warm API's refusals wake no reader and plan nothing", async () => {
+  const world = await warm();
+  world.reply = rules;
+  mock.timers.setTime(START + 30_000);
+  await world.api.ring(); // the look that follows our own start
+  const events = structuredClone(world.api.events);
+  for (const one of ASKS) {
+    for (const sub of [PEOPLE.stranger, PEOPLE.disabled]) await refused(await ask(world, sub, one), 403);
+    const foreign = JSON.stringify(one).match(new RegExp(`p1|${RUN}`));
+    const response = await ask(world, PEOPLE.B, one);
+    if (foreign) await refused(response, 404);
+    else assert.equal(response.status, 200);
+  }
+  assert.deepEqual(world.api.events, events);
+  assert.equal(world.api.alarmAt, null);
+  assert.equal(world.api.data.has("looking"), false);
+  asleep({ api: world.reader, reader: world.reader });
+
+  assert.equal((await ask(world, PEOPLE.A, ["POST", "/api/runs", { project_id: "p1" }])).status, 202);
+  assert.equal(world.api.alarmAt, START + 60_000);
+});
+
+test("when it is not clear whether a run began, it is looked for", async () => {
+  for (const reply of [
+    () => new Response("crashed", { status: 500 }),
+    () => {
+      throw new Error("the connection broke");
+    },
+  ]) {
+    const world = await warm();
+    world.reply = reply;
+    mock.timers.tick(30_000);
+    await world.api.ring();
+    assert.equal(world.api.alarmAt, null);
+    assert.ok((await world.fetch(post("/api/runs"))).status >= 500);
+    assert.equal(world.api.alarmAt, Date.now() + 30_000);
+    assert.equal(world.api.data.get("looking"), "build-1");
+  }
+});
+
 // --- Starting, and proving which build runs
 
-test("calls that arrive together share one start, and a lost object does not start another", async () => {
+test("our own starts that come together share one, and a lost object does not start another", async () => {
   const world = offline();
-  const all = await Promise.all(Array.from({ length: 10 }, () => world.fetch(call("/api/sizes"))));
-  assert.ok(all.every((response) => response.status === 200));
-  world.api.lose();
-  assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
-  assert.equal(world.api.starts.length, 1);
+  await Promise.all(Array.from({ length: 10 }, () => world.prepare()));
   assert.deepEqual(world.api.events, ["start", "stay 120000", "stay 120000"]);
+  world.api.lose();
+  await world.prepare();
+  assert.equal(world.api.starts.length, 1);
   // The new object asked for the proof again.
   assert.equal(world.api.sent.filter((r) => r.url === "http://api/api/health").length, 2);
 });
 
 test("the API gets what it needs, does not migrate, and is never told its own build", async () => {
-  const world = offline();
-  await world.fetch(call("/api/sizes"));
+  const world = await warm();
   const [{ env, entrypoint, image, labels, instance }] = world.api.starts;
   assert.deepEqual(Object.keys(env).sort(), [
     "ANTHROPIC_API_KEY",
@@ -468,6 +607,7 @@ test("the API gets what it needs, does not migrate, and is never told its own bu
     "FIRECRAWL_LOCAL_URL",
   ]);
   assert.doesNotMatch(entrypoint.join(" "), /migrate|sh -c/);
+  assert.ok(entrypoint.includes("--no-access-log"));
   assert.deepEqual([image, labels, instance.memoryMib], ["api@sha256:1", { build: "build-1" }, 1024]);
   assert.deepEqual(world.api.outbound, { host: "reader.internal", to: "ReaderGateway" });
 });
@@ -479,20 +619,18 @@ const leftovers = {
 };
 for (const [why, spoil] of Object.entries(leftovers)) {
   test(`a running API with ${why} gets no request at all and is replaced once`, async () => {
-    const world = offline();
-    await world.fetch(call("/api/sizes"));
+    const world = await warm();
     spoil(world.api);
     world.api.lose();
     world.api.sent.length = 0;
-    const calls = await Promise.all([1, 2, 3].map(() => world.fetch(call("/api/categories"))));
-    assert.ok(calls.every((response) => response.status === 200));
+    await Promise.all([1, 2, 3].map(() => world.prepare()));
+    assert.equal((await world.fetch(call("/api/categories"))).status, 200);
     assert.deepEqual(world.api.events.filter((e) => !e.startsWith("stay")), ["start", "destroy", "start"]);
     assert.equal(world.api.sent.filter((r) => r.url.endsWith("/health")).length, 1);
   });
 
   test(`a running reader with ${why} gets no page and is replaced once`, async () => {
-    const world = offline();
-    await world.fetch(call("/api/sizes"));
+    const world = await warm();
     assert.equal((await world.gateway(scrape())).status, 200);
     spoil(world.reader);
     world.reader.lose();
@@ -519,13 +657,14 @@ for (const [why, spoil] of Object.entries(wrong)) {
   test(`a new API that ${why} gets no work, and is not started again until the next release`, async () => {
     const world = offline();
     spoil(world);
-    await refused(await world.fetch(call("/api/sizes")), 503);
+    await assert.rejects(world.prepare());
     assert.equal(world.api.container.running, false);
     for (let i = 0; i < 3; i++) {
       world.api.lose();
       await refused(await world.fetch(post("/api/decide")), 503);
       await world.api.ring({ late: true });
       await assert.rejects(world.scheduled());
+      await assert.rejects(world.prepare());
     }
     assert.equal(world.api.starts.length, 1);
     assert.deepEqual(atWork(world.api), []);
@@ -534,30 +673,33 @@ for (const [why, spoil] of Object.entries(wrong)) {
     const next = offline({ env: { STACK_FINDER_BUILD_ID: "build-2" } });
     next.build = "build-2";
     next.api.data = world.api.data;
+    await next.prepare();
     assert.equal((await next.fetch(call("/api/sizes"))).status, 200);
   });
 }
 
-test("a start that never answers gets no work, and the next visit does not start a second", async () => {
+test("a start that never answers gets no work, and trying again does not start a second", async () => {
   const world = offline();
   const { API } = world;
   world.API = async () => {
     throw new Error("connection refused");
   };
-  await refused(await world.fetch(call("/api/sizes")), 503);
+  await assert.rejects(world.prepare());
+  await assert.rejects(world.prepare());
   await refused(await world.fetch(call("/api/sizes")), 503);
   world.API = API;
+  await world.prepare();
   assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
   assert.equal(world.api.starts.length, 1);
 });
 
 test("an old API that cannot be stopped gets no work", async () => {
-  const world = offline();
-  await world.fetch(call("/api/sizes"));
+  const world = await warm();
   world.api.info.image = "old@sha256:0";
   world.api.lose();
   world.api.sent.length = 0;
   world.destroyFails = true;
+  await assert.rejects(world.prepare());
   await refused(await world.fetch(call("/api/sizes")), 503);
   assert.deepEqual([world.api.sent.length, world.api.starts.length], [0, 1]);
 });
@@ -568,18 +710,20 @@ test("only 20 runs start in a day, and the count outlives the object", async () 
   const world = offline();
   for (let i = 0; i < 20; i++) {
     world.api.lose();
+    await refused(await world.fetch(post("/api/runs")), 503); // not counted
+    await world.prepare();
     assert.equal((await world.fetch(post("/api/runs"))).status, 200);
   }
-  world.api.container.running = false;
-  world.api.lose();
+  mock.timers.setTime(START + 30_000);
+  await world.api.ring();
   await refused(await world.fetch(post("/api/runs")), 429);
-  assert.equal(world.api.starts.length, 1, "a refused run wakes nothing");
+  assert.equal(world.api.alarmAt, null, "a refused run plans nothing");
   mock.timers.setTime(Date.parse("2026-12-29T00:00:00Z"));
   assert.equal((await world.fetch(post("/api/runs"))).status, 200);
 });
 
 test("a run is watched until it ends, also when the object and the container were lost", async () => {
-  const world = offline();
+  const world = await warm();
   await world.fetch(post("/api/runs"));
   world.unfinished = [RUN];
   assert.equal(world.api.alarmAt, START + 30_000);
@@ -602,7 +746,7 @@ test("a run is watched until it ends, also when the object and the container wer
 });
 
 test("an alarm that is late, repeated or from another release wakes nothing", async () => {
-  const world = offline();
+  const world = await warm();
   await world.fetch(post("/api/runs"));
   mock.timers.setTime(START + 30_000);
   await world.api.ring();
@@ -622,8 +766,7 @@ test("an alarm that is late, repeated or from another release wakes nothing", as
 });
 
 test("a run that starts while an alarm looks is not forgotten", async () => {
-  const world = offline();
-  await world.fetch(call("/api/sizes"));
+  const world = await warm();
   const { API } = world;
   world.API = async function (request, place) {
     const answer = await API.call(this, request, place); // an empty list, already out of date
@@ -640,7 +783,7 @@ test("a run that starts while an alarm looks is not forgotten", async () => {
 });
 
 test("the alarm gives up after 20 failures in a row", async () => {
-  const world = offline();
+  const world = await warm();
   await world.fetch(post("/api/runs"));
   const { API } = world;
   world.API = async function (request, place) {
@@ -663,7 +806,7 @@ test("the alarm gives up after 20 failures in a row", async () => {
 test("the reader opens only for a verified API that has the password", async () => {
   const world = offline();
   assert.equal((await world.gateway(scrape())).status, 403, "the API is not running");
-  await world.fetch(call("/api/sizes"));
+  await world.prepare();
   for (const request of [
     scrape({ authorization: "Bearer from-worker" }),
     scrape({ authorization: "" }),
@@ -678,9 +821,9 @@ test("the reader opens only for a verified API that has the password", async () 
   assert.deepEqual(world.reader.events, []);
   assert.equal(world.api.starts.length, 1, "asking does not replace it");
 
-  await world.fetch(call("/api/sizes"));
+  await world.prepare();
   assert.equal((await world.gateway(scrape())).status, 200);
-  assert.deepEqual(world.reader.events, ["start", "stay 60000", "exec"]);
+  assert.deepEqual(world.reader.events, ["start", "stay 60000", "stay 60000", "exec"]);
   assert.deepEqual(world.reader.starts[0].env, { FIRECRAWL_LOCAL_TOKEN: "for-reader" });
 });
 
@@ -694,7 +837,7 @@ test("an API that asks for a page while it starts waits for its own proof", asyn
       page ??= world.gateway(scrape()); // a run it went on with at once
       return API.call(this, request, place);
     };
-    await world.fetch(call("/api/sizes"));
+    await world.prepare().catch(() => {});
     assert.equal((await page).status, status);
     assert.equal(world.reader.starts.length, status === 200 ? 1 : 0);
   }
@@ -718,9 +861,8 @@ test("the price job gets only what it needs, and none of its words are logged", 
 });
 
 test("errors never say an address, a token or a setting, to the caller or the log", async () => {
-  const world = offline();
+  const world = await warm();
   const canary = `postgresql://canary ${settings.API_TOKEN} ${token()}`;
-  await world.fetch(call("/api/sizes"));
   world.reply = () => {
     throw new Error(canary);
   };

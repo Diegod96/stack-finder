@@ -1,11 +1,12 @@
 // Runs the API and the page reader, one container each. Both sleep when nobody uses them.
 // Only calls that pass admit.js get in, and only the API can call the reader.
+// No person's call starts a container: only the API can say who is a member, and it may be asleep.
 import { admit, answer, configured, Refusal, same } from "./admit.js";
 
 const RUNS_PER_DAY = 20; // each run may also spend up to its own limit on AI
 const CHECK_EVERY_MS = 30_000;
 const PRICES_MAY_TAKE_MS = 14 * 60_000; // Cloudflare ends a scheduled job after 15 minutes
-const MOST_FAILURES = 20; // in a row. Then the next visit starts the API and its unfinished runs
+const MOST_FAILURES = 20; // in a row. Then the runs wait until something else starts the API
 const OWNERSHIP = 1; // the rules about whose data is whose that the API must follow
 
 // Cloudflare starts processes with more rights than compose.app.yaml does. Give them up first.
@@ -25,15 +26,7 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
   };
 
   class Service extends DurableObject {
-    constructor(ctx, env) {
-      super(ctx, env);
-      // While shut, a container that still runs gets no more time, so Cloudflare stops it.
-      if (isOpen(env) && ctx.container.running) {
-        ctx.blockConcurrencyWhile(() => ctx.container.setInactivityTimeout(this.idleMs));
-      }
-    }
-
-    // Requests that arrive together share one start.
+    // For our own work only, never for a person's call. Those that arrive together share one start.
     ready() {
       this.starting ??= this.start().finally(() => (this.starting = undefined));
       return this.starting;
@@ -44,14 +37,11 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
     async start() {
       mustBeOpen(this.env);
       const { container, storage } = this.ctx;
-      if (container.running && this.healthy) return;
+      if (this.isWarm()) return;
       this.healthy = false;
       if (container.running) {
-        const right = await this.identify();
-        if (right) {
-          this.healthy = true;
-          return;
-        }
+        const right = await this.prove();
+        if (right) return;
         if (right === undefined) throw new Error(`${this.constructor.name} does not answer`);
         await container.destroy();
       }
@@ -64,13 +54,27 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
       container.start({ enableInternet: true, labels: { build }, ...this.options() });
       // Not `monitor()`: waiting on it keeps this object, and so the container, awake for longer.
       await container.setInactivityTimeout(this.idleMs);
-      const right = await this.identify();
+      const right = await this.prove();
       if (right === false) {
         await storage.put("refused", build); // starting it again would only cost more
         await container.destroy();
       }
       if (!right) throw new Error(`${this.constructor.name} did not start`);
-      this.healthy = true;
+    }
+
+    // It runs, and has proved what it is to this very object. Asks and changes nothing.
+    isWarm() {
+      return this.ctx.container.running && this.healthy === true;
+    }
+
+    // A new object starts without a timeout, so set it again. Only what proved itself gets the time.
+    async prove() {
+      const right = await this.identify();
+      if (right) {
+        this.healthy = true;
+        await this.ctx.container.setInactivityTimeout(this.idleMs);
+      }
+      return right;
     }
 
     // true: it is this release. false: it is something else. undefined: it never answered.
@@ -131,6 +135,7 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
 
     options() {
       const env = this.priceSettings();
+      // `configured` has checked that they are all there.
       for (const name of [
         "API_INTERNAL_TOKEN",
         "APP_ORIGIN",
@@ -139,13 +144,14 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
         "CLERK_JWT_KEY",
         "CLERK_SECRET_KEY",
       ]) {
-        if (this.env[name]) env[name] = this.env[name];
+        env[name] = this.env[name];
       }
-      const serve = ["uvicorn", "stack_finder.app:app", "--host", "0.0.0.0", "--port", "8000"];
+      // An access log would hold the ids and questions in every address.
+      const serve = "uvicorn stack_finder.app:app --host 0.0.0.0 --port 8000 --no-access-log";
       return {
         image: this.ctx.container.images.api,
         instance: { vcpu: 1, memoryMib: 1024, diskMb: 4000 },
-        entrypoint: [...FEWER_RIGHTS, ...serve],
+        entrypoint: [...FEWER_RIGHTS, ...serve.split(" ")],
         env,
       };
     }
@@ -169,6 +175,7 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
         mustBeOpen(this.env);
         // Checked again here: during a deploy the call can come from an older version of the Worker.
         const { path, ...init } = await admit(request, this.env, this.env.API_INTERNAL_TOKEN);
+        this.mustBeWarm(); // before anything is counted, asked or planned
         const starts = init.method === "POST" && new URL(request.url).pathname === "/api/runs";
         if (starts && !(await this.mayStart())) {
           throw new Refusal(
@@ -176,15 +183,22 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
             `Only ${RUNS_PER_DAY} runs can be started in a day. Try again tomorrow.`,
           );
         }
-        await this.ready();
-        // Before and after, so that no run can be started and then forgotten, whatever goes wrong.
-        if (starts) await this.lookLater();
+        this.mustBeWarm(); // it can have stopped, or be replaced, while we counted
+        // A 4xx says that nothing was started, so nothing may wake the API later because of it.
+        // After anything else a run may be going on, also when no answer came.
+        let refused = false;
         try {
-          return await onlyJson(await this.send(path, init));
+          const response = await this.send(path, init);
+          refused = response.status >= 400 && response.status < 500;
+          return await onlyJson(response);
         } finally {
-          if (starts) await this.lookLater();
+          if (starts && !refused) await this.lookLater();
         }
       });
+    }
+
+    mustBeWarm() {
+      if (!this.isWarm()) throw new Refusal(503, "The service is not running. Try again later.");
     }
 
     // The daily job. If it is cut off, tomorrow's run catches up. Its words stay out of the log,
@@ -206,8 +220,7 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
     // An API that has just started goes on with its runs at once, so this waits for its proof.
     async isVerified() {
       if (!isOpen(this.env) || !this.ctx.container.running) return false;
-      this.healthy ||= (await this.identify()) === true;
-      return this.healthy;
+      return this.isWarm() || (await this.prove()) === true;
     }
 
     async mayStart() {

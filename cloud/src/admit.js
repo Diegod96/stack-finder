@@ -47,7 +47,13 @@ export function configured(env) {
     env.CLERK_AUDIENCE === AUDIENCE &&
     URL.canParse(env.APP_ORIGIN) &&
     new URL(env.APP_ORIGIN).origin === env.APP_ORIGIN &&
-    [env.DATABASE_URL, env.CLERK_ISSUER, env.CLERK_JWT_KEY, env.STACK_FINDER_BUILD_ID].every(Boolean)
+    [
+      env.DATABASE_URL,
+      env.CLERK_ISSUER,
+      env.CLERK_JWT_KEY,
+      env.CLERK_SECRET_KEY,
+      env.STACK_FINDER_BUILD_ID,
+    ].every(Boolean)
   );
 }
 

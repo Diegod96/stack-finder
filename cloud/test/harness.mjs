@@ -61,6 +61,7 @@ class Place {
   sent = []; // requests that reached the process inside
   starts = [];
   execs = [];
+  inspections = 0;
 
   constructor(world, name, Class) {
     Object.assign(this, { world, name, Class });
@@ -83,6 +84,7 @@ class Place {
         this.running = true;
       },
       async inspect() {
+        place.inspections += 1;
         return this.running ? place.info : null;
       },
       async destroy() {
@@ -120,11 +122,9 @@ class Place {
         storage: this.storage,
         container: this.container,
         exports: { ReaderGateway: "ReaderGateway" },
-        blockConcurrencyWhile: (work) => (this.blocked = Promise.resolve().then(work)),
       };
       this.live = new this.Class(ctx, this.world.env);
     }
-    await this.blocked;
     return this.live;
   }
 
@@ -186,6 +186,9 @@ export function offline({ env = {}, open = true, apiUrl } = {}) {
       },
     };
   }
+  // Starts the API and has it prove its build. A call to `fetch` never does, so do this first, and
+  // again after `api.lose()` or when its container stopped.
+  world.prepare = async () => (await world.api.object()).ready();
   world.fetch = (request) => made.handlers.fetch(request, world.env);
   world.scheduled = () => made.handlers.scheduled({}, world.env);
   world.gateway = (request) => new made.ReaderGateway({}, world.env).fetch(request);
