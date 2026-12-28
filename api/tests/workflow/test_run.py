@@ -622,11 +622,10 @@ async def test_an_old_report_about_something_else_stays_closed(
     report = sample_report().model_dump(mode="json")
     report |= {"id": report_id, "project": report["project"] | {"id": project_id}}
     async with await psycopg.AsyncConnection.connect(old_url) as db:
-        for id, inside in (("p1", "p1"), ("p3", "p4")):  # the second is not what it says it is
-            saved = wanted.project.model_dump(mode="json") | {"id": inside}
-            await db.execute(
-                "insert into projects (id, project) values (%s, %s)", [id, Jsonb(saved)]
-            )
+        await db.execute(
+            "insert into projects (id, project) values ('p1', %s)",
+            [Jsonb(wanted.project.model_dump(mode="json"))],
+        )
         await db.execute(
             "insert into runs (id, request, status) values ('r', %s, 'done')",
             [Jsonb(wanted.model_dump(mode="json"))],
@@ -639,7 +638,7 @@ async def test_an_old_report_about_something_else_stays_closed(
             "insert into members (id, issuer, subject) values (%s, %s, %s)",
             [A_ID, A.issuer, A.subject],
         )
-        for item, id in (("projects", "p1"), ("projects", "p3"), ("runs", "r")):
+        for item, id in (("projects", "p1"), ("runs", "r")):
             await db.execute(
                 "insert into legacy_claims (item, id, owner_id, proof, approved_by) "
                 "values (%s, %s, %s, 'where it is', 'an operator')",
@@ -648,7 +647,6 @@ async def test_an_old_report_about_something_else_stays_closed(
         await db.execute("update projects set owner_id = %s", [A_ID])
         await db.execute("update runs set owner_id = %s, project_id = 'p1'", [A_ID])
         await db.commit()
-    sizes = "/api/sizes?category=database&project_id="
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
         run = await client.get("/api/runs/r")
         assert run.status_code == 200 and run.json()["report"] is None
@@ -656,8 +654,114 @@ async def test_an_old_report_about_something_else_stays_closed(
             sent = {"report_id": id, "size": body(wanted)["size"]}
             assert (await client.get(f"/api/reports/{id}")).status_code == 404
             assert (await client.post("/api/decide", json=sent)).status_code == 404
-        assert (await client.get(f"{sizes}p1")).status_code == 200
-        assert (await client.get(f"{sizes}p3")).status_code == 404
+
+
+@pytest.mark.parametrize("inside", [{"id": "p4"}, {"id": None}, {}])
+async def test_an_old_project_that_names_another_never_gets_an_owner(
+    old_url: str,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    act_as: ActAs,
+    inside: dict[str, Any],
+) -> None:
+    """Even with proof for it and for its run that was cut off, which then never goes on."""
+    monkeypatch.setenv("DATABASE_URL", old_url)
+    act_as(A)
+    wanted = request()
+    wanted.project.id = "p3"
+    saved = wanted.project.model_dump(mode="json", exclude={"id"}) | inside
+    async with await psycopg.AsyncConnection.connect(old_url, autocommit=True) as db:
+        await db.execute("insert into projects (id, project) values ('p3', %s)", [Jsonb(saved)])
+        await db.execute(
+            "insert into runs (id, request, status) values ('r', %s, 'running')",
+            [Jsonb(wanted.model_dump(mode="json"))],
+        )
+        await db.execute("insert into spend_limits values ('r', 1)")
+        await migrate(old_url)
+        await db.execute(
+            "insert into members (id, issuer, subject) values (%s, %s, %s)",
+            [A_ID, A.issuer, A.subject],
+        )
+        for item, id in (("projects", "p3"), ("runs", "r")):
+            await db.execute(
+                "insert into legacy_claims (item, id, owner_id, proof, spend_proof, approved_by) "
+                "values (%s, %s, %s, 'where it is', 'the bill', 'an operator')",
+                [item, id, A_ID],
+            )
+        before = await everything(db)
+        with pytest.raises(psycopg.errors.CheckViolation, match="names_itself"):
+            await db.execute("update projects set owner_id = %s", [A_ID])
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            await db.execute("update runs set owner_id = %s, project_id = 'p3'", [A_ID])
+        async with app.router.lifespan_context(app):
+            assert await workflow.resume_unfinished_runs(old_url) == []
+            async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+                for path in ("runs/r", "reports/r", "sizes?category=database&project_id=p3"):
+                    assert (await client.get(f"/api/{path}")).status_code == 404
+                assert (await client.post("/api/runs", json=body(wanted))).status_code == 404
+        assert await everything(db) == before
+        assert not world.asked and not world.explained and not world.refreshed
+
+
+async def test_a_budget_that_nobody_gave_needs_an_amount(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch, act_as: ActAs
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    act_as(A)
+    project = request().project
+    budget = Need(
+        id="budget",
+        label="Monthly budget",
+        categories=["database"],
+        test=BudgetTest(max_usd_per_month=Decimal(50)),  # only a placeholder
+        level="unknown",
+        source="guess",
+        why="No monthly budget was given.",
+    )
+    project.needs = [*project.needs, budget]
+    await save_project(db, project)
+    sent = body(request())
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+
+        async def start_with(**edit: object) -> Any:
+            needs = {"needs": [{"id": "budget", **edit}]}
+            return await client.post("/api/runs", json=sent | needs)
+
+        for level in ("must", "nice"):
+            assert (await start_with(level=level)).status_code == 422
+            assert (await start_with(level=level, max_usd_per_month=None)).status_code == 422
+        assert not world.asked
+        none = await db.execute("select from runs")
+        assert await none.fetchall() == []
+        await db.commit()
+
+        # Left open or turned off, the placeholder is still only that when the report is edited.
+        unset = await client.post("/api/runs", json=sent)
+        off = await start_with(level="not_needed")
+        zero = await start_with(level="must", max_usd_per_month=0)
+        for created, saved in ((unset, "unknown"), (off, "not_needed"), (zero, "must")):
+            run = await finished(db, created.json()["id"])
+            assert run.report
+            need = run.report.project.needs[-1]
+            assert need.level == saved and need.test == BudgetTest(
+                max_usd_per_month=Decimal(0 if created is zero else 50)
+            )
+            assert need.why == ("You set this budget." if created is zero else budget.why)
+
+            async def decide(id: str = run.id, **edit: object) -> Any:
+                needs = [{"id": "budget", **edit}]
+                body = {"report_id": id, "size": sent["size"], "needs": needs}
+                return await client.post("/api/decide", json=body)
+
+            for level in ("must", "nice"):  # a budget that is in use keeps its own amount
+                status = 200 if created is zero else 422
+                assert (await decide(level=level)).status_code == status
+                assert (await decide(level=level, max_usd_per_month=None)).status_code == status
+            nothing = (await decide(level="must", max_usd_per_month=0)).json()
+            assert nothing["outcome"] == "no_verified_fit"
+            assert (await decide(level="must", max_usd_per_month=50)).json()["pick"] == "beta/small"
+            turned_off = await decide(level="not_needed")
+            assert turned_off.status_code == 200 and turned_off.json()["pick"] == "beta/small"
 
 
 async def test_only_owned_runs_go_on_after_a_restart(

@@ -215,7 +215,16 @@ async def _seed(conn: Conn) -> None:
     ("write", "why"),
     [
         ("insert into projects (id, project) values ('p', '{}')", "has_an_owner"),
-        ("insert into projects values ('project a', '{}', now(), {b})", "projects_pkey"),
+        (
+            "insert into projects "
+            "values ('project a', jsonb_build_object('id', 'project a'), now(), {b})",
+            "projects_pkey",
+        ),
+        (
+            "insert into projects values ('p', jsonb_build_object('id', 'q'), now(), {b})",
+            "names_itself",
+        ),
+        ("insert into projects values ('p', '{}', now(), {b})", "names_itself"),
         ("insert into runs (id, request, status) values ('r', '{}', 'running')", "has_an_owner"),
         (
             "insert into runs (id, request, status, owner_id) values ('r', '{}', 'done', {a})",
@@ -315,6 +324,11 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
         await write(own_run, A_ID, "done")
         await write(claim, "runs", "cut off", A_ID, None)
         await refused("with a proof", own_run, A_ID, "cut off")  # what did it cost?
+        for blank in ("", " ", "\t", "\n", " \r\n\t\u00a0"):
+            for column in ("proof", "spend_proof", "approved_by"):
+                change = f"update legacy_claims set {column} = %s where id = 'cut off'"
+                await refused(f"legacy_claims_{column}_check", change, blank)
+        await refused("with a proof", own_run, A_ID, "cut off")
         assert await workflow.unfinished_runs(conn) == []
         await write("update legacy_claims set spend_proof = 'the bill' where id = 'cut off'")
         await write(own_run, A_ID, "cut off")
@@ -339,6 +353,45 @@ def test_every_route_is_closed_unless_it_is_listed_here() -> None:
     assert all(routes.values())
     assert {n for n, guards in routes.items() if guards == {identity}} == open_for_fixed_reports
     assert {n for n, guards in routes.items() if internal in guards} == {"GET /api/unfinished-runs"}
+
+
+async def test_saying_who_you_are_proves_nothing(
+    db: Conn, db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app as it is deployed: nothing in it is replaced here."""
+    assert not app.dependency_overrides
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    await _seed(db)
+    forged = {
+        "authorization": f"Bearer {A.subject}",
+        "x-stack-user-token": A.subject,
+        "x-user-id": A.subject,
+        "x-owner-id": str(A_ID),
+        "cookie": f"__session={A.subject}",
+    }
+    who = {"issuer": A.issuer, "subject": A.subject, "owner_id": str(A_ID)}
+    size = sample_report().sizes[0].model_dump(mode="json")
+    start = {"project_id": "project a", "category": "database", "size": size}
+    calls: list[tuple[str, str, dict[str, Any] | None]] = [
+        ("GET", "/api/categories", None),
+        ("GET", "/api/products", None),
+        ("GET", "/api/sizes", None),
+        ("GET", "/api/sizes?project_id=project a&category=database", None),
+        ("GET", "/api/runs/run a", None),
+        ("GET", "/api/reports/run a", None),
+        ("GET", "/api/unfinished-runs", None),
+        ("POST", "/api/projects", {"kind": "description", "text": "An app"}),
+        ("POST", "/api/runs", start),
+        ("POST", "/api/runs", start | who),
+        ("POST", "/api/decide", {"report_id": "run a", "size": size}),
+    ]
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        for how, url, sent in calls:
+            url += ("&" if "?" in url else "?") + "subject=user_a"
+            answer = await client.request(how, url, json=sent, headers=forged)
+            assert answer.status_code == 401, (how, url, answer.text)
+        for id in ("demo", "sample"):
+            assert (await client.get(f"/api/reports/{id}", headers=forged)).status_code == 200
 
 
 async def test_the_demo_needs_no_database_no_ai_and_never_goes_stale(

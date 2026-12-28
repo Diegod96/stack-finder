@@ -606,7 +606,7 @@ export interface components {
             level: "must" | "nice" | "not_needed";
             /**
              * Max Usd Per Month
-             * @description Only for a budget
+             * @description Only for a budget. Must be given to turn one on
              */
             max_usd_per_month?: number | null;
         };

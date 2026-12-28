@@ -829,7 +829,9 @@ class NeedEdit(Shape):
 
     id: str
     level: Literal["must", "nice", "not_needed"]
-    max_usd_per_month: Amount | None = Field(default=None, description="Only for a budget")
+    max_usd_per_month: Amount | None = Field(
+        default=None, description="Only for a budget. Must be given to turn one on"
+    )
 
 
 class StartRequest(Shape):

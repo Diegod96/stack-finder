@@ -195,7 +195,13 @@ def _edited(needs: list[Need], edits: list[NeedEdit]) -> list[Need]:
 def _answered(need: Need, edit: NeedEdit) -> Need:
     changes: dict[str, object] = {"level": edit.level, "source": "person", "question": None}
     usd = edit.max_usd_per_month
-    if usd is not None:
+    active = ("must", "nice")
+    if usd is None:
+        # The amount saved with a budget that is not in use may only be our placeholder.
+        turned_on = edit.level in active and need.level not in active
+        if turned_on and isinstance(need.test, BudgetTest):
+            raise HTTPException(422, f"{need.label} needs an amount")
+    else:
         if not isinstance(need.test, BudgetTest):
             raise HTTPException(422, f"{need.label} is not a budget")
         if usd != need.test.max_usd_per_month or need.level == "unknown":

@@ -12,7 +12,8 @@ create table members (
 alter table projects
     add column owner_id uuid references members (id),
     add unique (id, owner_id),
-    add constraint has_an_owner check (owner_id is not null) not valid;
+    add constraint has_an_owner check (owner_id is not null) not valid,
+    add constraint names_itself check (project ->> 'id' is not distinct from id) not valid;
 create index on projects (owner_id);
 
 -- Events, costs (`scope`), checkpoints (`thread_id`) and the report belong to whoever owns the run.
@@ -30,15 +31,15 @@ alter table reports
     add constraint belongs_to_its_run check (run_id is not distinct from id) not valid;
 
 -- An old project or run gets an owner only after a person wrote down the proof here. The proof is
--- found outside this database: what a row says about itself proves nothing.
+-- found outside this database: what a row says about itself proves nothing. Blank text is refused.
 create table legacy_claims (
     item text not null check (item in ('projects', 'runs')),
     id text not null,
     owner_id uuid not null references members (id),
-    proof text not null check (proof <> ''),
+    proof text not null check (proof ~ '[[:alnum:]]'),
     -- For a run that was cut off: where its charges were matched with the AI provider's bill.
-    spend_proof text check (spend_proof <> ''),
-    approved_by text not null check (approved_by <> ''),
+    spend_proof text check (spend_proof ~ '[[:alnum:]]'),
+    approved_by text not null check (approved_by ~ '[[:alnum:]]'),
     approved_at timestamptz not null default now(),
     primary key (item, id)
 );

@@ -97,6 +97,16 @@ test("only the person's own answers are sent, never the needs or their proof", a
   const changed = needs.map((n) =>
     n.test.type === "budget" ? { ...answered(n, "must"), test: { ...n.test, max_usd_per_month: 12 } } : n,
   );
+  // The API refuses to turn a budget on without its amount, so that is always sent, also when 0.
+  const budget = needs.find((n) => n.test.type === "budget")!;
+  const test = { type: "budget", max_usd_per_month: 0 } as const;
+  for (const level of ["must", "nice", "not_needed"] as const) {
+    assert.deepEqual(needEdits([{ ...answered(budget, "must"), level, test }]), [
+      { id: budget.id, level, max_usd_per_month: 0 },
+    ]);
+  }
+  assert.deepEqual(needEdits([{ ...budget, level: "unknown", source: "guess" }]), []);
+
   const real = globalThis.fetch;
   let body = "";
   globalThis.fetch = async (_, init) => ((body = String(init?.body)), Response.json(report.decision));
