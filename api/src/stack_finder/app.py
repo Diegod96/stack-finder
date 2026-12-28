@@ -50,11 +50,10 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     # These write whole addresses, with ids in them, for every request.
     for name in ("uvicorn.access", "httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
-    url = os.environ.get("DATABASE_URL")
+    # No run goes on yet. That waits for GET /api/unfinished-runs, which cloud/ only calls after
+    # GET /api/health has shown that this is the right build.
     if settings() is None:
-        log.warning("Sign-in is not set up, so every request is refused and no run goes on")
-    elif url:
-        await workflow.resume_unfinished_runs(url)
+        log.warning("Sign-in is not set up, so every request is refused")
     try:
         yield
     finally:
@@ -166,8 +165,8 @@ async def create_run(who: SignedIn, request: StartRequest) -> Run:
             size=_size(request.size, request.category),
             product_ids=request.product_ids,
         )
-        await check_session(who)  # again, as this saves the run and starts to pay for it
-        await owner(conn, who)
+        await owner(conn, who)  # both again, as this saves the run and starts to pay for it
+        await check_session(who)
         return await workflow.start_run(
             conn, run, owner_id=owner_id, session_id=who.session, db_url=database_url()
         )
@@ -176,7 +175,7 @@ async def create_run(who: SignedIn, request: StartRequest) -> Run:
 @app.get("/api/unfinished-runs", include_in_schema=False, dependencies=[Depends(internal)])
 async def get_unfinished_runs() -> list[str]:
     """For cloud/, which keeps this process awake until there are none. Goes on with any that
-    nothing is working on, such as one whose end could not be saved."""
+    nothing is working on, such as after a restart. Nothing else starts them again."""
     url = database_url()
     await workflow.resume_unfinished_runs(url)
     async with connect(url) as conn:

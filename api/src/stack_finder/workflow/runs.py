@@ -106,7 +106,7 @@ async def unfinished_runs(conn: Conn) -> list[str]:
 
 
 async def resume_unfinished_runs(db_url: str) -> list[str]:
-    """Resume every owned run still marked `running` on app startup. Returns resumed run ids."""
+    """Resume every owned run still marked `running`. Returns resumed run ids."""
     async with connect(db_url) as conn:
         ids = [id for id in await unfinished_runs(conn) if id not in _tasks]
     for id in ids:

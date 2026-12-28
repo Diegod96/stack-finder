@@ -6,6 +6,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
+from importlib import import_module
 from typing import Any
 from unittest.mock import AsyncMock
 from urllib.parse import unquote
@@ -14,10 +15,11 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from psycopg.types.json import Jsonb
 
-from stack_finder import auth, gate, projects, workflow
+from stack_finder import auth, projects, stories, workflow
 from stack_finder.app import app
 from stack_finder.auth import Principal, internal, signed_in
 from stack_finder.db import Conn
@@ -356,7 +358,7 @@ async def test_a_write_has_a_limit_however_it_is_sent(
     db: Conn, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     text = json.dumps(DESCRIPTION).encode()
-    exact = text + b" " * (gate.MOST_BODY - len(text))
+    exact = text + b" " * (131_072 - len(text))
     sent = 0
 
     async def pieces(whole: bytes, size: int = 1000) -> AsyncIterator[bytes]:
@@ -372,7 +374,7 @@ async def test_a_write_has_a_limit_however_it_is_sent(
                 assert (await client.post(f"/api/{url}", content=whole)).status_code == 413
                 sent = 0
                 assert (await client.post(f"/api/{url}", content=pieces(whole))).status_code == 413
-                assert sent <= gate.MOST_BODY + 1000  # it stopped reading
+                assert sent <= 131_072 + 1000  # it stopped reading
         assert await written(db) == 0
         assert (await client.post("/api/projects", content=exact)).status_code == 200
         assert (await client.post("/api/projects", content=pieces(exact))).status_code == 200
@@ -396,7 +398,7 @@ async def test_the_largest_real_edit_fits(db: Conn) -> None:
 
 async def test_an_address_has_a_limit() -> None:
     async with acting_as(A) as client:
-        for length, status in ((gate.MOST_QUERY, 200), (gate.MOST_QUERY + 1, 413)):
+        for length, status in ((8_192, 200), (8_193, 413)):
             url = f"/api/categories?{'x' * length}"
             assert (await client.get(url)).status_code == status
 
@@ -518,14 +520,6 @@ async def test_the_ten_seconds_start_when_we_ask(clerk: Clerk, clock: Clock) -> 
         clerk.status["sess_a"] = "ended"
         clock.now += 1
         assert (await client.get("/api/categories")).status_code == 401
-
-
-async def test_no_answer_is_kept_past_the_token(clerk: Clerk, clock: Clock) -> None:
-    who = Principal(ISSUER, A.subject, A.session, clock.now + 5)
-    for later, asked in ((0, 1), (4.9, 1), (0.1, 2)):
-        clock.now += later
-        await auth.check_session(who)
-        assert clerk.asked["sess_a"] == asked
 
 
 async def test_requests_that_arrive_together_share_a_question(clerk: Clerk) -> None:
@@ -670,20 +664,86 @@ async def test_access_that_ends_during_a_long_read(
     assert (await db.execute("select from projects where id = 'new'")).rowcount == 0
 
 
-async def test_an_import_may_outlast_the_token_but_not_the_session(
-    db: Conn, clerk: Clerk, clock: Clock, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("place", "how", "url", "sent"),
+    [
+        ("stack_finder.workflow.get_report", "GET", "/api/reports/{run}", None),
+        ("stack_finder.workflow.get_report", "POST", "/api/decide", {"report_id": "{run}"}),
+        ("stack_finder.projects.read_project", "POST", "/api/projects", DESCRIPTION),
+        ("stack_finder.app._project", "POST", "/api/runs", {}),
+        ("stack_finder.auth.owner", "GET", "/api/reports/sample", None),
+    ],
+    ids=["read", "decide", "import", "start", "last check"],
+)
+async def test_a_token_that_ends_during_a_request(
+    place: str,
+    how: str,
+    url: str,
+    sent: dict[str, Any] | None,
+    db: Conn,
+    db_url: str,
+    world: World,
+    clerk: Clerk,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A token lasts a minute and is renewed by the page. Reading GitHub can take as long."""
+    """The session stays active, and Clerk would say so."""
+    run = await finished(db, (await start(db, request(), db_url=db_url)).id)
+    before, did = await written(db), world.pages_read
+    module, name = place.rsplit(".", 1)
+    real, calls = getattr(import_module(module), name), 0
 
-    async def slow(source: ProjectSource) -> Project:
-        clock.now += 61
-        return request().project
+    async def slow(*args: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        found = request().project if name == "read_project" else await real(*args)
+        if name != "owner" or calls == 2:  # the second is just before the answer is sent
+            clock.now += 61
+        return found
 
-    monkeypatch.setattr(projects, "read_project", slow)
+    monkeypatch.setattr(place, slow)
+    if url == "/api/runs":
+        sent = body(request())
+    elif url == "/api/decide":
+        sent = {"report_id": run.id, "size": SIZE}
     async with acting_as(A) as client:
-        assert (await client.post("/api/projects", json=DESCRIPTION)).status_code == 200
-    assert clerk.asked["sess_a"] >= 2  # asked again, as no answer is kept past the token
-    assert (await db.execute("select from projects")).rowcount == 1
+        answer = await client.request(how, url.replace("{run}", run.id), json=sent)
+    assert answer.status_code == 401 and answer.json() == {"detail": "Sign in again"}
+    counted = 1 if name == "read_project" else 0  # that they tried, and nothing else
+    assert await written(db) == before + counted and world.pages_read == did
+    assert clerk.status["sess_a"] == "active"
+
+
+async def test_a_token_that_ends_while_clerk_is_asked(clerk: Clerk, clock: Clock) -> None:
+    clerk.answering.clear()
+    ends = clock.now + 5
+    over, renewed = (Principal(ISSUER, A.subject, A.session, at) for at in (ends, ends + 60))
+    asking = [asyncio.create_task(auth.check_session(who)) for who in (over, over, renewed)]
+    await _until(lambda: clerk.asked)
+    clock.now = ends
+    clerk.answering.set()
+    first, second, third = await asyncio.gather(*asking, return_exceptions=True)
+    assert [getattr(e, "status_code", None) for e in (first, second, third)] == [401, 401, None]
+    assert clerk.asked == {"sess_a": 1}  # they shared one answer, and it was yes
+    for fresh in (False, True):
+        with pytest.raises(HTTPException, match="401"):
+            await auth.check_session(over, fresh=fresh)
+    assert clerk.asked == {"sess_a": 1}  # there is no need to ask
+
+
+async def test_a_run_goes_on_after_the_token_that_started_it(
+    db: Conn, world: World, clerk: Clerk, clock: Clock
+) -> None:
+    await save_project(db, request().project)
+    world.slow_pages = {"beta": asyncio.Event()}
+    async with acting_as(A) as client:
+        started = await client.post("/api/runs", json=body(request()))
+        assert started.status_code == 202
+        await _until(lambda: world.pages_read == 3)
+        clock.now += 61
+        world.slow_pages["beta"].set()
+        assert (await finished(db, started.json()["id"])).status == "done"
+        assert (await client.get("/api/categories")).status_code == 401
 
 
 # --- How much one person may ask ----------------------------------------------
@@ -791,6 +851,25 @@ async def test_a_run_reads_nothing_more_once_its_sign_in_ends(
     assert run.report is None
     did = (world.pages_read, len(world.refreshed), world.explained, world.stories_read)
     assert did == done
+
+
+async def test_no_report_is_saved_once_the_sign_in_ends(
+    db: Conn,
+    db_url: str,
+    world: World,
+    clerk: Clerk,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def sign_out_meanwhile(*_: Any) -> stories.FoundStories:
+        clerk.status["sess_a"] = "ended"
+        clock.now += 10
+        return stories.FoundStories([], [])
+
+    monkeypatch.setattr(stories, "fetch_stories", sign_out_meanwhile)
+    run = await finished(db, (await start(db, request(), db_url=db_url)).id)
+    assert run.status == "failed" and run.error and "sign-in" in run.error
+    assert (await db.execute("select from reports")).rowcount == 0
 
 
 async def test_a_run_waits_while_clerk_cannot_say_and_pays_once(

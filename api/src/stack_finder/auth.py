@@ -146,18 +146,23 @@ _asking: dict[_Session, asyncio.Task[None]] = {}
 
 
 async def check_session(who: Principal, *, fresh: bool = False) -> None:
-    """401 when the session is over, 503 when Clerk cannot say. Requests that arrive together share
-    one question. `fresh` never takes an earlier answer."""
+    """401 when the session or the token is over, 503 when Clerk cannot say. Requests that arrive
+    together share one question. `fresh` never takes an earlier answer."""
+    _check_token(who)
     key = who.issuer, who.subject, who.session
-    asked = _yes.get(key, -inf)
-    recent = time.monotonic() - asked < YES_LASTS_S and time.time() < who.expires_at
-    if recent and not fresh:
+    if not fresh and time.monotonic() - _yes.get(key, -inf) < YES_LASTS_S:
         return
     task = _asking.get(key)
     if task is None:
         task = _asking[key] = asyncio.create_task(_ask_clerk(key))
         task.add_done_callback(lambda _: _asking.pop(key, None))
     await asyncio.shield(task)  # one that gives up does not take the answer from the others
+    _check_token(who)  # again, as it can end while we wait
+
+
+def _check_token(who: Principal) -> None:
+    if time.time() >= who.expires_at:
+        raise HTTPException(401, "Sign in again")
 
 
 async def _ask_clerk(key: _Session) -> None:
@@ -221,8 +226,8 @@ async def as_member(who: Principal, *, fresh: bool = False) -> AsyncIterator[tup
     await check_session(who, fresh=fresh)
     async with connect(database_url()) as conn:  # commits, unless something is raised
         yield conn, await owner(conn, who)
-        await check_session(who)
         await owner(conn, who)
+        await check_session(who)  # last, so that nothing slow comes after it
 
 
 async def owner(conn: Conn, who: Principal) -> UUID:

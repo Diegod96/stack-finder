@@ -848,7 +848,11 @@ async def test_only_owned_runs_go_on_after_a_restart(
         before = await (await db.execute(left_alone)).fetchall()
         await db.commit()
 
-        async with app.router.lifespan_context(app):
+        async with app.router.lifespan_context(app), acting_as(None) as cloud:
+            assert (await cloud.get("/api/health")).status_code == 200
+            assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("run ")]
+            assert world.untouched()  # starting pays for nothing until we ask for it
+            assert (await cloud.get("/api/unfinished-runs")).json() == ["a"]
             assert (await finished(db, "a")).status == "done"
         assert world.asked == {"alpha": 1, "beta": 1, "gamma": 1} and world.explained == 1
         assert world.pages_read == 3 and world.stories_read == 1
