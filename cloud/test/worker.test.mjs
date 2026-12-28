@@ -418,6 +418,15 @@ const scrape = (headers) =>
 
 const OWED = { build: "build-1", at: START - 1, asked: START - 1, owed: START - 1, failures: 0 };
 for (const [name, make] of Object.entries(shut)) {
+  test(`the gateway calls no reader, not even an older one that checks nothing, with ${name}`, async () => {
+    const world = await make();
+    let calls = 0;
+    const fetch = async () => (calls += 1) && Response.json({ markdown: "a page" });
+    world.env.READER = { getByName: () => ({ fetch }) };
+    assert.equal((await world.gateway(scrape())).status, 403);
+    assert.equal(calls, 0);
+  });
+
   test(`nothing wakes with ${name}`, async () => {
     const world = await make();
     // A run that an older version was watching, with both containers still up.
@@ -617,6 +626,39 @@ for (const [why, reply] of Object.entries(unclear)) {
     world.api.lose();
     await nextLook(world);
     assert.equal(world.api.starts.length, 2);
+  });
+
+  test(`when ${why}, a list that is not all run ids wakes nothing later`, async () => {
+    for (const list of [
+      [null],
+      [""],
+      [1],
+      [{}],
+      [[RUN]],
+      [RUN, null],
+      ["", RUN],
+      ["run"],
+      [` ${RUN}`],
+      [`${RUN}\n`],
+      [RUN.slice(1)],
+      [RUN.toUpperCase()],
+      ["0f8fad5b-d9cb-469f-a165-70867728950e"],
+      ["0".repeat(32)], // the right length, but no uuid4
+      { 0: RUN, length: 1 },
+      RUN,
+      null,
+    ]) {
+      const world = await quiet();
+      world.reply = reply;
+      await start(world);
+      world.unfinished = list;
+      await nextLook(world);
+      world.api.container.running = false;
+      const before = structuredClone(world.api.events);
+      await nextLook(world);
+      assert.deepEqual(world.api.events, before, JSON.stringify(list));
+      assert.deepEqual([world.api.starts.length, world.api.alarmAt], [1, null]);
+    }
   });
 
   test(`when ${why}, what was known about other runs does not change`, async () => {
@@ -864,6 +906,18 @@ test("a look at an old API that still runs sends it nothing and leaves it alone"
   const before = structuredClone(world.api.events);
   await nextLook(world);
   assert.deepEqual([world.api.events, world.api.sent], [before, []]);
+});
+
+test("a wrong list does not take recovery away from an accepted run", async () => {
+  const world = await quiet();
+  await world.fetch(post("/api/runs"));
+  world.unfinished = [null];
+  await nextLook(world);
+  world.api.container.running = false;
+  world.unfinished = [RUN, "7c9e6679742540deb44b1f0c0d2f3a11"];
+  await nextLook(world);
+  assert.equal(world.api.starts.length, 2);
+  assert.equal(world.api.data.get("looking").failures, 0);
 });
 
 test("a run accepted while the last allowed look fails is not forgotten", async () => {

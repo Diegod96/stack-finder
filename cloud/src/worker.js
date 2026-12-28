@@ -7,6 +7,7 @@ const RUNS_PER_DAY = 20; // each run may also spend up to its own limit on AI
 const CHECK_EVERY_MS = 30_000;
 const PRICES_MAY_TAKE_MS = 14 * 60_000; // Cloudflare ends a scheduled job after 15 minutes
 const MOST_FAILURES = 20; // in a row. Then the runs wait until something else starts the API
+const RUN_ID = /^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$/; // uuid4().hex, from workflow/runs.py
 const OWNERSHIP = 1; // the rules about whose data is whose that the API must follow
 
 // Cloudflare starts processes with more rights than compose.app.yaml does. Give them up first.
@@ -276,7 +277,9 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
         const response = await this.send("/api/unfinished-runs", { signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const said = await response.json();
-        if (!Array.isArray(said)) throw new Error("not a list");
+        // This list can give the right to start the API, so one wrong entry spoils all of it.
+        const isRun = (id) => typeof id === "string" && RUN_ID.test(id);
+        if (!Array.isArray(said) || !said.every(isRun)) throw new Error("not a list of runs");
         unfinished = said.length;
       } catch {
         console.error("could not check on the runs");
@@ -352,8 +355,8 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
       await this.ready();
     }
 
-    // It can ask for a page and nothing else. Checked here and not at the gateway, because during a
-    // deploy the call can come through the gateway of an older version.
+    // It can ask for a page and nothing else. Checked here, because during a deploy the call can
+    // come through the gateway of an older version.
     async fetch(request) {
       const { env } = this;
       const allowed =
@@ -371,6 +374,8 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
   // What the API reaches at http://reader.internal.
   class ReaderGateway extends WorkerEntrypoint {
     fetch(request) {
+      // Here too, because the reader can also be the older one, which does not check.
+      if (!isOpen(this.env)) return new Response(null, { status: 403 });
       return this.env.READER.getByName("one").fetch(request);
     }
   }
