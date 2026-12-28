@@ -1,10 +1,14 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // The page calls /api on its own address. `make` sets API_URL for this checkout.
-  async rewrites() {
-    const api = process.env.API_URL ?? "http://127.0.0.1:8000";
-    return [{ source: "/api/:path*", destination: `${api}/api/:path*` }];
+  // Next would answer /api/runs/ with a redirect. Only the exact addresses exist.
+  skipTrailingSlashRedirect: true,
+  // The dev server prints every address, and addresses hold run ids.
+  logging: false,
+  experimental: {
+    // Next keeps this much of a body for the route and silently drops the rest, up to 64 KB at a
+    // time. It must stay over MOST_BODY + 64 KB, so that what is left is still refused as too large.
+    proxyClientMaxBodySize: "256kb",
   },
 };
 
