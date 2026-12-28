@@ -19,6 +19,7 @@ from stack_finder.prices import add_commands, list_products, logos, store, vendo
 from stack_finder.shapes import Category, Project, ProjectSource, Report, RunRequest
 from stack_finder.sizes import SIZES
 
+from ..conftest import A_ID, start
 from .conftest import VENDORS
 
 PNG = (logos.FOLDER / "neon.png").read_bytes()
@@ -295,11 +296,11 @@ async def test_logos_reach_a_saved_report(
     )
     request = RunRequest(project=project, category=category, size=SIZES[1])
     try:
-        run = await workflow.start_run(db, request, db_url=db_url)
+        run = await start(db, request, db_url=db_url)
         async with asyncio.timeout(20):
             while run.status == "running":
                 await asyncio.sleep(0.02)
-                run = await workflow.get_run(db, run.id) or run
+                run = await workflow.get_run(db, run.id, A_ID) or run
                 await db.commit()
     finally:
         await workflow.stop_background_runs()

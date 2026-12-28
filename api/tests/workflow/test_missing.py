@@ -23,6 +23,7 @@ from stack_finder.shapes import (
 )
 from stack_finder.workflow import steps
 
+from ..conftest import start
 from .conftest import COST, World, finished, limit_error, request, yes
 
 DOCS = "https://beta.example.com/docs"
@@ -115,7 +116,7 @@ type Go = Callable[..., Any]
 @pytest.fixture
 def go(db: Conn, db_url: str) -> Go:
     async def go(asked: RunRequest | None = None) -> Run:
-        run = await workflow.start_run(db, asked or request(), db_url=db_url)
+        run = await start(db, asked or request(), db_url=db_url)
         return await finished(db, run.id)
 
     return go
@@ -294,7 +295,7 @@ async def test_a_replaced_container_goes_on(
         beta.hang = True
     else:
         monkeypatch.setattr(steps, "add_event", add_event)
-    started = await workflow.start_run(db, request(), db_url=db_url)
+    started = await start(db, request(), db_url=db_url)
     async with asyncio.timeout(20):
         await beta.hanging.wait()
     await workflow.stop_background_runs()

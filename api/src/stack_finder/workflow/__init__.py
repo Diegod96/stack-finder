@@ -4,6 +4,7 @@ Other folders import only from here.
 """
 
 from .runs import (
+    get_report,
     get_run,
     resume_unfinished_runs,
     start_run,
@@ -12,6 +13,7 @@ from .runs import (
 )
 
 __all__ = [
+    "get_report",
     "get_run",
     "resume_unfinished_runs",
     "start_run",

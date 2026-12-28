@@ -20,7 +20,8 @@ export type Evidence = Shapes["Evidence"];
 export type Money = Shapes["Money"];
 export type Metric = Shapes["Break"]["metric"];
 export type Category = DecisionInputs["category"];
-export type RunRequest = Shapes["RunRequest"];
+export type NeedEdit = Shapes["NeedEdit"];
+export type StartRequest = Shapes["StartRequest"];
 export type RunEvent = Shapes["RunEvent"];
 export type Story = Shapes["Story"];
 export type Flip = Shapes["Flip"];
@@ -57,7 +58,7 @@ export async function createProject(source: ProjectSource, signal?: AbortSignal)
   return post("/api/projects", source, signal);
 }
 
-export async function startRun(request: RunRequest, signal?: AbortSignal): Promise<Run> {
+export async function startRun(request: StartRequest, signal?: AbortSignal): Promise<Run> {
   return post("/api/runs", request, signal);
 }
 
@@ -70,8 +71,23 @@ export async function decide(
   inputs: DecisionInputs,
   signal?: AbortSignal,
 ): Promise<Decision> {
-  const body: Shapes["DecideRequest"] = { report_id: reportId, inputs };
+  const { needs, size, preferred_plan_id } = inputs;
+  const body: Shapes["DecideRequest"] = {
+    report_id: reportId,
+    needs: needEdits(needs),
+    size,
+    preferred_plan_id,
+  };
   return post("/api/decide", body, signal);
+}
+
+/** Only the person's answers. The API has the needs themselves, with their proof. */
+export function needEdits(needs: Need[]): NeedEdit[] {
+  return needs.flatMap(({ id, level, source, question, test }) =>
+    source !== "person" || question || level === "unknown"
+      ? []
+      : [{ id, level, max_usd_per_month: test.type === "budget" ? test.max_usd_per_month : null }],
+  );
 }
 
 async function get<T>(url: string, signal?: AbortSignal): Promise<T> {

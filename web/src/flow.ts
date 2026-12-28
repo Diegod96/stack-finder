@@ -9,9 +9,10 @@ import type {
   ProjectSource,
   Report,
   Run,
-  RunRequest,
   Size,
+  StartRequest,
 } from "./api";
+import { needEdits } from "./api.ts";
 import { ABOUT } from "./categories/index.ts";
 
 export type Setup = {
@@ -64,7 +65,7 @@ export type FlowApi = {
   getSizes(projectId: string, category: Category, signal: AbortSignal): Promise<Size[]>;
   getCategories(signal: AbortSignal): Promise<Category[]>;
   getProducts(category: Category, signal: AbortSignal): Promise<Product[]>;
-  startRun(request: RunRequest, signal: AbortSignal): Promise<Run>;
+  startRun(request: StartRequest, signal: AbortSignal): Promise<Run>;
   getRun(id: string, signal: AbortSignal): Promise<Run>;
   getReport(id: string, signal: AbortSignal): Promise<Report>;
 };
@@ -116,9 +117,10 @@ function startFrom({ sizes, startSizes }: Setup, start: Size[]): Pick<Setup, "si
   };
 }
 
-function toRequest(setup: Setup): RunRequest {
+function toRequest(setup: Setup): StartRequest {
   return {
-    project: { ...setup.project, needs: setup.needs },
+    project_id: setup.project.id,
+    needs: needEdits(setup.needs),
     category: setup.category,
     size: sizesFor(setup).find((s) => s.name === setup.size)!,
     product_ids: chosen(setup).map((p) => p.id),

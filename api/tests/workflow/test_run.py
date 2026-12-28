@@ -2,21 +2,25 @@ import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+import psycopg
 import pytest
 from httpx import ASGITransport, AsyncClient
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.types.json import Jsonb
 
-from stack_finder import prices, workflow
+from stack_finder import prices, projects, workflow
 from stack_finder.ai import AIError
 from stack_finder.app import app
-from stack_finder.db import Conn
+from stack_finder.auth import internal
+from stack_finder.db import Conn, migrate
 from stack_finder.shapes import (
+    BudgetTest,
     CodeRef,
     MemoryAsk,
     MoneyFact,
+    Need,
     NumberFact,
     PastLimitFact,
     Story,
@@ -25,18 +29,32 @@ from stack_finder.shapes import (
 from stack_finder.workflow import steps
 from stack_finder.workflow.missing import Missing, with_found
 
-from .conftest import COST, World, finished, limit_error, product, proof, request, two_days_ago, yes
+from ..conftest import A_ID, C_ID, STRANGER, A, ActAs, B, C, save_project, start
+from .conftest import (
+    COST,
+    World,
+    body,
+    finished,
+    limit_error,
+    product,
+    proof,
+    request,
+    two_days_ago,
+    yes,
+)
 
 
 @pytest.mark.parametrize("status", ["running", "failed", "stopped_at_limit", "done"])
 async def test_only_done_runs_look_up_a_report(db: Conn, status: str) -> None:
+    await save_project(db, request().project)
     await db.execute(
-        "insert into runs (id, request, status) values ('r', %s, %s)",
-        [Jsonb(request().model_dump(mode="json")), status],
+        "insert into runs (id, request, status, owner_id, project_id) "
+        "values ('r', %s, %s, %s, 'p1')",
+        [Jsonb(request().model_dump(mode="json")), status, A_ID],
     )
     await db.execute("insert into spend_limits (scope, limit_usd) values ('r', 0.50)")
     with patch.object(db, "execute", wraps=db.execute) as execute:
-        run = await workflow.get_run(db, "r")
+        run = await workflow.get_run(db, "r", A_ID)
 
     assert run and run.status == status and run.report is None
     reads = [call for call in execute.await_args_list if "from reports" in call.args[0].lower()]
@@ -44,12 +62,13 @@ async def test_only_done_runs_look_up_a_report(db: Conn, status: str) -> None:
 
 
 async def test_a_whole_run_over_http(
-    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch, act_as: ActAs
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", db_url)
+    act_as(A)
+    await save_project(db, request().project)
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
-        body = request().model_dump(mode="json")
-        created = await client.post("/api/runs", json=body)
+        created = await client.post("/api/runs", json=body(request()))
         assert created.status_code == 202
         first = created.json()
         assert first["status"] == "running" and first["limit_usd"] == 0.5
@@ -76,17 +95,14 @@ async def test_a_whole_run_over_http(
 
 
 async def test_the_memory_a_project_asks_for_is_one_step_away(
-    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch, act_as: ActAs
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", db_url)
+    act_as(A)
     line = CodeRef(path="chart/values.yaml", line=8, snippet="memory: 3Gi", url="https://a.com")
     project = request().project
     project.memory = [MemoryAsk(gb=Decimal(3), evidence=line)] * 2
-    await db.execute(
-        "insert into projects (id, project) values (%s, %s)",
-        [project.id, Jsonb(project.model_dump(mode="json"))],
-    )
-    await db.commit()
+    await save_project(db, project)
     for p in world.products:
         p.category = "server"
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
@@ -101,8 +117,8 @@ async def test_the_memory_a_project_asks_for_is_one_step_away(
         # The report starts from the same amounts, but what a person typed is what counts.
         typed = {"value": 1, "low": 1, "high": 1}
         size = sizes[1] | {"usage": sizes[1]["usage"] | {"memory_gb": typed}}
-        body = {"project": project.model_dump(mode="json"), "category": "server", "size": size}
-        run = await finished(db, (await client.post("/api/runs", json=body)).json()["id"])
+        sent = {"project_id": project.id, "category": "server", "size": size}
+        run = await finished(db, (await client.post("/api/runs", json=sent)).json()["id"])
     assert run.report, run.error
     assert [s.usage["memory_gb"].value for s in run.report.sizes] == [6, 6, 6]
     assert run.report.decision.inputs.size.usage["memory_gb"].value == 1
@@ -111,7 +127,7 @@ async def test_the_memory_a_project_asks_for_is_one_step_away(
 async def test_known_facts_cost_nothing(db: Conn, db_url: str, world: World) -> None:
     for p in world.products:
         p.plans[0].features["postgres"] = yes()
-    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await start(db, request(), db_url=db_url)
     run = await finished(db, run.id)
     assert run.status == "done" and not world.asked
     assert run.events[0].step == "first_tool" and run.events[0].cost_usd == 0
@@ -120,12 +136,12 @@ async def test_known_facts_cost_nothing(db: Conn, db_url: str, world: World) -> 
 
 async def test_a_run_continues_where_it_stopped(db: Conn, db_url: str, world: World) -> None:
     world.hang_on = {"beta"}
-    started = await workflow.start_run(db, request(), db_url=db_url)
+    started = await start(db, request(), db_url=db_url)
     async with asyncio.timeout(20):
         await world.hanging.wait()
         await _saved(db, "gamma/small")
     await workflow.stop_background_runs()
-    stopped = await workflow.get_run(db, started.id)
+    stopped = await workflow.get_run(db, started.id, A_ID)
     await db.commit()
     assert stopped and stopped.status == "running" and stopped.report is None
 
@@ -156,7 +172,7 @@ async def test_a_run_continues_when_a_step_is_saved_but_not_its_checkpoint(
         return await real(self, config, checkpoint, *args)
 
     monkeypatch.setattr(AsyncPostgresSaver, "aput", aput)
-    started = await workflow.start_run(db, request(), db_url=db_url)
+    started = await start(db, request(), db_url=db_url)
     async with asyncio.timeout(20):
         await cut_off.wait()
         await _saved(db, "alpha/small")
@@ -185,7 +201,7 @@ async def test_a_stopped_run_spends_nothing_after_a_restart(
     world.hang_on = {"beta"}
     # Beta must already be in flight when Gamma hits the limit, or Beta correctly skips the call.
     world.slow_pages = {"gamma": world.hanging}
-    started = await workflow.start_run(db, request(), db_url=db_url)
+    started = await start(db, request(), db_url=db_url)
     async with asyncio.timeout(20):
         await said.wait()
         await world.hanging.wait()
@@ -200,10 +216,10 @@ async def test_a_stopped_run_spends_nothing_after_a_restart(
 async def test_no_tool_starts_paying_after_the_stop(db: Conn, db_url: str, world: World) -> None:
     world.over_limit = {"beta"}
     world.slow_pages = {"gamma": asyncio.Event()}
-    started = await workflow.start_run(db, request(), db_url=db_url)
+    started = await start(db, request(), db_url=db_url)
     async with asyncio.timeout(20):
         while True:
-            run = await workflow.get_run(db, started.id)
+            run = await workflow.get_run(db, started.id, A_ID)
             await db.commit()
             if run and any(e.message == steps.STOPPED for e in run.events):
                 break
@@ -234,7 +250,7 @@ async def test_the_spending_limit_stops_a_run(
 ) -> None:
     # Enough for the first tool and one more.
     monkeypatch.setenv("STACK_FINDER_RUN_LIMIT_USD", str(2 * COST))
-    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await start(db, request(), db_url=db_url)
     run = await finished(db, run.id)
     assert run.status == "stopped_at_limit"
     assert run.error is None and run.report is None
@@ -249,7 +265,7 @@ async def test_the_limit_can_stop_the_first_tool(
     db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("STACK_FINDER_RUN_LIMIT_USD", "0.001")
-    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await start(db, request(), db_url=db_url)
     run = await finished(db, run.id)
     assert run.status == "stopped_at_limit" and run.limit_usd == Decimal("0.001")
     assert run.cost_usd == 0 and world.asked == {"alpha": 1}
@@ -260,7 +276,7 @@ async def test_old_prices_of_the_top_two_are_read_again(
 ) -> None:
     for p in world.products:
         p.plans[0].prices_checked_at = two_days_ago()
-    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await start(db, request(), db_url=db_url)
     run = await finished(db, run.id)
     assert world.refreshed == [["beta", "gamma"]]
     assert run.status == "done" and run.report
@@ -270,7 +286,7 @@ async def test_old_prices_of_the_top_two_are_read_again(
 
 async def test_new_prices_are_not_read_again(db: Conn, db_url: str, world: World) -> None:
     world.products[0].plans[0].prices_checked_at = two_days_ago()  # not in the top two
-    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await start(db, request(), db_url=db_url)
     assert (await finished(db, run.id)).status == "done"
     assert world.refreshed == []
 
@@ -281,7 +297,7 @@ async def test_prices_that_cannot_be_trusted_get_a_second_chance(
 ) -> None:
     for p in world.products:
         p.plans[0].prices_checked_at = checked
-    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await start(db, request(), db_url=db_url)
     run = await finished(db, run.id)
     assert world.refreshed == [["beta", "gamma"]]
     assert run.report and run.report.decision.pick == "beta/small"
@@ -290,7 +306,7 @@ async def test_prices_that_cannot_be_trusted_get_a_second_chance(
 async def test_a_failed_recheck_keeps_the_last_prices(db: Conn, db_url: str, world: World) -> None:
     world.products[1].plans[0].prices_checked_at = two_days_ago()
     world.refresh_error = RuntimeError("no page reader")
-    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await start(db, request(), db_url=db_url)
     run = await finished(db, run.id)
     assert run.status == "done" and run.report
     assert run.report.decision.pick == "beta/small"
@@ -302,7 +318,7 @@ async def test_a_decision_stands_without_an_explanation(
     db: Conn, db_url: str, world: World, error: Exception
 ) -> None:
     world.explain_error = error
-    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await start(db, request(), db_url=db_url)
     run = await finished(db, run.id)
     assert run.status == "done" and run.report
     assert run.report.decision.pick == "beta/small"
@@ -313,7 +329,7 @@ async def test_a_decision_stands_without_an_explanation(
 async def test_a_tie_asks_for_no_explanation(db: Conn, db_url: str, world: World) -> None:
     beta, gamma = world.products[1].plans[0], world.products[2].plans[0]
     gamma.prices = [p.model_copy(deep=True) for p in beta.prices]
-    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await start(db, request(), db_url=db_url)
     run = await finished(db, run.id)
     assert run.status == "done" and run.report
     assert run.report.decision.outcome == "tie"
@@ -325,7 +341,7 @@ async def test_without_the_ai_missing_facts_stay_unknown(
 ) -> None:
     world.facts_error = AIError("no key")
     world.products[2].plans[0].features["postgres"] = yes()
-    run = await workflow.start_run(db, request(), db_url=db_url)
+    run = await start(db, request(), db_url=db_url)
     run = await finished(db, run.id)
     assert run.status == "done" and run.report
     assert run.report.decision.pick == "gamma/small"
@@ -337,21 +353,21 @@ async def test_without_the_ai_missing_facts_stay_unknown(
 async def test_a_run_without_real_tools_fails_plainly(
     db: Conn, db_url: str, world: World, ids: list[str], error: str
 ) -> None:
-    run = await workflow.start_run(db, request(product_ids=ids), db_url=db_url)
+    run = await start(db, request(product_ids=ids), db_url=db_url)
     run = await finished(db, run.id)
     assert run.status == "failed" and run.error and error in run.error
 
 
 async def test_an_unexpected_error_fails_the_run(db: Conn, db_url: str, world: World) -> None:
     world.facts_error = KeyError("secret detail")
-    run = await workflow.start_run(db, request(product_ids=["alpha"]), db_url=db_url)
+    run = await start(db, request(product_ids=["alpha"]), db_url=db_url)
     run = await finished(db, run.id)
     assert run.status == "failed" and run.error and "secret" not in run.error
 
 
 async def test_a_run_that_takes_too_long_is_ended(db: Conn, db_url: str, world: World) -> None:
     world.hang_on = {"beta"}
-    started = await workflow.start_run(db, request(), db_url=db_url)
+    started = await start(db, request(), db_url=db_url)
     async with asyncio.timeout(20):
         await world.hanging.wait()
     await workflow.stop_background_runs()
@@ -371,12 +387,13 @@ async def test_asking_what_is_unfinished_goes_on_with_it(
     db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world.hang_on = {"beta"}
-    started = await workflow.start_run(db, request(), db_url=db_url)
+    started = await start(db, request(), db_url=db_url)
     async with asyncio.timeout(20):
         await world.hanging.wait()
     await workflow.stop_background_runs()  # nothing works on it now, but it is still `running`
     world.hang_on = set()
     monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setitem(app.dependency_overrides, internal, lambda: None)
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as http:
         assert (await http.get("/api/unfinished-runs")).json() == [started.id]
         assert (await finished(db, started.id)).status == "done"
@@ -387,7 +404,7 @@ async def test_waiting_for_another_process_does_not_end_its_run(
     db: Conn, db_url: str, world: World
 ) -> None:
     world.hang_on = {"beta"}
-    started = await workflow.start_run(db, request(), db_url=db_url)
+    started = await start(db, request(), db_url=db_url)
     async with asyncio.timeout(20):
         await world.hanging.wait()
     await workflow.stop_background_runs()
@@ -403,12 +420,12 @@ async def test_waiting_for_another_process_does_not_end_its_run(
 
 
 async def test_runs_can_start_together(db: Conn, db_url: str, world: World) -> None:
-    runs = [await workflow.start_run(db, request(), db_url=db_url) for _ in range(4)]
+    runs = [await start(db, request(), db_url=db_url) for _ in range(4)]
     assert {(await finished(db, r.id)).status for r in runs} == {"done"}
 
 
 async def test_an_unknown_run_is_none(db: Conn) -> None:
-    assert await workflow.get_run(db, "nope") is None
+    assert await workflow.get_run(db, "nope", A_ID) is None
 
 
 def test_only_missing_facts_are_asked_and_filled() -> None:
@@ -493,7 +510,7 @@ async def test_stories_are_saved_on_the_report_without_changing_the_pick(
             has_referral=True,
         )
     ]
-    started = await workflow.start_run(db, request(), db_url=db_url)
+    started = await start(db, request(), db_url=db_url)
     done = await finished(db, started.id)
     assert done.status == "done" and done.report is not None
     assert done.report.decision.pick == "beta/small"
@@ -505,8 +522,205 @@ async def test_a_run_says_when_no_story_could_be_loaded(
     db: Conn, db_url: str, world: World
 ) -> None:
     world.stories_error = RuntimeError("boom")
-    started = await workflow.start_run(db, request(), db_url=db_url)
+    started = await start(db, request(), db_url=db_url)
     done = await finished(db, started.id)
     assert done.status == "done" and done.report is not None
     assert done.report.stories == []
     assert done.report.stories_failed == ["alpha", "beta", "gamma"]
+
+
+# --- Who owns a run -----------------------------------------------------------
+
+
+async def everything(db: Conn) -> dict[str, list[Any]]:
+    """Every row of every table, to see that nothing was written."""
+    names = await db.execute("select tablename from pg_tables where schemaname = 'public'")
+    found = {
+        name: await (await db.execute(f"select to_jsonb(t) from {name} t".encode())).fetchall()
+        for (name,) in await names.fetchall()
+    }
+    await db.commit()
+    return {name: sorted(rows, key=str) for name, rows in found.items()}
+
+
+async def test_nobody_else_gets_anything_even_with_every_id(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch, act_as: ActAs
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    wanted = request()
+    wanted.project.name = "Canary"
+    run = await finished(db, (await start(db, wanted, db_url=db_url)).id)
+    size = body(wanted)["size"]
+
+    def calls(project_id: str, run_id: str) -> list[tuple[str, str, dict[str, Any]]]:
+        return [
+            ("GET", f"/api/sizes?project_id={project_id}&category=database", {}),
+            ("GET", f"/api/runs/{run_id}", {}),
+            ("GET", f"/api/reports/{run_id}", {}),
+            ("POST", "/api/decide", {"report_id": run_id, "size": size}),
+            ("POST", "/api/runs", body(wanted) | {"project_id": project_id}),
+        ]
+
+    read = AsyncMock(side_effect=AssertionError("a project was read"))
+    before, asked = await everything(db), dict(world.asked)
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+
+        async def ask(calls: list[tuple[str, str, dict[str, Any]]]) -> list[tuple[int, str]]:
+            headers = {"authorization": f"Bearer {A.subject}", "x-stack-user-token": A.subject}
+            answers = [
+                await client.request(how, url, json=sent or None, headers=headers)
+                for how, url, sent in calls
+            ]
+            assert not any("Canary" in a.text or "beta" in a.text for a in answers)
+            return [(a.status_code, a.text) for a in answers]
+
+        act_as(B)
+        theirs = await ask(calls("p1", run.id))
+        assert [status for status, _ in theirs] == [404] * 5
+        assert theirs == await ask(calls("nope", "nope"))  # they cannot tell that it exists
+
+        monkeypatch.setattr(projects, "read_project", read)
+        new = ("POST", "/api/projects", {"kind": "description", "text": "An app"})
+        inside = ("GET", "/api/unfinished-runs", {})
+        for who, status in ((None, 401), (STRANGER, 403), (C, 403)):
+            act_as(who)
+            answers = await ask([*calls("p1", run.id), new])
+            assert [status for status, _ in answers] == [status] * 6
+        for who in (None, A):
+            act_as(who)
+            assert (await ask([inside]))[0][0] == 401
+        assert await everything(db) == before and world.asked == asked
+
+        act_as(A)
+        for how, url, sent in calls("p1", run.id)[:4]:
+            assert (await client.request(how, url, json=sent or None)).status_code == 200
+        await db.execute("update members set disabled_at = now() where id = %s", [A_ID])
+        await db.commit()
+        assert {status for status, _ in await ask(calls("p1", run.id))} == {403}
+
+
+async def test_only_owned_runs_go_on_after_a_restart(
+    old_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One from before there were owners, one of a former member and one of A, all cut off."""
+    monkeypatch.setenv("DATABASE_URL", old_url)
+    saved = Jsonb(request().model_dump(mode="json"))
+    async with AsyncPostgresSaver.from_conn_string(old_url) as saver:
+        await saver.setup()
+    async with await psycopg.AsyncConnection.connect(old_url) as db:
+        await db.execute(
+            "insert into projects (id, project) values ('p1', %s)", [Jsonb({"id": "p1"})]
+        )
+        await db.execute("insert into runs values ('old', %s, 'running')", [saved])
+        await db.execute(
+            "insert into checkpoints (thread_id, checkpoint_id, checkpoint) "
+            "values ('old', 'c', '{}')"
+        )
+        await db.commit()
+        await migrate(old_url)
+        for name, id, gone in (("a", A_ID, False), ("c", C_ID, True)):
+            await db.execute(
+                "insert into members (id, issuer, subject, disabled_at) "
+                "values (%s, 'i', %s, case when %s then now() end)",
+                [id, name, gone],
+            )
+            theirs = request()
+            theirs.project.id = name
+            await save_project(db, theirs.project, id)
+            await db.execute(
+                "insert into runs (id, request, status, owner_id, project_id) "
+                "values (%s, %s, 'running', %s, %s)",
+                [name, Jsonb(theirs.model_dump(mode="json")), id, name],
+            )
+        await db.execute("insert into spend_limits values ('old', 1), ('a', 1), ('c', 1)")
+        await db.commit()
+        left_alone = "select to_jsonb(r) from runs r where id <> 'a' order by id"
+        before = await (await db.execute(left_alone)).fetchall()
+        await db.commit()
+
+        async with app.router.lifespan_context(app):
+            assert (await finished(db, "a")).status == "done"
+        assert world.asked == {"alpha": 1, "beta": 1, "gamma": 1} and world.explained == 1
+        rows = await everything(db)
+        assert await (await db.execute(left_alone)).fetchall() == before
+        for table, column in (("run_events", "run_id"), ("ai_calls", "scope"), ("reports", "id")):
+            assert {row[column] for (row,) in rows[table]} == {"a"}
+
+        for _ in range(2):  # and starting again changes nothing
+            async with app.router.lifespan_context(app):
+                assert await workflow.resume_unfinished_runs(old_url) == []
+        assert await everything(db) == rows
+        assert world.asked.total() == 3 and world.explained == 1
+
+
+async def test_nothing_is_paid_for_a_member_who_left_before_the_work_began(
+    db: Conn, db_url: str, world: World
+) -> None:
+    await db.execute("select pg_advisory_lock(hashtextextended('checkpoint tables', 0))")
+    started = await start(db, request(), db_url=db_url)
+    await db.execute("update members set disabled_at = now() where id = %s", [A_ID])
+    await db.commit()
+    working = [task for task in asyncio.all_tasks() if task.get_name() == f"run {started.id}"]
+    await db.execute("select pg_advisory_unlock_all()")
+    await db.commit()
+    async with asyncio.timeout(20):
+        await asyncio.gather(*working)
+    assert working and not world.asked and not world.explained
+    run = await workflow.get_run(db, started.id, A_ID)
+    assert run and run.status == "running" and not run.events
+
+
+async def test_edits_are_added_to_what_was_saved(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch, act_as: ActAs
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    act_as(A)
+    project = request().project
+    line = CodeRef(path="a.py", line=1, snippet="pg", url="https://a.com")
+    asked = {"source": "code", "evidence": [line], "level": "nice", "question": "Is it a must?"}
+    postgres = project.needs[0].model_copy(update=asked)
+    budget = Need(
+        id="budget",
+        label="Monthly budget",
+        categories=["database"],
+        test=BudgetTest(max_usd_per_month=Decimal(50)),
+        level="unknown",
+        source="guess",
+        why="No monthly budget was given.",
+    )
+    project.needs = [postgres, budget]
+    await save_project(db, project)
+    edits = [
+        {"id": "postgres", "level": "must"},
+        {"id": "budget", "level": "must", "max_usd_per_month": 12},
+    ]
+    sent: dict[str, Any] = body(request()) | {"needs": edits}
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        for wrong in (
+            {"project": project.model_dump(mode="json")},
+            {"owner_id": str(A_ID)},
+            {"needs": [{"id": "nope", "level": "must"}]},
+            {"needs": [edits[0], edits[0]]},
+            {"needs": [edits[0] | {"max_usd_per_month": 5}]},
+            {"needs": [edits[0] | {"evidence": []}]},
+            {"size": sent["size"] | {"usage": {}}},
+        ):
+            assert (await client.post("/api/runs", json=sent | wrong)).status_code == 422
+        run = await finished(db, (await client.post("/api/runs", json=sent)).json()["id"])
+        assert run.report
+        answered = {"level": "must", "source": "person", "question": None}
+        test = BudgetTest(max_usd_per_month=Decimal(12))
+        assert run.report.project.needs == [
+            postgres.model_copy(update=answered),
+            budget.model_copy(update=answered | {"test": test, "why": "You set this budget."}),
+        ]
+        paid = dict(world.asked), world.explained
+        again = {"report_id": run.id, "size": sent["size"]}
+        same = (await client.post("/api/decide", json=again)).json()
+        assert same == run.report.model_dump(mode="json")["decision"] and same["pick"]
+        lower = {"needs": [{"id": "budget", "level": "must", "max_usd_per_month": 5}]}
+        less = (await client.post("/api/decide", json=again | lower)).json()
+        assert less["outcome"] == "no_verified_fit"
+        assert (dict(world.asked), world.explained) == paid
+        saved = await (await db.execute("select project from projects")).fetchall()
+        assert saved == [(project.model_dump(mode="json"),)]  # the project keeps what was found

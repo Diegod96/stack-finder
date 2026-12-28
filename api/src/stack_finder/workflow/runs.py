@@ -5,7 +5,7 @@ import logging
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -23,11 +23,14 @@ DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
 TOOLS_AT_ONCE = 4
 LONGEST_RUN = timedelta(hours=1)  # so a stuck run cannot keep a rented container awake
 
+# Runs with no owner, or whose owner is no longer a member, are left alone: no work, no spending.
+_OWNED = "runs r join members m on m.id = r.owner_id and m.disabled_at is null"
+
 log = logging.getLogger(__name__)
 _tasks: dict[str, asyncio.Task[None]] = {}
 
 
-async def start_run(conn: Conn, request: RunRequest, *, db_url: str) -> Run:
+async def start_run(conn: Conn, request: RunRequest, *, owner_id: UUID, db_url: str) -> Run:
     """Create a run row, schedule background execution, and return the initial Run.
 
     Its spending limit is `STACK_FINDER_RUN_LIMIT_USD` or `DEFAULT_RUN_LIMIT_USD`.
@@ -35,8 +38,9 @@ async def start_run(conn: Conn, request: RunRequest, *, db_url: str) -> Run:
     limit_usd = Decimal(os.environ.get("STACK_FINDER_RUN_LIMIT_USD") or DEFAULT_RUN_LIMIT_USD)
     run_id = uuid4().hex
     await conn.execute(
-        "insert into runs (id, request, status) values (%s, %s, 'running')",
-        [run_id, Jsonb(request.model_dump(mode="json"))],
+        "insert into runs (id, request, status, owner_id, project_id) "
+        "values (%s, %s, 'running', %s, %s)",
+        [run_id, Jsonb(request.model_dump(mode="json")), owner_id, request.project.id],
     )
     await ai.set_limit(conn, run_id, limit_usd)  # commits both
     _start(run_id, db_url)
@@ -50,12 +54,12 @@ async def start_run(conn: Conn, request: RunRequest, *, db_url: str) -> Run:
     )
 
 
-async def get_run(conn: Conn, run_id: str) -> Run | None:
-    """Return the current Run (events, spend, and report when done), or None if unknown."""
+async def get_run(conn: Conn, run_id: str, owner_id: UUID) -> Run | None:
+    """The current Run (events, spend, and report when done). None if unknown or not theirs."""
     found = await conn.execute(
         "select r.status, r.error, l.limit_usd from runs r "
-        "join spend_limits l on l.scope = r.id where r.id = %s",
-        [run_id],
+        "join spend_limits l on l.scope = r.id where r.id = %s and r.owner_id = %s",
+        [run_id, owner_id],
     )
     row = await found.fetchone()
     if row is None:
@@ -64,28 +68,37 @@ async def get_run(conn: Conn, run_id: str) -> Run | None:
     events = await conn.execute(
         "select event from run_events where run_id = %s order by seq", [run_id]
     )
-    report = None
-    if status == "done":
-        saved = await conn.execute("select report from reports where run_id = %s", [run_id])
-        report = await saved.fetchone()
     return Run(
         id=run_id,
         status=status,
         events=[RunEvent.model_validate(event) for (event,) in await events.fetchall()],
         cost_usd=await ai.spent(conn, run_id),
         limit_usd=limit_usd,
-        report=Report.model_validate(report[0]) if report else None,
+        report=await get_report(conn, run_id, owner_id) if status == "done" else None,
         error=error,
     )
 
 
+async def get_report(conn: Conn, report_id: str, owner_id: UUID) -> Report | None:
+    """None if unknown or if its run is not theirs."""
+    found = await conn.execute(
+        "select p.report from reports p join runs r on r.id = p.run_id "
+        "where p.id = %s and r.owner_id = %s",
+        [report_id, owner_id],
+    )
+    row = await found.fetchone()
+    return Report.model_validate(row[0]) if row else None
+
+
 async def unfinished_runs(conn: Conn) -> list[str]:
-    rows = await conn.execute("select id from runs where status = 'running' order by created_at")
+    rows = await conn.execute(
+        f"select r.id from {_OWNED} where r.status = 'running' order by r.created_at"
+    )
     return [id for (id,) in await rows.fetchall()]
 
 
 async def resume_unfinished_runs(db_url: str) -> list[str]:
-    """Resume every run still marked `running` on app startup. Returns resumed run ids."""
+    """Resume every owned run still marked `running` on app startup. Returns resumed run ids."""
     async with connect(db_url) as conn:
         ids = [id for id in await unfinished_runs(conn) if id not in _tasks]
     for id in ids:
@@ -133,7 +146,7 @@ async def _work(run_id: str, db_url: str) -> None:
 
         async with connect(db_url) as conn:
             rows = await conn.execute(
-                "select request, status, created_at from runs where id = %s", [run_id]
+                f"select r.request, r.status, r.created_at from {_OWNED} where r.id = %s", [run_id]
             )
             row = await rows.fetchone()
             if row is None or row[1] != "running":

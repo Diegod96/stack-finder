@@ -800,6 +800,8 @@ class RunEvent(Shape):
 
 
 class RunRequest(Shape):
+    """What a run works from, saved with it. The API makes it from a StartRequest."""
+
     project: Project = Field(description="With the person's edits to its needs")
     category: Category
     size: Size
@@ -822,11 +824,31 @@ class Run(Shape):
     error: str | None = None
 
 
+class NeedEdit(Shape):
+    """A person's answer to one saved need. Everything else about the need stays as it was found."""
+
+    id: str
+    level: Literal["must", "nice", "not_needed"]
+    max_usd_per_month: Amount | None = Field(default=None, description="Only for a budget")
+
+
+class StartRequest(Shape):
+    """Start a run for a saved project. The API adds what it found when it read the project."""
+
+    project_id: str
+    needs: list[NeedEdit] = Field(default=[], description="Only the needs the person changed")
+    category: Category
+    size: Size
+    product_ids: list[str] | None = Field(default=None, description="None for the whole list")
+
+
 class DecideRequest(Shape):
     """Recalculate from saved facts. No AI calls."""
 
     report_id: str
-    inputs: DecisionInputs
+    needs: list[NeedEdit] = Field(default=[], description="Only the needs the person changed")
+    size: Size
+    preferred_plan_id: str | None = Field(default=None, description="The person's answer to a tie")
 
 
 # --- Between the reader, the AI and the price list ---------------------------

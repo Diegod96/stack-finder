@@ -327,7 +327,7 @@ async def ask_api(base: str) -> list[dict[str, Any]]:
     lines: list[dict[str, Any]] = []
     async with httpx.AsyncClient(base_url=base, timeout=30) as http:
         report = (await http.get("/api/reports/sample")).json()
-        body = {"report_id": "sample", "inputs": report["decision"]["inputs"]}
+        body = {"report_id": "sample", "size": report["decision"]["inputs"]["size"]}
         calls = {
             "sizes": lambda: http.get("/api/sizes"),
             "products (database)": lambda: http.get("/api/products"),

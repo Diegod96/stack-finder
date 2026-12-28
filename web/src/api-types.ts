@@ -133,7 +133,7 @@ export interface paths {
         };
         /**
          * Get Report
-         * @description A finished report. `sample` is always there.
+         * @description A finished report. `demo` and `sample` are always there, for everyone.
          */
         get: operations["get_report_api_reports__report_id__get"];
         put?: never;
@@ -284,7 +284,18 @@ export interface components {
         DecideRequest: {
             /** Report Id */
             report_id: string;
-            inputs: components["schemas"]["DecisionInputs"];
+            /**
+             * Needs
+             * @description Only the needs the person changed
+             * @default []
+             */
+            needs: components["schemas"]["NeedEdit"][];
+            size: components["schemas"]["Size"];
+            /**
+             * Preferred Plan Id
+             * @description The person's answer to a tie
+             */
+            preferred_plan_id?: string | null;
         };
         /**
          * Decision
@@ -580,6 +591,24 @@ export interface components {
              * @description Set only when the answer could change the pick
              */
             question?: string | null;
+        };
+        /**
+         * NeedEdit
+         * @description A person's answer to one saved need. Everything else about the need stays as it was found.
+         */
+        NeedEdit: {
+            /** Id */
+            id: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "must" | "nice" | "not_needed";
+            /**
+             * Max Usd Per Month
+             * @description Only for a budget
+             */
+            max_usd_per_month?: number | null;
         };
         /** NumberFact */
         NumberFact: {
@@ -997,22 +1026,6 @@ export interface components {
              */
             cost_usd: number;
         };
-        /** RunRequest */
-        RunRequest: {
-            /** @description With the person's edits to its needs */
-            project: components["schemas"]["Project"];
-            /**
-             * Category
-             * @enum {string}
-             */
-            category: "database" | "app_hosting" | "server" | "logins" | "payments" | "email" | "ai_models";
-            size: components["schemas"]["Size"];
-            /**
-             * Product Ids
-             * @description None for the whole list
-             */
-            product_ids?: string[] | null;
-        };
         /**
          * Size
          * @description How big the project is. Every amount is an assumption the person can edit.
@@ -1059,6 +1072,31 @@ export interface components {
              *     }
              */
             settings: components["schemas"]["ReaderSettings"];
+        };
+        /**
+         * StartRequest
+         * @description Start a run for a saved project. The API adds what it found when it read the project.
+         */
+        StartRequest: {
+            /** Project Id */
+            project_id: string;
+            /**
+             * Needs
+             * @description Only the needs the person changed
+             * @default []
+             */
+            needs: components["schemas"]["NeedEdit"][];
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "database" | "app_hosting" | "server" | "logins" | "payments" | "email" | "ai_models";
+            size: components["schemas"]["Size"];
+            /**
+             * Product Ids
+             * @description None for the whole list
+             */
+            product_ids?: string[] | null;
         };
         /**
          * Story
@@ -1257,7 +1295,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RunRequest"];
+                "application/json": components["schemas"]["StartRequest"];
             };
         };
         responses: {

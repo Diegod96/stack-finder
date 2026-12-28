@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -41,6 +42,8 @@ from stack_finder.shapes import (
     YesNoFact,
 )
 from stack_finder.sizes import SIZES
+
+from ..conftest import A_ID
 
 COST = Decimal("0.01")
 
@@ -107,6 +110,12 @@ def request(*, product_ids: list[str] | None = None) -> RunRequest:
         read_at=datetime.now(UTC),
     )
     return RunRequest(project=project, category="database", size=SIZES[1], product_ids=product_ids)
+
+
+def body(request: RunRequest) -> dict[str, Any]:
+    """What the page sends to start this run."""
+    sent = request.model_dump(mode="json", exclude={"project"})
+    return sent | {"project_id": request.project.id}
 
 
 class World:
@@ -207,7 +216,7 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
 async def finished(conn: Conn, run_id: str) -> Run:
     async with asyncio.timeout(20):
         while True:
-            run = await workflow.get_run(conn, run_id)
+            run = await workflow.get_run(conn, run_id, A_ID)
             await conn.commit()
             assert run
             if run.status != "running":

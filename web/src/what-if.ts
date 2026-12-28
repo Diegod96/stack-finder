@@ -43,8 +43,11 @@ export function oneSide(
   return { ...inputs, size: { ...inputs.size, usage } };
 }
 
+/** As if the person had given this answer, which settles the need's question. */
 function withLevel(inputs: DecisionInputs, id: string, level: Need["level"]): DecisionInputs {
-  const needs = inputs.needs.map((n) => (n.id === id ? { ...n, level } : n));
+  const needs = inputs.needs.map((n) =>
+    n.id === id ? { ...n, level, source: "person" as const, question: null } : n,
+  );
   return { ...inputs, needs };
 }
 

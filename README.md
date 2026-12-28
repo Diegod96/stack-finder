@@ -21,6 +21,8 @@ make web
 make ports   # where to open it
 ```
 
+Every project and run belongs to a member, and signing in is not built yet. Until it is, only the demo opens, and the API refuses to read a project or start a run.
+
 ## Run it in containers
 
 This is optional and only for this machine. It builds two Linux images: the API, and the page reader with its own Chromium.
@@ -42,6 +44,8 @@ make clean   # delete this checkout's database, containers and images
 `make bench ARGS="native docker --out /a/folder/outside/git"` times the containers against this Mac. `bench/run.py` says how. Run one at a time, with nothing else heavy going on.
 
 ## Hosting
+
+**Do not deploy this version.** Signing in is not built, and `cloud/` still asks for `/api/unfinished-runs` without the proof that it now needs.
 
 The page is on Vercel, the API and page reader are on Cloudflare Containers, and the database is on Neon. All of it is private.
 

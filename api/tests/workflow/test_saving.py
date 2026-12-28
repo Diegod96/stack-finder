@@ -3,11 +3,12 @@
 import httpx
 import pytest
 
-from stack_finder import stories, workflow
+from stack_finder import stories
 from stack_finder.db import Conn
 from stack_finder.shapes import Product, Story
 from stack_finder.stories import hn, youtube
 
+from ..conftest import start
 from .conftest import World, finished, request, two_days_ago
 
 REAL = stories.fetch_stories
@@ -73,7 +74,7 @@ async def test_a_database_error_in_the_stories_keeps_the_report(
     await db.execute(broken.encode())
     await db.commit()
 
-    done = await finished(db, (await workflow.start_run(db, request(), db_url=db_url)).id)
+    done = await finished(db, (await start(db, request(), db_url=db_url)).id)
     assert (done.status, done.error) == ("done", None)
     assert done.report and done.report.decision.pick == "beta/small"
     assert {s.source for s in done.report.stories} == kept

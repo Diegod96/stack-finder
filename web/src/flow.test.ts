@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { Product, Report, Run, RunRequest, Size } from "./api";
+import type { Need, Product, Report, Run, Size, StartRequest } from "./api";
+import { decide, needEdits } from "./api.ts";
 import { chosen, createFlow, toSource, type Flow, type FlowApi } from "./flow.ts";
 import { firstToolCost, stages } from "./progress.ts";
 
@@ -19,9 +20,12 @@ const run = (change: Partial<Run> = {}): Run => ({
 });
 const problem = (status: number, text: string) => Object.assign(new Error(text), { status });
 
+/** What the page does with a need when the person answers it. */
+const answered = (need: Need, level: "must" | "nice"): Need => ({ ...need, level, source: "person", question: null });
+
 /** A made-up server. `polls` are the answers to each check on the run, in order. */
 function world(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = []) {
-  const sent: RunRequest[] = [];
+  const sent: StartRequest[] = [];
   const steps: string[] = [];
   const pauses: number[] = [];
   const api: FlowApi = {
@@ -65,7 +69,7 @@ test("from a link to a report, with every edit sent", async () => {
   assert.equal(setup.size, "side_project");
   assert.equal(chosen(setup).length, report.products.length);
 
-  const needs = setup.needs.map((n) => (n.id === "backups" ? { ...n, level: "must" as const } : n));
+  const needs = setup.needs.map((n) => (n.id === "backups" ? answered(n, "must") : n));
   const sizes = setup.sizes.map((s): Size =>
     s.name === "launch" ? { ...s, usage: { ...s.usage, storage_gb: { value: 9, low: 9, high: 9 } } } : s,
   );
@@ -75,12 +79,36 @@ test("from a link to a report, with every edit sent", async () => {
   assert.equal(at(flow, "report").report.id, report.id);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].size.usage.storage_gb.value, 9);
-  assert.equal(sent[0].project.needs.find((n) => n.id === "backups")?.level, "must");
+  assert.equal(sent[0].project_id, report.project.id);
+  assert.deepEqual(sent[0].needs, [{ id: "backups", level: "must", max_usd_per_month: null }]);
   assert.ok(!sent[0].product_ids?.includes("tidepool"));
   assert.deepEqual([...new Set(steps)], ["reading", "setup", "running", "report"]);
 
   flow.back();
   assert.deepEqual(at(flow, "setup").setup.skipped, ["tidepool"]);
+});
+
+test("only the person's own answers are sent, never the needs or their proof", async () => {
+  const { needs, size } = report.decision.inputs;
+  const sent = needEdits(needs).map((n) => n.id);
+  const settled = (n: Need) => n.source === "person" && !n.question && n.level !== "unknown";
+  assert.deepEqual(sent, needs.filter(settled).map((n) => n.id));
+
+  const changed = needs.map((n) =>
+    n.test.type === "budget" ? { ...answered(n, "must"), test: { ...n.test, max_usd_per_month: 12 } } : n,
+  );
+  const real = globalThis.fetch;
+  let body = "";
+  globalThis.fetch = async (_, init) => ((body = String(init?.body)), Response.json(report.decision));
+  try {
+    await decide("r1", { ...report.decision.inputs, needs: changed });
+  } finally {
+    globalThis.fetch = real;
+  }
+  const request = JSON.parse(body);
+  assert.deepEqual(Object.keys(request).sort(), ["needs", "preferred_plan_id", "report_id", "size"]);
+  assert.deepEqual(request.size, size);
+  assert.ok(request.needs.some((n: { max_usd_per_month: number }) => n.max_usd_per_month === 12));
 });
 
 test("a project that cannot be read says why", async () => {
@@ -176,11 +204,11 @@ test("edits made in the report go back to the setup", async () => {
   const { flow, sent } = world({}, [run({ status: "done", report }), run({ status: "done", report })]);
   await flow.readProject("words");
   await flow.startRun();
-  const needs = report.project.needs.map((n) => ({ ...n, level: "nice" as const }));
+  const needs = report.project.needs.map((n) => answered(n, "nice"));
   flow.back({ needs, sizes: report.sizes, size: "demo" });
   await flow.startRun();
   assert.equal(sent[1].size.name, "demo");
-  assert.ok(sent[1].project.needs.every((n) => n.level === "nice"));
+  assert.deepEqual(sent[1].needs!.map((n) => [n.id, n.level]), needs.map((n) => [n.id, "nice"]));
 });
 
 test("a late answer never replaces a newer choice", async () => {
