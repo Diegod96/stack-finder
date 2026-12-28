@@ -80,10 +80,11 @@ async def get_run(conn: Conn, run_id: str, owner_id: UUID) -> Run | None:
 
 
 async def get_report(conn: Conn, report_id: str, owner_id: UUID) -> Report | None:
-    """None if unknown or if its run is not theirs."""
+    """None if unknown, if its run is not theirs, or if an old report is not about that run."""
     found = await conn.execute(
         "select p.report from reports p join runs r on r.id = p.run_id "
-        "where p.id = %s and r.owner_id = %s",
+        "where p.id = %s and r.owner_id = %s and p.id = r.id and p.report ->> 'id' = r.id "
+        "and p.report #>> '{project,id}' = r.project_id",
         [report_id, owner_id],
     )
     row = await found.fetchone()

@@ -15,6 +15,7 @@ from stack_finder.ai import AIError
 from stack_finder.app import app
 from stack_finder.auth import internal
 from stack_finder.db import Conn, migrate
+from stack_finder.sample import sample_report
 from stack_finder.shapes import (
     BudgetTest,
     CodeRef,
@@ -581,11 +582,14 @@ async def test_nobody_else_gets_anything_even_with_every_id(
 
         monkeypatch.setattr(projects, "read_project", read)
         new = ("POST", "/api/projects", {"kind": "description", "text": "An app"})
+        lists = [("GET", f"/api/{name}", {}) for name in ("categories", "products", "sizes")]
         inside = ("GET", "/api/unfinished-runs", {})
         for who, status in ((None, 401), (STRANGER, 403), (C, 403)):
             act_as(who)
-            answers = await ask([*calls("p1", run.id), new])
-            assert [status for status, _ in answers] == [status] * 6
+            answers = await ask([*calls("p1", run.id), new, *lists])
+            assert [status for status, _ in answers] == [status] * 9
+            fixed = await client.get("/api/reports/sample")
+            assert fixed.json() == sample_report().model_dump(mode="json")
         for who in (None, A):
             act_as(who)
             assert (await ask([inside]))[0][0] == 401
@@ -597,6 +601,63 @@ async def test_nobody_else_gets_anything_even_with_every_id(
         await db.execute("update members set disabled_at = now() where id = %s", [A_ID])
         await db.commit()
         assert {status for status, _ in await ask(calls("p1", run.id))} == {403}
+
+
+@pytest.mark.parametrize(
+    ("row_id", "report_id", "project_id"),
+    [("other", "r", "p1"), ("other", "other", "p1"), ("r", "other", "p1"), ("r", "r", "p2")],
+)
+async def test_an_old_report_about_something_else_stays_closed(
+    old_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    act_as: ActAs,
+    row_id: str,
+    report_id: str,
+    project_id: str,
+) -> None:
+    """Even when its run was given to A with proof."""
+    monkeypatch.setenv("DATABASE_URL", old_url)
+    act_as(A)
+    wanted = request()
+    report = sample_report().model_dump(mode="json")
+    report |= {"id": report_id, "project": report["project"] | {"id": project_id}}
+    async with await psycopg.AsyncConnection.connect(old_url) as db:
+        for id, inside in (("p1", "p1"), ("p3", "p4")):  # the second is not what it says it is
+            saved = wanted.project.model_dump(mode="json") | {"id": inside}
+            await db.execute(
+                "insert into projects (id, project) values (%s, %s)", [id, Jsonb(saved)]
+            )
+        await db.execute(
+            "insert into runs (id, request, status) values ('r', %s, 'done')",
+            [Jsonb(wanted.model_dump(mode="json"))],
+        )
+        await db.execute("insert into spend_limits values ('r', 1)")
+        await db.execute("insert into reports values (%s, 'r', %s)", [row_id, Jsonb(report)])
+        await db.commit()
+        await migrate(old_url)
+        await db.execute(
+            "insert into members (id, issuer, subject) values (%s, %s, %s)",
+            [A_ID, A.issuer, A.subject],
+        )
+        for item, id in (("projects", "p1"), ("projects", "p3"), ("runs", "r")):
+            await db.execute(
+                "insert into legacy_claims (item, id, owner_id, proof, approved_by) "
+                "values (%s, %s, %s, 'where it is', 'an operator')",
+                [item, id, A_ID],
+            )
+        await db.execute("update projects set owner_id = %s", [A_ID])
+        await db.execute("update runs set owner_id = %s, project_id = 'p1'", [A_ID])
+        await db.commit()
+    sizes = "/api/sizes?category=database&project_id="
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        run = await client.get("/api/runs/r")
+        assert run.status_code == 200 and run.json()["report"] is None
+        for id in ("r", row_id):
+            sent = {"report_id": id, "size": body(wanted)["size"]}
+            assert (await client.get(f"/api/reports/{id}")).status_code == 404
+            assert (await client.post("/api/decide", json=sent)).status_code == 404
+        assert (await client.get(f"{sizes}p1")).status_code == 200
+        assert (await client.get(f"{sizes}p3")).status_code == 404
 
 
 async def test_only_owned_runs_go_on_after_a_restart(

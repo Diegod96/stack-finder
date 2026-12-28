@@ -32,7 +32,8 @@ from .shapes import (
 )
 from .sizes import SIZES, for_category, starting_sizes
 
-# The same for everyone, and about nobody's project.
+# Files that come with the code: about nobody's project, and never read from the database. The only
+# answers for someone who is not signed in.
 FIXED = {"demo": demo_report, "sample": sample_report}
 
 
@@ -47,36 +48,42 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
         await workflow.stop_background_runs()
 
 
-app = FastAPI(title="Stack Finder", separate_input_output_schemas=False, lifespan=_lifespan)
+app = FastAPI(
+    title="Stack Finder",
+    separate_input_output_schemas=False,
+    lifespan=_lifespan,
+    openapi_url=None,  # no /docs either. `stack-finder openapi` writes the description
+)
 
 
 @app.get("/api/sizes")
 async def get_sizes(
-    who: Anyone, project_id: str | None = None, category: Category | None = None
+    who: SignedIn, project_id: str | None = None, category: Category | None = None
 ) -> list[Size]:
     """With the amounts of every category. A run or a decision needs only those of its own.
 
     Give the id from POST /api/projects and the category of the run to start from the memory that
     the project's own files ask for. Send one of these sizes to POST /api/runs.
     """
-    if project_id is None and category is None:
-        return SIZES
-    if project_id is None or category is None:
-        raise HTTPException(422, "Give both project_id and category, or neither")
-    async with as_member(signed_in(who)) as (conn, owner_id):
+    async with as_member(who) as (conn, owner_id):
+        if project_id is None and category is None:
+            return SIZES
+        if project_id is None or category is None:
+            raise HTTPException(422, "Give both project_id and category, or neither")
         return starting_sizes(category, await _project(conn, project_id, owner_id))
 
 
 @app.get("/api/categories")
-async def get_categories() -> list[Category]:
+async def get_categories(who: SignedIn) -> list[Category]:
     """The kinds of tool there is something to choose from."""
-    return prices.offered()
+    async with as_member(who):
+        return prices.offered()
 
 
 @app.get("/api/products")
-async def get_products(category: Category | None = None) -> list[Product]:
+async def get_products(who: SignedIn, category: Category | None = None) -> list[Product]:
     """The hand-kept list, for choosing what to compare."""
-    async with connect(database_url()) as conn:
+    async with as_member(who) as (conn, _):
         return await prices.list_products(conn, category=category)
 
 
@@ -162,7 +169,8 @@ async def decide(who: Anyone, request: DecideRequest) -> Decision:
 
 async def _project(conn: Conn, project_id: str, owner_id: UUID) -> Project:
     found = await conn.execute(
-        "select project from projects where id = %s and owner_id = %s", [project_id, owner_id]
+        "select project from projects where id = %s and owner_id = %s and project ->> 'id' = id",
+        [project_id, owner_id],
     )
     row = await found.fetchone()
     if row is None:

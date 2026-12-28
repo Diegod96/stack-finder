@@ -45,7 +45,7 @@ make clean   # delete this checkout's database, containers and images
 
 ## Hosting
 
-**Do not deploy this version.** Signing in is not built, and `cloud/` still asks for `/api/unfinished-runs` without the proof that it now needs.
+**Do not deploy this version.** Signing in is not built, and `cloud/` still asks for `/api/sizes` and `/api/unfinished-runs` without the proof that they now need, so the API would not start there.
 
 The page is on Vercel, the API and page reader are on Cloudflare Containers, and the database is on Neon. All of it is private.
 

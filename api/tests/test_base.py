@@ -328,16 +328,16 @@ def test_every_route_is_closed_unless_it_is_listed_here() -> None:
     def needs(dependant: Any) -> set[Any]:
         return {dependant.call}.union(*(needs(d) for d in dependant.dependencies))
 
+    assert all(isinstance(route, APIRoute) for route in app.routes)  # so no /docs
     routes = {
         f"{method} {route.path}": needs(route.dependant) & {signed_in, internal, identity}
         for route in app.routes
         if isinstance(route, APIRoute)
         for method in route.methods or ()
     }
-    open_to_all = {"GET /api/categories", "GET /api/products"}
-    open_for_fixed_data = {"GET /api/sizes", "GET /api/reports/{report_id}", "POST /api/decide"}
-    assert {name for name, guards in routes.items() if not guards} == open_to_all
-    assert {n for n, guards in routes.items() if guards == {identity}} == open_for_fixed_data
+    open_for_fixed_reports = {"GET /api/reports/{report_id}", "POST /api/decide"}
+    assert all(routes.values())
+    assert {n for n, guards in routes.items() if guards == {identity}} == open_for_fixed_reports
     assert {n for n, guards in routes.items() if internal in guards} == {"GET /api/unfinished-runs"}
 
 

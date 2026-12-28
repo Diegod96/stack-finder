@@ -1,4 +1,4 @@
-"""Who is asking, and what is theirs. Nobody is signed in yet, so only the fixed data is open."""
+"""Who is asking, and what is theirs. Nobody is signed in yet, so only `FIXED` in app.py is open."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
