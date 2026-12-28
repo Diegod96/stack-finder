@@ -316,14 +316,18 @@ test("through Next itself, a refused address reaches nobody and a tidied one gai
   await new Promise<unknown>((ready) => {
     server.on("exit", ready);
     server.stdout.on("data", (text) => /Ready in/.test((log += text)) && ready(0));
-    server.stderr.resume();
+    server.stderr.on("data", (text) => (log += text));
   });
   const port = Number(/Local: +http:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1]);
 
-  async function raw(target: string, cookie = "") {
+  async function raw(target: string, cookie = "", chunks?: string[]) {
     seen = [];
     const socket = connect(port, "127.0.0.1");
-    socket.write(`GET ${target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\ncookie: ${cookie}\r\n\r\n`);
+    const post = `origin: ${APP}\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n`;
+    socket.write(`${chunks ? "POST" : "GET"} ${target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n`);
+    socket.write(`cookie: ${cookie}\r\n${chunks ? post : ""}\r\n`);
+    for (const chunk of chunks ?? []) socket.write(`${chunk.length.toString(16)}\r\n${chunk}\r\n`);
+    if (chunks) socket.write("0\r\n\r\n");
     const [head] = Buffer.concat(await socket.toArray()).toString().split("\r\n\r\n");
     const sent = seen.map((s) => `${s.method} ${s.url}`);
     return { status: Number(head.split(" ")[1]), to: /^location: (.*)$/im.exec(head)?.[1], sent };
@@ -339,7 +343,7 @@ test("through Next itself, a refused address reaches nobody and a tidied one gai
   const refusals: [number, string[]][] = [
     [413, [query("a=", 8193), query("a=%41", 8193), query("", 8193, "&"), query("_rsc=", 8193), query("nxtPa=", 8193),
       "/api/sizes?a=" + "%41".repeat(2731)]],
-    [400, ["/api/sizes?a=%zz", "/api/sizes?a=%", "/api/sizes?a=%ff", "/api/sizes?%c3=1", "/api/runs/a#b",
+    [400, ["/api/sizes?a=%zz", "/api/sizes?a=%", "/api/sizes?a=%ff", "/api/sizes?%c3=1", "/api/runs/a#b", "/api/runs/a#", "/api/sizes?#", "/api/sizes?a=1#",
       "/api/sizes?a=1#" + "b".repeat(9000)]],
     [404, ["/api/x/../health", "/api/runs/%2e%2e/health", "/_next/static/../../api/health", "/api/runs/a/.",
       "/api/runs/a/b/..", "/api/runs/%61", "/api/runs/..%2fhealth", "/api/runs/a%23"]],
@@ -363,4 +367,18 @@ test("through Next itself, a refused address reaches nobody and a tidied one gai
     for (const ask of [signed, raw]) assert.deepEqual(await ask(target), { status: 308, to, sent: [] }, target);
     assert.deepEqual(await raw(to), { status, to: undefined, sent: [] }, to);
   }
+
+  // Next keeps only the start of a large body. Cut anywhere, this one is still JSON, so it must not be let through.
+  const session = `__session=${token()}`;
+  for (const step of [1000, 65_536, 1_000_000])
+    for (const size of [MOST_BODY, MOST_BODY + 1, 262_144, 262_145, 1_000_000]) {
+      const body = "{}".padEnd(size);
+      const chunks = Array.from({ length: Math.ceil(size / step) }, (_, i) => body.slice(i * step, (i + 1) * step));
+      const { status, sent } = await raw("/api/decide?canary", session, chunks);
+      const fits = size === MOST_BODY;
+      assert.deepEqual([status, sent.length], fits ? [200, 1] : [413, 0], `${size} by ${step}`);
+      if (fits) assert.equal(seen[0].body, body);
+    }
+  assert.match(log, /A request body was too large/);
+  assert.doesNotMatch(log, /canary/);
 });

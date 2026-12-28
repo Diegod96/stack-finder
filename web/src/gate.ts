@@ -31,11 +31,11 @@ export class Refused extends Error {
 export function admitCall(request: Request): { token: string; settings: Settings; path: string } {
   // Next has already worked out any "..", and sent any "//" back as a redirect, before we are asked.
   // So this is the address that is passed on, whatever was typed.
-  const { pathname, search, hash } = new URL(request.url);
+  const { pathname, search } = new URL(request.url);
   if (!ROUTES[request.method]?.test(pathname)) throw new Refused(404, "Not found");
   if (search.length - 1 > MOST_QUERY) throw new Refused(413, "The address is too long");
   try {
-    if (hash) throw new Error(); // no browser sends one
+    if (request.url.includes("#")) throw new Error(); // no browser sends one, not even an empty one
     decodeURIComponent(search);
   } catch {
     throw new Refused(400, "The address is not valid");
