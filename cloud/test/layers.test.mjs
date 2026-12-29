@@ -258,7 +258,7 @@ test("nobody else gets any of it, at any layer, and no work is done for them", a
     ["GET", `/api/reports/${run}`],
     ["GET", `/api/sizes?project_id=${of}&category=database`],
     ["POST", "/api/decide", { report_id: run, size }],
-    ["POST", "/api/decide", { report_id: run, size, tab: "tab-one-0001", hints: { sizes: report.sizes } }],
+    ["POST", "/api/decide", { report_id: run, size, tab: "tab-one-0001", turn: 1, hints: { sizes: report.sizes } }],
     ["POST", "/api/runs", { ...start_, project_id: of }],
   ];
   const own = about(id, project.id);
@@ -300,7 +300,7 @@ test("nobody else gets any of it, at any layer, and no work is done for them", a
 
 test("one batch of hints says what the questions say one by one, and is one call", async () => {
   const before = await work();
-  const edit = { report_id: id, size: report.sizes[0], tab: "tab-one-0001" };
+  const edit = { report_id: id, size: report.sizes[0], tab: "tab-one-0001", turn: 1 };
   assert.equal((await post("page", "/api/decide", edit, { as: "a" })).status, 200);
   const was = arrived;
   const { status, json } = await post("page", "/api/decide", { ...edit, hints: { sizes: report.sizes } }, { as: "a" });

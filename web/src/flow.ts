@@ -65,7 +65,7 @@ export type FlowApi = {
   getSizes(projectId: string, category: Category, signal: AbortSignal): Promise<Size[]>;
   getCategories(signal: AbortSignal): Promise<Category[]>;
   getProducts(category: Category, signal: AbortSignal): Promise<Product[]>;
-  startRun(request: StartRequest, signal: AbortSignal): Promise<Run>;
+  startRun(request: StartRequest, signal: AbortSignal): Promise<Pick<Run, "id">>;
   getRun(id: string, signal: AbortSignal): Promise<Run>;
   getReport(id: string, signal: AbortSignal): Promise<Report>;
 };
@@ -289,7 +289,9 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         set({ step: "setup", setup, starting: false });
         await loadProducts();
       } catch (error) {
-        if (!signal.aborted) set({ step: "start", error: `That project could not be read. ${words(error)}` });
+        if (signal.aborted) return;
+        begin(); // the other call can still be waiting
+        set({ step: "start", error: `That project could not be read. ${words(error)}` });
       }
     },
 
@@ -320,10 +322,10 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       set({ step: "setup", setup, starting: true, unsure });
       try {
         // Sent once only. A run spends money, so it is never sent again without being asked.
-        const run = await api.startRun(toRequest(setup), signal);
+        const { id } = await api.startRun(toRequest(setup), signal);
         if (signal.aborted) return;
-        set({ step: "running", runId: run.id, run, setup, offline: false });
-        await follow(run.id, signal, setup);
+        set({ step: "running", runId: id, setup, offline: false });
+        await follow(id, signal, setup);
       } catch (error) {
         if (signal.aborted) return;
         // Only a clear refusal means nothing started. A lost answer may hide a run that did.
@@ -359,7 +361,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         const all = before.sizes.find((s) => s.name === size.name);
         return { ...size, usage: { ...all?.usage, ...size.usage } };
       });
-      const unsure = flow.step === "running" && flow.run?.status === "running";
+      const unsure = flow.step === "running" && (!flow.run || flow.run.status === "running");
       begin();
       set({ step: "setup", setup, starting: false, unsure });
     },

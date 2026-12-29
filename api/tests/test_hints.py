@@ -61,11 +61,12 @@ def edits(needs: list[Json]) -> list[Json]:
     ]
 
 
-def primary(inputs: Json, report_id: str = "sample", tab: str | None = TAB) -> Json:
+def primary(inputs: Json, report_id: str = "sample", tab: str | None = TAB, turn: int = 1) -> Json:
     said = {"needs": edits(inputs["needs"]), "size": inputs["size"]}
     return {
         "report_id": report_id,
         "tab": tab,
+        "turn": turn if tab else None,
         "preferred_plan_id": inputs["preferred_plan_id"],
     } | said
 
@@ -278,6 +279,9 @@ async def test_only_one_edit_and_its_three_sizes_can_be_sent(worked_out: list[st
             {"hints": {"sizes": sizes, "variants": [sent]}},
             {"hints": [sent, sent]},
             {"hints": {"sizes": sizes}, "tab": None},
+            {"hints": {"sizes": sizes}, "tab": None, "turn": None},
+            {"hints": {"sizes": sizes}, "turn": None},
+            {"hints": {"sizes": sizes}, "turn": -1},
             {"hints": {"sizes": sizes}, "tab": "x"},
             {"hints": {"sizes": sizes}, "needs": [{"id": "nobody", "level": "must"}]},
         ):
@@ -352,28 +356,34 @@ async def test_what_others_ask_does_not_stop_a_batch(monkeypatch: pytest.MonkeyP
         plain = {k: v for k, v in sent.items() if k != "hints"}
         for asks, body in ((other, plain), (client, plain | {"report_id": "demo"})):
             assert (await asks.post("/api/decide", json=body)).status_code == 200
-        assert (await client.post("/api/decide", json=plain | {"tab": None})).status_code == 200
+        assert (
+            await client.post("/api/decide", json=plain | {"tab": None, "turn": None})
+        ).status_code == 200
         assert (await mine).status_code == 200
 
 
 async def test_hints_that_are_asked_too_late_do_no_work(worked_out: list[str]) -> None:
-    """They were sent before the edit, and come after its answer, while its own are worked out."""
+    """They were sent before the edit, and come after its answer, while its own are worked out.
+    So does the older edit itself. Only the page knows the order in which it sent them."""
     report = dumped(sample_report())
     wanted = {"hints": {"sizes": report["sizes"]}}
     old = primary(report["decision"]["inputs"])
-    new = old | {"needs": [{"id": "backups", "level": "must"}]}
+    new = old | {"needs": [{"id": "backups", "level": "must"}], "turn": 4}
     async with acting_as(A) as client:
         for edit in (old, new):
             assert (await client.post("/api/decide", json=edit)).status_code == 200
         worked_out.clear()
-        mine = asyncio.create_task(client.post("/api/decide", json=new | wanted))
+        mine = asyncio.create_task(client.post("/api/decide", json=new | wanted | {"turn": 5}))
         await until(lambda: worked_out)
-        assert (await client.post("/api/decide", json=old | wanted)).status_code == 409
+        for late in (old | wanted | {"turn": 2}, old | {"turn": 3}):
+            assert (await client.post("/api/decide", json=late)).status_code == 409
         hinted = await mine
         assert hinted.status_code == 200 and len(worked_out) == len(hinted.json()["hints"])
         # Going back to the old edit is an edit too.
-        assert (await client.post("/api/decide", json=old)).status_code == 200
-        assert (await client.post("/api/decide", json=old | wanted)).status_code == 200
+        again = old | {"turn": 6}
+        assert (await client.post("/api/decide", json=again)).status_code == 200
+        answer = await client.post("/api/decide", json=again | wanted | {"turn": 7})
+        assert answer.status_code == 200
 
 
 async def test_one_batch_at_a_time_for_a_person(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -511,6 +521,8 @@ def test_tabs_that_were_closed_are_forgotten(monkeypatch: pytest.MonkeyPatch) ->
     tabs = hints._tabs  # pyright: ignore[reportPrivateUsage]
     size = demo_report().decision.inputs.size
     for n in range(3):
-        hints.newest(A, api.DecideRequest(report_id="demo", size=size, tab=f"tab-{n}-00001"))
+        hints.newest(
+            A, api.DecideRequest(report_id="demo", size=size, tab=f"tab-{n}-00001", turn=1)
+        )
         clock.now += 60
     assert [tab for *_, tab in tabs] == ["tab-1-00001", "tab-2-00001"]

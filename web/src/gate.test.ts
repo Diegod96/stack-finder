@@ -148,6 +148,20 @@ test("without a sign-in the browser is told to drop what this site kept", async 
   // Not by another refusal, as then someone else's things may be there.
   const other = await call(ask("/api/session", { headers: { "x-session-mark": "x" } }));
   assert.deepEqual([other.status, other.headers.get("clear-site-data")], [412, null]);
+
+  // Nor when a good token only ran out. Then it says whose that was, so the page can tell.
+  const mark = (await call(ask("/api/session"))).headers.get("x-session-mark");
+  const now = Math.floor(Date.now() / 1000);
+  for (const [claims, over, clear] of [
+    [{ exp: now - 1 }, mark, null],
+    [{ exp: now - 1, azp: "https://evil.test" }, null, '"storage"'],
+  ] as const) {
+    seen = [];
+    const cookie = `__session=${token(claims)}`;
+    for (const response of [proxy(ask("/?run=a", {}, cookie)), await call(ask("/api/session", {}, cookie))])
+      assert.deepEqual([response.status, response.headers.get("x-session-over"), response.headers.get("clear-site-data")], [401, over, clear]);
+    assert.equal(seen.length, 0);
+  }
 });
 
 test("when to try again is passed on, if it is a number of seconds", async () => {

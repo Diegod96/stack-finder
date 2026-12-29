@@ -118,7 +118,7 @@ test("only the person's own answers are sent, never the needs or their proof", a
     globalThis.fetch = real;
   }
   const request = JSON.parse(body);
-  assert.deepEqual(Object.keys(request).sort(), ["needs", "preferred_plan_id", "report_id", "size", "tab"]);
+  assert.deepEqual(Object.keys(request).sort(), ["needs", "preferred_plan_id", "report_id", "size", "tab", "turn"]);
   assert.deepEqual(request.size, size);
   assert.ok(request.needs.some((n: { max_usd_per_month: number }) => n.max_usd_per_month === 12));
 });
@@ -388,7 +388,7 @@ test("a start is followed to its report, whether the API says 200 or 202", async
       await flow.startRun();
 
       assert.deepEqual(asked, ["POST /api/runs", "GET /api/runs/mine", "GET /api/runs/mine"]);
-      assert.deepEqual(seen.map((r) => [r?.id, r?.cost_usd]), [["mine", 0], ["mine", 0.01]]);
+      assert.deepEqual(seen.map((r) => [r?.id, r?.cost_usd]), [[undefined, undefined], ["mine", 0.01]]);
       assert.deepEqual([...new Set(steps)], ["reading", "setup", "running", "report"]);
       assert.deepEqual([at(flow, "report").runId, at(flow, "report").report], ["mine", report]);
     }
@@ -414,8 +414,11 @@ function tab(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = [], others:
   const storage = Object.assign(Object.create({ removeItem: (key: string) => (delete storage[key], box.delete(key)) }), {});
   const sent: StartRequest[] = [];
   // Each call of the flow goes through the guard, as each call of api.ts does.
-  const wrap = <A extends unknown[], T>(name: string, call: (...given: A) => Promise<T>, again = true) =>
-    (...given: A) => session.guard(async () => (asked.push(name), call(...given)), { signal: given.at(-1) as AbortSignal, again });
+  const wrap = <A extends unknown[], T>(name: string, call: (...given: A) => Promise<T>) =>
+    (...given: A) => session.guard(async () => (asked.push(name), call(...given)), {
+      signal: given.at(-1) as AbortSignal,
+      onPause: name === "startRun" ? "finish" : name === "createProject" ? "stop" : "again",
+    });
   const inner: FlowApi = {
     createProject: async () => structuredClone(report.project),
     getSizes: async () => structuredClone(report.sizes),
@@ -432,7 +435,7 @@ function tab(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = [], others:
   };
   const naps: (() => void)[] = [];
   const guarded = Object.fromEntries(
-    Object.entries(inner).map(([name, call]) => [name, wrap(name, call as (...given: unknown[]) => Promise<unknown>, !/^(create|start)/.test(name))]),
+    Object.entries(inner).map(([name, call]) => [name, wrap(name, call as (...given: unknown[]) => Promise<unknown>)]),
   ) as unknown as FlowApi;
   const control = createFlow(guarded, (_, signal) => new Promise((done) => (naps.push(done), signal.addEventListener("abort", () => done()))));
   const session = createSession({
@@ -740,10 +743,10 @@ test("an answer that comes after the sign-in changed is never shown", async () =
 test("what was asked for one person is not sent or answered for the next, also when nobody cuts it off", async () => {
   const page = await withReport();
   const late = Promise.withResolvers<string>();
-  const sent = page.session.guard(() => late.promise, { again: false });
+  const sent = page.session.guard(() => late.promise, { onPause: "finish" });
   await settle();
   page.session.hide("hidden");
-  const waiting = page.session.guard(async () => assert.fail("it was sent"), { again: true });
+  const waiting = page.session.guard(async () => assert.fail("it was sent"), { onPause: "again" });
   page.session.heard({ mark: "b" });
   page.says.push(page.good("b"));
   const both = Promise.all([sent, waiting].map((call) => assert.rejects(call, { name: "AbortError" })));
@@ -788,6 +791,21 @@ test("a start that was sent before the page was hidden is not lost, sent twice o
   await settle();
   assert.equal(at(page.control, "report").runId, "r1");
   assert.equal(starts, 1);
+  assert.deepEqual(page.asked.slice(-2), ["getSizes", "getRun"]); // all that is shown was read after Resume
+
+  // No answer came, so nobody knows. It says so, and never starts another by itself.
+  const lost = Promise.withResolvers<Run>();
+  const unsure = tab({ startRun: () => (starts++, lost.promise) });
+  await unsure.session.open();
+  await unsure.control.readProject("An app");
+  void unsure.control.startRun();
+  await settle();
+  unsure.session.hide("hidden");
+  lost.reject(new TypeError("Failed to fetch"));
+  await settle();
+  await unsure.session.open();
+  await unsure.pass(20_000);
+  assert.deepEqual([at(unsure.control, "setup").unsure, at(unsure.control, "setup").starting, starts], [true, false, 2]);
 
   // For another person its answer is thrown away.
   const other = Promise.withResolvers<Run>();
@@ -804,13 +822,75 @@ test("a start that was sent before the page was hidden is not lost, sent twice o
   assert.deepEqual(gone.control.get(), { step: "start" });
 });
 
+test("reading a project stops when the page is hidden, and its late answer is not kept", async () => {
+  const late = Promise.withResolvers<Report["project"]>();
+  const page = tab({ createProject: () => late.promise });
+  await page.session.open();
+  page.control.write("An app");
+  void page.control.readProject("An app");
+  await settle();
+  page.session.hide("hidden");
+  late.resolve(report.project);
+  await settle();
+  assert.match(at(page.control, "start").error!, /paused before that was done/); // so already before Resume
+  page.asked.length = 0;
+  await page.session.open();
+  await settle();
+  assert.deepEqual([page.asked, page.control.draft()], [["check"], "An app"]);
+});
+
+test("a token that ran out hides everything and keeps it. That is no sign-out", async () => {
+  for (const [over, why, draft] of [["a", "unchecked", "A's draft"], ["b", "signed out", ""]]) {
+    const page = await withReport();
+    page.control.write("A's draft");
+    page.says.push(Object.assign(problem(401, "Sign in first"), { over }));
+    await page.pass(30_000);
+    assert.deepEqual([page.why(), page.control.draft()], [why, draft]);
+    assert.equal(page.told.length, over === "a" ? 1 : 2);
+    await page.session.open();
+    assert.equal(page.control.get().step, over === "a" ? "report" : "start");
+  }
+});
+
+test("tabs that all hear each other end after one word from each", async () => {
+  const all: { heard(m: Message): void }[] = [];
+  const pages = [await withReport({}, [], all), await withReport({}, [], all), await withReport({}, [], all)];
+  let heard = 0;
+  all.push(...pages.map(({ session }) => ({ heard: (m: Message) => (heard++, session.heard(m)) })));
+  pages[0].says.push(problem(401, "Sign in again"));
+  await pages[0].pass(30_000);
+  assert.deepEqual([heard, pages.map((p) => p.why())], [3, ["signed out", "changed", "changed"]]);
+  for (const page of pages) {
+    page.says.push(page.good("b"));
+    await page.session.open();
+  }
+  await settle();
+  assert.deepEqual([heard, pages.map((p) => p.why())], [12, ["open", "open", "open"]]);
+});
+
+test("looking at the clock before each frame changes nothing on the page until it must", async () => {
+  const page = await withReport();
+  let changes = 0;
+  page.session.subscribe(() => changes++);
+  page.control.subscribe(() => changes++);
+  for (let frame = 1; frame < 5 * 60 * 60; frame++) {
+    page.clock.now += 1000 / 60;
+    page.session.tick();
+    if (frame % 60 === 0) await settle();
+  }
+  assert.deepEqual([changes, page.asked.length, page.session.isWatched()], [0, 9, true]);
+  page.clock.now += 1000;
+  page.session.tick();
+  assert.deepEqual([changes, page.why(), page.session.isWatched()], [1, "idle", false]); // and the frames end
+});
+
 test("every call says which sign-in it is for, and none leaves a hidden page", async () => {
   const real = globalThis.fetch;
   const seen: [string, unknown, Record<string, unknown>][] = [];
   globalThis.fetch = async (url, init) => {
     const sent = init?.body ? JSON.parse(String(init.body)) : {};
     seen.push([String(url), (init?.headers as Record<string, string>)["x-session-mark"], sent]);
-    return Response.json({});
+    return Response.json({ id: "r9", events: [], cost_usd: 1 });
   };
   const page = tab();
   await page.session.open();
@@ -822,8 +902,11 @@ test("every call says which sign-in it is for, and none leaves a hidden page", a
     await getHints("r1", inputs, report.sizes, 0);
     assert.deepEqual(seen.map(([url, mark]) => [url, mark]), [["/api/runs/r1", "a"], ["/api/decide", "a"], ["/api/decide", "a"]]);
     const [, first, hints] = seen.map(([, , sent]) => sent);
-    assert.deepEqual(hints, { ...first, hints: { sizes: report.sizes, page: 0 } });
+    assert.deepEqual(hints, { ...first, turn: Number(first.turn) + 1, hints: { sizes: report.sizes, page: 0 } });
     assert.match(String(first.tab), /^[0-9a-f-]{36}$/);
+    // Of an accepted start only its id is kept.
+    assert.deepEqual(await startRun({} as StartRequest), { id: "r9" });
+    seen.pop();
     page.control.write("a draft");
     page.session.hide("hidden");
     const stop = new AbortController();

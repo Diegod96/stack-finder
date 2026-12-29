@@ -54,7 +54,7 @@ __all__ = ["world"]  # a fixture
 
 SIZES = [size.model_dump(mode="json") for size in sample_report().sizes]
 SIZE = SIZES[0]
-HINTS = {"size": SIZE, "tab": "tab-one-0001", "hints": {"sizes": SIZES}}
+HINTS = {"size": SIZE, "tab": "tab-one-0001", "turn": 1, "hints": {"sizes": SIZES}}
 DESCRIPTION = {"kind": "description", "text": "A Postgres app"}
 type Call = tuple[str, str, dict[str, Any] | None]
 

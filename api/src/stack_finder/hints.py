@@ -34,6 +34,7 @@ type _Person = tuple[str, str]  # issuer, subject
 @dataclass
 class _Tab:
     generation: int
+    turn: int
     used: float
     # The last answer, as whether anything fits decides if there is a hint about the budget.
     edit: DecideRequest | None = None
@@ -59,19 +60,19 @@ def _tab_of(who: Principal, request: DecideRequest) -> _Tab | None:
 
 def newest(who: Principal, request: DecideRequest) -> int:
     """Gives this call the next number. What the same tab asked earlier about the report is old
-    from now on. Call it before anything can wait, so that they get their numbers as they come."""
-    if request.tab is None:
+    from now on, also what has yet to come: calls can pass each other on the way, and only the
+    page knows their order. Call this before anything can wait."""
+    if request.tab is None or request.turn is None:
         return 0
     now = time.monotonic()
     for old in [key for key, tab in _tabs.items() if now - tab.used >= A_TAB_IS_KEPT_S]:
         del _tabs[old]
     tab = _tab_of(who, request)
-    if tab and tab.edit and request.hints and not _is_about(request, tab.edit):
-        # It came late, after the answer to a newer edit, and must not stop the hints of that one.
+    if tab and request.turn < tab.turn:
         raise _old()
     if tab is None:
-        tab = _tabs[_key(who, request)] = _Tab(0, now)
-    tab.generation, tab.used = next(_generations), now
+        tab = _tabs[_key(who, request)] = _Tab(0, 0, now)
+    tab.generation, tab.turn, tab.used = next(_generations), request.turn, now
     return tab.generation
 
 
@@ -80,7 +81,7 @@ def _old() -> HTTPException:
 
 
 def _is_about(request: DecideRequest, edit: DecideRequest) -> bool:
-    return edit == request.model_copy(update={"hints": None})
+    return edit == request.model_copy(update={"hints": None, "turn": edit.turn})
 
 
 def check_newest(who: Principal, request: DecideRequest, generation: int) -> None:
@@ -160,7 +161,7 @@ def variants(
     found: list[Variant] = []
 
     def add(kind: Kind, about: str, **change: object) -> None:
-        plain = {"tab": None, "hints": None}
+        plain = {"tab": None, "turn": None, "hints": None}
         found.append(Variant(kind, about, request.model_copy(update=plain | change)))
 
     def answered(new: list[NeedEdit]) -> list[NeedEdit]:

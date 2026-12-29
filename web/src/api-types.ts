@@ -323,6 +323,11 @@ export interface components {
              * @description A random name for one open page. Its newest call stops the hints before it
              */
             tab?: string | null;
+            /**
+             * Turn
+             * @description Which call of that page this is. One that comes after a later one is refused
+             */
+            turn?: number | null;
             /** @description Answer with Hints about this same edit instead */
             hints?: components["schemas"]["HintRequest"] | null;
         };

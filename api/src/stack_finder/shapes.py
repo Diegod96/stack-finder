@@ -871,14 +871,20 @@ class DecideRequest(Shape):
         pattern=r"^[A-Za-z0-9-]{8,64}$",
         description="A random name for one open page. Its newest call stops the hints before it",
     )
+    turn: int | None = Field(
+        default=None,
+        ge=0,
+        le=2**53 - 1,
+        description="Which call of that page this is. One that comes after a later one is refused",
+    )
     hints: HintRequest | None = Field(
         default=None, description="Answer with Hints about this same edit instead"
     )
 
     @model_validator(mode="after")
     def _hints_are_for_a_tab(self) -> Self:
-        if self.hints and self.tab is None:
-            raise ValueError("hints need a tab")
+        if (self.tab is None) != (self.turn is None) or (self.hints and self.tab is None):
+            raise ValueError("hints need a tab and its turn, and those two go together")
         return self
 
 

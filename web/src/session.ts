@@ -41,10 +41,12 @@ export type Env = {
 /** Between the tabs of one browser. A made-up one can only make a tab forget. */
 export type Message = { mark: string } | { over: string };
 
-/** Runs one call to the API. `again`: it changes nothing, so it can be cut off and sent again. */
+/** Runs one call to the API. When the page is paused before its answer is there, that answer is never
+ *  kept: `again` sends it once more after Resume, for what changes nothing, and `stop` fails. Only
+ *  `finish` waits for it and hands it over after Resume, so it must hold no more than an id. */
 export type Guard = <T>(
   work: (mark: string | undefined, signal: AbortSignal) => Promise<T>,
-  about: { signal?: AbortSignal; again: boolean },
+  about: { signal?: AbortSignal; onPause: "again" | "stop" | "finish" },
 ) => Promise<T>;
 
 /** What this tab kept for any other sign-in, and from before it was said for which one. */
@@ -103,9 +105,16 @@ export function createSession(env: Env) {
     pause(why);
   }
 
+  /** A token that only ran out is no sign-out: the browser may get the next one. It hides, and keeps. */
+  function lost(error: unknown): Why | undefined {
+    const { status = 0, over } = error as { status?: number; over?: string };
+    return over && (!mark || over === mark) ? undefined : LOST[status];
+  }
+
   function failed(error: unknown) {
-    const { status = 0, at } = error as { status?: number; at?: number };
-    if (LOST[status]) lose(LOST[status]);
+    const { status, at } = error as { status?: number; at?: number };
+    const why = lost(error);
+    if (why) lose(why);
     else pause(status === 503 ? "capacity" : "unchecked", at);
   }
 
@@ -170,9 +179,13 @@ export function createSession(env: Env) {
     while (!mayAsk); // it can be hidden in the moment between the two
   }
 
+  function stillWanted(mine: number, signal?: AbortSignal) {
+    if (signal?.aborted || mine !== generation) throw new DOMException("No longer wanted", "AbortError");
+  }
+
   async function soon(mine: number, signal?: AbortSignal) {
     for (;;) {
-      if (signal?.aborted || mine !== generation) throw new DOMException("No longer wanted", "AbortError");
+      stillWanted(mine, signal);
       if (mayAsk && isFresh()) return;
       if (mayAsk) await renew();
       else
@@ -184,25 +197,27 @@ export function createSession(env: Env) {
     }
   }
 
-  const guard: Guard = async (work, { signal, again }) => {
+  const guard: Guard = async (work, { signal, onPause }) => {
     const mine = generation;
     for (;;) {
       await allowed(mine, signal);
-      const ends = [end.signal, ...(signal ? [signal] : []), ...(again ? [cut.signal] : [])];
-      const over = again ? cut.signal : undefined;
+      const over = cut.signal;
+      const ends = [end.signal, ...(signal ? [signal] : []), ...(onPause === "finish" ? [] : [over])];
       try {
         const found = await work(mark, AbortSignal.any(ends));
-        // One that was sent once stays unseen until it may be shown. It can hold the only run id.
-        await allowed(mine, signal);
-        if (over?.aborted) continue; // it came too late
-        return found;
+        if (onPause === "finish") await allowed(mine, signal);
+        else if (!over.aborted && !isFresh()) await renew();
+        stillWanted(mine, signal);
+        if (onPause === "finish" || !over.aborted) return found;
       } catch (error) {
-        const { status = 0 } = error as { status?: number };
-        if (mine === generation && !signal?.aborted && LOST[status]) lose(LOST[status]);
-        if (over?.aborted && mine === generation && !signal?.aborted) continue;
-        if (!over?.aborted) await allowed(mine, signal); // a refusal can tell something too
-        throw error;
+        stillWanted(mine, signal);
+        // A refusal of any call tells as much as one of a check.
+        if (LOST[(error as { status?: number }).status ?? 0]) failed(error);
+        if (onPause === "finish") await allowed(mine, signal);
+        stillWanted(mine, signal);
+        if (onPause === "finish" || !over.aborted) throw error;
       }
+      if (onPause === "stop") throw new Error("Viewing was paused before that was done.");
     }
   };
 

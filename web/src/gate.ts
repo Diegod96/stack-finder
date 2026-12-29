@@ -5,6 +5,7 @@ const MOST_QUERY = 8192;
 export const MOST_BODY = 131_072;
 const MOST_TOKEN = 4096;
 export const MARK = "x-session-mark";
+export const OVER = "x-session-over";
 
 // The only calls that exist for a browser, spelled exactly like this.
 const ROUTES: Record<string, RegExp> = {
@@ -23,9 +24,12 @@ type Settings = {
 
 export class Refused extends Error {
   status: number;
-  constructor(status: number, detail: string) {
+  /** Whose token it was, when only its time is over. The browser may just not have the next one yet. */
+  over?: string;
+  constructor(status: number, detail: string, over?: string) {
     super(detail);
     this.status = status;
+    this.over = over;
   }
 }
 
@@ -69,15 +73,18 @@ function markOf(token: string, { apiToken }: Settings): string {
 export function admit(request: Request): { token: string; settings: Settings } {
   const settings = readSettings();
   const token = sessionCookie(request.headers.get("cookie") ?? "");
-  if (!token || !valid(token, settings)) throw new Refused(401, "Sign in first");
+  const good = token && valid(token, settings);
+  if (!good) throw new Refused(401, "Sign in first");
+  if (good === "over") throw new Refused(401, "Sign in first", markOf(token, settings));
   return { token, settings };
 }
 
 export function refusal(error: unknown): Response {
-  const { status, message } = error instanceof Refused ? error : new Refused(500, "Something went wrong");
+  const { status, message, over } = error instanceof Refused ? error : new Refused(500, "Something went wrong");
   const headers = new Headers({ "cache-control": "no-store" });
   // Nobody is signed in, so what the last person kept in this browser goes, also when no script runs.
-  if (status === 401) headers.set("clear-site-data", '"storage"');
+  if (over) headers.set(OVER, over);
+  else if (status === 401) headers.set("clear-site-data", '"storage"');
   return Response.json({ detail: message }, { status, headers });
 }
 
@@ -110,7 +117,7 @@ function sessionCookie(cookies: string): string | undefined {
   return found.length === 1 ? found[0].slice(name.length) : undefined; // two could be read two ways
 }
 
-function valid(token: string, { key, issuer, audience, origin }: Settings): boolean {
+function valid(token: string, { key, issuer, audience, origin }: Settings): boolean | "over" {
   if (token.length > MOST_TOKEN || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return false;
   const [head, body, signature] = token.split(".");
   try {
@@ -122,7 +129,7 @@ function valid(token: string, { key, issuer, audience, origin }: Settings): bool
     const claims = json(body);
     const { iss, aud, azp, sub, sid, sts, exp, nbf, iat } = claims;
     const now = Date.now() / 1000;
-    return (
+    const ours =
       claims.v === 2 &&
       iss === issuer &&
       aud === audience &&
@@ -134,10 +141,9 @@ function valid(token: string, { key, issuer, audience, origin }: Settings): bool
         [undefined, "session", "session_token"].includes(kind as string),
       ) &&
       [exp, nbf, iat].every(Number.isFinite) &&
-      Number(exp) > now &&
       Number(nbf) <= now &&
-      Number(iat) <= now
-    );
+      Number(iat) <= now;
+    return ours && (Number(exp) > now || "over");
   } catch {
     return false;
   }
