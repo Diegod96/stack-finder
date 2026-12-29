@@ -9,6 +9,7 @@ The command runs as it does for an operator, in a process of its own, unless a t
 import asyncio
 import json
 import os
+import signal
 import sys
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
@@ -29,7 +30,7 @@ from stack_finder import auth, deletion, hints, projects, suppression, workflow
 from stack_finder.ai import claude, spending
 from stack_finder.auth import Principal
 from stack_finder.db import Conn, connect, migrate
-from stack_finder.deletion import OF_A_MEMBER, OF_A_RUN, Member, NotFinished, Refused
+from stack_finder.deletion import OF_A_MEMBER, OF_A_RUN, Disputed, Member, NotFinished, Refused
 from stack_finder.shapes import ProjectSource
 from stack_finder.suppression import Deletion, Ledger, read_ledger
 from stack_finder.workflow import runs
@@ -38,7 +39,7 @@ from .ai.conftest import message
 from .conftest import make_ledger, own_database, save_project, url_of
 from .people import A_ID, B_ID, A, B, C, acting_as, token
 from .test_access import DESCRIPTION, SIZE, Clock, calls, clock, statuses, until
-from .workflow.conftest import COST, World, body, request, world, yes
+from .workflow.conftest import COST, OLD_REPORTS, World, body, request, world, yes
 
 __all__ = ["clock", "world"]  # fixtures
 
@@ -58,13 +59,24 @@ def database(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", db_url)
 
 
-async def command(url: str, name: str, said: object = None) -> tuple[int, dict[str, Any]]:
-    """The real one. It is given nothing that it does not need, and says nothing about anyone."""
+IMPATIENT = """
+from stack_finder import __main__, deletion
+deletion.A_LOCK_MAY_TAKE_S = deletion.RUNS_MAY_TAKE_S = 0.5
+__main__.main()
+"""
+
+
+async def command(
+    url: str, name: str, said: object = None, *, impatient: bool = False, stop: Any = None
+) -> tuple[int, dict[str, Any]]:
+    """The real one. It is given nothing that it does not need, and says nothing about anyone.
+    Someone presses Ctrl-C when `stop` is over."""
     env = {n: os.environ[n] for n in ("PATH", "HOME", "DELETION_LEDGER") if n in os.environ}
     if not url:
         env["DATABASE_URL"] = os.environ["DATABASE_URL"]
     process = await asyncio.create_subprocess_exec(
-        *(sys.executable, "-m", "stack_finder", "deletion", name),
+        *(sys.executable, *(("-c", IMPATIENT) if impatient else ("-m", "stack_finder"))),
+        *("deletion", name),
         env=env | {"DELETION_DATABASE_URL": url},
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -72,7 +84,11 @@ async def command(url: str, name: str, said: object = None) -> tuple[int, dict[s
     )
     told = said if isinstance(said, str) else json.dumps(said)
     async with asyncio.timeout(60):
-        out, err = await process.communicate(told.encode())
+        talking = asyncio.create_task(process.communicate(told.encode()))
+        if stop:
+            await stop
+            process.send_signal(signal.SIGINT)
+        out, err = await talking
     assert not err, err.decode()
     assert process.returncode is not None
     text = out.decode()
@@ -186,8 +202,7 @@ async def fill(url: str) -> tuple[str, str]:
             alter table reports drop constraint belongs_to_its_run;
             insert into projects (id, project) values ('old', '{"id": "old"}');
             insert into runs (id, request, status) values ('old', '{}', 'done');
-            insert into reports values ('old', 'old', '{}'), ('detached', null, '{}'),
-                ('cut-off', null, '"MARKER-OF-A"');  -- which does say whose it is, by its id
+            insert into reports values ('old', 'old', '{}'), ('detached', null, '{}');
             insert into checkpoint_blobs values ('nobody', '', 'c', '1', 'null', 'x');
             alter table projects enable trigger user;
             alter table runs enable trigger user;
@@ -264,11 +279,12 @@ async def test_all_of_one_member_goes_and_nothing_else(
 
     code, said = await command(db_url, "delete", WHO_A)
     counted = said["would_delete"]
+    assert said["disputed_reports"] == 0
     assert code == 2 and rows(db_url) == before and ledger.read_text() == untouched
     said = await delete_a(db_url)
     assert said["deleted"] == counted
     assert {name: n for name, n in counted.items() if "checkpoint" not in name} == {
-        "reports": 2,
+        "reports": 1,
         "run_events": counted["run_events"],
         "ai_calls": 8,
         "spend_limits": 2,
@@ -319,6 +335,86 @@ async def test_all_of_one_member_goes_and_nothing_else(
     again = await start_for(db_url, B, B_ID, "p-b", OTHERS)
     await until_ended(db_url, again)
     assert await in_as(B, f"/api/reports/{again}") == 200
+
+
+def add_report(url: str, row_id: str, run_id: str | None, inside: str, project_id: str) -> None:
+    """As it could be from before anything had an owner."""
+    report = {"id": inside, "project": {"id": project_id, "name": THEIRS}}
+    with psycopg.connect(url) as conn:
+        conn.execute("alter table reports drop constraint belongs_to_its_run")
+        add = "insert into reports values (%s, %s, %s)"
+        conn.execute(add, [row_id, run_id, json.dumps(report)])
+        conn.execute(
+            "alter table reports add constraint belongs_to_its_run "
+            "check (run_id is not distinct from id) not valid"
+        )
+
+
+async def test_a_report_that_may_be_someone_elses_is_never_deleted(
+    db_url: str, world: World
+) -> None:
+    """Every kind, one after the other. A is kept out, and all of theirs stays."""
+    a, b = await fill(db_url)
+    names = {"r": "cut-off", "p1": "p-a"}
+    kinds: list[tuple[str, str | None, str, str]] = [
+        *((row, "r", inside, project) for row, inside, project in OLD_REPORTS),
+        *(("r", None, "r", "p2"), ("r", None, "r", "p1"), ("r", None, "", "")),
+        ("other", None, "r", "p1"),
+    ]
+    for row_id, run_id, inside, project_id in kinds:
+        row_id = names.get(row_id, row_id)
+        inside, project_id = names.get(inside, inside), names.get(project_id, project_id)
+        add_report(db_url, row_id, run_id and "cut-off", inside, project_id)
+        before = rows(db_url)
+        with pytest.raises(Disputed) as no:
+            await delete_here(db_url)
+        assert no.value.args == (1,)
+        after = rows(db_url)
+        assert {t for t in after if after[t] != before[t]} <= {"deletions", "members"}
+        assert await in_as(A) == 403 and await in_as(B, f"/api/reports/{b}") == 200
+        alter(db_url, "delete from reports where id = %s", row_id)
+    await delete_here(db_url)
+    assert names_a(db_url, a) == ["deletions"]
+
+
+async def test_a_person_settles_whose_it_is(
+    db_url: str, world: World, ledger: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Until then B notices nothing, and others can be deleted. The same again in a backup, though
+    the ledger says by then that A is gone."""
+    a, b = await fill(db_url)
+    add_report(db_url, "cut-off", None, "cut-off", "p-of-someone")
+    with restored(db_url) as url:
+        spent = spent_in_all(db_url)
+        _, said = await command(db_url, "delete", WHO_A)
+        assert said["disputed_reports"] == 1 and said["would_delete"]["reports"] == 1
+        code, said = await command(db_url, "delete", WHO_A | {"code": said["code"]})
+        assert code == 4 and said["kept_out"] == "yes" and said["disputed_reports"] == 1
+        async with acting_as(B) as client:
+            edit = {"report_id": b, "size": SIZE}
+            assert (await client.post("/api/decide", json=edit)).status_code == 200
+        assert await unfinished() == (200, [])
+        who_c = Member(owner_id=UUID(int=0xC), issuer=C.issuer, subject=C.subject)
+        said = await deletion.delete(db_url, who_c)
+        said = await deletion.delete(db_url, who_c.model_copy(update={"code": said["code"]}))
+        assert said["did"] == "deleted"
+        with pytest.raises(Refused, match="where it began"):
+            await deletion.replay(url, str(said["head"]))
+
+        settle = "delete from reports where id = 'cut-off'"  # by hand, with proof from elsewhere
+        alter(db_url, settle)
+        last = await delete_here(db_url)
+        assert names_a(db_url, a) == ["deletions"] and spent_in_all(db_url) == spent
+
+        before, text = rows(url), ledger.read_text()
+        code, said = await command(url, "replay", last["head"])
+        assert code == 4 and said["disputed_reports"] == 1 and "kept_out" not in said
+        assert rows(url) == before and ledger.read_text() == text
+        monkeypatch.setenv("DATABASE_URL", url)
+        assert await in_as(A) == await in_as(B) == 503
+        alter(url, settle)
+        await deletion.replay(url, last["head"])
+        assert await in_as(A) == 403 and await in_as(B, f"/api/reports/{b}") == 200
 
 
 async def test_an_empty_member_in_a_database_that_never_ran_anything(db_url: str) -> None:
@@ -610,6 +706,7 @@ async def test_a_fence_that_postgres_does_not_save(
     _, said = await command(db_url, "delete", WHO_A)
     code, said = await command(db_url, "delete", WHO_A | {"code": said["code"]})
     assert code == 3 and "made up" not in str(said) and rows(db_url) == before
+    assert said["kept_out"] == "unknown"
     assert await in_as(A) == await in_as(B) == 503 and (await unfinished())[0] == 503
     alter(db_url, "drop trigger no on deletions")
     code, said = await command(db_url, "delete", WHO_A)  # it was confirmed, so without a code
@@ -776,6 +873,96 @@ async def test_the_fence_waits_while_a_paid_call_is_sent_but_not_for_its_reply(
     with psycopg.connect(db_url) as conn:
         totals = conn.execute("select settled_calls, unresolved_calls from purged_charges")
         assert totals.fetchall() == [(1, 0) if then == "it is answered" else (0, 1)]
+
+
+LOSE_THE_ROW = """
+select pg_terminate_backend(pid) from pg_locks l join pg_database d on d.oid = l.database
+where d.datname = current_database() and relation = 'members'::regclass and mode = 'RowShareLock'
+"""
+
+
+async def test_the_fence_waits_for_a_paid_call_whose_row_is_no_longer_locked(
+    db_url: str, world: World, wire: Wire, ledger: Path
+) -> None:
+    """Not one byte is sent yet when the connection to Postgres is lost. So it could still be sent
+    after the fence."""
+    a = await start_for(db_url, A, A_ID, "p-a", THEIRS)
+    wire.go["connect"].set()
+    await wire.reached["write"].wait()
+    before = ledger.read_text()
+    with psycopg.connect(db_url) as conn:
+        assert conn.execute(LOSE_THE_ROW).fetchall() == [(True,)]
+    _, said = await command(db_url, "delete", WHO_A)
+    asks = WHO_A | {"code": said["code"]}
+    code, said = await command(db_url, "delete", asks, impatient=True)
+    assert not wire.sent and not rows(db_url)["deletions"] and ledger.read_text() == before
+    assert code == 3 and said["kept_out"] == "no" and "still being sent" in said["not_finished"]
+    assert await in_as(A) == await in_as(B) == 200
+    b = await start_for(db_url, B, B_ID, "p-b", OTHERS)  # which waits for the same wire, not for A
+
+    deleting = asyncio.create_task(command(db_url, "delete", asks))
+    waiting = "select from pg_locks where relation = 'members'::regclass and granted "
+    await until_there(db_url, waiting + "and mode = 'RowExclusiveLock'")
+    await asyncio.sleep(0.3)
+    assert not rows(db_url)["deletions"] and not wire.sent and await in_as(B) == 200
+    wire.go["write"].set()
+    await wire.reached["read"].wait()
+    await until_fenced(db_url)
+    sent = b"".join(wire.sent).count(b"POST ")
+    assert await in_as(A) == 403
+    wire.go["read"].set()
+    code, said = await deleting
+    assert code == 0 and said["kept_out"] == "yes" and said["deleted"]["ai_calls"] == 1
+    await until_ended(db_url, b)
+    # A's one, which began before the fence, and B's three
+    assert sent <= 2 and b"".join(wire.sent).count(b"POST ") == 4
+    assert names_a(db_url, a) == ["deletions"] and await in_as(B, f"/api/reports/{b}") == 200
+    left = [
+        p.name
+        for p in ledger.parent.iterdir()
+        if suppression.person_of(A.issuer, A.subject) in p.name
+    ]
+    assert not left
+
+
+@pytest.mark.parametrize("why", ["it takes too long", "someone stops it"])
+@pytest.mark.parametrize("where", ["write", "read"])
+async def test_the_command_says_whether_they_are_kept_out(
+    where: str, why: str, db_url: str, world: World, wire: Wire, ledger: Path
+) -> None:
+    """Not while the request is on its way out. Yes while only its reply is waited for."""
+    a = await start_for(db_url, A, A_ID, "p-a", THEIRS)
+    wire.go["connect"].set()
+    if where == "read":
+        wire.go["write"].set()
+    await wire.reached[where].wait()
+    _, said = await command(db_url, "delete", WHO_A)
+    asks, before = WHO_A | {"code": said["code"]}, ledger.read_text()
+    stop = until_blocked(db_url) if where == "write" else until_noted(ledger)
+    if why == "it takes too long":
+        stop.close()
+        code, said = await command(db_url, "delete", asks, impatient=True)
+    else:
+        code, said = await command(db_url, "delete", asks, stop=stop)
+    assert code == 3 and said["next"] == "Repeat the same command"
+    if where == "write":
+        assert said["kept_out"] == "no" and "seconds_until_kept_out" not in said
+        assert ledger.read_text() == before and not rows(db_url)["deletions"]
+        assert await in_as(A) == 200
+    else:
+        assert said["kept_out"] == "yes" and said["seconds_until_kept_out"] < 30
+        assert await in_as(A) == 403
+        code, said = await command(db_url, "delete", WHO_A, impatient=True)
+        assert code == 3 and said["kept_out"] == "yes" and "seconds_until_kept_out" not in said
+    assert await in_as(B) == 200
+    for go in wire.go.values():
+        go.set()
+    code, said = await command(db_url, "delete", asks)
+    assert code == 0 and said["kept_out"] == "yes" and names_a(db_url, a) == ["deletions"]
+
+
+async def until_noted(ledger: Path) -> None:
+    await until(lambda: any(d.fenced for d in read_ledger().deletions))
 
 
 async def test_a_run_that_stays_at_work_ends_the_command_but_not_the_fence(
@@ -1325,7 +1512,7 @@ async def test_a_backup_is_shut_until_all_deletions_are_replayed(
 
     code, said = await command(url, "replay", last["head"])
     assert code == 0 and said["deletions"] == 1 and said["head"] == last["head"], said
-    assert said["deleted"]["runs"] == 2 and said["deleted"]["reports"] == 2
+    assert said["deleted"]["runs"] == 2 and said["deleted"]["reports"] == 1
     assert names_a(url, a) == ["deletions"]
     # What A spent after the backup is in the totals too.
     assert rows(url)["purged_charges"] == rows(db_url)["purged_charges"]
@@ -1518,7 +1705,7 @@ async def test_an_older_backup_cannot_end_a_deletion_that_was_cut_off(
         if when != "before the fence is saved":  # then it is known that this is an older copy
             known = read_ledger().model_copy(deep=True)
             make_ledger(url, ledger)  # as if it were in the same place
-            known.databases += read_ledger().databases
+            [known.deletions[0].began_in] = known.databases = read_ledger().databases
             ledger.write_text(known.model_dump_json())
             code, said = await command(url, "delete", WHO_A)
             assert code == 1 and "newer copy" in said["refused"] and rows(url) == before
@@ -1532,6 +1719,49 @@ async def test_an_older_backup_cannot_end_a_deletion_that_was_cut_off(
         assert totals == rows(db_url)["purged_charges"] and any("0,0,1,0.4" in t for t in totals)
         assert names_a(url, a) == ["deletions"]
         assert await in_as(A) == 403 and await in_as(B, f"/api/reports/{b}") == 200
+
+
+@pytest.mark.parametrize("when", ["before the fence is saved", "before the fence is noted"])
+async def test_a_copy_that_was_opened_before_cannot_end_it_either(
+    when: str, db_url: str, world: World, ledger: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ledger knows both databases by then. The second has less of what A spent."""
+    a, b = await fill(db_url)
+    with restored(db_url) as url:
+        assert (await command(url, "replay", Ledger().head()))[0] == 0
+        assert len(read_ledger().databases) == 2
+        later = await start_for(db_url, A, A_ID, "p-a", THEIRS)
+        await until_ended(db_url, later)
+        alter(
+            db_url,
+            "insert into ai_calls (scope, purpose, model, estimate_usd) values (%s, 'x', 'y', 0.4)",
+            later,
+        )
+        spent = spent_in_all(db_url)
+        assert spent > spent_in_all(url)
+        with pytest.MonkeyPatch.context() as patch, pytest.raises(Cut):
+            cut_at(when, patch)
+            await delete_here(db_url)
+        monkeypatch.setenv("DATABASE_URL", url)
+        monkeypatch.setattr(auth, "REQUESTS_PER_MINUTE", 10_000)
+        monkeypatch.setattr(suppression, "LOOK_AGAIN_S", ())
+        before, text = rows(url), ledger.read_text()
+        for name, said in (("delete", WHO_A), ("replay", read_ledger().head())):
+            code, answer = await command(url, name, said)
+            assert code == 1 and "where it began" in answer["refused"]
+        assert rows(url) == before and ledger.read_text() == text
+        await all_is_shut(url, world, a, b)
+
+        code, last = await command(db_url, "delete", WHO_A)
+        assert code == 0 and spent_in_all(db_url) == spent
+        assert (await command(url, "replay", last["head"]))[0] == 0
+        assert (await command(db_url, "replay", last["head"]))[0] == 0
+        [totals, others] = [rows(u)["purged_charges"] for u in (db_url, url)]
+        assert totals == others and any(",y,0,0,1,0.4" in t for t in totals)
+        for u in (url, db_url):
+            monkeypatch.setenv("DATABASE_URL", u)
+            assert spent_in_all(u) == spent and names_a(u, a) == ["deletions"]
+            assert await in_as(A) == 403 and await in_as(B, f"/api/reports/{b}") == 200
 
 
 async def test_a_backup_from_the_middle_of_a_deletion(
@@ -1564,7 +1794,9 @@ async def test_a_moment_between_the_ledger_and_the_database_is_waited_out(
     ready = ledger.read_text()
     person = "0" * 64
     began = read_ledger().model_copy(deep=True)
-    began.deletions.append(Deletion(owner_id=uuid4(), person=person, started_at=datetime.now(UTC)))
+    began.deletions.append(
+        Deletion(owner_id=uuid4(), person=person, began_in="", started_at=datetime.now(UTC))
+    )
     ledger.write_text(began.model_dump_json())
     asking = asyncio.create_task(in_as(B))
     await asyncio.sleep(0.1)
@@ -1650,7 +1882,8 @@ async def test_a_backup_from_before_there_were_deletions(old_url: str) -> None:
 def test_what_is_saved_can_be_read_again(ledger: Path) -> None:
     full = Ledger.model_validate_json(
         '{"databases": ["d"], "deletions": [{"owner_id": "00000000-0000-0000-0000-00000000000a", '
-        '"person": "p", "started_at": "2026-01-01T00:00:00Z", "finished_at": null}], "charges": '
+        '"person": "p", "began_in": "d", "started_at": "2026-01-01T00:00:00Z", '
+        '"finished_at": null}], "charges": '
         '[{"day": "2026-01-01", "model": "m", "settled_calls": 1, "settled_usd": "0.0100", '
         '"unresolved_calls": 0, "unresolved_usd": "0"}]}'
     )

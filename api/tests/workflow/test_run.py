@@ -32,6 +32,7 @@ from ..conftest import save_project, start
 from ..people import A_ID, C_ID, STRANGER, A, B, C, acting_as, headers
 from .conftest import (
     COST,
+    OLD_REPORTS,
     World,
     body,
     finished,
@@ -595,10 +596,7 @@ async def test_nobody_else_gets_anything_even_with_every_id(
         assert {status for status, _ in await ask(calls("p1", run.id))} == {403}
 
 
-@pytest.mark.parametrize(
-    ("row_id", "report_id", "project_id"),
-    [("other", "r", "p1"), ("other", "other", "p1"), ("r", "other", "p1"), ("r", "r", "p2")],
-)
+@pytest.mark.parametrize(("row_id", "report_id", "project_id"), OLD_REPORTS)
 async def test_an_old_report_about_something_else_stays_closed(
     old_url: str,
     monkeypatch: pytest.MonkeyPatch,

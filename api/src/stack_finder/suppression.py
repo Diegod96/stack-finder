@@ -7,6 +7,7 @@ has made them the same again.
 """
 
 import asyncio
+import fcntl
 import logging
 import os
 import stat
@@ -15,7 +16,7 @@ from decimal import Decimal
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -64,6 +65,8 @@ class Deletion(_Strict):
     owner_id: UUID
     person: str
     """The sha256 of who they are, so they are known again under another id."""
+    began_in: str
+    """The database, as in `databases`. Only there is all that they spent, so only there it ends."""
     started_at: datetime
     fenced: bool = False
     """Whether the database is known to have saved its row. If that row is not there, it is an older
@@ -102,6 +105,38 @@ def ledger_path() -> Path:
     if not path:
         raise NoLedger("DELETION_LEDGER is not set")
     return Path(path)
+
+
+def person_of(issuer: str, subject: str) -> str:
+    return sha256(f"{issuer}\n{subject}".encode()).hexdigest()  # as in 0009
+
+
+def open_sending_lock(person: str) -> IO[str]:
+    """A file beside the ledger. Each paid request of theirs shares its lock while it leaves this
+    machine, and the command that keeps them out must have it alone. Unlike a lock in Postgres it
+    does not end with a connection. ponytail: only for processes on one machine with the same
+    ledger. More machines need something that the provider itself checks."""
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+    try:
+        return open(f"{ledger_path()}.{person}", opener=lambda path, _: os.open(path, flags, 0o600))
+    except OSError:
+        raise NoLedger("The folder of the ledger cannot be used") from None
+
+
+def share_sending_lock(person: str) -> IO[str]:
+    """Look whether they are a member after this, and close it once all is sent. 503 at once while
+    it is taken, or when nobody can tell."""
+    try:
+        lock = open_sending_lock(person)
+    except NoLedger as error:
+        log.error("nothing can be sent: %s", broke(error))
+        raise HTTPException(503, "Try again.") from None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        raise HTTPException(503, "Try again.") from None
+    return lock
 
 
 def read_ledger() -> Ledger:

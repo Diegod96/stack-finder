@@ -74,7 +74,7 @@ make clean   # delete this checkout's database, containers and images
 
 Only at the command line, by an operator, never through the page or the API. The API can go on meanwhile. It has two settings:
 
-- `DELETION_LEDGER`: a private file (mode 600) outside the database that lists every deletion. The API reads it before it shows, resumes or pays for anything, and answers 503 without it. Never put it in the same backup as the database. Always use the newest copy.
+- `DELETION_LEDGER`: a private file (mode 600) outside the database that lists every deletion. The API reads it before it shows, resumes or pays for anything, and answers 503 without it. Never put it in the same backup as the database. Always use the newest copy. The API and the command must use the same file on the same machine, and both must be able to make files beside it: one for each member while something is paid for them. Without that nothing is paid for.
 - `DELETION_DATABASE_URL`: a database role for this only. `deletion grants NAME` prints what it needs. It never falls back to `DATABASE_URL`. The first run makes tables of its own, so give the rights again after it. Until then the command says what is missing and changes nothing.
 
 ```
@@ -87,10 +87,29 @@ stack-finder deletion replay < head    # in a restored backup
 `who` is a private file with `{"owner_id": …, "issuer": …, "subject": …, "code": …}`. All three must be one and the same member. They are not taken as arguments, because other programs can see those.
 
 - It keeps them out first, and that stays, whatever happens next. Then it deletes run by run. What was already asked of the AI is let finish, so its cost is known.
-- A paid request of theirs that is just leaving this machine is let go first, which takes 20 seconds at most. Once they are kept out, no new one begins. If the API hangs right there, the command gives up after 30 seconds and nothing has changed.
-- Exit code 3 means that it is not finished: run the same command again. After success it changes nothing.
+- A paid request of theirs that is just leaving this machine is let go first. Once they are kept out, no new one begins. This also holds when the API has lost its connection to the database, but only on one machine. "Leaving" ends when the system has taken the last byte. What the AI's provider does with it is not known here.
+- **They are not kept out from the moment the command starts.** Mostly it takes milliseconds, but there is no upper limit: it waits up to 30 seconds for each thing that is in the way, and may then give up. Look at the answer.
+- Start it in the database that is in use. It can only be finished there: another copy may not know all that was spent.
 - What stays is a row with a random id and a hash, and what their calls cost by day and model, without anyone's id. Rows from before anything had an owner are counted and left alone.
 - Keep the `head` of the last answer. It is how `replay` knows an old copy of the ledger.
+
+| Exit code | What it means | What to do |
+|---|---|---|
+| 0 | Done. Doing it again changes nothing | Keep the `head` |
+| 1 | Refused. This command changed nothing. An earlier one still counts | Read why |
+| 2 | Only counted | Look at the counts, and run it again with the code |
+| 3 | Not finished. `kept_out` says whether they are out by now | Run the same command again |
+| 4 | They are out, but some reports may be someone else's, so nothing was deleted | See below |
+
+After 3 or 4, `kept_out` is one of these:
+
+- `yes`: they are out, and that stays. Part of their data may still be there. `seconds_until_kept_out` is there if this command did it, counted from its start.
+- `no`: nothing has changed. **They can still sign in**, and what runs for them goes on.
+- `unknown`: it was cut off while this was being saved. Until you run it again, the API may refuse everyone.
+
+If the command was killed and said nothing, it is unknown too. Run it again.
+
+**Code 4** is about reports from before anything had an owner. They name one of the member's runs, but not everywhere, or name another project. The first answer counts them as `disputed_reports`. Nobody can open them, and nothing of the member is deleted while they are there. Others are not affected, and can be deleted too. A person must find out whose they are, with proof from outside the database. If they are the member's, delete just those reports by hand and run the command again. If not, or if nobody can tell, leave them: the member stays kept out and their data stays closed. No command decides this. `replay` says the same about a backup that still has them, before it changes anything.
 
 **To restore a backup**, restore it to a separate database, run `migrate`, then `replay`, and only then point the API at it. Until `replay` is done, the API, unfinished runs and the daily job all refuse to work there.
 

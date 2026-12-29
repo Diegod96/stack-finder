@@ -46,6 +46,14 @@ from stack_finder.sizes import SIZES
 from ..people import A_ID
 
 COST = Decimal("0.01")
+# Its own id, the id and the project inside it. Each names the run "r" of the project "p1", but the
+# three do not agree.
+OLD_REPORTS = [
+    ("other", "r", "p1"),
+    ("other", "other", "p1"),
+    ("r", "other", "p1"),
+    ("r", "r", "p2"),
+]
 
 
 def proof(url: str = "https://example.com") -> list[Evidence]:

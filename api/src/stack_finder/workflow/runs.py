@@ -23,7 +23,7 @@ from ..logs import broke
 from ..permission import NotAllowed, check_allowed, only_while
 from ..shapes import Report, Run, RunEvent, RunRequest
 from ..sizes import sizes_for
-from ..suppression import IS_MEMBER, check_open, when_open
+from ..suppression import IS_MEMBER, check_open, person_of, share_sending_lock, when_open
 from .steps import ENDED, STOPPED, CannotRun, State, Steps, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
@@ -397,7 +397,9 @@ async def _still_allowed(who: Principal, run_id: str, db_url: str) -> None:
 @asynccontextmanager
 async def _while_sending(who: Principal, run_id: str, db_url: str) -> AsyncIterator[None]:
     """The same check, with their row in `members` locked first and until this ends. Whoever deletes
-    or disables them needs that row. So either that is saved and this says no, or it waits."""
+    or disables them needs that row. So either that is saved and this says no, or it waits. Whoever
+    deletes them also needs the file, which stays locked when the connection to Postgres is lost.
+    """
     while True:
         with ExitStack() as held:
 
@@ -410,7 +412,8 @@ async def _while_sending(who: Principal, run_id: str, db_url: str) -> AsyncItera
                     "for share of m",
                     [run_id],
                 )
-                await _check_starter(conn, run_id, who)
+                held.enter_context(share_sending_lock(person_of(who.issuer, who.subject)))
+                await _check_starter(conn, run_id, who)  # only now, so it sees what came before
 
             try:
                 await check_access(who, look)

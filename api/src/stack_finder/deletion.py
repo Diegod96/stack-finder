@@ -13,12 +13,12 @@ import sys
 import time
 from collections import Counter
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import IO, Any
 from uuid import UUID
 
 from psycopg import sql
@@ -34,20 +34,26 @@ from .suppression import (
     Ledger,
     NoLedger,
     ledger_path,
+    open_sending_lock,
+    person_of,
     read_ledger,
 )
 
 # An AI call that was sent is let finish, so that its cost is known. It takes 180 at most, and the
 # run asks before the next one.
 RUNS_MAY_TAKE_S = 200
-# For any one lock. A request of theirs that began before has its connection for 15 at most, and a
-# paid one that is being sent has their row for 20 (permission.py).
+# For any one lock. A request of theirs that began before has its connection for 15 at most. A paid
+# one that is being sent has their row during its last check, which may ask Clerk, and while each of
+# its parts is written (permission.py). Mostly that is milliseconds, but nothing bounds the sum. So
+# this may be too short, and then they are not kept out yet.
 A_LOCK_MAY_TAKE_S = 30
 
 CHECKPOINTS = ("checkpoints", "checkpoint_writes", "checkpoint_blobs")  # of LangGraph, by run
 # In this order. Once the first has gone, no row in `reports` may still point at the run.
 OF_A_RUN = {
-    "reports": "run_id = %(id)s or (id = %(id)s and run_id is null)",
+    # As `get_report` in workflow/runs.py. See DISPUTED for the others.
+    "reports": "run_id = %(id)s and id = run_id and report ->> 'id' = run_id and "
+    "report #>> '{project,id}' = (select x.project_id from runs x where x.id = reports.run_id)",
     **dict.fromkeys(CHECKPOINTS, "thread_id = %(id)s"),
     "run_events": "run_id = %(id)s",
     "ai_calls": "scope = %(id)s",
@@ -60,6 +66,16 @@ OF_A_MEMBER = {
     "projects": "owner_id = %(id)s",
     "members": "id = %(id)s",
 }
+
+# Reports from before anything had an owner that name a run of theirs, in any place, but are not in
+# every place about that run and its project. Whose they are cannot be known here.
+DISPUTED = f"""
+with theirs as (select id from runs where owner_id = any(%(owners)s))
+select from reports where (
+    id in (select id from theirs) or run_id in (select id from theirs)
+    or (run_id is distinct from id and report ->> 'id' in (select id from theirs))
+) and ({OF_A_RUN["reports"].replace("%(id)s", "id")}) is not true
+"""
 
 # What the operator's role needs, and all it needs. `_check_rights` looks for the same.
 GRANTS = """\
@@ -81,7 +97,11 @@ class Refused(Exception):
 
 
 class NotFinished(Exception):
-    """They are kept out, but some of their data is still there. The command must be repeated."""
+    """Something took too long. The command must be repeated."""
+
+
+class Disputed(Exception):
+    """How many reports may be someone else's. Nothing was deleted, and a person must decide."""
 
 
 class Member(BaseModel):
@@ -117,16 +137,20 @@ async def new(url: str) -> Said:
     return {"did": "made an empty ledger", "head": ledger.head()}
 
 
-async def delete(url: str, who: Member) -> Said:
-    """Without the right code this only counts. Once it has begun, it goes on without one."""
+async def delete(url: str, who: Member, so_far: Said | None = None) -> Said:
+    """Without the right code this only counts. Once it has begun, it goes on without one. `so_far`
+    gets what is true at each moment, for when this is cut off."""
     began = time.monotonic()
+    so_far = {} if so_far is None else so_far
     with _alone():
         ledger = read_ledger().model_copy(deep=True)
+        person = person_of(who.issuer, who.subject)
+        known = next((d for d in ledger.deletions if d.owner_id == who.owner_id), None)
+        so_far["kept_out"] = "no" if known is None else "yes" if known.fenced else "unknown"
         async with _connected(url) as conn:
             await _check_rights(conn)
-            person = sha256(f"{who.issuer}\n{who.subject}".encode()).hexdigest()
-            known = next((d for d in ledger.deletions if d.owner_id == who.owner_id), None)
-            await _check_same(conn, ledger, may_miss=known)
+            here = await _identity(conn)
+            await _check_same(conn, here, ledger, may_miss=known)
             found = await conn.execute(
                 "select from members where id = %s and issuer = %s and subject = %s",
                 [who.owner_id, who.issuer, who.subject],
@@ -134,26 +158,52 @@ async def delete(url: str, who: Member) -> Said:
             if known.person != person if known else not found.rowcount:
                 raise Refused("There is no member with this owner id, issuer and subject")
             if known is None:
-                if any(d.finished_at is None for d in ledger.deletions):
-                    raise Refused("Another deletion is not finished. Repeat that one first")
+                for other in ledger.deletions:  # one that waits for a person must not stop the rest
+                    if not other.finished_at and not await _disputed(conn, [other.owner_id]):
+                        raise Refused("Another deletion is not finished. Repeat that one first")
                 code = sha256(f"{ledger.head()} {who.owner_id}".encode()).hexdigest()[:12]
                 if who.code != code:
                     counts = await _count(conn, who.owner_id)
-                    return {"did": "nothing yet", "would_delete": counts, "code": code}
-                known = Deletion(owner_id=who.owner_id, person=person, started_at=datetime.now(UTC))
+                    return {
+                        "did": "nothing yet",
+                        "would_delete": counts,
+                        "disputed_reports": await _disputed(conn, [who.owner_id]),
+                        "code": code,
+                    }
+                known = Deletion(
+                    owner_id=who.owner_id,
+                    person=person,
+                    began_in=here,
+                    started_at=datetime.now(UTC),
+                )
                 ledger.deletions.append(known)
             if known.finished_at:
                 return {"did": "nothing, it was done before", "head": ledger.head()}
-            await _fence(conn, [known], ledger)
-            fenced = time.monotonic()
+            with open_sending_lock(person) as lock:
+                async with _fence(conn, [known]):
+                    await _until_all_is_sent(lock)
+                    # With the row still open, so a cut in between leaves everyone out instead of
+                    # only seeming done.
+                    if so_far["kept_out"] == "no":
+                        so_far["kept_out"] = "unknown"
+                    _write(ledger)
+            if so_far["kept_out"] != "yes":
+                so_far |= {
+                    "kept_out": "yes",
+                    "seconds_until_kept_out": round(time.monotonic() - began, 3),
+                }
             known.fenced = True
             _write(ledger)
+            if count := await _disputed(conn, [known.owner_id]):
+                raise Disputed(count)
             gone = await _finish(conn, known, ledger)
+            with suppress(FileNotFoundError):
+                os.unlink(lock.name)
     return {
         "did": "deleted",
         "deleted": gone,
         "kept_without_an_owner": await _unowned(url),
-        "seconds_until_kept_out": round(fenced - began, 3),
+        **so_far,
         "seconds": round(time.monotonic() - began, 3),
         "head": ledger.head(),
     }
@@ -176,7 +226,11 @@ async def replay(url: str, head: str) -> Said:
             await _check_rights(conn)
             if {*await _saved(conn)} - {_key(d) for d in ledger.deletions}:
                 raise Refused("The database knows of a deletion that is not in the ledger")
-            await _fence(conn, ledger.deletions)
+            owners = [d.owner_id for d in ledger.deletions]
+            if count := await _disputed(conn, owners):
+                raise Disputed(count)
+            async with _fence(conn, ledger.deletions):
+                pass
             gone = Counter[str]()
             for known in ledger.deletions:  # also one that is finished here, as that costs nothing
                 gone += await _purge(conn, known.owner_id)
@@ -197,9 +251,9 @@ async def replay(url: str, head: str) -> Said:
 # --- The steps ----------------------------------------------------------------
 
 
-async def _fence(conn: Conn, deletions: list[Deletion], ledger: Ledger | None = None) -> None:
-    """From here on nobody lets them in. The ledger is saved with the row still open, so a cut in
-    between leaves everyone out instead of only seeming done."""
+@asynccontextmanager
+async def _fence(conn: Conn, deletions: list[Deletion]) -> AsyncIterator[None]:
+    """After this nobody lets them in. Inside, it is written but not yet saved."""
     ids, persons = [d.owner_id for d in deletions], [d.person for d in deletions]
     async with conn.transaction():
         # Waits for whoever is changing them right now, also when they are out already: that may be
@@ -218,8 +272,20 @@ async def _fence(conn: Conn, deletions: list[Deletion], ledger: Ledger | None = 
             "on conflict (owner_id) do nothing",
             [ids, persons, [d.started_at for d in deletions]],
         )
-        if ledger:
-            _write(ledger)
+        yield
+
+
+async def _until_all_is_sent(lock: IO[str]) -> None:
+    """Those of their paid requests whose connection to Postgres was lost have no row locked any
+    more. They still have this. A new one can only begin after us, and then finds them gone."""
+    until = time.monotonic() + A_LOCK_MAY_TAKE_S
+    while True:
+        try:
+            return fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() >= until:
+                raise NotFinished("A paid request of theirs is still being sent") from None
+        await asyncio.sleep(0.05)
 
 
 async def _check_people(conn: Conn, ids: list[UUID], persons: list[str]) -> None:
@@ -341,10 +407,12 @@ async def _take_over(conn: Conn, ledger: Ledger) -> None:
 # --- What there is ------------------------------------------------------------
 
 
-async def _check_same(conn: Conn, ledger: Ledger, may_miss: Deletion | None) -> None:
+async def _check_same(conn: Conn, here: str, ledger: Ledger, may_miss: Deletion | None) -> None:
     """Like the API's own look, but it says what is wrong, and goes on with what was cut off."""
-    if await _identity(conn) not in ledger.databases:
+    if here not in ledger.databases:
         raise Refused("The ledger does not know this database. A backup needs `replay` first")
+    if any(d.finished_at is None and d.began_in != here for d in ledger.deletions):
+        raise Refused("A deletion is not finished. Repeat `delete` where it began")
     saved = await _saved(conn)
     listed = {_key(d): d for d in ledger.deletions}
     if {*saved} - {*listed}:
@@ -402,6 +470,10 @@ async def _tables(conn: Conn) -> set[str]:
         "select n from unnest(%s::text[]) n where to_regclass(n) is not null", [names]
     )
     return {name for (name,) in await rows.fetchall()}
+
+
+async def _disputed(conn: Conn, owners: list[UUID]) -> int:
+    return (await conn.execute(DISPUTED.encode(), {"owners": owners})).rowcount
 
 
 async def _count(conn: Conn, owner_id: UUID) -> dict[str, int]:
@@ -498,7 +570,9 @@ def add_commands(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    """One line of JSON. 0 done, 1 refused with nothing changed, 2 a code is needed, 3 repeat it."""
+    """One line of JSON. 0 done, 1 refused with nothing changed, 2 a code is needed, 3 repeat it,
+    4 a person must decide first. With 3 and 4 `delete` also says whether they are kept out by now:
+    yes, no, or unknown when it was cut off while that was being saved."""
     if args.deletion_command == "grants":
         role = sql.Identifier(args.role).as_string()
         owned = ",".join([*OF_A_RUN, *OF_A_MEMBER])
@@ -506,6 +580,7 @@ def run(args: argparse.Namespace) -> int:
         print(GRANTS.format(owned=owned, role=role, role_text=text), end="")
         return 0
     code, said = 1, dict[str, Any]()
+    so_far: Said = {}
     try:
         url = os.environ.get("DELETION_DATABASE_URL")
         if not url:
@@ -513,7 +588,8 @@ def run(args: argparse.Namespace) -> int:
         if args.deletion_command == "new":
             said = asyncio.run(new(url))
         elif args.deletion_command == "delete":
-            said = asyncio.run(delete(url, Member.model_validate_json(sys.stdin.read())))
+            who = Member.model_validate_json(sys.stdin.read())
+            said = asyncio.run(delete(url, who, so_far))
         else:
             said = asyncio.run(replay(url, sys.stdin.read().strip()))
         code = 2 if "code" in said else 0
@@ -521,8 +597,12 @@ def run(args: argparse.Namespace) -> int:
         said = {"refused": "The input is not a member"}
     except (Refused, NoLedger) as no:
         said = {"refused": str(no)}
+    except Disputed as error:
+        why = "Some reports name their runs but may be someone else's. Nothing was deleted"
+        code, said = 4, {"unresolved": why, "disputed_reports": error.args[0], **so_far}
+        said["next"] = "Settle whose they are, as the README says. Then repeat the same command"
     except (Exception, KeyboardInterrupt, asyncio.CancelledError) as error:
         why = str(error) if isinstance(error, NotFinished) else broke(error)
-        code, said = 3, {"not_finished": why, "next": "Repeat the same command"}
+        code, said = 3, {"not_finished": why, **so_far, "next": "Repeat the same command"}
     print(json.dumps(said))
     return code
