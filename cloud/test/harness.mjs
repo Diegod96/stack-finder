@@ -93,6 +93,7 @@ class Place {
       getAlarm: async () => place.alarmAt,
       setAlarm: async (at) => void (place.alarmAt = at),
       deleteAlarm: async () => void (place.alarmAt = null),
+      sync: async () => {},
     };
     this.container = {
       running: false,

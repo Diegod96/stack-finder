@@ -4,7 +4,7 @@
 // No container runs for a minute that capacity.js has not set aside first, in the API object's storage.
 import { admit, answer, configured, noCapacity, Refusal, same } from "./admit.js";
 import { check, forget, reserve, stopped } from "./capacity.js";
-import { close, isClosing, operate } from "./closed.js";
+import { close, closedAlarm, isClosing, operate } from "./closed.js";
 
 const MINUTE = 60_000; // also how long before its end a container is stopped, as in capacity.js
 const CHECK_EVERY_MS = 30_000;
@@ -409,6 +409,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         if (name === "api" && this.job) uses.add("price");
         if (name === "api" && (this.others.size || this.runs)) uses.add("other");
         for (const one of uses) {
+          if (this.isClosing()) return names; // this would write in the book
           const all = { now: Date.now(), use: one, until: { [name]: until }, periods: periods() };
           if (!(await reserve(storage, all)).ok) names.push(name);
         }
@@ -425,6 +426,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       this.lent ??= storage.kv.get("lent") ?? false;
       const denied = again ? await this.denied() : [];
       while (this.halting) await this.halting;
+      if (this.isClosing()) throw noCapacity("Stack Finder is closed");
       // Nothing is waited for from here until it is decided.
       const leases = this.leases();
       const unstopped = this.unstopped();
@@ -482,6 +484,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         } catch {
           console.error("could not reach the reader to stop it");
         }
+        if (this.isClosing()) return false; // the records stay as they are
         const { open, epoch } = this.leases()[name] ?? {};
         if (gone && open) gone = stopped(storage, { now: Date.now(), instance: name, epoch }).ok;
         if (!gone) failed.push(name);
@@ -509,7 +512,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       if (this.isPricing() && !this.unstopped()) stops.push(Math.min(this.job.at, this.job.end));
       const next = Math.min(at, ...stops);
       if (next === Infinity) await storage.deleteAlarm();
-      else if ((await storage.getAlarm()) !== next) await storage.setAlarm(next);
+      else if ((await storage.getAlarm()) !== next && !this.isClosing()) await storage.setAlarm(next);
       this.armed = true;
     }
 
@@ -752,7 +755,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
 
     // Stopping comes first, and never waits for the gate to be open.
     async alarm() {
-      if (this.isClosing()) return close(this, soon);
+      if (this.isClosing()) return closedAlarm(this, soon);
       this.armed = false;
       if (this.isPricing()) this.job.at = Date.now() + CHECK_EVERY_MS;
       const isDone = await this.settle({ again: true }).then(Boolean, () => false);
@@ -875,7 +878,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       const { storage } = this.ctx;
       if (this.lease()?.epoch > epoch) return false;
       const gone = await super.halt();
-      if (gone) {
+      if (gone && !this.isClosing()) {
         storage.kv.delete("lease");
         await storage.deleteAlarm();
       }
@@ -907,7 +910,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     }
 
     async alarm() {
-      if (this.isClosing()) return close(this, soon);
+      if (this.isClosing()) return closedAlarm(this, soon);
       const { stopBy, over } = this.lease() ?? { stopBy: Infinity };
       if (over || stopBy <= Date.now()) await this.halt();
       else if (stopBy < Infinity) await this.ctx.storage.setAlarm(stopBy);
