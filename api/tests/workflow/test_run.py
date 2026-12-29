@@ -25,7 +25,7 @@ from stack_finder.shapes import (
     Story,
     YesNoFact,
 )
-from stack_finder.workflow import steps
+from stack_finder.workflow import runs, steps
 from stack_finder.workflow.missing import Missing, with_found
 
 from ..conftest import save_project, start
@@ -841,8 +841,9 @@ async def test_only_owned_runs_go_on_after_a_restart(
             theirs.project.id = name
             await save_project(db, theirs.project, id)
             await db.execute(
-                "insert into runs (id, request, status, owner_id, project_id, session_id) "
-                "values (%s, %s, 'running', %s, %s, %s)",
+                "insert into runs "
+                "(id, request, status, owner_id, project_id, session_id, accepted_at) "
+                "values (%s, %s, 'running', %s, %s, %s, now())",
                 [name, Jsonb(theirs.model_dump(mode="json")), id, name, who.session],
             )
         await db.execute("insert into spend_limits values ('old', 1), ('a', 1), ('c', 1)")
@@ -857,6 +858,8 @@ async def test_only_owned_runs_go_on_after_a_restart(
             assert world.untouched()  # starting pays for nothing until we ask for it
             assert (await cloud.get("/api/unfinished-runs")).json() == ["a"]
             assert (await finished(db, "a")).status == "done"
+            for id in ("old", "nobody's"):  # not even when asked to
+                await runs._work(id, old_url)  # pyright: ignore[reportPrivateUsage]
         assert world.asked == {"alpha": 1, "beta": 1, "gamma": 1} and world.explained == 1
         assert world.pages_read == 3 and world.stories_read == 1
         rows = await everything(db)
@@ -886,7 +889,11 @@ async def test_nothing_is_paid_for_a_member_who_left_before_the_work_began(
         await asyncio.gather(*working)
     assert working and world.untouched()
     run = await workflow.get_run(db, started.id, A_ID)
-    assert run and run.status == "running" and not run.events
+    assert run and run.status == "failed" and run.error and not run.events
+    await db.execute("update members set disabled_at = null where id = %s", [A_ID])
+    await db.execute("update runs set created_at = created_at - interval '2 min'")
+    await db.commit()
+    assert await workflow.resume_unfinished_runs(db_url) == [] and world.untouched()
 
 
 async def test_edits_are_added_to_what_was_saved(

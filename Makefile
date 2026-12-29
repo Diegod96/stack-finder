@@ -9,6 +9,8 @@ export COMPOSE_PROJECT_NAME := stack-finder-$(ID)
 export DATABASE_URL := postgresql://stack:stack@127.0.0.1:$(DB_PORT)/stack
 export API_URL := http://127.0.0.1:$(API_PORT)
 export NEXT_TELEMETRY_DISABLED := 1
+# Otherwise pyright asks PyPI for a newer version of itself each time.
+export PYRIGHT_PYTHON_IGNORE_WARNINGS := 1
 # How many tests run at once. Each worker has its own databases.
 TEST_WORKERS ?= 4
 

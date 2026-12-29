@@ -8,6 +8,9 @@ from importlib.resources import files
 import psycopg
 
 Conn = psycopg.AsyncConnection
+# For connecting, or for one short thing that nobody else should have to wait for. Cancelling what
+# Postgres does not answer can take psycopg another ten.
+SHORT_S = 5
 
 
 def database_url() -> str:
@@ -17,10 +20,20 @@ def database_url() -> str:
     return url
 
 
+async def open_conn(url: str) -> Conn:
+    return await psycopg.AsyncConnection.connect(url, connect_timeout=SHORT_S)
+
+
 @asynccontextmanager
 async def connect(url: str) -> AsyncIterator[Conn]:
-    async with await psycopg.AsyncConnection.connect(url) as conn:
+    """Saved when all went well. Otherwise closing it undoes the rest, without waiting for that."""
+    conn = await open_conn(url)
+    try:
         yield conn
+        if not conn.closed:
+            await conn.commit()
+    finally:
+        await conn.close()
 
 
 async def migrate(url: str) -> list[str]:

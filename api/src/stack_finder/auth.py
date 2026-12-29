@@ -37,7 +37,8 @@ IMPORTS_PER_DAY = 10
 # Postgres takes about 100 connections. People get these, runs get theirs (workflow/runs.py), and
 # what is left is for our own Worker, which never waits here.
 CALLS_AT_ONCE = 16
-A_TURN_MAY_TAKE_S = 5
+A_TURN_MAY_TAKE_S = 5  # to come
+A_TURN_LASTS_S = 15  # and then the call must be done with its connection
 AUDIENCE = "stack-finder"
 LONGEST_TOKEN = 4096  # what a browser keeps in a cookie
 SESSION_TOKEN = "cl_B7d4PD111AAA"  # what Clerk puts in the header of each, and of nothing else
@@ -230,15 +231,17 @@ async def check_access[T](
     that can wait.
     """
     # Not a number of tries: many calls at once can each replace the yes that another one looks at.
-    started = time.monotonic()
-    while time.monotonic() - started < CHECKS_MAY_TAKE_S:
-        await check_session(who, fresh=fresh)
-        fresh = False  # what comes after this is newer
-        yes = last_yes(who)
-        found = await member()  # after Clerk, which can take long to answer. But so can this
-        if yes and last_yes(who) is yes:
-            return found
-    raise HTTPException(503, "Your sign-in could not be checked. Try again.")
+    try:
+        async with asyncio.timeout(CHECKS_MAY_TAKE_S):
+            while True:
+                await check_session(who, fresh=fresh)
+                fresh = False  # what comes after this is newer
+                yes = last_yes(who)
+                found = await member()  # after Clerk, which can take long. But so can this
+                if yes and last_yes(who) is yes:
+                    return found
+    except TimeoutError:
+        raise HTTPException(503, "Your sign-in could not be checked. Try again.") from None
 
 
 def _check_token(who: Principal) -> None:
@@ -310,9 +313,13 @@ async def take_turn() -> Callable[[], None]:
 
 @asynccontextmanager
 async def turn() -> AsyncIterator[None]:
+    """503 also when it lasts too long, whatever Postgres is waiting for, so others get theirs."""
     release = await take_turn()
     try:
-        yield
+        async with asyncio.timeout(A_TURN_LASTS_S):
+            yield
+    except TimeoutError:
+        raise HTTPException(503, "That took too long. Try again.") from None
     finally:
         release()
 

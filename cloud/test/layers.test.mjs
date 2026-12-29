@@ -31,7 +31,7 @@ function safe(error) {
     .replace(/eyJ[\w.-]*/g, "<token>")
     .replace(/\b(?!file:)\w+:\/\/[^\s"'`,)]+/g, "<address>")
     .replace(/\b\d+\.\d+\.\d+\.\d+(:\d+)?/g, "<address>")
-    .replace(/\b[0-9a-f]{32}\b/g, "<id>");
+    .replace(/\b[0-9a-f]{12,}/g, "<id>"); // also when something cut it short
   // A new one, because the first also carries what was compared and where it could not connect.
   return Object.assign(new Error(), { stack: text.slice(0, 4000) });
 }
@@ -308,6 +308,7 @@ test("what a browser makes up does not reach the API", async () => {
   };
   const a = await tell("token a");
   const mine = await ask("page", `/api/reports/${id}`, { as: a, headers: forged });
+  answers.at(-1).as = "a"; // the only raw token that may see anything of A's
   assert.deepEqual(mine.json, report);
   const sent = world.api.sent.at(-1);
   assert.deepEqual(Object.fromEntries(sent.headers), {
@@ -475,6 +476,15 @@ test("a token ends on time, and so does access when Clerk or we say so", async (
   for (const hop in HOPS) assert.equal((await ask(hop, "/api/categories", { as: short })).status, 200);
   await wait((now + 2) * 1000 - Date.now() + 5);
   for (const hop in HOPS) refused(await ask(hop, "/api/categories", { as: short }), 401);
+
+  // Two good tokens of one session, as when Clerk renews it: each hop gives the end of the one it got.
+  for (const exp of [now + 45, now + 58]) {
+    const as = await token({ exp });
+    for (const hop in HOPS) {
+      const { status, json } = await ask(hop, "/api/session", { as });
+      assert.deepEqual([status, json], [200, { expires_at: exp }], hop);
+    }
+  }
 
   // C is a member for this test only, so that the questions do not count for the others.
   await tell("member c yes");
@@ -683,16 +693,23 @@ test("no secret and nothing of A's is anywhere it should not be, and everything 
 
   const secrets = [...Object.keys(names).filter((secret) => secret !== CANARY), "PUBLIC KEY"];
   const has = (text, words) => words.filter((word) => text.includes(word)).map((word) => names[word] ?? "something private");
-  for (const { hop, path, text, headers } of answers) assert.deepEqual(has(text + JSON.stringify(headers), secrets), [], `${hop} ${path.slice(0, 40)}`);
-  for (const { as, text, path } of answers) if (as !== "a" && as !== "a token") assert.deepEqual(has(text, [CANARY, id, project.id]), [], path.slice(0, 40));
+  for (const { hop, path, text, headers } of answers) assert.deepEqual(has(text + JSON.stringify(headers), secrets), [], `${hop} ${path}`);
+  for (const { hop, as, text, path } of answers) if (as !== "a") assert.deepEqual(has(text, [CANARY, id, project.id]), [], `${hop} ${path}`);
   for (const text of loaded) assert.deepEqual(has(text, [...secrets, "API_TOKEN", "CLERK_", CANARY]), []);
   const log = noise.join("\n");
   assert.deepEqual(has(log, [...secrets, CANARY, id, project.id, "eyJ", "user_", "sess_"]), []);
   // Nor in what a failure prints.
-  const all = [...secrets, env.CLERK_JWT_KEY, API, PAGE, worker.url, CANARY, id, `eyJ${"a".repeat(50)}.b-_c.d`];
+  const all = [...secrets, env.CLERK_JWT_KEY, API, PAGE, worker.url, CANARY, id, project.id, `eyJ${"a".repeat(50)}.b-_c.d`];
   let failure;
   await safely(() => assert.deepEqual(all, [])).catch((error) => (failure = inspect(error)));
   assert.match(failure, /<API_TOKEN>[^]*<token>/);
   assert.deepEqual(has(failure, [...all.slice(0, -1), "eyJ", "b-_c", "127.0.0.1"].filter((word) => word !== "PUBLIC KEY")), []);
+  // Also when only the beginning of an id is left, as at the end of a text that was cut.
+  for (const whole of [id, project.id]) {
+    const cut = `/api/reports/${whole}`.slice(0, 40);
+    await safely(() => assert.deepEqual([cut], [], cut)).catch((error) => (failure = inspect(error)));
+    assert.match(failure, /\/api\/reports\/<id>/);
+    assert.ok(!failure.includes(whole.slice(0, 12)));
+  }
   t.diagnostic(`${answers.length} answers, ${files.length} open files and ${log.length} characters of log were looked through`);
 });

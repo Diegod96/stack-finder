@@ -12,12 +12,12 @@ from fastapi import HTTPException
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langsmith import tracing_context
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, Error
 from psycopg.types.json import Jsonb
 
 from .. import ai, stories
-from ..auth import Principal, check_access, last_yes, take_turn
-from ..db import Conn, connect
+from ..auth import A_TURN_LASTS_S, Principal, check_access, last_yes, take_turn
+from ..db import SHORT_S, Conn, connect, open_conn
 from ..logs import broke
 from ..permission import NotAllowed, check_allowed, only_while
 from ..shapes import Report, Run, RunEvent, RunRequest
@@ -26,7 +26,9 @@ from .steps import ENDED, STOPPED, CannotRun, State, Steps, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
 TOOLS_AT_ONCE = 4
-RUNS_AT_ONCE = 6  # each has up to 9 connections: its own, and two for each tool
+# Each has up to 9 connections: its own, and two for each tool. The paid backup of the page reader
+# (FIRECRAWL_API_KEY) must stay off for that. With it, each page of a tool can take one more.
+RUNS_AT_ONCE = 6
 LONGEST_RUN = timedelta(hours=1)  # so a stuck run cannot keep a rented container awake
 ASK_AGAIN_S = 5  # when Clerk cannot say whether the sign-in is still good
 
@@ -116,18 +118,23 @@ async def start_run(run_id: str, db_url: str, who: Principal) -> None:
 
     The person's turn goes with that connection to the run, which soon gives up both.
     """
+    too_long = HTTPException(503, "Starting the run took too long. Try again.")
     with ExitStack() as held:
         held.callback(await take_turn())
-        conn = await AsyncConnection.connect(db_url)
-        held.callback(conn.pgconn.finish)
-        given = await conn.execute(
-            "update runs set session_id = %s "
-            "where id = %s and status = 'running' and session_id is null",
-            [who.session, run_id],
-        )
-        if given.rowcount != 1:
-            raise HTTPException(503, "Starting the run took too long. Try again.")
-        await check_access(who, lambda: _check_starter(conn, run_id, who))
+        try:
+            async with asyncio.timeout(A_TURN_LASTS_S):
+                conn = await open_conn(db_url)
+                held.callback(conn.pgconn.finish)
+                given = await conn.execute(
+                    "update runs set session_id = %s "
+                    "where id = %s and status = 'running' and session_id is null",
+                    [who.session, run_id],
+                )
+                if given.rowcount != 1:
+                    raise too_long
+                await check_access(who, lambda: _check_starter(conn, run_id, who))
+        except TimeoutError:
+            raise too_long from None
         _work_on(run_id, db_url, held.pop_all(), conn)
 
 
@@ -135,28 +142,29 @@ async def resume_unfinished_runs(db_url: str) -> list[str]:
     """Every owned run that was accepted and is still `running`, oldest first. Goes on with those
     that this process is not working on.
 
-    One that has no session yet may be about to get it, which locks its row. Otherwise it ends here
-    once it is a minute old. Postgres lets only one of the two happen. It is not in the answer,
-    because our Worker may start the API again for any run that is.
+    One that is not known to be accepted may be about to be, which locks its row, or this process
+    works on it. Otherwise it ends here once it is a minute old, also when it has a session: then
+    the process that saved that never knew, or was cut off. Postgres lets only one of the two
+    happen. It is not in the answer, because our Worker may start the API again for any run that is.
     """
-    async with connect(db_url) as conn:
+    async with asyncio.timeout(SHORT_S), connect(db_url) as conn:
         await conn.set_autocommit(True)
         rows = await conn.execute(
             f"""
             with late as (
                 select r.id from {_OWNED}
-                where r.status = 'running' and r.session_id is null
+                where r.status = 'running' and r.accepted_at is null and r.id <> all(%s)
                     and r.created_at <= now() - interval '1 min'
                 for update of r skip locked
             ), ended as (
                 update runs set status = 'failed', error = %s, finished_at = now()
                 where id in (select id from late) returning id
             )
-            select r.id, r.session_id is not null from {_OWNED}
+            select r.id, r.accepted_at is not null from {_OWNED}
             where r.status = 'running' and r.id not in (select id from ended)
             order by r.created_at
             """,
-            [_ENDED_WHY],
+            [[*_tasks], _ENDED_WHY],
         )
         found = await rows.fetchall()
     for id, may_work in found:
@@ -175,7 +183,13 @@ async def stop_background_runs() -> None:
 
 
 def _work_on(run_id: str, db_url: str, held: Held, starting: Conn | None = None) -> None:
-    task = asyncio.create_task(_run(run_id, db_url, held, starting), name=f"run {run_id}")
+    work = _run(run_id, db_url, held, starting)
+    try:
+        task = asyncio.create_task(work, name=f"run {run_id}")
+    except BaseException:
+        work.close()
+        held.close()
+        raise
     _tasks[run_id] = task
     task.add_done_callback(lambda done: _forget(run_id, done, held))
 
@@ -194,11 +208,14 @@ async def _run(run_id: str, db_url: str, held: Held, starting: Conn | None) -> N
     and the turn of the person, and then a turn to work. Closing it twice does nothing."""
     try:
         if starting:
-            await starting.commit()
+            async with asyncio.timeout(SHORT_S):
+                await starting.commit()  # if this fails it may still be saved, so it fails for good
+            await _accepted(run_id, starting)
             held.close()
         await _turns.acquire()
         held.callback(_turns.release)
-        await _work(run_id, db_url)
+        async with asyncio.timeout(LONGEST_RUN.total_seconds()):  # also for what waits in there
+            await _work(run_id, db_url)
     except Exception as error:
         log.error("run %s failed: %s", run_id, broke(error))
         why = f"Something went wrong ({type(error).__name__}). Start a new run to try again."
@@ -206,8 +223,18 @@ async def _run(run_id: str, db_url: str, held: Held, starting: Conn | None) -> N
             why = str(error)
         if starting:
             starting.pgconn.finish()  # so that the next one is in its place, in the same turn
-        async with connect(db_url) as conn:
+        async with asyncio.timeout(SHORT_S), connect(db_url) as conn:
             await _finish(conn, run_id, "failed", why)
+
+
+async def _accepted(run_id: str, starting: Conn) -> None:
+    """Only now may the run go on after a restart. This process knows, so it goes on anyway."""
+    try:
+        async with asyncio.timeout(SHORT_S):
+            await starting.execute("update runs set accepted_at = now() where id = %s", [run_id])
+            await starting.commit()
+    except (Error, TimeoutError) as error:
+        log.warning("run %s cannot go on after a restart: %s", run_id, broke(error))
 
 
 async def _work(run_id: str, db_url: str) -> None:
@@ -221,18 +248,21 @@ async def _work(run_id: str, db_url: str) -> None:
 
         async with connect(db_url) as conn:
             rows = await conn.execute(
-                "select r.request, r.status, r.created_at, m.issuer, m.subject, r.session_id "
-                f"from {_OWNED} where r.id = %s",
+                "select r.request, r.status, r.created_at, m.issuer, m.subject, r.session_id, "
+                "m.disabled_at from runs r join members m on m.id = r.owner_id "
+                "where r.id = %s for update of r",
                 [run_id],
             )
             row = await rows.fetchone()
             if row is None or row[1] != "running":
                 return
+            if row[6]:  # which is final, also when they are let in again right after
+                return await _finish(conn, run_id, "failed", _ENDED_WHY)
             if await _finish_stopped(conn, run_id):
                 return  # a tool that was cut off must not be paid for after all
             if row[5] is None:
                 return await _finish(conn, run_id, "failed", _ENDED_WHY)
-        who = Principal(*row[3:])
+        who = Principal(*row[3:6])
         request = RunRequest.model_validate(row[0])
         left = row[2] + LONGEST_RUN - datetime.now(UTC)
         limit = asyncio.timeout(left.total_seconds())

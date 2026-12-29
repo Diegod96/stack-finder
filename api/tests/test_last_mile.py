@@ -2,7 +2,9 @@
 asks Claude and the paid reader runs here, up to stand-ins that listen on this machine."""
 
 import asyncio
+import gc
 import logging
+import os
 import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -25,7 +27,7 @@ from stack_finder.auth import Principal
 from stack_finder.db import Conn
 from stack_finder.permission import NotAllowed, only_while
 from stack_finder.reader import pages
-from stack_finder.shapes import Project, ProjectSource, Run
+from stack_finder.shapes import Project, ProjectSource, Run, Source
 from stack_finder.workflow import runs
 
 from .ai.conftest import Claude, ai, message
@@ -33,6 +35,7 @@ from .conftest import save_project, start
 from .people import A_ID, B_ID, A, Clerk, acting_as, token
 from .prices.conftest import nested
 from .reader.test_pages import Reader, scraped
+from .reader.test_pages import reader as local
 from .test_access import DESCRIPTION, SIZE, Clock, clock, until, written
 from .workflow.conftest import (
     COST,
@@ -45,7 +48,7 @@ from .workflow.conftest import (
     world,
 )
 
-__all__ = ["ai", "clock", "world"]  # fixtures
+__all__ = ["ai", "clock", "local", "world"]  # fixtures
 
 
 @pytest.fixture(autouse=True)
@@ -434,6 +437,217 @@ async def let_them_commit(db: Conn) -> None:
     await db.commit()
 
 
+async def connections(db: Conn) -> int:
+    """That Postgres has open for the test's database, without this one."""
+    others = await db.execute(
+        "select from pg_stat_activity "
+        "where datname = current_database() and pid <> pg_backend_pid()"
+    )
+    await db.commit()
+    return others.rowcount
+
+
+async def until_all_is_given_back(db: Conn) -> None:
+    async with asyncio.timeout(5):
+        while True:
+            free = auth._turns._value  # pyright: ignore[reportPrivateUsage]
+            if free == auth.CALLS_AT_ONCE and not await connections(db):
+                return
+            await asyncio.sleep(0.02)
+
+
+def at_work() -> list[asyncio.Task[Any]]:
+    return [task for task in asyncio.all_tasks() if task.get_name().startswith("run ")]
+
+
+@pytest.fixture
+def hurried(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real deadlines, only sooner."""
+    monkeypatch.setattr(auth, "A_TURN_LASTS_S", 0.5)
+    monkeypatch.setattr(runs, "A_TURN_LASTS_S", 0.5)
+    monkeypatch.setattr(runs, "SHORT_S", 0.5)
+
+
+# In each of these the blocker holds until the end, and never lets go so that the others can go on.
+
+
+@pytest.mark.usefixtures("hurried")
+async def test_calls_that_are_stuck_make_place_for_others(
+    db: Conn, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await db.execute("select pg_advisory_lock(42)")
+    await db.commit()
+    real, stuck = auth.owner, 0
+
+    async def owner(conn: Conn, who: Principal) -> Any:
+        nonlocal stuck
+        if stuck < auth.CALLS_AT_ONCE:
+            stuck += 1
+            await conn.execute("select pg_advisory_lock_shared(42)")
+        return await real(conn, who)
+
+    monkeypatch.setattr(auth, "owner", owner)
+    async with acting_as(A) as client:
+        urls = ["/api/products", "/api/categories"] * (auth.CALLS_AT_ONCE // 2)
+        asked = [asyncio.create_task(client.get(url)) for url in urls]
+        await until(lambda: stuck == auth.CALLS_AT_ONCE)
+        began = time.monotonic()
+        assert [(await client.get(url)).status_code for url in urls[:2]] == [200, 200]
+        assert time.monotonic() - began < 2
+        assert {a.status_code for a in await asyncio.gather(*asked)} == {503}
+        await until_all_is_given_back(db)
+
+
+@pytest.mark.usefixtures("hurried")
+async def test_starts_that_are_stuck_in_their_commit_make_place_for_others(
+    db: Conn, world: World
+) -> None:
+    await save_project(db, request().project)
+    await hold_first_commits(db)
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        sent = body(request())
+        starts = [client.post("/api/runs", json=sent) for _ in range(auth.CALLS_AT_ONCE)]
+        answers = await asyncio.gather(*starts)
+        assert {answer.status_code for answer in answers} == {202}
+        began = time.monotonic()
+        assert (await client.get("/api/categories")).status_code == 200
+        assert time.monotonic() - began < 2
+        for answer in answers:
+            assert (await finished(db, answer.json()["id"])).status == "failed"
+        await until_all_is_given_back(db)
+        await age(db)
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
+    assert world.untouched()
+
+
+@pytest.mark.usefixtures("hurried")
+@pytest.mark.parametrize("where", ["its row", "connecting"])
+async def test_a_start_that_is_stuck_before_its_commit_is_refused(
+    where: str, db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await save_project(db, request().project)
+    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    await db.commit()
+    calls = list[asyncio.StreamWriter]()
+    silent = await asyncio.start_server(lambda _, writer: calls.append(writer), "127.0.0.1", 0)
+    port = silent.sockets[0].getsockname()[1]
+    url = db_url if where == "its row" else f"postgresql://nobody@127.0.0.1:{port}/none"
+    if where == "its row":
+        await db.execute("select from runs for update")
+    began = time.monotonic()
+    with pytest.raises(HTTPException, match="503"):
+        await workflow.start_run(run.id, url, A)
+    async with acting_as(A) as client:
+        if where == "connecting":
+            monkeypatch.setenv("DATABASE_URL", url)
+            assert (await client.get("/api/categories")).status_code == 503
+            monkeypatch.setenv("DATABASE_URL", db_url)
+        assert (await client.get("/api/categories")).status_code == 200
+    assert time.monotonic() - began < 3
+    if where == "its row":
+        assert (await db.execute("select from runs where session_id is null")).rowcount == 1
+        await db.commit()
+    else:
+        assert calls
+    for writer in calls:
+        writer.close()
+    silent.close()
+    await until_all_is_given_back(db)
+    assert not at_work() and world.untouched()
+
+
+@pytest.mark.usefixtures("hurried")
+@pytest.mark.parametrize("then", ["too late", "cut off"])
+async def test_a_start_that_was_saved_without_anyone_knowing_never_works(
+    then: str, db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Postgres has its session, but the answer got lost, and that it failed cannot be saved."""
+    await save_project(db, request().project)
+    real, committed = AsyncConnection.commit, asyncio.Event()
+
+    async def commit(conn: Any) -> None:
+        await real(conn)
+        if (task := asyncio.current_task()) and task.get_name().startswith("run "):
+            committed.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(AsyncConnection, "commit", commit)
+    async with acting_as(A) as client:
+        id = (await client.post("/api/runs", json=body(request()))).json()["id"]
+    await committed.wait()
+    await db.execute("select from runs for update")
+    if then == "cut off":
+        await workflow.stop_background_runs()
+    await until(lambda: not at_work())
+    uncertain = "select from runs where status = 'running' and session_id = 'sess_a'"
+    assert (await db.execute(uncertain)).rowcount == 1
+    await db.commit()
+    await until_all_is_given_back(db)
+    monkeypatch.setattr(AsyncConnection, "commit", real)
+
+    assert await workflow.resume_unfinished_runs(db_url) == [] and not at_work()  # not yet clear
+    await age(db)
+    assert await workflow.resume_unfinished_runs(db_url) == [] and not at_work()
+    assert (await finished(db, id)).status == "failed" and world.untouched()
+
+
+async def test_a_start_whose_acceptance_is_not_saved_goes_on_here_and_nowhere_else(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await save_project(db, request().project)
+    world.slow_pages = {"alpha": asyncio.Event()}
+    real = AsyncConnection.execute
+
+    async def execute(conn: Any, query: Any, *args: Any, **more: Any) -> Any:
+        if "accepted_at = now()" in str(query):
+            raise psycopg.OperationalError("canary")
+        return await real(conn, query, *args, **more)
+
+    monkeypatch.setattr(AsyncConnection, "execute", execute)
+    async with acting_as(A) as client:
+        first, second = [
+            (await client.post("/api/runs", json=body(request()))).json()["id"] for _ in range(2)
+        ]
+    await until(lambda: world.pages_read == 2)
+    await age(db)
+    assert await workflow.resume_unfinished_runs(db_url) == [first, second]
+    await workflow.stop_background_runs()
+    assert await workflow.resume_unfinished_runs(db_url) == []
+    assert (await finished(db, second)).status == "failed" and not world.asked
+    async with acting_as(A) as client:
+        id = (await client.post("/api/runs", json=body(request()))).json()["id"]
+    world.slow_pages["alpha"].set()
+    assert (await finished(db, id)).status == "done"
+
+
+async def test_a_run_that_python_cannot_begin_holds_nothing(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch, recwarn: Any
+) -> None:
+    await save_project(db, request().project)
+    real = asyncio.create_task
+
+    def create_task(work: Any, *, name: str | None = None, **more: Any) -> Any:
+        if name and name.startswith("run "):
+            raise RuntimeError("canary")
+        return real(work, name=name, **more)
+
+    monkeypatch.setattr(asyncio, "create_task", create_task)
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        assert (await client.post("/api/runs", json=body(request()))).status_code == 500
+        await until_all_is_given_back(db)
+        await db.execute("select from runs for update nowait")  # and nothing holds the row
+        await db.execute("update runs set session_id = 'sess_a', accepted_at = now()")
+        await db.commit()
+        assert (await cloud.get("/api/unfinished-runs")).status_code == 500
+        await until_all_is_given_back(db)
+        gc.collect()
+        assert not [w for w in recwarn if "never awaited" in str(w.message)]
+        assert not at_work() and world.untouched()
+        monkeypatch.setattr(asyncio, "create_task", real)
+        [id] = (await cloud.get("/api/unfinished-runs")).json()
+        assert (await finished(db, id)).status == "done"
+
+
 @pytest.mark.parametrize("when", ["waiting", "just let in", "connecting", "checking", "saving"])
 async def test_a_start_that_is_cut_off_gives_up_its_connection_and_its_turn(
     when: str,
@@ -495,13 +709,13 @@ async def test_a_start_that_is_cut_off_gives_up_its_connection_and_its_turn(
 
 
 async def test_the_most_connections_there_can_be(
-    db: Conn, world: World, monkeypatch: pytest.MonkeyPatch
+    db: Conn, world: World, local: Reader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """After a restart, with every run at its busiest, and all starts stuck in their COMMIT."""
     world.products = [product(f"p{n}", 10 + n) for n in range(1 + runs.TOOLS_AT_ONCE)]
     await save_project(db, request().project)
     left = [await workflow.save_run(db, request(), owner_id=A_ID) for _ in range(9)]
-    await db.execute("update runs set session_id = 'sess_a'")
+    await db.execute("update runs set session_id = 'sess_a', accepted_at = now()")
     await db.commit()
     await hold_first_commits(db)
     look, looks, go_on = runs._check_starter, Counter[str](), asyncio.Event()  # pyright: ignore[reportPrivateUsage]
@@ -514,21 +728,27 @@ async def test_the_most_connections_there_can_be(
 
     monkeypatch.setattr(runs, "_check_starter", slow)
     monkeypatch.setattr(auth, "A_TURN_MAY_TAKE_S", 1)
+    monkeypatch.setattr(runs, "SHORT_S", 60)
     seen = set[int]()
+    # The real page reader, five pages for each tool and most of them failing. No paid backup.
+    monkeypatch.setattr(reader, "read_pages", pages.read_pages)
+    assert "FIRECRAWL_API_KEY" not in os.environ
+    for p in world.products:
+        p.sources = [Source(url=f"{p.url}/{n}", kind="page", covers="docs") for n in range(5)]
+    local.replies = {
+        source.url: scraped("a quote") if source.url.endswith("0") else (500, {"success": False})
+        for p in world.products
+        for source in p.sources
+    }
 
-    async def connections() -> int:
-        others = await db.execute(
-            "select from pg_stat_activity "
-            "where datname = current_database() and pid <> pg_backend_pid()"
-        )
-        await db.commit()
-        seen.add(others.rowcount)
-        return others.rowcount
+    async def look_again() -> int:
+        seen.add(now := await connections(db))
+        return now
 
     async def until_there_are(wanted: int) -> None:
         async with asyncio.timeout(20):
             while True:
-                if await connections() == wanted:
+                if await look_again() == wanted:
                     return
                 await asyncio.sleep(0.01)
 
@@ -544,7 +764,7 @@ async def test_the_most_connections_there_can_be(
         ]
         await until_there_are(for_runs + auth.CALLS_AT_ONCE)
         while not all(start.done() for start in starts):
-            await connections()
+            await look_again()
             assert (await cloud.get("/api/unfinished-runs")).status_code == 200
             assert (await cloud.get("/api/health")).status_code == 200
         assert max(seen) <= for_runs + auth.CALLS_AT_ONCE + 1  # one that Postgres is still ending
@@ -872,6 +1092,7 @@ async def test_a_slow_last_look_is_made_again_but_not_for_ever(
         looks += 1
         if 1 < looks <= 1 + slow_ones:
             clock.now += 10
+            await asyncio.sleep(0.02)
         return await real(*args)
 
     monkeypatch.setattr(auth, "owner", slow)
@@ -879,9 +1100,10 @@ async def test_a_slow_last_look_is_made_again_but_not_for_ever(
         assert (await client.get("/api/products")).status_code == 200
         assert clerk.asked == {"sess_a": 2} and looks == 3  # one of each was repeated
         looks, slow_ones = 0, 1000
+        monkeypatch.setattr(auth, "CHECKS_MAY_TAKE_S", 0.2)
         client.headers["x-stack-user-token"] = token(A, exp=int(clock.now) + 300)
         assert (await client.get("/api/products")).status_code == 503
-        assert looks == 1 + auth.CHECKS_MAY_TAKE_S / 10
+        assert 2 < looks < 12
 
 
 async def test_a_yes_that_others_keep_replacing_is_looked_at_until_it_stays(

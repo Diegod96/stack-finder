@@ -277,7 +277,8 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
             found = [
                 await (
                     await conn.execute(
-                        "select to_jsonb(t) - '{owner_id,project_id,session_id}'::text[] "
+                        "select to_jsonb(t) "
+                        "- '{owner_id,project_id,session_id,accepted_at}'::text[] "
                         f"from {name} t order by 1".encode()
                     )
                 ).fetchall()
@@ -291,6 +292,7 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
             "0005_ownership.sql",
             "0006_sessions.sql",
             "0007_running.sql",
+            "0008_accepted.sql",
         ]
         assert await migrate(old_url) == []
         assert await rows() == before

@@ -48,6 +48,7 @@ from .people import (
     token,
 )
 from .workflow.conftest import World, body, finished, request, two_days_ago, world
+from .workflow.test_run import everything
 
 __all__ = ["world"]  # a fixture
 
@@ -256,7 +257,7 @@ async def test_the_question_every_thirty_seconds_does_not_read_all_runs(
     await db.commit()
     asked.clear()
     assert await workflow.resume_unfinished_runs(db_url) == []
-    plan = await (await db.execute(f"explain {asked[1]}".encode(), ["why"])).fetchall()
+    plan = await (await db.execute(f"explain {asked[1]}".encode(), [[], "why"])).fetchall()
     text = str(plan)
     assert text.count("runs_running") == 2 and "Seq Scan on runs" not in text, text
 
@@ -998,8 +999,15 @@ async def test_nobody_waits_for_ever(db: Conn, monkeypatch: pytest.MonkeyPatch) 
 # --- Runs, which go on without the person -------------------------------------
 
 
+@pytest.mark.parametrize("how", ["revoked", "removed"])
 async def test_a_run_that_waited_for_its_turn_is_checked_after_it(
-    db: Conn, world: World, clerk: Clerk, clock: Clock, monkeypatch: pytest.MonkeyPatch
+    how: str,
+    db: Conn,
+    db_url: str,
+    world: World,
+    clerk: Clerk,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(runs, "_turns", asyncio.Semaphore(1))
     await save_project(db, request().project)
@@ -1011,13 +1019,25 @@ async def test_a_run_that_waited_for_its_turn_is_checked_after_it(
         await until(lambda: world.pages_read == 1)
         async with acting_as(None) as ours:  # both are still ours to finish
             assert (await ours.get("/api/unfinished-runs")).json() == [first, second]
-        clerk.status["sess_a"] = "revoked"
+        if how == "revoked":
+            clerk.status["sess_a"] = "revoked"
+        else:
+            await db.execute("update members set disabled_at = now() where id = %s", [A_ID])
+            await db.commit()
         clock.now += 10
         world.slow_pages["alpha"].set()
         run = await finished(db, second)
     assert run.status == "failed" and run.error and "sign-in" in run.error and not run.events
     assert world.pages_read == 1 and world.asked == {"alpha": 1}  # only for the first one
     assert not (await db.execute("select from ai_calls")).rowcount
+    # Coming back does not bring it back, whoever asks and however late.
+    clerk.status["sess_a"] = "active"
+    await db.execute("update members set disabled_at = null")
+    await db.execute("update runs set created_at = created_at - interval '2 min'")
+    await db.commit()
+    before = await everything(db)
+    assert await workflow.resume_unfinished_runs(db_url) == []
+    assert await everything(db) == before and world.asked == {"alpha": 1}
 
 
 @pytest.mark.parametrize("how", ["revoked", "removed"])
