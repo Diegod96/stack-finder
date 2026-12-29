@@ -56,7 +56,7 @@ function columnsFor(report: Report, decision: Decision): Column[] {
 }
 
 /** What a column is styled by. */
-const kindOf = (column: Column) => (column.kind === "amount" ? column.metric : column.kind);
+const kindOf = (column: Column) => `col-${column.kind === "amount" ? column.metric : column.kind}`;
 
 function cellFor(column: Column, row: PlanResult, report: Report): Cell {
   const { plan } = findPlan(report.products, row.plan_id);
@@ -208,7 +208,7 @@ export function PlanTable(props: {
           {fits} of {decision.results.length} plans fit.{" "}
           {narrow
             ? "Open a plan to see its facts, then a fact to see the vendor’s own words."
-: (
+            : (
               <>
                 Select a value for its source.<span className="sr"> Use arrow keys to move between values.</span>
               </>

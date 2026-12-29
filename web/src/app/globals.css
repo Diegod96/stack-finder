@@ -149,7 +149,7 @@ main {
 .stack {
   display: flex;
   flex-direction: column;
-  gap:16px;
+  gap: 16px;
 }
 .plain > legend {
   float: left;
@@ -170,14 +170,14 @@ main {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap:8px;
+  gap: 8px;
 }
 .spread {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap:8px 12px;
+  gap: 8px 12px;
 }
 .intro > div:first-child {
   flex: 1 1 420px;
@@ -189,12 +189,12 @@ main {
   display: grid;
   grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);
   align-items: start;
-  gap:16px;
+  gap: 16px;
 }
 .named {
   display: flex;
   align-items: center;
-  gap:8px;
+  gap: 8px;
 }
 .named > span:last-child {
   min-width: 0;
@@ -205,7 +205,7 @@ main {
 }
 .foot-note {
   display: grid;
-  gap:8px;
+  gap: 8px;
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
@@ -234,7 +234,7 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap:8px;
+  gap: 8px;
   min-height: 36px;
   padding: 0 13px;
   border: 1px solid var(--control);
@@ -298,7 +298,7 @@ button.link:hover:not(:disabled) {
 .choice {
   display: inline-flex;
   max-width: 100%;
-  gap:4px;
+  gap: 4px;
   padding: 3px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -355,7 +355,7 @@ button.link:hover:not(:disabled) {
 .field {
   display: inline-flex;
   align-items: center;
-  gap:4px;
+  gap: 4px;
   height: 32px;
   padding: 0 9px;
   border: 1px solid var(--control);
@@ -397,7 +397,7 @@ button.link:hover:not(:disabled) {
 .badge {
   display: inline-flex;
   align-items: center;
-  gap:4px;
+  gap: 4px;
   padding: 2px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -427,7 +427,7 @@ button.link:hover:not(:disabled) {
 .warning {
   display: inline-flex;
   align-items: center;
-  gap:4px;
+  gap: 4px;
   font-size: 12px;
   font-weight: 550;
 }
@@ -515,7 +515,7 @@ button.link:hover:not(:disabled) {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap:8px 16px;
+  gap: 8px 16px;
   padding: 10px 16px;
   border: 1px solid var(--blue-line);
   border-radius: 8px;
@@ -534,7 +534,7 @@ button.link:hover:not(:disabled) {
   background: var(--warn-bg);
 }
 .change .actions {
-  gap:8px;
+  gap: 8px;
   margin-left: auto;
 }
 main > .change {
@@ -542,7 +542,7 @@ main > .change {
 }
 .aged {
   display: flex;
-  gap:8px;
+  gap: 8px;
   width: fit-content;
   max-width: 100%;
   margin-top: 10px;
@@ -566,13 +566,13 @@ main > .change {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap:8px;
+  gap: 8px;
   padding: 12px 0;
 }
 .brand {
   display: flex;
   align-items: center;
-  gap:8px;
+  gap: 8px;
   margin-right: 6px;
   font-size: 17px;
   font-weight: 700;
@@ -594,7 +594,7 @@ main > .change {
   display: flex;
   flex: 1 1 320px;
   min-width: 0;
-  gap:8px;
+  gap: 8px;
 }
 button.read {
   min-width: 106px;
@@ -623,7 +623,7 @@ button.read {
   align-items: center;
   flex: 1;
   min-width: 0;
-  gap:8px;
+  gap: 8px;
   height: 36px;
   padding: 0 8px 0 11px;
   border: 1px solid var(--control);
@@ -656,7 +656,7 @@ button.read {
 /* Start */
 .welcome {
   display: grid;
-  gap:12px;
+  gap: 12px;
   padding: 44px 40px;
 }
 .welcome h1 {
@@ -669,13 +669,13 @@ button.read {
 .welcome ol {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap:24px;
+  gap: 24px;
   margin: 16px 0 8px;
 }
 .welcome li {
   display: grid;
   align-content: start;
-  gap:4px;
+  gap: 4px;
 }
 .welcome li span {
   color: var(--soft);
@@ -702,13 +702,13 @@ button.read {
 .tools {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
-  gap:8px;
+  gap: 8px;
   margin-top: 14px;
 }
 .tools label {
   display: flex;
   align-items: center;
-  gap:8px;
+  gap: 8px;
   height: 100%;
   padding: 10px 12px;
   border: 1px solid var(--line);
@@ -753,7 +753,7 @@ button.read {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap:16px;
+  gap: 16px;
   padding: 12px 0;
   border-top: 1px solid var(--line);
   background: var(--page);
@@ -767,12 +767,12 @@ button.read {
 /* Progress */
 .stages {
   display: grid;
-  gap:12px;
+  gap: 12px;
   margin-top: 14px;
 }
 .stages li {
   display: flex;
-  gap:8px;
+  gap: 8px;
   color: var(--soft);
 }
 .stages .now,
@@ -815,19 +815,19 @@ button.read {
 .news li {
   display: flex;
   align-items: center;
-  gap:8px;
+  gap: 8px;
   padding: 9px 0;
   border-top: 1px solid var(--line);
 }
 .log {
   display: grid;
-  gap:8px;
+  gap: 8px;
   margin-top: 10px;
   font-size: 14px;
 }
 .meter {
   display: flex;
-  gap:4px;
+  gap: 4px;
   height: 5px;
   overflow: hidden;
   border-radius: 6px;
@@ -846,7 +846,7 @@ button.read {
   position: relative;
   display: grid;
   justify-items: start;
-  gap:8px;
+  gap: 8px;
   padding: 22px 24px;
 }
 .hero-body.with-art {
@@ -880,12 +880,12 @@ button.read {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap:8px 16px;
+  gap: 8px 16px;
 }
 .hero-title {
   display: flex;
   align-items: center;
-  gap:12px;
+  gap: 12px;
   font-size: clamp(24px, 2.4vw, 29px);
   letter-spacing: -0.04em;
 }
@@ -912,7 +912,7 @@ button.read {
   font-size: 14px;
 }
 .actions {
-  gap:4px 16px;
+  gap: 4px 16px;
 }
 .actions a,
 [aria-labelledby="value"] > a,
@@ -923,7 +923,7 @@ button.read {
 }
 .openers {
   display: grid;
-  gap:8px;
+  gap: 8px;
 }
 .openers details {
   margin: 0;
@@ -932,7 +932,7 @@ button.read {
 }
 .tip {
   display: flex;
-  gap:8px;
+  gap: 8px;
   max-width: 68ch;
   padding: 9px 12px;
   border: 1px solid var(--line);
@@ -965,7 +965,7 @@ button.read {
 .hero-notes dt {
   display: flex;
   align-items: center;
-  gap:8px;
+  gap: 8px;
   margin-bottom: 4px;
   color: var(--soft);
   font-size: 12px;
@@ -990,7 +990,7 @@ button.read {
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap:16px 32px;
+  gap: 16px 32px;
 }
 .size-head > div {
   flex: 1 1 320px;
@@ -1006,7 +1006,7 @@ button.read {
 .amounts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
-  gap:16px 32px;
+  gap: 16px 32px;
   margin-top: 18px;
 }
 /* The line that a wrong number is told on is always there. */
@@ -1085,7 +1085,7 @@ summary {
 .needs {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
-  gap:8px;
+  gap: 8px;
   margin-top: 14px;
 }
 .need {
@@ -1103,7 +1103,7 @@ summary {
 .source {
   display: inline-flex;
   align-items: center;
-  gap:4px;
+  gap: 4px;
   color: var(--soft);
   font-size: 12px;
   font-weight: 550;
@@ -1120,7 +1120,7 @@ summary {
 .ref {
   display: flex;
   flex-wrap: wrap;
-  gap:4px 8px;
+  gap: 4px 8px;
   margin-top: 7px;
 }
 .file,
@@ -1144,7 +1144,7 @@ code {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap:8px 12px;
+  gap: 8px 12px;
   margin-top: 10px;
 }
 .effect {
@@ -1153,14 +1153,14 @@ code {
 }
 .question {
   display: grid;
-  gap:8px;
+  gap: 8px;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px dashed var(--edge);
 }
 .question > p:first-child {
   display: flex;
-  gap:8px;
+  gap: 8px;
   font-weight: 550;
 }
 .question .icon {
@@ -1173,7 +1173,7 @@ code {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
   align-items: start;
-  gap:24px;
+  gap: 24px;
   margin-top: 16px;
 }
 .plot-box {
@@ -1246,7 +1246,7 @@ code {
   position: absolute;
   z-index: 2;
   display: grid;
-  gap:8px;
+  gap: 8px;
   width: 230px;
   padding: 9px 12px;
   border-radius: 8px;
@@ -1262,7 +1262,7 @@ code {
 .key {
   display: flex;
   flex-wrap: wrap;
-  gap:8px 16px;
+  gap: 8px 16px;
   margin-top: 12px;
   color: var(--soft);
   font-size: 12px;
@@ -1270,7 +1270,7 @@ code {
 .key li {
   display: flex;
   align-items: center;
-  gap:8px;
+  gap: 8px;
 }
 .dot {
   width: 11px;
@@ -1290,7 +1290,7 @@ code {
 }
 .callout {
   display: grid;
-  gap:4px;
+  gap: 4px;
   padding: 13px 14px;
   border: 1px solid var(--blue-line);
   border-radius: 8px;
@@ -1345,7 +1345,7 @@ code {
 .left-out li {
   display: grid;
   grid-template-columns: 26px 200px minmax(0, 1fr) auto;
-  gap:4px 12px;
+  gap: 4px 12px;
   padding: 9px 0;
   font-size: 14px;
 }
@@ -1360,13 +1360,13 @@ code {
 .steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap:12px;
+  gap: 12px;
   margin-top: 14px;
 }
 .steps > li {
   display: flex;
   flex-direction: column;
-  gap:12px;
+  gap: 12px;
   padding: 15px 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -1381,13 +1381,13 @@ code {
 }
 .meters {
   display: grid;
-  gap:8px;
+  gap: 8px;
 }
 .meters li {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap:4px 8px;
+  gap: 4px 8px;
 }
 .meters li > span:nth-child(2) {
   color: var(--soft);
@@ -1413,7 +1413,7 @@ code {
   display: flex;
   align-items: center;
   min-width: 0;
-  gap:8px;
+  gap: 8px;
   white-space: nowrap;
 }
 
@@ -1444,7 +1444,7 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap:12px;
+  gap: 12px;
   margin-top: 12px;
 }
 .table-key .key {
@@ -1481,18 +1481,22 @@ code {
   font-size: 12px;
   vertical-align: bottom;
 }
-.plans thead th.storage_gb,
-.plans thead th.transfer_gb {
+.plans thead th.col-storage_gb,
+.plans thead th.col-transfer_gb {
   min-width: 140px;
 }
-.plans thead th.result {
+.plans thead th.col-result {
   width: 90px;
   min-width: 90px;
 }
-.plans thead th.cost {
+/* The longest answers take two lines, so that the column stays narrow. */
+.plans .col-result .verdict {
+  white-space: normal;
+}
+.plans thead th.col-cost {
   text-align: right;
 }
-.plans td.cost .cell {
+.plans td.col-cost .cell {
   align-items: flex-end;
   text-align: right;
 }
@@ -1532,7 +1536,7 @@ code {
 .cell {
   flex-direction: column;
   align-items: flex-start;
-  gap:4px;
+  gap: 4px;
   width: 100%;
   height: 100%;
   min-height: 60px;
@@ -1566,7 +1570,7 @@ code {
 .plan-list button:not(.small) {
   width: 100%;
   justify-content: flex-start;
-  gap:8px;
+  gap: 8px;
   border: 0;
   border-radius: 0;
   text-align: left;
@@ -1589,7 +1593,7 @@ code {
 .plan-words {
   display: grid;
   flex: 1;
-  gap:4px;
+  gap: 4px;
   min-width: 0;
 }
 .plan-price {
@@ -1606,7 +1610,7 @@ code {
 .region {
   display: flex;
   justify-content: space-between;
-  gap:8px;
+  gap: 8px;
   padding: 12px 25px 12px 0;
   font-size: 14px;
 }
@@ -1652,7 +1656,7 @@ code {
 .sides {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap:16px;
+  gap: 16px;
   margin-top: 12px;
 }
 .sides section {
@@ -1690,7 +1694,7 @@ pre {
 .bill div {
   display: flex;
   justify-content: space-between;
-  gap:16px;
+  gap: 16px;
   padding: 6px 0;
 }
 .bill div:last-child {
@@ -1702,12 +1706,12 @@ pre {
 .stories {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap:24px 32px;
+  gap: 24px 32px;
   margin-top: 14px;
 }
 .stories li li {
   display: grid;
-  gap:4px;
+  gap: 4px;
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--line);
@@ -1794,7 +1798,7 @@ pre {
     padding: 8px 0 max(8px, env(safe-area-inset-bottom));
     flex-direction: column;
     align-items: stretch;
-    gap:8px;
+    gap: 8px;
   }
   .choice {
     display: flex;

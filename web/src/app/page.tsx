@@ -419,7 +419,7 @@ function Paused({ view, onResume }: { view: Extract<View, { state: "paused" }>; 
           <p id="paused">
             {PAUSED[why]}{" "}
             {at && `Try again after ${new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. `}
-            {button} checks your access first. It never starts research.
+            This checks your access first. It never starts research.
           </p>
           <button type="button" className="primary" onClick={onResume}>{button}</button>
         </section>

@@ -315,7 +315,7 @@ export function ReportView(props: {
             </div>
           </div>
         )}
-        <div className="row">
+        {(past.length > 0 || choices !== first || storageError) && <div className="row">
           {past.length > 0 && <button type="button" className="link" onClick={undo}>Undo</button>}
           {(past.length > 0 || choices !== first) && (
             <>
@@ -324,7 +324,7 @@ export function ReportView(props: {
             </>
           )}
           {storageError && <span role="alert">Could not update this tab’s saved inputs.</span>}
-        </div>
+        </div>}
       </div>
 
       <Amounts
