@@ -25,6 +25,7 @@ from .steps import ENDED, STOPPED, CannotRun, State, Steps, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
 TOOLS_AT_ONCE = 4
+RUNS_AT_ONCE = 6  # each has up to 9 connections: its own, and two for each tool
 LONGEST_RUN = timedelta(hours=1)  # so a stuck run cannot keep a rented container awake
 ASK_AGAIN_S = 5  # when Clerk cannot say whether the sign-in is still good
 
@@ -35,6 +36,7 @@ _ENDED_WHY = f"{ENDED}. Sign in and start a new run."
 
 log = logging.getLogger(__name__)
 _tasks: dict[str, asyncio.Task[None]] = {}
+_turns = asyncio.Semaphore(RUNS_AT_ONCE)  # the others wait, and are checked when they begin
 
 
 async def save_run(conn: Conn, request: RunRequest, *, owner_id: UUID) -> Run:
@@ -192,7 +194,8 @@ async def _run(run_id: str, db_url: str, starting: Conn | None) -> None:
                 await starting.commit()
             finally:
                 await starting.close()
-        await _work(run_id, db_url)
+        async with _turns:
+            await _work(run_id, db_url)
     except Exception as error:
         log.error("run %s failed: %s", run_id, broke(error))
         why = f"Something went wrong ({type(error).__name__}). Start a new run to try again."

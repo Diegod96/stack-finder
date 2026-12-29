@@ -15,6 +15,7 @@ made here and never leaves this process. After that it answers each line it is s
     found beta          how often a run has saved that it is done with this product
     sign HEAD.CLAIMS    the same two parts with our signature, whatever they say
     refuse start        the next run is saved, and then Clerk cannot say whether it may start
+    forget              how much everyone asked in the last minute
     hang beta           its facts never come. `hang nothing` ends that for later questions
     stop                as when its container stops. `start` starts it again, on the same port
 
@@ -87,6 +88,8 @@ def answer(line: str, origin: str, url: str, clerk: Clerk, world: World) -> obje
         case ["sign", text]:
             signature = KEY.sign(text.encode(), PKCS1v15(), SHA256())
             return f"{text}.{base64.urlsafe_b64encode(signature).decode().rstrip('=')}"
+        case ["forget"]:
+            auth._recent.clear()  # pyright: ignore[reportPrivateUsage]
         case ["hang", name]:
             world.hang_on = {name} - {"nothing"}
         case _:

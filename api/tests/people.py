@@ -103,6 +103,7 @@ class Clerk:
 
     def __init__(self) -> None:
         self.status = {who.session: "active" for who in (A, B, C, STRANGER)}
+        self.status["sess_b_2"] = "active"  # B, signed in twice
         self.asked: Counter[str] = Counter()
         self.broken: httpx.Response | Exception | None = None
         self.answering = asyncio.Event()  # cleared to make it slow
@@ -121,6 +122,6 @@ class Clerk:
             return self.broken
         if session not in self.status:
             return httpx.Response(404, json={"errors": []})
-        user = session.replace("sess_", "user_")
+        user = session.replace("sess_", "user_").removesuffix("_2")
         found = {"object": "session", "id": session, "user_id": user}
         return httpx.Response(200, json=found | {"status": self.status[session]})

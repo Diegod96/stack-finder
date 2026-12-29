@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 from stack_finder import auth, workflow
 from stack_finder.db import Conn, database_url, migrate
 from stack_finder.shapes import Project, Run, RunRequest
+from stack_finder.workflow import runs
 
 from .people import A_ID, B_ID, C_ID, A, B, C, Clerk, settings
 
@@ -29,6 +30,9 @@ def clerk(monkeypatch: pytest.MonkeyPatch) -> Clerk:
     monkeypatch.setattr(auth, "_http", None)
     for name in ("_yes", "_asking", "_recent"):
         monkeypatch.setattr(auth, name, {})
+    # Each test has its own event loop, and these stay with the first one that waits.
+    monkeypatch.setattr(auth, "_turns", asyncio.Semaphore(auth.CALLS_AT_ONCE))
+    monkeypatch.setattr(runs, "_turns", asyncio.Semaphore(runs.RUNS_AT_ONCE))
     return clerk
 
 

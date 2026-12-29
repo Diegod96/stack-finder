@@ -27,7 +27,7 @@ from stack_finder.auth import Principal, internal, signed_in
 from stack_finder.db import Conn
 from stack_finder.sample import sample_report
 from stack_finder.shapes import METRICS, Project, ProjectSource
-from stack_finder.workflow import steps
+from stack_finder.workflow import runs, steps
 
 from .conftest import save_project, start
 from .people import (
@@ -957,7 +957,68 @@ async def test_ten_imports_a_day(db: Conn, monkeypatch: pytest.MonkeyPatch) -> N
     assert await used.fetchall() == [(10,), (1,)]  # a request that makes no sense is not one
 
 
+@pytest.mark.parametrize(
+    ("meanwhile", "then"), [("nothing", 200), ("revoked", 401), ("expired", 401), ("removed", 403)]
+)
+async def test_a_call_that_waited_for_its_turn_is_checked_after_it(
+    meanwhile: str, then: int, db: Conn, clerk: Clerk, clock: Clock
+) -> None:
+    turns = auth._turns  # pyright: ignore[reportPrivateUsage]
+    async with acting_as(A) as client, acting_as(None) as ours:
+        assert (await client.get("/api/session")).status_code == 200  # so there is a yes to reuse
+        for _ in range(auth.CALLS_AT_ONCE):
+            await turns.acquire()
+        paths = ("session", "categories", "products", "reports/sample")
+        asked = [asyncio.create_task(client.get(f"/api/{path}")) for path in paths]
+        await until(lambda: len(turns._waiters or ()) == len(paths))
+        gone = asyncio.create_task(client.get("/api/products"))
+        await until(lambda: len(turns._waiters or ()) == len(paths) + 1)
+        gone.cancel()
+        assert (await ours.get("/api/unfinished-runs")).status_code == 200  # never waits here
+        if meanwhile == "revoked":
+            clerk.status["sess_a"] = "revoked"
+        elif meanwhile == "removed":
+            await db.execute("update members set disabled_at = now() where id = %s", [A_ID])
+            await db.commit()
+        clock.now += 60 if meanwhile == "expired" else 10
+        for _ in range(auth.CALLS_AT_ONCE):
+            turns.release()
+        assert [r.status_code for r in await asyncio.gather(*asked)] == [then] * len(paths)
+    assert turns._value == auth.CALLS_AT_ONCE  # each was given back
+
+
+async def test_nobody_waits_for_ever(db: Conn, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(auth, "A_TURN_MAY_TAKE_S", 0.05)
+    monkeypatch.setattr(auth, "_turns", asyncio.Semaphore(0))
+    before = await written(db)
+    async with acting_as(A) as client:
+        assert await statuses(client, calls()) == [503] * len(calls())
+    assert await written(db) == before
+
+
 # --- Runs, which go on without the person -------------------------------------
+
+
+async def test_a_run_that_waited_for_its_turn_is_checked_after_it(
+    db: Conn, world: World, clerk: Clerk, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runs, "_turns", asyncio.Semaphore(1))
+    await save_project(db, request().project)
+    world.slow_pages = {"alpha": asyncio.Event()}
+    async with acting_as(A) as client:
+        started = [await client.post("/api/runs", json=body(request())) for _ in range(2)]
+        assert [answer.status_code for answer in started] == [202, 202]
+        first, second = (answer.json()["id"] for answer in started)
+        await until(lambda: world.pages_read == 1)
+        async with acting_as(None) as ours:  # both are still ours to finish
+            assert (await ours.get("/api/unfinished-runs")).json() == [first, second]
+        clerk.status["sess_a"] = "revoked"
+        clock.now += 10
+        world.slow_pages["alpha"].set()
+        run = await finished(db, second)
+    assert run.status == "failed" and run.error and "sign-in" in run.error and not run.events
+    assert world.pages_read == 1 and world.asked == {"alpha": 1}  # only for the first one
+    assert not (await db.execute("select from ai_calls")).rowcount
 
 
 @pytest.mark.parametrize("how", ["revoked", "removed"])

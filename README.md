@@ -43,7 +43,7 @@ curl http://127.0.0.1:30000/api/reports/demo
 | 502 | the page or the Worker | what came back from the next layer was not an answer from Stack Finder: nothing, a crash, a redirect or a web page |
 | 503 | the page | its sign-in settings are missing or wrong |
 | 503 | the Worker | it is closed, or the API is asleep. A visit never wakes it |
-| 503 | the API | Clerk cannot say whether the session is active, or starting a run took too long. Both proxies pass it on |
+| 503 | the API | Clerk cannot say whether the session is active, too many calls are waiting, or starting a run took too long. Both proxies pass it on |
 
 After a 502 or 503 to a start, the run may exist. The Worker looks for it, and it goes on only if the API had accepted it.
 

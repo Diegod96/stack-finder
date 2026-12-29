@@ -725,7 +725,27 @@ async def test_a_slow_last_look_is_made_again_but_not_for_ever(
         looks, slow_ones = 0, 1000
         client.headers["x-stack-user-token"] = token(A, exp=int(clock.now) + 300)
         assert (await client.get("/api/products")).status_code == 503
-        assert looks == 1 + auth.CHECKS_AT_MOST
+        assert looks == 1 + auth.CHECKS_MAY_TAKE_S / 10
+
+
+async def test_a_yes_that_others_keep_replacing_is_looked_at_until_it_stays(
+    clerk: Clerk, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, newer = auth.owner, 20  # questions from other tabs, each during another look
+
+    async def replaced(*args: Any) -> Any:
+        nonlocal newer
+        if newer:
+            newer -= 1
+            await auth.check_session(A, fresh=True)
+        return await real(*args)
+
+    monkeypatch.setattr(auth, "owner", replaced)
+    async with acting_as(A) as client:
+        assert (await client.get("/api/categories")).status_code == 200
+        newer = 20
+        clerk.status["sess_a"] = "revoked"  # and a no among them is still a no
+        assert (await client.get("/api/categories")).status_code == 401
 
 
 @pytest.mark.parametrize("how", [*HOW, "revoked while leaving", "outage while leaving"])

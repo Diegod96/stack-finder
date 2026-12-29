@@ -647,6 +647,30 @@ test("an answer that is not the API's is 502, and too many questions are 429", a
   assert.deepEqual([...got].sort(), [403, 429]);
 });
 
+test("121 questions at once from two tabs are 120 answers and one 429, and our own calls go on", async (t) => {
+  await another();
+  const first = await tell("token b");
+  const [head, claims] = first.split(".").map((part) => part && Buffer.from(part, "base64url"));
+  const other = { ...JSON.parse(claims), sid: "sess_b_2" };
+  const tabs = [first, await tell(`sign ${head.toString("base64url")}.${Buffer.from(JSON.stringify(other)).toString("base64url")}`)];
+  const wanted = { "/api/categories": 200, "/api/session": 200, "/api/products": 200, [`/api/reports/${id}`]: 404 };
+  const paths = Object.keys(wanted);
+  for (const hop in HOPS) {
+    await tell("forget");
+    const began = performance.now();
+    const all = Promise.all(Array.from({ length: 121 }, (_, n) => ask(hop, paths[n % 4], { as: tabs[(n >> 2) % 2] })));
+    const ours = [];
+    for (let n = 0; n < 5; n++) for (const path of ["/api/health", "/api/unfinished-runs"]) ours.push((await ask("api", path)).status);
+    const got = await all; // each was also seen to be no-store
+    t.diagnostic(`${hop}: ${Math.round(performance.now() - began)} ms`);
+    const tooMany = got.filter(({ status }) => status === 429);
+    assert.equal(tooMany.length, 1, hop);
+    for (const answer of got) if (answer !== tooMany[0]) assert.equal(answer.status, wanted[answer.path], `${hop} ${answer.path}`);
+    assert.deepEqual(ours, Array(10).fill(200), hop);
+    for (const as of tabs) refused(await ask(hop, "/api/session", { as }), 429);
+  }
+});
+
 test("no secret and nothing of A's is anywhere it should not be, and everything stops", async (t) => {
   // What any browser can load without signing in.
   const page = await ask("page", "/", { as: "a" });

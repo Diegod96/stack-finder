@@ -31,9 +31,13 @@ from .db import Conn, connect, database_url
 
 YES_LASTS_S = 10
 CLERK_MAY_TAKE_S = 3
-CHECKS_AT_MOST = 3  # in a row, when each takes so long that its answer is too old
+CHECKS_MAY_TAKE_S = 30  # all in a row, when each answer is too old or replaced by the time we look
 REQUESTS_PER_MINUTE = 120
 IMPORTS_PER_DAY = 10
+# Postgres takes about 100 connections. People get these, runs get theirs (workflow/runs.py), and
+# what is left is for our own Worker, which never waits here.
+CALLS_AT_ONCE = 16
+A_TURN_MAY_TAKE_S = 5
 AUDIENCE = "stack-finder"
 LONGEST_TOKEN = 4096  # what a browser keeps in a cookie
 SESSION_TOKEN = "cl_B7d4PD111AAA"  # what Clerk puts in the header of each, and of nothing else
@@ -219,13 +223,15 @@ async def check_access[T](
     who: Principal, member: Callable[[], Awaitable[T]], *, fresh: bool = False
 ) -> T:
     """Both the session and the membership are good now, not each at its own moment. `member` looks
-    it up, and raises when it is over. 503 when that cannot be said in a few tries.
+    it up, and raises when it is over. 503 when that cannot be said in time.
 
     The yes from before the look must still be there after it. A newer one says nothing about a
     membership that was read earlier. Save, send or pay right after this, with nothing in between
     that can wait.
     """
-    for _ in range(CHECKS_AT_MOST):
+    # Not a number of tries: many calls at once can each replace the yes that another one looks at.
+    started = time.monotonic()
+    while time.monotonic() - started < CHECKS_MAY_TAKE_S:
         await check_session(who, fresh=fresh)
         fresh = False  # what comes after this is newer
         yes = last_yes(who)
@@ -287,12 +293,29 @@ def internal(request: Request) -> None:
 
 SignedIn = Annotated[Principal, Depends(signed_in)]
 
+_turns = asyncio.Semaphore(CALLS_AT_ONCE)
+
+
+@asynccontextmanager
+async def turn() -> AsyncIterator[None]:
+    """Around each connection for a person's request, never one inside another. First come, first
+    served, and 503 after a while. Check them after this, as access can end during the wait."""
+    try:
+        async with asyncio.timeout(A_TURN_MAY_TAKE_S):
+            await _turns.acquire()
+    except TimeoutError:
+        raise HTTPException(503, "Too many people are asking. Try again.") from None
+    try:
+        yield
+    finally:
+        _turns.release()
+
 
 async def check_member(who: Principal, *, fresh: bool = False) -> None:
     """For an answer that is ready at once. 403 for a stranger or a former member."""
 
     async def look() -> None:
-        async with connect(database_url()) as conn:
+        async with turn(), connect(database_url()) as conn:
             await conn.set_autocommit(True)
             await owner(conn, who)
 
@@ -311,7 +334,7 @@ async def as_member(
     was saved can still be refused, and must do no harm by then.
     """
     await check_session(who, fresh=fresh)  # before there is a connection
-    async with connect(database_url()) as conn:
+    async with turn(), connect(database_url()) as conn:
         await conn.set_autocommit(True)  # so that leaving the connection waits for nothing
         owner_id = await check_access(who, lambda: owner(conn, who))
 
