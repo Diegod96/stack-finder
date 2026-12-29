@@ -49,7 +49,7 @@ WHO_A = {"owner_id": str(A_ID), "issuer": A.issuer, "subject": A.subject}
 # About vendors or this app, never about a person or their project.
 SHARED = {
     *("page_cache", "plan_versions", "source_checks", "stories_cache", "not_stated"),
-    *("migrations", "checkpoint_migrations"),
+    *("migrations", "checkpoint_migrations", "month_limits"),
 }
 KEPT = {"deletions", "purged_charges"}
 
@@ -191,6 +191,7 @@ async def fill(url: str) -> tuple[str, str]:
                 ('cut-off', 'facts:beta', 'fake', 0.03, 0.01, '2026-01-02 12:00+00'),
                 ('prices:2026-01-01', 'prices', 'fake', 0.03, 0.02, '2026-01-01');
             insert into run_events values ('cut-off', 1, '{"message": "MARKER-OF-A"}');
+            insert into run_inputs values ('cut-off', 'alpha', '{"text": "MARKER-OF-A"}');
             insert into checkpoint_blobs values ('cut-off', '', 'c', '1', 'null', 'MARKER-OF-A');
             insert into page_cache (url, settings, page, fetched_at)
                 values ('https://vendor.example', '{}', '{}', now());
@@ -286,6 +287,7 @@ async def test_all_of_one_member_goes_and_nothing_else(
     assert {name: n for name, n in counted.items() if "checkpoint" not in name} == {
         "reports": 1,
         "run_events": counted["run_events"],
+        "run_inputs": 1,
         "ai_calls": 8,
         "spend_limits": 2,
         "runs": 2,

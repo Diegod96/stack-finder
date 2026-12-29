@@ -3,14 +3,16 @@
 import json
 import os
 from decimal import Decimal
+from hashlib import sha256
 from typing import Any, NamedTuple
 
 import anthropic
+import httpx2
 from anthropic.types import CacheControlEphemeralParam, Message, TextBlockParam, Usage
 
 from ..db import Conn
 from ..permission import A_WRITE_MAY_TAKE_S, NotAllowed, ask_before_sending
-from .spending import give_back, record_cost, set_aside
+from .spending import MayBePaid, Saved, TakenOver, claim, give_back, reserve, settle
 
 CHEAP = "claude-haiku-5-5"
 STRONG = "claude-sonnet-5-6"
@@ -43,6 +45,10 @@ class AnthropicKeyNotSet(AIError):
     """Its name says it, as job output has only that."""
 
 
+# A request that got no further than this never reached Claude.
+_NEVER_CONNECTED = (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
+
+
 def _client(key: str) -> anthropic.AsyncAnthropic:
     """No hidden retries, so every call is counted. The key goes only to Anthropic."""
     return anthropic.AsyncAnthropic(
@@ -65,18 +71,37 @@ async def ask(
     system: str,
     content: list[Any],
     schema: dict[str, Any],
+    part: int = 0,
 ) -> dict[str, Any] | None:
-    """The reply as JSON, or None when it was cut off, refused or did not fit the schema."""
+    """The reply as JSON, or None when it was cut off, refused or did not fit the schema.
+
+    A scope, purpose, part and model are one piece of work in a run, and the request itself is one
+    for the price job, whatever the day. What was answered before is answered again, and MayBePaid
+    or TakenOver says why something is not sent.
+    """
     key = os.environ.get("ANTHROPIC_API_KEY")
     if not key:
         raise AnthropicKeyNotSet("ANTHROPIC_API_KEY is not set. Add it to .env to use the AI.")
     # The same for every tool, so the first call warms the cache for the rest.
     instructions: list[TextBlockParam] = [{"type": "text", "text": system, "cache_control": WARM}]
-    call_id = await set_aside(
-        conn, scope, purpose, model, _estimate(model, [instructions, content, schema])
+    digest = sha256(json.dumps([model, system, content, schema]).encode()).hexdigest()
+    prices = scope.startswith("prices:")
+    call = await reserve(
+        conn,
+        scope,
+        purpose,
+        model,
+        _estimate(model, [instructions, content, schema]),
+        attempt=f"prices:{digest}" if prices else f"{scope}:{purpose}:{part}:{model}",
+        digest=digest,
     )
+    if isinstance(call, Saved):
+        if call.failed:
+            raise AIError(call.failed)
+        return call.reply
     try:
         async with _client(key) as client:
+            await claim(conn, call)  # nothing may come between this and the request
             reply = await client.messages.create(
                 model=model,
                 max_tokens=MAX_TOKENS,
@@ -87,15 +112,24 @@ async def ask(
                     "format": {"type": "json_schema", "schema": schema},
                 },
             )
-    except anthropic.APIError as error:
+        answer, cost = _json(reply), _cost(model, reply.usage)
+    except TakenOver:
+        raise
+    except Exception as error:  # when cancelled it stays `dispatching`, which means the same later
         if isinstance(error.__cause__, NotAllowed):  # which is only raised before the first byte
-            await give_back(conn, call_id)
+            await give_back(conn, call)
             raise error.__cause__ from None
-        # We cannot tell what this cost, so the full estimate stays.
-        raise AIError(f"Claude did not answer: {type(error).__name__}") from error
-    if (cost := _cost(model, reply.usage)) is not None:
-        await record_cost(conn, call_id, cost)
-    return _json(reply)
+        if isinstance(error, anthropic.APIStatusError) or isinstance(
+            error.__cause__, _NEVER_CONNECTED
+        ):
+            # We cannot tell what this cost, so the full estimate stays. A price may be tried again.
+            why = f"Claude did not answer: {type(error).__name__}"
+            await settle(conn, call, "closed" if prices else "answered", failed=why)
+            raise AIError(why) from error
+        await settle(conn, call, "unsure")
+        raise MayBePaid(f"Claude's answer was lost: {type(error).__name__}") from error
+    await settle(conn, call, "answered", reply=answer, actual_usd=cost)
+    return answer
 
 
 def _estimate(model: str, request: list[Any]) -> Decimal:

@@ -181,7 +181,8 @@ async def find_facts(
             # The first try still counts when a second one would cost too much.
             if not left or (model == STRONG and _size(good) > MOST_TEXT[STRONG]):
                 break
-            reply = await _ask(conn, scope, model, product, good, left)
+            part = start // ASKS_PER_CALL
+            reply = await _ask(conn, scope, model, product, good, left, part)
             unsure: list[FactAsk] = []
             for a in left:
                 answers = [x for id, x in reply.answers if id == a.id] if reply else []
@@ -205,7 +206,13 @@ async def find_facts(
 
 
 async def _ask(
-    conn: Conn, scope: str, model: str, product: Product, pages: list[Page], asks: list[FactAsk]
+    conn: Conn,
+    scope: str,
+    model: str,
+    product: Product,
+    pages: list[Page],
+    asks: list[FactAsk],
+    part: int,
 ) -> _Reply | None:
     content: list[dict[str, Any]] = [
         {
@@ -230,6 +237,7 @@ async def _ask(
         system=SYSTEM,
         content=content,
         schema=SCHEMA,
+        part=part,
     )
     if not reply or not all(isinstance(reply.get(k), list) for k in ("answers", "not_stated")):
         return None

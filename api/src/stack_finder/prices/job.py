@@ -192,6 +192,8 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     except Exception as error:  # no key, no money left, or no answer: try again tomorrow
         await conn.rollback()
         why = "AI limit reached" if isinstance(error, SpendLimitReached) else kind_of(error)
+        if isinstance(error, ai.MayBePaid | ai.TakenOver):
+            why = "An earlier AI call may have been charged, and it was not sent again"
         said.append(f"{id}: the AI could not read a changed page, kept the last facts. {why}")
         answers = {}
     if await _read_since(conn, id, good):
@@ -258,6 +260,7 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     for page in pages:
         # Without a new fingerprint, tomorrow's run looks at the page again.
         await _save_check(conn, id, page, None if unanswered else _fingerprint(page, x, after))
+    await ai.close_price_calls(conn, id)  # their answers are in what this saves
     await conn.commit()
     return said
 

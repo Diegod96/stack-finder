@@ -822,6 +822,11 @@ class Run(Shape):
     limit_usd: Amount
     report: Report | None
     error: str | None = None
+    reconciliation_estimate_usd: Amount | None = Field(
+        default=None,
+        description="Only on a run that ended because a call may have been charged: the estimate "
+        "of those calls. It is part of cost_usd already, so never add it",
+    )
 
 
 class Session(Shape):

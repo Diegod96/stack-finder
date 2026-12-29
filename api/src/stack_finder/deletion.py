@@ -56,6 +56,7 @@ OF_A_RUN = {
     "report #>> '{project,id}' = (select x.project_id from runs x where x.id = reports.run_id)",
     **dict.fromkeys(CHECKPOINTS, "thread_id = %(id)s"),
     "run_events": "run_id = %(id)s",
+    "run_inputs": "run_id = %(id)s",
     "ai_calls": "scope = %(id)s",
     "spend_limits": "scope = %(id)s",
     "runs": "id = %(id)s",

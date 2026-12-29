@@ -1,8 +1,17 @@
-"""Keeps AI calls under a limit: set money aside first, then record what the call cost."""
+"""Keeps AI calls under a limit: set money aside first, then record what the call cost.
+
+A call's row is also its attempt, so that after a crash the same work is not paid for twice. It
+goes `reserved`, `dispatching` just before it is sent, then `answered`, `closed` or `unsure`
+(migrations/0011). Rows are locked in this order: `runs`, `month_limits`, `spend_limits`,
+`ai_calls`.
+"""
 
 import asyncio
 from decimal import Decimal
+from typing import Any, NamedTuple
 from weakref import WeakKeyDictionary
+
+from psycopg.types.json import Json
 
 from ..db import Conn
 from ..permission import check_allowed
@@ -13,6 +22,32 @@ _SPENT = (
 )
 # Tasks that share a connection also share its transaction, so they take turns.
 _turns: WeakKeyDictionary[Conn, asyncio.Lock] = WeakKeyDictionary()
+
+# One statement, so that a deletion that moves calls to `purged_charges` hides and doubles nothing.
+_MONTH_SPENT = """
+select coalesce((select sum(coalesce(actual_usd, estimate_usd)) from ai_calls
+        where (scope like 'prices:%%') = %(prices)s
+            and created_at >= date_trunc('month', now(), 'UTC')), 0)
+    + coalesce((select sum(settled_usd + unresolved_usd) from purged_charges
+        where not %(prices)s
+            and day >= date_trunc('month', now() at time zone 'UTC')::date), 0)
+"""
+
+
+class MayBePaid(Exception):
+    """An AI call may have been charged, so it is not sent again. Not an AIError, as nothing that
+    goes on without an answer may catch it."""
+
+
+class TakenOver(Exception):
+    """Someone else has this call, or the run is over. Nothing is changed or sent."""
+
+
+class Saved(NamedTuple):
+    """The answer of an attempt that was made before."""
+
+    reply: dict[str, Any] | None
+    failed: str | None
 
 
 async def set_limit(conn: Conn, scope: str, limit_usd: Decimal) -> None:
@@ -36,42 +71,188 @@ async def set_aside(conn: Conn, scope: str, purpose: str, model: str, estimate_u
 
     Make the call right after this, with `ask_before_sending` on its client.
     """
+    call = await reserve(conn, scope, purpose, model, estimate_usd)
+    assert isinstance(call, int)
+    return call
+
+
+async def reserve(
+    conn: Conn,
+    scope: str,
+    purpose: str,
+    model: str,
+    estimate_usd: Decimal,
+    attempt: str | None = None,
+    digest: str | None = None,
+) -> int | Saved:
+    """`set_aside` for work that has a key. What was answered before is returned. Raises MayBePaid
+    or TakenOver when it must not be sent. `claim` the id right before sending."""
     await check_allowed()  # so that nothing is reserved while this waits
     async with _turns.setdefault(conn, asyncio.Lock()):
         await conn.commit()
         try:
             async with conn.transaction():
-                # Everyone else spending in this scope waits here until we commit. It is an update,
-                # not a lock, so a stricter isolation level fails instead of reading an old total.
-                found = await conn.execute(
-                    "update spend_limits set limit_usd = limit_usd where scope = %s "
-                    "returning limit_usd",
-                    [scope],
-                )
-                limit = await found.fetchone()
-                if limit is None:
-                    raise ValueError(f"set_limit was not called for {scope!r}")
-                used = await spent(conn, scope)
-                if used + estimate_usd > limit[0]:
-                    raise SpendLimitReached(
-                        f"{scope}: ${used:.4f} of ${limit[0]:.2f} is used, "
-                        f"and the next call could cost ${estimate_usd:.4f}"
-                    )
-                added = await conn.execute(
-                    "insert into ai_calls (scope, purpose, model, estimate_usd) "
-                    "values (%s, %s, %s, %s) returning id",
-                    [scope, purpose, model, estimate_usd],
-                )
-                call = await added.fetchone()
-                assert call
+                call = await _reserve(conn, scope, purpose, model, estimate_usd, attempt, digest)
         finally:
             await conn.commit()  # if another task opened the transaction, ours was only part of it
+    if isinstance(call, Saved):
+        return call
     try:
         await check_allowed()  # again, as our turn can take long to come
     except BaseException:
-        await give_back(conn, call[0])
+        await give_back(conn, call)
         raise
+    return call
+
+
+async def _reserve(
+    conn: Conn,
+    scope: str,
+    purpose: str,
+    model: str,
+    estimate_usd: Decimal,
+    attempt: str | None,
+    digest: str | None,
+) -> int | Saved:
+    found = await conn.execute("select status from runs where id = %s for share", [scope])
+    run = await found.fetchone()
+    if run and run[0] != "running":
+        raise TakenOver("The run is over")
+    bucket = "prices" if scope.startswith("prices:") else "research"
+    # Everyone else who spends waits here until we commit. It is an update, not a lock, so a
+    # stricter isolation level fails instead of reading an old total.
+    found = await conn.execute(
+        "update month_limits set limit_usd = limit_usd where bucket = %s returning limit_usd",
+        [bucket],
+    )
+    month = await found.fetchone()
+    if month is None:
+        raise ValueError(f"month_limits has no row for {bucket!r}")
+    found = await conn.execute(
+        "update spend_limits set limit_usd = limit_usd where scope = %s returning limit_usd",
+        [scope],
+    )
+    limit = await found.fetchone()
+    if limit is None:
+        raise ValueError(f"set_limit was not called for {scope!r}")
+    if run and await _any(conn, "scope = %s and state = 'unsure'", scope):
+        raise MayBePaid("An earlier call of this run may have been charged")
+    sent_as = "reserved" if attempt else "closed"
+    if not run and bucket != "prices":
+        attempt = None  # not a run's scope, so there is nothing to come back to
+    if attempt:
+        found = await conn.execute(
+            "select id, state, digest, reply, failed from ai_calls "
+            "where attempt = %s and state <> 'closed' for update",
+            [attempt],
+        )
+        if old := await found.fetchone():
+            id, state, sent, reply, failed = old
+            if state in ("dispatching", "unsure"):
+                raise MayBePaid("This call may have been charged")
+            if state == "answered":
+                if sent != digest:
+                    raise RuntimeError("This call was made before with another request")
+                return Saved(reply, failed)
+            # Nothing was sent for it, so this takes its place.
+            await conn.execute("delete from ai_calls where id = %s", [id])
+    used = await spent(conn, scope)
+    if used + estimate_usd > limit[0]:
+        raise SpendLimitReached(
+            f"{scope}: ${used:.4f} of ${limit[0]:.2f} is used, "
+            f"and the next call could cost ${estimate_usd:.4f}"
+        )
+    found = await conn.execute(_MONTH_SPENT, {"prices": bucket == "prices"})
+    total = await found.fetchone()
+    assert total
+    if total[0] + estimate_usd > month[0]:
+        raise SpendLimitReached(
+            f"{bucket}: ${total[0]:.4f} of ${month[0]:.2f} for this month is used, "
+            f"and the next call could cost ${estimate_usd:.4f}"
+        )
+    added = await conn.execute(
+        "insert into ai_calls (scope, purpose, model, estimate_usd, attempt, digest, state) "
+        "values (%s, %s, %s, %s, %s, %s, %s) returning id",
+        [scope, purpose, model, estimate_usd, attempt, digest, sent_as],
+    )
+    call = await added.fetchone()
+    assert call
     return call[0]
+
+
+async def claim(conn: Conn, call_id: int) -> None:
+    """Saved right before the request is sent. Only one can, and from then on it counts as paid."""
+    async with _turns.setdefault(conn, asyncio.Lock()):
+        done = await conn.execute(
+            "update ai_calls set state = 'dispatching' where id = %s and state = 'reserved'",
+            [call_id],
+        )
+        await conn.commit()
+    if not done.rowcount:
+        raise TakenOver("Someone else has this call")
+
+
+async def settle(
+    conn: Conn,
+    call_id: int,
+    state: str,
+    *,
+    reply: dict[str, Any] | None = None,
+    actual_usd: Decimal | None = None,
+    failed: str | None = None,
+) -> None:
+    """How a call that was sent ended. TakenOver when it has ended otherwise by now, such as with
+    its run: a late reply revives nothing."""
+    async with _turns.setdefault(conn, asyncio.Lock()):
+        done = await conn.execute(
+            "update ai_calls set state = %s, reply = %s, actual_usd = %s, failed = %s "
+            "where id = %s and state = 'dispatching'",
+            [state, None if reply is None else Json(reply), actual_usd, failed, call_id],
+        )
+        await conn.commit()
+    if not done.rowcount:
+        raise TakenOver("The call is over")
+
+
+async def may_be_paid(conn: Conn, run_id: str) -> bool:
+    """Only while nothing works on the run: a call that is being sent looks the same."""
+    return await _any(conn, "scope = %s and state in ('dispatching', 'unsure')", run_id)
+
+
+async def unsure_usd(conn: Conn, run_id: str) -> Decimal | None:
+    """The estimates of the calls that may have been charged. None when there are none."""
+    found = await conn.execute(
+        "select sum(estimate_usd) from ai_calls where scope = %s and state = 'unsure'", [run_id]
+    )
+    row = await found.fetchone()
+    assert row
+    return row[0]
+
+
+async def end_run_calls(conn: Conn, run_id: str) -> bool:
+    """With the end of the run, in its transaction. True when a call may have been charged."""
+    for query in (
+        "update ai_calls set state = 'unsure' where scope = %s and state = 'dispatching'",
+        "delete from ai_calls where scope = %s and state = 'reserved'",  # nobody can claim it now
+        "update ai_calls set reply = null, "
+        "state = case state when 'unsure' then state else 'closed' end where scope = %s",
+    ):
+        await conn.execute(query.encode(), [run_id])
+    return await _any(conn, "scope = %s and state = 'unsure'", run_id)
+
+
+async def close_price_calls(conn: Conn, product_id: str) -> None:
+    """With the save of what a price check found, in its transaction."""
+    await conn.execute(
+        "update ai_calls set state = 'closed', reply = null "
+        "where purpose = %s and state = 'answered' and scope like 'prices:%%'",
+        [f"facts:{product_id}"],
+    )
+
+
+async def _any(conn: Conn, which: str, value: str) -> bool:
+    found = await conn.execute(f"select 1 from ai_calls where {which} limit 1".encode(), [value])
+    return await found.fetchone() is not None
 
 
 async def give_back(conn: Conn, call_id: int) -> None:
