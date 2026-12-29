@@ -237,7 +237,7 @@ async def decide(who: SignedIn, request: DecideRequest) -> Decision | Hints:
         else:
             async with as_member(who) as (conn, owner_id):
                 answer = decided(await _report(conn, request.report_id, owner_id), request)
-    hints.remember(who, request, answer)
+    hints.remember(who, request, number, answer)
     return answer
 
 
@@ -265,24 +265,22 @@ async def _hints(who: Principal, request: DecideRequest, wanted: HintRequest, nu
             hints.check_newest(who, request, number)
             return decided(report, asks)
 
-        if ends is None and any(
-            n.level == "must" and isinstance(n.test, BudgetTest) for n in needs
-        ):
-            ends = (await answer(request)).outcome
-        every = hints.variants(report, request, needs, sizes, fits=ends != "no_verified_fit")
-        begin = wanted.page * hints.PER_PAGE
-        end = begin + hints.PER_PAGE
-        if begin and begin >= len(every):
-            raise HTTPException(422, "There is no such page")
+        every = hints.variants(report, request, needs, sizes)
+        here, more = hints.page_of(every, wanted.page)  # before anything is worked out
+        if (every and every[-1].kind == "no_budget") and (
+            ends or (await answer(request)).outcome
+        ) != "no_verified_fit":
+            every.pop()
+            here, more = hints.page_of(every, wanted.page)
         found: list[Hint] = []
-        for kind, about, asks in every[begin:end]:
+        for kind, about, asks in here:
             said = await answer(asks)
             if kind in ("below", "above"):
                 found.append(Hint(kind=kind, about=about, flip=said.flip))
             else:
                 found.append(Hint(kind=kind, about=about, decision=said))
     await check_member(who)  # that took a while
-    return Hints(hints=found, next_page=wanted.page + 1 if end < len(every) else None)
+    return Hints(hints=found, next_page=more)
 
 
 def _check_sizes(report: Report) -> None:

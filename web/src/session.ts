@@ -30,7 +30,7 @@ export type Env = {
   check(mark: string | undefined, signal: AbortSignal): Promise<Checked>;
   /** Reads what is on the page again, so that it is shown only to its owner. */
   owned(signal: AbortSignal): Promise<unknown>;
-  /** What is on the page now. A draft is theirs too, but it needs no check to be typed. */
+  /** What is on the page now. A draft is theirs too. */
   shows(): "nothing" | "draft" | "results";
   /** Drops all that was kept for a sign-in, also in storage, except for `mark`. */
   forget(mark?: string): void;
@@ -43,7 +43,8 @@ export type Message = { mark: string } | { over: string };
 
 /** Runs one call to the API. When the page is paused before its answer is there, that answer is never
  *  kept: `again` sends it once more after Resume, for what changes nothing, and `stop` fails. Only
- *  `finish` waits for it and hands it over after Resume, so it must hold no more than an id. */
+ *  `finish` waits for it and hands it over after Resume, so it must hold no more than an id. Neither
+ *  of the last two is sent at all when the page was paused before that. */
 export type Guard = <T>(
   work: (mark: string | undefined, signal: AbortSignal) => Promise<T>,
   about: { signal?: AbortSignal; onPause: "again" | "stop" | "finish" },
@@ -57,6 +58,7 @@ export function clearTab(storage: Storage, mark?: string) {
   }
 }
 
+const CUT_OFF = "Viewing was paused before that was done.";
 const LOST: Record<number, Why> = { 401: "signed out", 403: "not a member", 412: "changed" };
 
 export function createSession(env: Env) {
@@ -68,6 +70,7 @@ export function createSession(env: Env) {
   let touched = env.now();
   let renewing: Promise<void> | undefined;
   let opening = false;
+  let wasEmpty = false; // at the last look, so nobody checked it
   let cut = new AbortController(); // what a pause ends
   let end = new AbortController(); // what only a loss ends
   const listeners = new Set<() => void>();
@@ -112,10 +115,10 @@ export function createSession(env: Env) {
   }
 
   function failed(error: unknown) {
-    const { status, at } = error as { status?: number; at?: number };
+    const { capacity, at } = error as { capacity?: boolean; at?: number };
     const why = lost(error);
     if (why) lose(why);
-    else pause(status === 503 ? "capacity" : "unchecked", at);
+    else pause(capacity ? "capacity" : "unchecked", at);
   }
 
   async function check(signal: AbortSignal) {
@@ -166,10 +169,15 @@ export function createSession(env: Env) {
   }
 
   function tick() {
-    if (view.state !== "open" || env.shows() === "nothing") return;
-    if (env.now() - touched >= IDLE_MS || env.now() < touched) pause("idle");
-    else if (env.shows() === "draft") return;
-    else if (isOver()) pause("unchecked");
+    if (view.state !== "open") return;
+    const shown = env.shows();
+    const isFirst = wasEmpty && shown === "draft";
+    wasEmpty = shown === "nothing";
+    if (wasEmpty) return;
+    if (env.now() - touched >= IDLE_MS || env.now() < touched) return pause("idle");
+    // The first words on an empty page. They stay for as long as when any other check is due.
+    if (isFirst && isOver()) lease = { began: env.now() - RENEW_MS, ends: Infinity };
+    if (isOver()) pause("unchecked");
     else if (!isFresh()) void renew();
   }
 
@@ -200,7 +208,9 @@ export function createSession(env: Env) {
   const guard: Guard = async (work, { signal, onPause }) => {
     const mine = generation;
     for (;;) {
+      const before = mayAsk ? cut.signal : AbortSignal.abort();
       await allowed(mine, signal);
+      if (onPause !== "again" && before.aborted) throw Object.assign(new Error(CUT_OFF), { unsent: true });
       const over = cut.signal;
       const ends = [end.signal, ...(signal ? [signal] : []), ...(onPause === "finish" ? [] : [over])];
       try {
@@ -212,12 +222,13 @@ export function createSession(env: Env) {
       } catch (error) {
         stillWanted(mine, signal);
         // A refusal of any call tells as much as one of a check.
-        if (LOST[(error as { status?: number }).status ?? 0]) failed(error);
+        const { status = 0, capacity } = error as { status?: number; capacity?: boolean };
+        if (LOST[status] || capacity) failed(error);
         if (onPause === "finish") await allowed(mine, signal);
         stillWanted(mine, signal);
         if (onPause === "finish" || !over.aborted) throw error;
       }
-      if (onPause === "stop") throw new Error("Viewing was paused before that was done.");
+      if (onPause === "stop") throw new Error(CUT_OFF);
     }
   };
 
@@ -238,7 +249,7 @@ export function createSession(env: Env) {
     },
     /** Before each frame, and each second. */
     tick,
-    isWatched: () => view.state === "open" && env.shows() === "results",
+    isWatched: () => view.state === "open" && env.shows() !== "nothing",
     /** A press, a key or a scroll by hand. Not a timer, an answer or a script. */
     touch() {
       tick(); // or the first key after a night would come before the look at the clock

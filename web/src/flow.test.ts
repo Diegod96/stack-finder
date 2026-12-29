@@ -402,6 +402,8 @@ test("a start is followed to its report, whether the API says 200 or 202", async
 const settle = () => new Promise((done) => setImmediate(done));
 const MINUTE = 60_000;
 type Said = Checked | Error | Promise<Checked>;
+/** Nothing runs that could answer, as the Worker says it. The API's own 503 has no such word. */
+const asleep = (more = {}) => Object.assign(problem(503, "The service is not running"), { capacity: true, ...more });
 
 /** One open tab. `says` answers each check, and `asked` is all that left the page. */
 function tab(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = [], others: { heard(m: Message): void }[] = []) {
@@ -466,7 +468,18 @@ function tab(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = [], others:
     const view = session.get();
     return view.state === "paused" ? view.why : view.state;
   };
-  return { clock, says, asked, told, storage, control, session, pass, why, good, naps, sent };
+  /** The time between two looks at a run is over, for whoever waits for it. */
+  const wake = () => (naps.splice(0).forEach((done) => done()), settle());
+  return { clock, says, asked, told, storage, control, session, pass, why, good, naps, wake, sent };
+}
+/** Ready to start research. */
+async function withSetup(...given: Parameters<typeof tab>) {
+  const page = tab(...given);
+  await page.session.open();
+  await page.control.readProject("An app");
+  at(page.control, "setup");
+  page.asked.length = 0;
+  return page;
 }
 async function withReport(...given: Parameters<typeof tab>) {
   const page = tab(...given);
@@ -498,7 +511,8 @@ test("while a report is on the page its access is checked every 30 seconds, and 
 
 test("a failed check hides everything at once, and nothing is tried again by itself", async () => {
   for (const [error, why] of [
-    [problem(503, "The service is not running"), "capacity"],
+    [asleep(), "capacity"],
+    [problem(503, "Your sign-in could not be checked"), "unchecked"],
     [problem(502, "No answer"), "unchecked"],
     [problem(429, "Too many"), "unchecked"],
     [new TypeError("offline"), "unchecked"],
@@ -634,16 +648,357 @@ test("a hidden page asks nothing, and Resume checks and reads once before it sho
 test("a Resume without capacity says so, with the time if known, and asks once", async () => {
   const page = await withReport();
   page.session.hide("idle");
-  page.says.push(Object.assign(problem(503, "Closed"), { at: 5_000_000 }));
+  page.says.push(asleep({ at: 5_000_000 }));
   await page.session.open();
   assert.deepEqual(page.session.get(), { state: "paused", why: "capacity", at: 5_000_000 });
   await page.pass(60 * MINUTE);
   assert.deepEqual(page.asked, ["check"]);
   // The check can also pass, and the read not.
-  const other = await withReport({}, [run({ status: "done", report }), problem(503, "Closed")]);
+  const other = await withReport({}, [run({ status: "done", report }), asleep()]);
   other.session.hide("hidden");
   await other.session.open();
   assert.deepEqual([other.why(), other.asked], ["capacity", ["check", "getRun"]]);
+});
+
+test("research that was not sent when the page was hidden is never sent by Resume", async () => {
+  for (const how of ["the check is cut off", "the check still ends well", "the check fails", "hidden twice"]) {
+    const page = await withSetup();
+    const slow = Promise.withResolvers<Checked>();
+    page.clock.now += 31_000; // so the start has to wait for a check
+    page.says.push(slow.promise);
+    void page.control.startRun();
+    await settle();
+    assert.deepEqual([page.asked, at(page.control, "setup").starting], [["check"], true]);
+    if (how !== "the check fails") page.session.hide("hidden");
+    if (how === "the check still ends well") slow.resolve(page.good());
+    else slow.reject(new DOMException("cut off", "AbortError"));
+    await page.pass(MINUTE);
+    if (how === "hidden twice") {
+      const again = Promise.withResolvers<Checked>();
+      page.says.push(again.promise);
+      void page.session.open();
+      page.session.hide("hidden");
+      again.resolve(page.good());
+      await settle();
+    }
+    await page.session.open();
+    await settle();
+    await page.pass(20_000);
+    assert.deepEqual([page.why(), page.sent.length], ["open", 0], how);
+    const { starting, unsure, error } = at(page.control, "setup");
+    assert.ok(!starting && !unsure, how); // nothing went, so no run can be going
+    assert.match(error!, /did not start. Viewing was paused/, how);
+    await page.control.startRun(); // only when asked again
+    assert.equal(page.sent.length, 1, how);
+    at(page.control, "report");
+  }
+  // The sign-in changes while it waits. And a project is not saved either.
+  const other = await withSetup();
+  other.clock.now += 31_000;
+  other.says.push(new Promise(() => {}));
+  void other.control.startRun();
+  await settle();
+  other.session.heard({ mark: "b" });
+  other.says.push(other.good("b"));
+  await other.session.open();
+  await settle();
+  assert.deepEqual([other.sent.length, other.control.get()], [0, { step: "start" }]);
+
+  const reading = await withSetup();
+  reading.clock.now += 31_000;
+  const cut = Promise.withResolvers<Checked>();
+  reading.says.push(cut.promise);
+  reading.control.write("Another app");
+  void reading.control.readProject("Another app");
+  await settle();
+  reading.session.hide("hidden");
+  cut.reject(new DOMException("cut off", "AbortError"));
+  await reading.session.open();
+  await settle();
+  assert.ok(!reading.asked.includes("createProject"));
+  assert.match(at(reading.control, "start").error!, /paused before that was done/);
+  assert.equal(reading.control.draft(), "Another app");
+  // Nor what is first asked for while the page is hidden.
+  reading.session.hide("hidden");
+  const late = assert.rejects(reading.session.guard(async () => assert.fail("it was sent"), { onPause: "finish" }), /paused/);
+  await reading.session.open();
+  await late;
+});
+
+test("Resume of a run is its one next check, and what that says counts", async () => {
+  type Step = [string, Run | Error, (page: Awaited<ReturnType<typeof withSetup>>) => void, number];
+  const steps: Step[] = [
+    ["it still runs", run({ cost_usd: 0.2 }), ({ control }) => assert.equal(at(control, "running").run!.cost_usd, 0.2), 1],
+    ["it is done", run({ status: "done", report }), ({ control }) => assert.ok(at(control, "report").setup), 0],
+    ["it failed", run({ status: "failed" }), ({ control }) => assert.equal(at(control, "running").run!.status, "failed"), 0],
+    ["its report is missing", run({ status: "done" }), ({ control }) => assert.match(at(control, "running").error!, /missing/), 0],
+    ["it is gone", problem(404, "No such run"), ({ control }) => {
+      const { error, run: left, setup } = at(control, "running");
+      assert.match(error!, /could not be found/);
+      assert.deepEqual([left, setup], [undefined, undefined]);
+    }, 0],
+  ];
+  for (const first of ["not read yet", "read", "read, then offline"]) {
+    for (const [what, news, check, more] of steps) {
+      const why = `${first}, ${what}`;
+      const early = Promise.withResolvers<Run>();
+      const answers: (Run | Error | Promise<Run>)[] =
+        first === "not read yet" ? [early.promise] : first === "read" ? [run()] : [run(), new TypeError("offline")];
+      const page = await withSetup({
+        getRun: async () => {
+          const next = await (answers.shift() ?? run());
+          if (next instanceof Error) throw next;
+          return next;
+        },
+      });
+      void page.control.startRun();
+      await settle();
+      if (first === "read, then offline") await page.wake();
+      assert.equal(at(page.control, "running").offline, first === "read, then offline");
+      page.session.hide("hidden");
+      page.asked.length = 0;
+      early.resolve(run({ cost_usd: 0.4 })); // too late to count
+      await page.wake();
+      await page.pass(MINUTE);
+      assert.deepEqual(page.asked, [], why);
+
+      const slow = Promise.withResolvers<Run>();
+      answers.push(slow.promise);
+      const opening = page.session.open();
+      await page.wake();
+      assert.deepEqual([page.asked, page.why()], [["check", "getRun"], "checking"], why); // not shown before it is read
+      if (news instanceof Error) slow.reject(news);
+      else slow.resolve(news);
+      await opening;
+      await settle();
+      assert.deepEqual([page.asked, page.why()], [["check", "getRun"], "open"], why);
+      check(page);
+      if (page.control.get().step === "running") assert.equal(at(page.control, "running").offline, false);
+      page.asked.length = 0;
+      for (let n = 1; n < 4; n++) {
+        await page.wake();
+        assert.equal(page.asked.length, n * more, why); // one loop, or none
+      }
+      assert.equal(page.sent.length, 1);
+    }
+  }
+});
+
+test("a Resume of a run that is stopped halfway changes nothing, and the next one goes on", async () => {
+  const slow = Promise.withResolvers<Run>();
+  const answers: (Run | Error | Promise<Run>)[] = [run(), slow.promise, new TypeError("offline")];
+  const page = await withSetup({
+    getRun: async () => {
+      const next = await (answers.shift() ?? run());
+      if (next instanceof Error) throw next;
+      return next;
+    },
+  });
+  void page.control.startRun();
+  await settle();
+  page.session.hide("hidden");
+  void page.session.open();
+  await settle();
+  page.session.hide("hidden"); // while the run is read
+  slow.resolve(run({ status: "done", report }));
+  await page.wake();
+  assert.deepEqual([page.why(), at(page.control, "running").run!.status], ["hidden", "running"]);
+  await page.session.open(); // no answer
+  assert.equal(page.why(), "unchecked");
+  page.asked.length = 0;
+  await page.wake();
+  await page.pass(60 * MINUTE);
+  assert.deepEqual(page.asked, []);
+  await page.session.open();
+  assert.deepEqual([page.why(), page.asked], ["open", ["check", "getRun"]]);
+  await page.wake();
+  assert.equal(page.asked.length, 3);
+  // Back to an empty page while the run is read, which then turns out to be gone.
+  const lost = Promise.withResolvers<Run>();
+  const reads = [run(), lost.promise];
+  const gone = await withSetup({ getRun: async () => reads.shift()! });
+  void gone.control.startRun();
+  await settle();
+  gone.session.hide("back");
+  const opening = gone.session.open();
+  await settle();
+  gone.control.reset();
+  lost.reject(problem(404, "No such run"));
+  await opening;
+  assert.deepEqual([gone.why(), gone.control.get()], ["open", { step: "start" }]);
+  // The sign-in changes while the run is read.
+  page.session.hide("hidden");
+  answers.push(new Promise(() => {}));
+  void page.session.open();
+  await settle();
+  page.session.heard({ mark: "b" });
+  await settle();
+  assert.deepEqual([page.why(), page.control.get(), page.sent.length], ["changed", { step: "start" }, 1]);
+});
+
+test("a run that is followed when capacity ends is hidden and asked about no more. Any other trouble passes", async () => {
+  const page = await withSetup({}, [run(), asleep({ at: 5_000_000 }), asleep()]);
+  void page.control.startRun();
+  await settle();
+  page.asked.length = 0;
+  await page.wake();
+  assert.deepEqual(page.session.get(), { state: "paused", why: "capacity", at: 5_000_000 });
+  for (let n = 0; n < 5; n++) {
+    await page.wake();
+    await page.pass(10 * MINUTE);
+  }
+  assert.deepEqual(page.asked, ["getRun"]);
+  await page.session.open(); // still none, and the check itself went well
+  await page.wake();
+  assert.deepEqual([page.why(), page.asked], ["capacity", ["getRun", "check", "getRun"]]);
+  await page.session.open();
+  assert.equal(at(page.control, "report").runId, "r1");
+  assert.equal(page.sent.length, 1);
+
+  for (const trouble of [problem(503, "Too many people are asking"), problem(502, "No answer"), problem(429, "Too many"), new TypeError("offline")]) {
+    const other = await withSetup({}, [run(), trouble, trouble]);
+    void other.control.startRun();
+    await settle();
+    await other.wake();
+    await other.wake();
+    assert.deepEqual([other.why(), at(other.control, "running").offline], ["open", true]);
+    await other.wake();
+    at(other.control, "report");
+  }
+
+  // A start is asked for once, also when there is no capacity for it.
+  let starts = 0;
+  const start = await withSetup({ startRun: async () => (starts++, Promise.reject(asleep())) });
+  void start.control.startRun();
+  await settle();
+  assert.equal(start.why(), "capacity");
+  await start.session.open();
+  await start.pass(20_000);
+  assert.deepEqual([starts, at(start.control, "setup").starting], [1, false]);
+});
+
+test("a draft is as private as a report", async () => {
+  for (const [said, why, left] of [
+    [problem(412, "Your sign-in changed"), "changed", ""],
+    [{ mark: "b", lasts: MINUTE }, "changed", ""],
+    [problem(401, "Sign in again"), "signed out", ""],
+    [problem(403, "You are not a member"), "not a member", ""],
+    [new TypeError("offline"), "unchecked", "A's draft."],
+    [asleep(), "capacity", "A's draft."],
+  ] as const) {
+    const page = tab(); // the only thing on it, and no other tab tells it anything
+    await page.session.open();
+    page.asked.length = 0;
+    page.control.write("A's draft");
+    page.says.push(page.good(), page.good(), said);
+    for (let n = 0; n < 89; n++) {
+      await page.pass(1000);
+      page.session.touch(); // whoever goes on typing
+    }
+    assert.deepEqual([page.why(), page.asked.length, page.session.isWatched()], ["open", 2, true]);
+    page.control.write("A's draft.");
+    await page.pass(1000);
+    assert.deepEqual([page.why(), page.control.draft()], [why, left]);
+    await page.pass(60 * MINUTE);
+    assert.equal(page.asked.length, 3);
+  }
+  // Without an answer it lasts no longer than anything else, and neither after sleep or for ever.
+  const slow = tab();
+  await slow.session.open();
+  slow.control.write("A's draft");
+  slow.says.push(new Promise(() => {}));
+  await slow.pass(44_000);
+  assert.equal(slow.why(), "open");
+  await slow.pass(1000);
+  assert.equal(slow.why(), "unchecked");
+  for (const [away, why] of [[45_000, "unchecked"], [5 * MINUTE, "idle"]] as const) {
+    const page = tab();
+    await page.session.open();
+    page.control.write("A's draft");
+    await page.pass(1000);
+    page.asked.length = 0;
+    page.clock.now += away;
+    page.session.tick();
+    assert.deepEqual([page.why(), page.asked], [why, []]);
+  }
+});
+
+test("the first words on a page that was empty for long are checked at once, and stay meanwhile", async () => {
+  async function empty(...given: Parameters<typeof tab>) {
+    const page = tab(...given);
+    await page.session.open();
+    page.asked.length = 0;
+    await page.pass(60 * MINUTE);
+    assert.deepEqual([page.asked, page.session.isWatched()], [[], false]);
+    page.session.touch();
+    return page;
+  }
+  for (const [said, why, left] of [
+    [undefined, "open", "New"],
+    [problem(412, "Your sign-in changed"), "changed", ""],
+    [new TypeError("offline"), "unchecked", "New"],
+  ] as const) {
+    const page = await empty();
+    const answer = Promise.withResolvers<Checked>();
+    page.says.push(answer.promise);
+    page.control.write("New");
+    await page.pass(14_000);
+    assert.deepEqual([page.why(), page.asked], ["open", ["check"]]);
+    if (said) answer.reject(said);
+    else answer.resolve(page.good());
+    await settle();
+    assert.deepEqual([page.why(), page.control.draft()], [why, left]);
+    await page.pass(15_000);
+    assert.equal(page.why(), why);
+  }
+  // No answer, so after as long as for any check that is late.
+  const slow = await empty();
+  slow.says.push(new Promise(() => {}));
+  slow.control.write("New");
+  await slow.pass(15_000);
+  assert.equal(slow.why(), "open"); // it was seen a second after it was typed
+  await slow.pass(1000);
+  assert.deepEqual([slow.why(), slow.asked], ["unchecked", ["check"]]);
+  // It is not a check: until there is one, nothing else goes.
+  const asks = await empty();
+  const answer = Promise.withResolvers<Checked>();
+  asks.says.push(answer.promise);
+  void asks.control.openDemo();
+  await asks.pass(5000);
+  assert.deepEqual([asks.why(), asks.asked], ["open", ["check"]]);
+  answer.resolve(asks.good());
+  await settle();
+  assert.deepEqual(asks.asked, ["check", "getReport"]);
+  at(asks.control, "report");
+  // What was shown again and is emptied is quiet again.
+  asks.control.reset();
+  asks.asked.length = 0;
+  await asks.pass(60 * MINUTE);
+  assert.deepEqual([asks.why(), asks.asked], ["open", []]);
+});
+
+test("five minutes with tokens of a minute, each replaced after 45 seconds, take ten checks after the first", async () => {
+  const page = tab();
+  let born = page.clock.now;
+  const checks: number[] = [];
+  const began = page.clock.now;
+  /** As Clerk's script does it. A check sees the token that the browser has then. */
+  const next = () => {
+    checks.push((page.clock.now - began) / 1000);
+    if (page.clock.now - born >= 45_000) born = page.clock.now;
+    return page.good("a", MINUTE - (page.clock.now - born) - 1000); // as `checkSession` counts it
+  };
+  page.says.shift = () => next();
+  void page.control.resume("r1");
+  await page.session.open();
+  at(page.control, "report");
+  await page.pass(5 * MINUTE - 1000);
+  assert.equal(page.why(), "open");
+  assert.deepEqual(checks, [0, 30, 54, 84, 108, 138, 162, 192, 216, 246, 270]);
+  await page.pass(1000);
+  assert.equal(page.why(), "idle");
+  await page.pass(60 * MINUTE);
+  assert.equal(checks.length, 11);
 });
 
 test("a report that is no longer theirs is gone after Resume", async () => {
@@ -878,10 +1233,23 @@ test("looking at the clock before each frame changes nothing on the page until i
     page.session.tick();
     if (frame % 60 === 0) await settle();
   }
+  // One each 30 seconds, as every answer here comes with a new token.
   assert.deepEqual([changes, page.asked.length, page.session.isWatched()], [0, 9, true]);
   page.clock.now += 1000;
   page.session.tick();
   assert.deepEqual([changes, page.why(), page.session.isWatched()], [1, "idle", false]); // and the frames end
+});
+
+test("only the Worker's own word means that there is no capacity", async () => {
+  const real = globalThis.fetch;
+  try {
+    for (const [headers, capacity] of [[{ "x-no-capacity": "1" }, true], [{ "retry-after": "30" }, false]] as const) {
+      globalThis.fetch = async () => Response.json({ detail: "Not now" }, { status: 503, headers });
+      for (const call of [() => getRun("r1"), () => checkSession("a")]) await assert.rejects(call, { status: 503, capacity });
+    }
+  } finally {
+    globalThis.fetch = real;
+  }
 });
 
 test("every call says which sign-in it is for, and none leaves a hidden page", async () => {

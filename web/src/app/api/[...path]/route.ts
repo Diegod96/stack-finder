@@ -30,6 +30,7 @@ async function pass(request: Request): Promise<Response> {
     const about: Record<string, string> = { "content-type": "application/json", "cache-control": "no-store", [MARK]: mark };
     const later = answer.headers.get("retry-after") ?? "";
     if (/^\d{1,6}$/.test(later)) about["retry-after"] = later;
+    if (answer.headers.has("x-no-capacity")) about["x-no-capacity"] = "1";
     return new Response(answer.body, { status: answer.status, headers: about });
   } catch (error) {
     return refusal(error);

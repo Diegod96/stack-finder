@@ -183,11 +183,13 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     if (!signal.aborted) edit({ products });
   }
 
-  async function follow(runId: string, signal: AbortSignal, setup?: Setup) {
+  /** `news` is what was already read about it, if anything. */
+  async function follow(runId: string, signal: AbortSignal, setup?: Setup, news?: Run) {
     let pause = POLL_MS;
     while (!signal.aborted) {
       try {
-        const run = await api.getRun(runId, signal);
+        const run = news ?? (await api.getRun(runId, signal));
+        news = undefined;
         if (signal.aborted) return;
         if (run.status === "done" && run.report) {
           return set({ step: "report", report: run.report, runId, setup });
@@ -243,15 +245,17 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     },
 
     /** Reads what is on the page once more, before it is shown again. What is no longer theirs, or
-     *  no longer there, goes. */
+     *  no longer there, goes. For a run this is its next check, in place of the one that waited. */
     async readAgain(signal: AbortSignal) {
-      const runId = flow.step === "running" || flow.step === "report" ? flow.runId : undefined;
+      const { runId = undefined, setup } = flow.step === "running" || flow.step === "report" ? flow : {};
+      const mine = runId ? begin() : task.signal;
       try {
         if (flow.step === "setup") await api.getSizes(flow.setup.project.id, flow.setup.category, signal);
         else if (flow.step === "report" && !runId) await api.getReport(flow.report.id, signal);
-        else if (runId && (flow.step === "report" || (flow.step === "running" && flow.run))) await api.getRun(runId, signal);
+        else if (runId) void follow(runId, mine, setup, await api.getRun(runId, signal));
       } catch (error) {
         if (statusOf(error) !== 404) throw error;
+        if (mine.aborted) return;
         begin();
         if (runId) set({ step: "running", runId, offline: false, error: "That run could not be found." });
         else set({ step: "start", error: "That could not be found any more." });
@@ -330,7 +334,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         if (signal.aborted) return;
         // Only a clear refusal means nothing started. A lost answer may hide a run that did.
         const status = statusOf(error) ?? 0;
-        const refused = status >= 400 && status < 500;
+        const refused = (status >= 400 && status < 500) || (error as { unsent?: boolean }).unsent;
         set({
           step: "setup",
           setup,

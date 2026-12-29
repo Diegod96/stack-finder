@@ -32,6 +32,7 @@ export type FailureReason = NonNullable<Shapes["NumberFact"]["failure"]>;
 
 const MARK = "x-session-mark"; // both as in gate.ts
 const OVER = "x-session-over";
+const NO_CAPACITY = "x-no-capacity"; // as in cloud/src/admit.js
 
 class ApiError extends Error {
   status: number;
@@ -39,10 +40,13 @@ class ApiError extends Error {
   at?: number;
   /** Whose token has run out, when nothing else was wrong with it. */
   over?: string;
+  /** Nothing runs that could answer, and asking again starts nothing. Any other 503 can pass. */
+  capacity: boolean;
   constructor({ status, headers }: Response, detail: unknown) {
     super(typeof detail === "string" ? detail : `The server answered ${status}`);
     this.status = status;
     this.over = headers.get(OVER) ?? undefined;
+    this.capacity = headers.has(NO_CAPACITY);
     const seconds = headers.get("retry-after");
     if (seconds) this.at = Date.now() + Number(seconds) * 1000;
   }

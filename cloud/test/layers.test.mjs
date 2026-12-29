@@ -314,8 +314,9 @@ test("one batch of hints says what the questions say one by one, and is one call
   assert.deepEqual(await work(), before);
 });
 
-test("the page's own code forgets A as soon as access ends or the sign-in changes", async () => {
-  const jar = { token: await tell("token a") }; // of the one browser that all these tabs are in
+/** Tabs of one browser that run the page's own code, without React. Its clock is ours. */
+async function browser(use) {
+  const jar = { token: await tell("token a") };
   const clock = { now: Date.now() };
   const real = globalThis.fetch;
   const tabs = [];
@@ -348,6 +349,15 @@ test("the page's own code forgets A as soon as access ends or the sign-in change
     tabs.forEach(({ session }) => session.tick());
   }
   try {
+    await use({ jar, clock, open, pass });
+  } finally {
+    globalThis.fetch = real;
+    for (const line of ["session a active", "member a yes", "clerk up"]) await tell(line);
+  }
+}
+
+test("the page's own code forgets A as soon as access ends or the sign-in changes", () =>
+  browser(async ({ jar, open, pass }) => {
     const before = await work();
     for (const [ends, again, why] of [["session a revoked", "session a active", "signed out"], ["member a no", "member a yes", "not a member"]]) {
       const [one, two] = [await open(id), await open(id)];
@@ -366,10 +376,10 @@ test("the page's own code forgets A as soon as access ends or the sign-in change
     }
 
     // B signs in elsewhere in this browser, and this page has not heard of it.
-    for (const what of ["an edit", "a draft", "Resume"]) {
+    for (const what of ["an edit", "a draft", "typing on", "Resume"]) {
       jar.token = await tell("token a");
       const page = await open(id);
-      if (what === "a draft") {
+      if (what === "a draft" || what === "typing on") {
         page.flow.reset();
         page.flow.write(`Another app ${CANARY}`);
       }
@@ -377,7 +387,12 @@ test("the page's own code forgets A as soon as access ends or the sign-in change
       const was = arrived;
       if (what === "an edit") await assert.rejects(page.api.decide(id, report.decision.inputs));
       else if (what === "a draft") await page.flow.readProject(page.flow.draft());
-      else {
+      else if (what === "typing on") {
+        pass(29_000);
+        page.session.touch();
+        pass(1000);
+        await until(() => page.session.get().state === "paused");
+      } else {
         page.session.hide("back");
         await page.session.open();
       }
@@ -401,11 +416,7 @@ test("the page's own code forgets A as soon as access ends or the sign-in change
     await another();
     await page.session.open();
     assert.ok(page.why() === "open" && page.sees());
-  } finally {
-    globalThis.fetch = real;
-    for (const line of ["session a active", "member a yes"]) await tell(line);
-  }
-});
+  }));
 
 test("what a browser makes up does not reach the API", async () => {
   const b = await tell("token b");
@@ -778,6 +789,57 @@ for (const reply of ["heard", "lost"])
         assert.deepEqual(await work(), { ...before, runs: before.runs + 1 }); // it is saved, but did nothing
         await tell("hang nothing");
       }));
+
+test("the page's own code starts research once, reads it once for each Resume, and stops when the API sleeps", () =>
+  alone(() => browser(async ({ clock, open, pass }) => {
+    const before = await work();
+    await tell("hang beta");
+    const page = await open();
+    const { flow, session } = page;
+    await flow.readProject(`A Postgres app ${CANARY}`);
+    // Compare waits for a check when the page is hidden, so nothing went. Resume does not send it.
+    clock.now += 31_000;
+    void flow.startRun();
+    session.hide("hidden");
+    await session.open();
+    await until(() => !flow.get().starting);
+    await wait(300);
+    assert.deepEqual([page.why(), flow.get().step, flow.get().unsure, (await work()).runs], ["open", "setup", false, before.runs]);
+
+    void flow.startRun();
+    await until(() => flow.get().run);
+    const reads = () => world.api.sent.filter(({ url }) => url.includes("/api/runs/")).length;
+    session.hide("hidden");
+    await wait(1500); // the next check would have been by now
+    let was = reads();
+    await session.open();
+    await wait(500);
+    assert.deepEqual([page.why(), flow.get().step, reads()], ["open", "running", was + 1]);
+
+    // Clerk cannot be asked, as the API itself says. That is no lack of capacity.
+    session.hide("hidden");
+    await tell("clerk down");
+    await session.open();
+    assert.equal(page.why(), "unchecked");
+    await tell("clerk up");
+    await session.open();
+    assert.equal(page.why(), "open");
+
+    stopContainer(); // the page finds out by its next check of the run, not of the session
+    await until(() => session.get().state === "paused");
+    was = arrived;
+    await wait(2500);
+    pass(3_600_000);
+    assert.deepEqual([page.why(), arrived], ["capacity", was]);
+    await session.open();
+    assert.deepEqual([page.why(), arrived, world.api.starts.length], ["capacity", was + 1, 1]);
+
+    await another();
+    await tell("hang nothing");
+    await session.open();
+    await until(() => flow.get().step === "report");
+    assert.deepEqual([page.why(), page.sees(), (await work()).runs], ["open", true, before.runs + 1]);
+  })));
 
 test("a run that did begin starts the API again after it stopped, and is not paid for twice", async () => {
   for (const reply of ["202", "lost"])

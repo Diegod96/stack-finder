@@ -14,11 +14,16 @@ const ROUTES = {
 };
 
 export class Refusal extends Error {
-  constructor(status, detail) {
+  constructor(status, detail, headers) {
     super(detail);
     this.status = status;
+    this.headers = headers;
   }
 }
+
+/** Nothing runs that could answer, and no call may start it. Only this tells the page to stop asking:
+ *  the API's own 503, and one for a call that broke, can pass. */
+export const noCapacity = (detail) => new Refusal(503, detail, { "x-no-capacity": "1" });
 
 // Turns whatever goes wrong into JSON that says nothing private. The log gets no error text,
 // because one can hold an address or a secret.
@@ -27,13 +32,13 @@ export async function answer(work) {
     return await work();
   } catch (error) {
     if (!(error instanceof Refusal)) console.error("a call failed before the API answered");
-    const { status, message } =
+    const { status, message, headers } =
       error instanceof Refusal
         ? error
         : { status: 503, message: "The service could not start. Try again." };
     return Response.json(
       { detail: message },
-      { status, headers: { "cache-control": "no-store" } },
+      { status, headers: { ...headers, "cache-control": "no-store" } },
     );
   }
 }

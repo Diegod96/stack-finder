@@ -1,7 +1,7 @@
 // Runs the API and the page reader, one container each. Both sleep when nobody uses them.
 // Only calls that pass admit.js get in, and only the API can call the reader.
 // No person's call starts a container: only the API can say who is a member, and it may be asleep.
-import { admit, answer, configured, Refusal, same } from "./admit.js";
+import { admit, answer, configured, noCapacity, Refusal, same } from "./admit.js";
 
 const RUNS_PER_DAY = 20; // each run may also spend up to its own limit on AI
 const CHECK_EVERY_MS = 30_000;
@@ -23,7 +23,7 @@ const FEWER_RIGHTS = [
 export function create(DurableObject, WorkerEntrypoint, { open }) {
   const isOpen = (env) => open === true && configured(env);
   const mustBeOpen = (env) => {
-    if (!isOpen(env)) throw new Refusal(503, "Stack Finder is closed");
+    if (!isOpen(env)) throw noCapacity("Stack Finder is closed");
   };
 
   class Service extends DurableObject {
@@ -200,7 +200,7 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
     }
 
     mustBeWarm() {
-      if (!this.isWarm()) throw new Refusal(503, "The service is not running. Try again later.");
+      if (!this.isWarm()) throw noCapacity("The service is not running. Try again later.");
     }
 
     // The daily job. If it is cut off, tomorrow's run catches up. Its words stay out of the log,

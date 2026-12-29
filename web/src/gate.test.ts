@@ -171,6 +171,14 @@ test("when to try again is passed on, if it is a number of seconds", async () =>
   }
 });
 
+test("that there is no capacity is passed on, and only that word", async () => {
+  for (const [said, passed] of [[{ "x-no-capacity": "canary" }, "1"], [{ "x-other": "1" }, null]] as const) {
+    answer = (r) => r.writeHead(503, { "content-type": "application/json", ...said }).end('{"detail":"No"}');
+    const response = await call(ask("/api/session"));
+    assert.deepEqual([response.headers.get("x-no-capacity"), response.headers.get("x-other")], [passed, null]);
+  }
+});
+
 test("any other method or address does not exist, signed in or not", async () => {
   const paths = [...GETS, ...POSTS].map((p) => p.split("?")[0]);
   for (const path of new Set(paths))

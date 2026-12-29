@@ -3,8 +3,9 @@
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
+from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import httpx
 import psycopg
@@ -14,8 +15,17 @@ from stack_finder import app as api
 from stack_finder import auth, hints
 from stack_finder.auth import Principal
 from stack_finder.categories import SLIDERS
+from stack_finder.prices.vendors import listings
 from stack_finder.sample import demo_report, sample_report
-from stack_finder.shapes import BudgetTest, Decision, Report
+from stack_finder.shapes import (
+    BudgetTest,
+    Category,
+    Decision,
+    DecisionInputs,
+    Estimate,
+    Report,
+)
+from stack_finder.sizes import sizes_for
 
 from .people import ISSUER, A, B, acting_as, headers
 from .test_access import Clock, until
@@ -231,6 +241,66 @@ async def test_a_batch_says_the_same_as_each_question_by_itself(
             assert len(worked_out) == len(wanted) + (how in ("nothing fits", "budgets that fit"))
 
 
+@pytest.mark.parametrize("fits", [True, False])
+@pytest.mark.parametrize("category", get_args(Category))
+async def test_each_kind_of_tool_says_the_same_in_a_batch(
+    category: Category, fits: bool, monkeypatch: pytest.MonkeyPatch, worked_out: list[str]
+) -> None:
+    """With the real tools in the lists, a real project's needs, and every size edited."""
+    demo = demo_report()
+    products = [x.product for x in listings().values() if x.product.category == category]
+    sizes = [
+        size.model_copy(
+            update={
+                "usage": {
+                    m: Estimate(low=e.value * by, value=e.value * by, high=e.value * by)
+                    if m in SLIDERS[category]
+                    else e
+                    for m, e in size.usage.items()
+                }
+            }
+        )
+        for size, by in zip(
+            sizes_for(category), (Decimal("1.5"), Decimal("0.7"), Decimal("1.3")), strict=True
+        )
+    ]
+    needs = demo.decision.inputs.needs
+    if not fits:
+        test = BudgetTest(max_usd_per_month=Decimal("0"))
+        must = {"level": "must", "source": "person", "question": None, "test": test}
+        needs = [n.model_copy(update=must) if isinstance(n.test, BudgetTest) else n for n in needs]
+    inputs = DecisionInputs(category=category, needs=needs, size=sizes[1])
+    saved = demo.model_copy(
+        update={
+            "products": products,
+            "sizes": sizes_for(category),
+            "decision": api.rules.decide(products, inputs, sizes_for(category), demo.created_at),
+        }
+    )
+    monkeypatch.setitem(api.FIXED, "demo", lambda: saved)
+    report = dumped(saved)
+    async with acting_as(A) as client:
+
+        async def ask(sent: Json) -> Json:
+            answer = await client.post("/api/decide", json=sent)
+            assert answer.status_code == 200, answer.text
+            return answer.json()
+
+        decision = await ask(primary(report["decision"]["inputs"], "demo"))
+        # A login service can cost nothing at this size.
+        assert (decision["outcome"] == "pick") == (fits or category == "logins")
+        edited = [dumped(size) for size in sizes]
+        wanted = await one_by_one(report, decision, edited, ask)
+        worked_out.clear()
+        got, page = list[Json](), 0
+        while page is not None:
+            asks = {"hints": {"sizes": edited, "page": page}}
+            said = await ask(primary(decision["inputs"], "demo") | asks)
+            got, page = got + said["hints"], said["next_page"]
+        assert sorted(map(str, got)) == sorted(map(str, wanted))
+        assert len(worked_out) == len(wanted)
+
+
 def test_the_sliders_are_those_of_the_page() -> None:
     web = Path(__file__).parents[2] / "web/src/categories"
     found = " ".join(p.read_text() for p in sorted(web.glob("*.ts")))
@@ -262,6 +332,74 @@ async def test_more_than_24_come_in_pages(
         worked_out.clear()
         answer = await client.post("/api/decide", json=sent | {"hints": wanted | {"page": 2}})
         assert answer.status_code == 422 and not worked_out
+
+
+async def test_a_page_that_cannot_be_there_costs_no_work(
+    monkeypatch: pytest.MonkeyPatch, worked_out: list[str]
+) -> None:
+    """Whether the last hint counts, the one without a budget, depends on the answer itself."""
+    # 24 without it: 2 sizes, 18 answers and 4 sides, as one amount is at the end of its range.
+    report = with_questions(sample_report(), 9)
+    monkeypatch.setitem(api.FIXED, "sample", lambda: report)
+    inputs = dumped(report.decision.inputs)
+    inputs["size"]["usage"]["transfer_gb"] = {"value": 2, "low": 2, "high": 2}
+    sizes = dumped(report)["sizes"]
+    for fits in (True, False):
+        need = {"id": "budget", "level": "must", "max_usd_per_month": 9999 if fits else 0.01}
+        sent = primary(inputs) | {"needs": [need]}
+
+        async def ask(page: int, body: Json = sent) -> httpx.Response:
+            hints._tabs.clear()  # pyright: ignore[reportPrivateUsage]
+            worked_out.clear()
+            wanted = {"hints": {"sizes": sizes, "page": page}}
+            return await client.post("/api/decide", json=body | wanted)
+
+        async with acting_as(A) as client:
+            for page in (2, 3, 100):
+                assert (await ask(page)).status_code == 422
+                assert not worked_out
+            first = await ask(0)
+            assert len(first.json()["hints"]) == 24 and len(worked_out) == 25
+            assert first.json()["next_page"] == (None if fits else 1)
+            last = await ask(1)
+            assert last.status_code == (422 if fits else 200)
+            assert len(worked_out) == (1 if fits else 2)
+            if not fits:
+                assert [h["kind"] for h in last.json()["hints"]] == ["no_budget"]
+
+
+async def test_an_answer_that_a_newer_edit_passed_is_not_what_its_hints_go_by(
+    monkeypatch: pytest.MonkeyPatch, worked_out: list[str]
+) -> None:
+    """Two budgets, and the first of them is answered last."""
+    report = dumped(sample_report())
+    inputs = report["decision"]["inputs"]
+
+    def budget(usd: float, turn: int) -> Json:
+        need = {"id": "budget", "level": "must", "max_usd_per_month": usd}
+        return primary(inputs, turn=turn) | {"needs": [need]}
+
+    real, held, go = api.check_member, asyncio.Event(), asyncio.Event()
+
+    async def check_member(who: Principal) -> None:
+        await real(who)
+        if not held.is_set():
+            held.set()
+            await go.wait()
+
+    monkeypatch.setattr(api, "check_member", check_member)
+    async with acting_as(A) as client:
+        old = asyncio.create_task(client.post("/api/decide", json=budget(0.01, turn=1)))
+        await held.wait()
+        new = await client.post("/api/decide", json=budget(9999, turn=2))
+        go.set()
+        outcomes = [answer.json()["outcome"] for answer in (await old, new)]
+        assert outcomes[0] == "no_verified_fit" != outcomes[1]
+        worked_out.clear()
+        wanted = {"hints": {"sizes": report["sizes"]}}
+        hinted = await client.post("/api/decide", json=budget(9999, turn=3) | wanted)
+        assert hinted.status_code == 200
+        assert len(worked_out) == len(hinted.json()["hints"])  # not that answer once more
 
 
 async def test_only_one_edit_and_its_three_sizes_can_be_sent(worked_out: list[str]) -> None:

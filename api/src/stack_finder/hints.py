@@ -90,8 +90,10 @@ def check_newest(who: Principal, request: DecideRequest, generation: int) -> Non
         raise _old()
 
 
-def remember(who: Principal, request: DecideRequest, decision: Decision) -> None:
-    if tab := _tab_of(who, request):
+def remember(who: Principal, request: DecideRequest, generation: int, decision: Decision) -> None:
+    """Unless a newer call came. Then this one is not what its hints will be about."""
+    tab = _tab_of(who, request)
+    if tab and tab.generation == generation:
         tab.edit, tab.outcome = request, decision.outcome
 
 
@@ -153,9 +155,10 @@ class Variant(NamedTuple):
 
 
 def variants(
-    report: Report, request: DecideRequest, needs: list[Need], sizes: list[Size], *, fits: bool
+    report: Report, request: DecideRequest, needs: list[Need], sizes: list[Size]
 ) -> list[Variant]:
-    """All of them, in the same order each time. `needs` are the saved ones with the edits."""
+    """All of them, in the same order each time. `needs` are the saved ones with the edits.
+    The one without a budget is last, and counts only when nothing fits."""
     category, size = report.decision.inputs.category, request.size
     matters = [need for need in needs if category in need.categories]
     found: list[Variant] = []
@@ -195,6 +198,14 @@ def variants(
         for n in matters
         if n.level == "must" and isinstance(n.test, BudgetTest)
     ]
-    if budgets and not fits:
+    if budgets:
         add("no_budget", "", needs=answered(budgets))
     return found
+
+
+def page_of(found: list[Variant], page: int) -> tuple[list[Variant], int | None]:
+    """With the number of the next page, if there is one. The first page is always there."""
+    begin, end = page * PER_PAGE, (page + 1) * PER_PAGE
+    if begin and begin >= len(found):
+        raise HTTPException(422, "There is no such page")
+    return found[begin:end], page + 1 if end < len(found) else None

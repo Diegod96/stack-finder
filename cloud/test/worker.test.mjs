@@ -50,6 +50,11 @@ async function refused(response, status) {
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(Object.keys(await response.json()), ["detail"]);
 }
+// The page stops asking after this one. After any other 503 it may ask again.
+async function noCapacity(response) {
+  assert.equal(response.headers.get("x-no-capacity"), "1");
+  await refused(response, 503);
+}
 // Not one thing was asked of either container, and no alarm or counter was left behind.
 function asleep(world) {
   for (const place of [world.api, world.reader]) {
@@ -332,8 +337,9 @@ test("only JSON comes back, and a redirect is never followed", async () => {
     "content-type": "application/json",
   });
   await refused(missing, 404);
-  world.reply = () => Response.json({ detail: "Your sign-in could not be checked" }, { status: 503, headers: canary });
+  world.reply = () => Response.json({ detail: "Your sign-in could not be checked" }, { status: 503, headers: { ...canary, "x-no-capacity": "1" } });
   const unsure = await world.fetch(call(`/api/runs/${RUN}`));
+  assert.equal(unsure.headers.get("x-no-capacity"), null); // only the Worker can say that
   assert.doesNotMatch(JSON.stringify([...unsure.headers]), /canary/);
   await refused(unsure, 503);
   for (const reply of [
@@ -445,8 +451,8 @@ for (const [name, make] of Object.entries(shut)) {
         place.info = { image: world.images[place.name.toLowerCase()], labels: { build: "build-1" } };
       }
       world.api.alarmAt = START - 1;
-      for (const path of GETS) await refused(await world.fetch(call(path)), 503);
-      for (const path of POSTS) await refused(await world.fetch(post(path)), 503);
+      for (const path of GETS) await noCapacity(await world.fetch(call(path)));
+      for (const path of POSTS) await noCapacity(await world.fetch(post(path)));
       await refused(await world.fetch(call("/api/health", { headers: { authorization: "" } })), 503);
       const ours = { authorization: "Bearer from-worker" };
       await refused(await world.env.API.getByName("one").fetch(call("/api/sizes", { headers: ours })), 503);
@@ -525,7 +531,7 @@ for (const [why, make] of Object.entries(cold)) {
     const world = await make();
     const before = state(world);
     const calls = Object.values(PEOPLE).flatMap((sub) => ASKS.map((one) => ask(world, sub, one)));
-    for (const response of await Promise.all(calls)) await refused(response, 503);
+    for (const response of await Promise.all(calls)) await noCapacity(response);
     assert.deepEqual(state(world), before);
   });
 }
@@ -542,7 +548,7 @@ test("a call during a start is refused, and one whose API stops while it is coun
   await world.prepare();
   world.API = API;
   assert.equal(early.length, 3);
-  for (const response of early) await refused(response, 503);
+  for (const response of early) await noCapacity(response);
   assert.equal(world.api.data.has("today"), false);
   assert.deepEqual(atWork(world.api), []);
 
@@ -553,7 +559,7 @@ test("a call during a start is refused, and one whose API stops while it is coun
     await put(key, value);
     if (key === "today") world.api.container.running = false;
   };
-  await refused(await world.fetch(post("/api/runs")), 503);
+  await noCapacity(await world.fetch(post("/api/runs")));
   assert.deepEqual([atWork(world.api), world.api.starts.length, world.api.alarmAt], [[], 1, alarmAt]);
 });
 
@@ -1085,6 +1091,7 @@ test("errors never say an address, a token or a setting, to the caller or the lo
   };
   const response = await world.fetch(call("/api/sizes?project_id=canary"));
   assert.doesNotMatch(await response.clone().text(), /canary/);
+  assert.equal(response.headers.get("x-no-capacity"), null); // it broke, which can pass
   await refused(response, 503);
   world.unfinished = null;
   mock.timers.setTime(START + 30_000);
