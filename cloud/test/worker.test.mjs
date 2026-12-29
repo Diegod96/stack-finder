@@ -185,6 +185,8 @@ test("a token that is forged, spoiled, old or of another kind is 401 and wakes n
     "cat as a list": token({}, { cat: ["cl_B7d4PD111AAA"] }),
     "cat as a claim": token({ cat: "cl_B7d4PD111AAA" }, { cat: undefined }),
     "cat added after signing": [head, ...token({}, { cat: undefined }).split(".").slice(1)].join("."),
+    "an older version": token({ v: 1 }),
+    "no version": token({ v: undefined }),
     "a header to obey": token({}, { crit: ["exp"] }),
     issuer: token({ iss: "https://other.test.invalid" }),
     audience: token({ aud: "other" }),
@@ -260,7 +262,7 @@ test("compressed, mistyped or broken input is refused before anything wakes", as
     await refused(response, 415);
   }
   for (const body of ["", "{", '{"a":1}{', "a=1", new Uint8Array([0x22, 0xff, 0x22])]) {
-    await refused(await world.fetch(post("/api/decide", { body })), 400);
+    await refused(await world.fetch(post("/api/decide", { body })), 422);
   }
   await refused(await world.fetch(call("/api/sizes?category=%ff")), 400);
   asleep(world);
@@ -330,6 +332,10 @@ test("only JSON comes back, and a redirect is never followed", async () => {
     "content-type": "application/json",
   });
   await refused(missing, 404);
+  world.reply = () => Response.json({ detail: "Your sign-in could not be checked" }, { status: 503, headers: canary });
+  const unsure = await world.fetch(call(`/api/runs/${RUN}`));
+  assert.doesNotMatch(JSON.stringify([...unsure.headers]), /canary/);
+  await refused(unsure, 503);
   for (const reply of [
     () => new Response(null, { status: 307, headers: canary }),
     () => new Response("canary", { status: 500 }),

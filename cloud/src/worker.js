@@ -403,10 +403,11 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
 }
 
 // The API only ever answers with JSON. Its redirects, crashes and other headers stay inside.
+// Its 503 goes on, because it says what to do, such as when Clerk cannot be asked.
 async function onlyJson(response) {
   const { status, headers, body } = response;
   const isJson = /^application\/json\b/.test(headers.get("content-type") ?? "");
-  if (!isJson || status < 200 || (status > 299 && status < 400) || status > 499) {
+  if (!isJson || status < 200 || (status > 299 && status < 400) || (status > 499 && status !== 503)) {
     await body?.cancel();
     throw new Refusal(502, "The service failed. Try again.");
   }

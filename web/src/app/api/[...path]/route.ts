@@ -23,7 +23,8 @@ async function pass(request: Request): Promise<Response> {
     }).catch(() => null);
     const isJson = /^application\/json\b/.test(answer?.headers.get("content-type") ?? "");
     if (!answer || !isJson || (answer.status >= 300 && answer.status < 400)) {
-      await answer?.body?.cancel();
+      // Not awaited: Next keeps a second copy of each answer, and until that is read this never ends.
+      void answer?.body?.cancel().catch(() => {});
       throw new Refused(502, "The service did not answer. Try again.");
     }
     return new Response(answer.body, {
