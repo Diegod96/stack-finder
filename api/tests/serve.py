@@ -11,12 +11,19 @@ made here and never leaves this process. After that it answers each line it is s
     clerk down          or `clerk up`
     member a no         or `member a yes`
     calls               how often each outside thing was used so far
+    rows                how much is saved
+    found beta          how often a run has saved that it is done with this product
+    sign HEAD.CLAIMS    the same two parts with our signature, whatever they say
+    refuse start        the next run is saved, and then Clerk cannot say whether it may start
+    hang beta           its facts never come. `hang nothing` ends that for later questions
+    stop                as when its container stops. `start` starts it again, on the same port
 
 It stops when its input ends. Nothing here is part of the app: it replaces the same outside calls,
 in its own process, that the other tests do.
 """
 
 import asyncio
+import base64
 import json
 import os
 import socket
@@ -26,13 +33,16 @@ import httpx
 import psycopg
 import pytest
 import uvicorn
+from cryptography.hazmat.primitives.asymmetric.padding import PKCS1v15
+from cryptography.hazmat.primitives.hashes import SHA256
 
-from stack_finder import auth
+from stack_finder import auth, workflow
 from stack_finder.app import app
+from stack_finder.auth import Principal
 from stack_finder.db import migrate
 
 from .conftest import add_people, go_offline, own_database, url_of
-from .people import STRANGER, A, B, C, Clerk, settings, token
+from .people import KEY, STRANGER, A, B, C, Clerk, settings, token
 from .workflow.conftest import World
 
 PEOPLE = {"a": A, "b": B, "c": C, "stranger": STRANGER}
@@ -62,6 +72,23 @@ def answer(line: str, origin: str, url: str, clerk: Clerk, world: World) -> obje
                 "pages": world.pages_read,
                 "stories": world.stories_read,
             }
+        case ["rows"]:
+            tables = ("projects", "imports", "runs", "reports", "run_events", "ai_calls")
+            with psycopg.connect(url) as conn:
+                counts = [conn.execute(f"select from {t}".encode()).rowcount for t in tables]
+            return dict(zip(tables, counts, strict=True))
+        case ["found", product]:
+            with psycopg.connect(url) as conn:
+                return conn.execute(
+                    "select from checkpoint_writes "
+                    "where channel = 'found' and position(%s::bytea in blob) > 0",
+                    [f"{product}/small".encode()],
+                ).rowcount
+        case ["sign", text]:
+            signature = KEY.sign(text.encode(), PKCS1v15(), SHA256())
+            return f"{text}.{base64.urlsafe_b64encode(signature).decode().rstrip('=')}"
+        case ["hang", name]:
+            world.hang_on = {name} - {"nothing"}
         case _:
             raise SystemExit(f"tests.serve does not know: {line}")
     return "ok"
@@ -71,15 +98,42 @@ async def serve(origin: str, url: str, patch: pytest.MonkeyPatch) -> None:
     clerk, world = Clerk(), World()
     patch.setattr(auth, "transport", clerk.transport)
     world.replace(patch)
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
-    with socket.create_server(("127.0.0.1", 0)) as listening:
-        running = asyncio.create_task(server.serve(sockets=[listening]))
-        here = f"http://127.0.0.1:{listening.getsockname()[1]}"
-        print(json.dumps({"url": here, "settings": settings(origin)}), flush=True)
-        while line := await asyncio.to_thread(sys.stdin.readline):
-            print(json.dumps(answer(line, origin, url, clerk, world)), flush=True)
-        server.should_exit = True
-        await running
+    start_run = workflow.start_run
+
+    async def refuse(run_id: str, db_url: str, who: Principal) -> None:
+        """The real one, at the moment when Clerk stops answering and its last yes is too old."""
+        patch.setattr(workflow, "start_run", start_run)
+        auth._yes.clear()  # pyright: ignore[reportPrivateUsage]
+        clerk.broken = httpx.Response(500)
+        try:
+            await start_run(run_id, db_url, who)
+        finally:
+            clerk.broken = None
+
+    def begin(port: int) -> tuple[uvicorn.Server, asyncio.Task[None], int]:
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        listening = socket.create_server(("127.0.0.1", port))  # the server closes it
+        port = listening.getsockname()[1]
+        return server, asyncio.create_task(server.serve(sockets=[listening])), port
+
+    server, running, port = begin(0)
+    here = f"http://127.0.0.1:{port}"
+    print(json.dumps({"url": here, "settings": settings(origin)}), flush=True)
+    while line := await asyncio.to_thread(sys.stdin.readline):
+        said: object = "ok"
+        match line.split():
+            case ["refuse", "start"]:
+                patch.setattr(workflow, "start_run", refuse)
+            case ["stop"]:
+                server.should_exit = True
+                await running
+            case ["start"]:
+                server, running, _ = begin(port)
+            case _:
+                said = answer(line, origin, url, clerk, world)
+        print(json.dumps(said), flush=True)
+    server.should_exit = True
+    await running
 
 
 def main(origin: str) -> None:

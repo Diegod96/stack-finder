@@ -33,6 +33,7 @@ Build what the plan asks for. No extra layers, settings or features "for later".
 ## Commands
 - `make check` sets up a fresh checkout and runs every check. Run it before every push.
 - `make api`, `make web`, `make ports`, `make cli ARGS="..."`, `make clean`. Each checkout gets its own ports and database. Run Python through `make`, or set `DATABASE_URL` from `make ports`.
+- `make check-cloud` tests the Worker alone. `make check-layers` tests the page, the Worker and the API together, offline. It builds the page first, so do not run it next to `make web`.
 - `make up` and `make down` run the API and page reader in containers instead. No other command needs their images.
 
 ## Where things live
@@ -45,5 +46,6 @@ Build what the plan asks for. No extra layers, settings or features "for later".
 - `api/src/stack_finder/categories/`, `api/src/stack_finder/prices/lists/` and `web/src/categories/`: what differs for each kind of tool, one file each. A category with no tools in its list is not offered on the page.
 - `api/src/stack_finder/sample/`: a made-up report the page and tests use. Its vendors are invented.
 - `web/`: the page.
-- `cloud/`: runs the API and page reader on Cloudflare. README.md says how to deploy.
+- `web/src/gate.ts`, `cloud/src/admit.js` and `api/src/stack_finder/auth.py` each check the same session token by themselves. Change a rule in all three, and add it to the list in `cloud/test/layers.test.mjs`, which asks each of them about the same tokens.
+- `cloud/`: runs the API and page reader on Cloudflare. README.md says how to deploy. `cloud/src/index.js` keeps it shut. `cloud/test/harness.mjs` stands in for Cloudflare.
 - `compose.app.yaml`, `api/Dockerfile`, `docker/reader/`: the containers. `bench/`: times them.

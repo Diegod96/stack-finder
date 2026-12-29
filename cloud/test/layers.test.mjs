@@ -1,0 +1,593 @@
+// The page's server, the Worker and the API together, over real HTTP: `make check-layers`.
+// All on this machine, with new keys, a database of its own and stand-ins for Clerk, pages and AI
+// (api/tests/serve.py). It needs the built page and Postgres, and fails without them.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { createInterface } from "node:readline";
+import { after, mock, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { listen, offline } from "./harness.mjs";
+
+const folder = (path) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
+const { PATH, HOME, TMPDIR, DATABASE_URL } = process.env;
+const LIMIT = { body: 131_072, query: 8_192, token: 4_096 };
+const secret = () => randomBytes(24).toString("hex");
+const CANARY = `canary${randomBytes(6).toString("hex")}`; // in A's project, and in nothing else
+
+// --- Three layers. Each process gets only its own settings, and no secret as an argument.
+
+const processes = [];
+const noise = []; // all that any of them logs
+function run(command, args, cwd, env) {
+  const child = spawn(command, args, { cwd, env: { PATH, HOME, TMPDIR, ...env } });
+  child.stderr.on("data", (text) => noise.push(String(text)));
+  processes.push(child);
+  return child;
+}
+// Both stop when their input ends, which it also does when this process is killed.
+after(() => processes.forEach((child) => child.stdin.end()));
+const STOPS = 'data:text/javascript,process.stdin.resume().on("end", () => process.exit())';
+for (const name of ["log", "info", "warn", "error"]) mock.method(console, name, (...said) => noise.push(said.join(" ")));
+
+const spare = createServer().listen(0, "127.0.0.1");
+await once(spare, "listening");
+const PORT = spare.address().port;
+await new Promise((done) => spare.close(done));
+const PAGE = `http://127.0.0.1:${PORT}`;
+
+const python = run(folder("api/.venv/bin/python"), ["-m", "tests.serve", PAGE], folder("api"), { DATABASE_URL });
+const lines = createInterface({ input: python.stdout })[Symbol.asyncIterator]();
+const read = async () => {
+  const { value, done } = await lines.next();
+  assert.ok(!done, `the API stopped: ${noise.join("")}`);
+  return JSON.parse(value);
+};
+const { url: API, settings } = await read();
+const tell = async (line) => {
+  python.stdin.write(`${line}\n`);
+  return read();
+};
+
+const env = { ...settings, API_TOKEN: secret(), READER_TOKEN: secret() };
+const start = (more) => offline({ env, apiUrl: API, ...more });
+let world = start();
+await world.prepare();
+let arrived = 0; // calls that the page's server passed on
+const worker = await listen({ fetch: (request) => ((arrived += 1), world.fetch(request)) });
+after(() => worker.close());
+
+const next = run(process.execPath, ["--import", STOPS, "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(PORT)], folder("web"), {
+  NEXT_TELEMETRY_DISABLED: "1",
+  API_URL: worker.url,
+  ...Object.fromEntries(["API_TOKEN", "APP_ORIGIN", "CLERK_ISSUER", "CLERK_AUDIENCE", "CLERK_JWT_KEY"].map((name) => [name, env[name]])),
+});
+await new Promise((ready, fail) => {
+  next.on("exit", () => fail(new Error(`the page did not start: ${noise.join("")}`)));
+  next.stdout.on("data", (text) => noise.push(String(text)) && /Ready in/.test(noise.join("")) && ready());
+});
+
+// --- How each layer is asked
+
+const HOPS = {
+  page: { url: PAGE, proof: () => ({}), person: (token) => ({ cookie: `__session=${token}` }) },
+  worker: { url: worker.url, proof: () => ({ authorization: `Bearer ${env.API_TOKEN}` }), person: (token) => ({ "x-stack-user-token": token }) },
+  api: { url: API, proof: () => ({ authorization: `Bearer ${env.API_INTERNAL_TOKEN}` }), person: (token) => ({ "x-stack-user-token": token }) },
+};
+const answers = []; // every one, to look for what must not be there
+/** `as` is a person's name or a token. A header that is undefined is left out. */
+async function ask(hop, path, { as, method = "GET", body, headers = {} } = {}) {
+  const { url, proof, person } = HOPS[hop];
+  const token = as?.includes(".") ? as : as && (await tell(`token ${as}`));
+  const sent = { ...proof(), ...(token && person(token)) };
+  if (method === "POST") Object.assign(sent, { origin: PAGE, "content-type": "application/json" });
+  Object.assign(sent, headers);
+  for (const name in sent) if (sent[name] === undefined) delete sent[name];
+  const raw = body === undefined || typeof body === "string" || body instanceof ReadableStream;
+  const response = await fetch(url + path, {
+    method,
+    headers: sent,
+    body: raw ? body : JSON.stringify(body),
+    redirect: "manual",
+    duplex: "half",
+    signal: AbortSignal.timeout(15_000),
+  });
+  const text = await response.text();
+  const answer = { hop, as: as === token ? "a token" : as, path, status: response.status, headers: Object.fromEntries(response.headers), text };
+  answers.push(answer);
+  assert.match(answer.headers["cache-control"] ?? "", /no-store/, `${hop} ${path}`);
+  if (!/^application\/json\b/.test(answer.headers["content-type"])) return answer;
+  return { ...answer, json: JSON.parse(text) };
+}
+const post = (hop, path, body, more) => ask(hop, path, { method: "POST", body, ...more });
+function refused(answer, status, why = `${answer.hop} ${answer.path} as ${answer.as}`) {
+  assert.equal(answer.status, status, why);
+  assert.deepEqual(Object.keys(answer.json), ["detail"], why);
+}
+async function until(done) {
+  for (let tries = 0; tries < 400; tries++) {
+    const found = await done();
+    if (found) return found;
+    await wait(50);
+  }
+  assert.fail("it took too long");
+}
+/** Everything outside that was used or paid for, and all that is saved. Asking Clerk is free. */
+const work = async () => ({ ...(await tell("calls")), clerk: undefined, ...(await tell("rows")) });
+const finished = (id) =>
+  until(async () => {
+    const { json } = await ask("page", `/api/runs/${id}`, { as: "a" });
+    return json.status !== "running" && json;
+  });
+
+// What A makes in the first test, and the others then try to get at.
+let project, id, report, start_;
+
+test("A makes a project, starts one run, opens its link again and edits the answer for free", async () => {
+  const made = await post("page", "/api/projects", { kind: "description", text: `A Postgres app ${CANARY}` }, { as: "a" });
+  assert.equal(made.status, 200);
+  project = made.json;
+  assert.match(made.text, new RegExp(CANARY)); // so looking for it elsewhere means something
+
+  const sizes = await ask("page", `/api/sizes?project_id=${project.id}&category=database`, { as: "a" });
+  assert.equal(sizes.status, 200);
+  start_ = { project_id: project.id, category: "database", size: sizes.json[0], needs: [], product_ids: null };
+  const started = await post("page", "/api/runs", start_, { as: "a" });
+  assert.equal(started.status, 202);
+  id = started.json.id;
+  const run = await finished(id);
+  assert.equal(run.status, "done");
+  ({ report } = run);
+  const before = await work();
+  assert.deepEqual([before.facts, before.explain, before.runs, before.projects], [3, 1, 1, 1]);
+
+  // The link, as on a reload and in another tab: the page itself, and then what it asks for.
+  for (const headers of [{}, { rsc: "1" }]) {
+    let page = await ask("page", `/?run=${id}`, { as: "a", headers });
+    // Next first adds a mark to the address of a part of a page.
+    if (headers.rsc) page = await ask("page", page.headers.location, { as: "a", headers });
+    assert.equal(page.status, 200);
+    assert.equal(page.headers["cache-control"], "no-store");
+    assert.ok(!page.text.includes(CANARY));
+  }
+  assert.deepEqual((await ask("page", `/api/runs/${id}`, { as: "a" })).json.report, report);
+  assert.deepEqual((await ask("page", `/api/reports/${id}`, { as: "a" })).json, report);
+
+  // Unchanged needs give the saved ranking. Each edit gives what the API alone gives.
+  const same = await post("page", "/api/decide", { report_id: id, size: start_.size }, { as: "a" });
+  assert.deepEqual(same.json, report.decision);
+  const [need] = report.decision.inputs.needs;
+  for (const edit of [
+    { size: report.sizes.at(-1) },
+    { size: start_.size, needs: [{ id: need.id, level: "not_needed" }] },
+  ]) {
+    const answer = await post("page", "/api/decide", { report_id: id, ...edit }, { as: "a" });
+    assert.equal(answer.status, 200, answer.text);
+    assert.deepEqual(answer.json, (await post("api", "/api/decide", { report_id: id, ...edit }, { as: "a" })).json);
+  }
+  assert.deepEqual(await work(), before);
+});
+
+test("nobody else gets any of it, at any layer, and no work is done for them", async () => {
+  const before = await work();
+  const size = start_.size;
+  const about = (run, of) => [
+    ["GET", `/api/runs/${run}`],
+    ["GET", `/api/reports/${run}`],
+    ["GET", `/api/sizes?project_id=${of}&category=database`],
+    ["POST", "/api/decide", { report_id: run, size }],
+    ["POST", "/api/runs", { ...start_, project_id: of }],
+  ];
+  const own = about(id, project.id);
+  const unknown = about("0f8fad5bd9cb469fa16570867728950e", "nobodys");
+  const open = [
+    ...["session", "categories", "products?category=database", "sizes", "reports/demo", "reports/sample"].map((p) => ["GET", `/api/${p}`]),
+    ["POST", "/api/projects", { kind: "description", text: "An app" }],
+    ["POST", "/api/decide", { report_id: "sample", size }],
+  ];
+  const seen = ({ status, text, headers }) => [status, text, headers["cache-control"], headers["content-type"]];
+  for (const hop in HOPS) {
+    for (const [n, [method, path, body]] of own.entries()) {
+      const [, otherPath, otherBody] = unknown[n];
+      const foreign = await ask(hop, path, { method, body, as: "b" });
+      refused(foreign, 404);
+      assert.deepEqual(seen(foreign), seen(await ask(hop, otherPath, { method, body: otherBody, as: "b" })));
+    }
+    for (const [method, path, body] of [...own, ...open]) {
+      // Signed in but not a member, and once a member.
+      for (const as of ["stranger", "c"]) refused(await ask(hop, path, { method, body, as }), 403);
+      const { clerk } = await tell("calls");
+      const was = arrived;
+      refused(await ask(hop, path, { method, body }), 401);
+      // Without the layer's own proof, or with that of the next one, a good session does not help.
+      if (hop !== "page")
+        for (const proof of [undefined, "", env[hop === "api" ? "API_TOKEN" : "API_INTERNAL_TOKEN"], env.READER_TOKEN])
+          refused(await ask(hop, path, { method, body, as: "a", headers: { authorization: proof && `Bearer ${proof}` } }), 401);
+      // The cookie is only for the page, and the header is not.
+      const token = await tell("token a");
+      const misplaced = hop === "page" ? { "x-stack-user-token": token, authorization: `Bearer ${token}` } : { cookie: `__session=${token}` };
+      refused(await ask(hop, path, { method, body, headers: misplaced }), 401);
+      assert.equal((await tell("calls")).clerk, clerk);
+      if (hop === "page") assert.equal(arrived, was);
+    }
+  }
+  refused(await ask("page", `/?run=${id}`), 401);
+  assert.deepEqual(await work(), before);
+});
+
+test("what a browser makes up does not reach the API", async () => {
+  const b = await tell("token b");
+  const forged = {
+    authorization: `Bearer ${env.API_INTERNAL_TOKEN}`,
+    "x-stack-user-token": b,
+    "x-stack-owner": "user_b",
+    "x-forwarded-host": "evil.test",
+    "x-middleware-subrequest": "proxy",
+  };
+  const a = await tell("token a");
+  const mine = await ask("page", `/api/reports/${id}`, { as: a, headers: forged });
+  assert.deepEqual(mine.json, report);
+  const sent = world.api.sent.at(-1);
+  assert.deepEqual(Object.fromEntries(sent.headers), {
+    authorization: `Bearer ${env.API_INTERNAL_TOKEN}`,
+    "x-stack-user-token": a,
+  });
+  refused(await ask("page", `/api/reports/${id}`, { as: b, headers: { ...forged, "x-stack-user-token": a } }), 404);
+  refused(await ask("page", `/api/reports/${id}`, { headers: { ...forged, "x-stack-user-token": a } }), 401);
+  refused(await ask("page", `/api/reports/${id}`, { headers: { cookie: `__session=${a}; __session=${b}` } }), 401);
+  for (const hop in HOPS) {
+    const decide = (headers, more) => post(hop, "/api/decide", { report_id: "sample", size: start_.size }, { as: "a", headers, ...more });
+    for (const origin of [undefined, "null", "https://evil.test", `${PAGE}/`]) refused(await decide({ origin }), 403);
+    for (const type of ["text/plain", "application/x-www-form-urlencoded"]) refused(await decide({ "content-type": type }), 415);
+    refused(await decide({ "content-encoding": "gzip" }), 415);
+    refused(await post(hop, "/api/decide", "{", { as: "a" }), 422);
+  }
+});
+
+test("addresses that are only for us do not exist for a person", async () => {
+  const before = await work();
+  const calls = [
+    ...["health", "unfinished-runs", "prices", "openapi.json", `runs/${id}/progress-grant`, `runs/${id}/`, "../v2/scrape"].map((p) => ["GET", `/api/${p}`]),
+    ["POST", "/api/unfinished-runs"], ["POST", `/api/runs/${id}`], ["DELETE", `/api/runs/${id}`], ["PUT", "/api/projects"], ["GET", "/api/runs"],
+  ];
+  for (const [method, path] of calls) {
+    const was = arrived;
+    // Outside /api the page has its own 404.
+    if (path.includes("..")) refused(await ask("page", path, { method }), 401);
+    else refused(await ask("page", path, { method, as: "a" }), 404);
+    assert.equal(arrived, was);
+    const sent = world.api.sent.length;
+    refused(await ask("worker", path, { method, as: "a" }), 404);
+    assert.equal(world.api.sent.length, sent);
+    refused(await ask("api", path, { method, as: "a", headers: method === "GET" ? {} : { origin: PAGE, "content-type": "application/json" }, body: method === "GET" ? undefined : "{}" }), 404);
+  }
+  for (const path of ["/api/health", "/api/unfinished-runs"]) {
+    assert.equal((await ask("api", path)).status, 200); // as the Worker asks
+    refused(await ask("api", path, { headers: { authorization: `Bearer ${env.API_TOKEN}` } }), 401);
+  }
+  assert.deepEqual(await work(), before);
+});
+
+test("each layer has the same limits, to the byte", async () => {
+  const before = await work();
+  const body = (size) => JSON.stringify({ report_id: "sample", size: start_.size }).padEnd(size);
+  const inPieces = (text) => ReadableStream.from([0, 1, 2].map((n) => new TextEncoder().encode(text.slice(n * 50_000, n === 2 ? undefined : (n + 1) * 50_000))));
+  const query = (size) => `/api/categories?${"a=".padEnd(size, "b")}`;
+  for (const hop in HOPS) {
+    for (const make of [(text) => text, inPieces]) {
+      assert.equal((await post(hop, "/api/decide", make(body(LIMIT.body)), { as: "a" })).status, 200);
+      refused(await post(hop, "/api/decide", make(body(LIMIT.body + 1)), { as: "a" }), 413);
+    }
+    assert.equal((await ask(hop, query(LIMIT.query), { as: "a" })).status, 200);
+    refused(await ask(hop, query(LIMIT.query + 1), { as: "a" }), 413);
+  }
+  assert.deepEqual(await work(), before);
+  // The longest text that may be sent, in the characters that take the most bytes.
+  const text = (size) => ({ kind: "description", text: "😀".repeat(size) });
+  assert.equal((await post("page", "/api/projects", text(20_000), { as: "a" })).status, 200);
+  assert.equal((await post("page", "/api/projects", text(20_001), { as: "a" })).status, 422);
+});
+
+// --- One list of tokens, all with our real signature, and the same answer everywhere
+
+const encode = (part) => Buffer.from(typeof part === "string" ? part : JSON.stringify(part)).toString("base64url");
+const HEAD = { alg: "RS256", typ: "JWT", cat: "cl_B7d4PD111AAA", kid: "test" };
+const claims = () => {
+  const now = Math.floor(Date.now() / 1000);
+  return { v: 2, iss: env.CLERK_ISSUER, aud: "stack-finder", azp: PAGE, sub: "user_b", sid: "sess_b", iat: now, nbf: now, exp: now + 60 };
+};
+const signed = (head, body) => tell(`sign ${encode(head)}.${encode(body)}`);
+/** With a claim or header field changed. `raw` is put in as it is, for what JSON.stringify cannot say. */
+const token = (more = {}, head = {}, raw = "") =>
+  signed({ ...HEAD, ...head }, JSON.stringify({ ...claims(), ...more }).replace(/}$/, `${raw}}`));
+async function ofLength(size) {
+  for (const kid of ["test", "test1", "test12", "test123"])
+    for (let pad = size / 2; pad < size; pad++) {
+      const text = `${encode({ ...HEAD, kid })}.${encode({ ...claims(), pad: "a".repeat(pad) })}`;
+      if (text.length + 1 + 342 === size) return tell(`sign ${text}`);
+      if (text.length + 343 > size) break;
+    }
+  assert.fail(`no token has ${size} characters`);
+}
+
+test("the same tokens are good or bad at every layer, before anything is passed on", async (t) => {
+  const now = Math.floor(Date.now() / 1000);
+  const good = {
+    plain: await token(),
+    "with sts": await token({ sts: "active" }),
+    "with a claim nobody knows": await token({ role: "none", fva: [1, -1] }),
+    "without kid": await token({}, { kid: undefined }),
+    "dates with a fraction": await token({ iat: now - 0.5, nbf: now - 0.5, exp: now + 60.5 }),
+    "v as 2.0": await token({ v: undefined }, {}, ',"v":2.0'),
+    "as long as allowed": await ofLength(LIMIT.token),
+  };
+  for (const name of ["typ", "type", "token_type", "token_use"])
+    for (const value of ["session", "session_token"]) good[`${name} ${value}`] = await token({ [name]: value });
+
+  const bad = { "one character too long": await ofLength(LIMIT.token + 1), "not a token": "a.b.c" };
+  const plain = await token();
+  const [head, body, signature] = plain.split(".");
+  Object.assign(bad, {
+    "no signature": `${head}.${body}.`,
+    "alg none": `${encode({ ...HEAD, alg: "none" })}.${body}.${signature}`,
+    "claims of another token": `${head}.${(await token({ sub: "user_a", sid: "sess_a" })).split(".")[1]}.${signature}`,
+    "a fourth part": `${plain}.${signature}`,
+    "claims that are a list": await signed(HEAD, "[]"),
+    "claims that are not JSON": await signed(HEAD, "{"),
+  });
+  const heads = {
+    alg: ["HS256", "RS512", undefined],
+    typ: [undefined, null, "at+jwt", "jwt"],
+    cat: [undefined, null, "", "cl_B7d4PD222AAA", "cl_b7d4pd111aaa", ["cl_B7d4PD111AAA"]],
+    crit: [null, [], ["exp"], ["b64"], "b64"],
+  };
+  for (const [name, values] of Object.entries(heads))
+    for (const value of values) bad[`header ${name} ${JSON.stringify(value)}`] = await token({}, { [name]: value });
+  bad["header crit b64, with b64"] = await token({}, { crit: ["b64"], b64: true });
+  const kinds = [null, "", "access", "m2m_token", ["session_token"], true];
+  const dates = [undefined, null, true, "", [], {}];
+  const wrong = {
+    v: [undefined, null, 1, 3, "2", true, [2]],
+    iss: [undefined, null, "https://other.test.invalid", `${env.CLERK_ISSUER}/`, [env.CLERK_ISSUER]],
+    aud: [undefined, null, "other", "", [], ["stack-finder"], ["stack-finder", "other"]],
+    azp: [undefined, null, "https://evil.test", `${PAGE}/`, [PAGE]],
+    sub: [undefined, null, "", "user_", "mch_b", "user_é", "user_b\n", ["user_b"], 1],
+    sid: [undefined, null, "", "sess_", "user_b", "sess_é", "sess_b\n", ["sess_b"], 1],
+    sts: [null, "", "pending", "expired", true],
+    typ: kinds, type: kinds, token_type: kinds, token_use: kinds,
+    exp: [...dates, now - 1, String(now + 60), 0, -1],
+    nbf: [...dates, now + 60, now + 60.5, String(now)],
+    iat: [...dates, now + 60, now + 60.5, String(now)],
+  };
+  for (const [name, values] of Object.entries(wrong))
+    for (const value of values) bad[`${name} ${JSON.stringify(value)}`] = await token({ [name]: value });
+  // Numbers that JSON allows and JSON.stringify never writes, and two that only Python reads.
+  for (const name of ["exp", "nbf", "iat"])
+    for (const value of ["1e999", "-1e999", "NaN", "Infinity"]) bad[`${name} ${value}`] = await token({ [name]: undefined }, {}, `,"${name}":${value}`);
+
+  const refusals = {};
+  const { clerk } = await tell("calls");
+  for (const [why, spoiled] of Object.entries(bad)) {
+    const was = arrived;
+    const page = await ask("page", "/api/categories", { as: spoiled });
+    const passed = arrived - was;
+    const sent = world.api.sent.length;
+    const direct = await ask("worker", "/api/categories", { as: spoiled });
+    const api = await ask("api", "/api/categories", { as: spoiled });
+    const got = [passed ? "passed on" : page.status, world.api.sent.length > sent ? "passed on" : direct.status, api.status];
+    if (String(got) !== "401,401,401") refusals[why] = got;
+  }
+  assert.equal((await tell("calls")).clerk, clerk);
+  for (const [why, fine] of Object.entries(good)) {
+    const got = [];
+    for (const hop in HOPS) got.push((await ask(hop, "/api/categories", { as: fine })).status);
+    if (String(got) !== "200,200,200") refusals[`good: ${why}`] = got;
+  }
+  t.diagnostic(`${Object.keys(bad).length} bad and ${Object.keys(good).length} good tokens at 3 layers`);
+  assert.deepEqual(refusals, {}, "page, Worker, API");
+});
+
+test("a token ends on time, and so does access when Clerk or we say so", async (t) => {
+  const now = Math.floor(Date.now() / 1000);
+  const short = await token({ exp: now + 2 });
+  for (const hop in HOPS) assert.equal((await ask(hop, "/api/categories", { as: short })).status, 200);
+  await wait((now + 2) * 1000 - Date.now() + 5);
+  for (const hop in HOPS) refused(await ask(hop, "/api/categories", { as: short }), 401);
+
+  // C is a member for this test only, so that the questions do not count for the others.
+  await tell("member c yes");
+  const c = await tell("token c");
+  const categories = () => ask("page", "/api/categories", { as: c });
+  assert.equal((await categories()).status, 200);
+  await tell("member c no");
+  refused(await categories(), 403); // at once
+  await tell("member c yes");
+  await tell("session c revoked");
+  const from = Date.now();
+  let last;
+  do {
+    await wait(500);
+    last = await categories();
+  } while (last.status === 200);
+  refused(last, 401);
+  const took = Date.now() - from;
+  t.diagnostic(`an open page lost access ${took} ms after Clerk said so`);
+  assert.ok(took < 12_000);
+
+  await tell("session c active");
+  assert.equal((await categories()).status, 200);
+  await tell("session c revoked");
+  refused(await ask("page", "/api/session", { as: c }), 401); // which always asks
+  refused(await categories(), 401); // and then the earlier yes is gone
+  await tell("session c active");
+  assert.equal((await categories()).status, 200);
+  await tell("clerk down");
+  refused(await ask("page", "/api/session", { as: c }), 503); // from the API, and passed on as it is
+  refused(await categories(), 503);
+  await tell("clerk up");
+  assert.equal((await categories()).status, 200);
+  await tell("member c no");
+});
+
+// --- What may start the container again
+
+const looking = () => world.api.data.get("looking");
+/** Lets the next look come, by moving only the Worker's clock. False when none is planned. */
+async function look() {
+  if (world.api.alarmAt === null) return false;
+  mock.timers.enable({ apis: ["Date"], now: world.api.alarmAt });
+  try {
+    return await world.api.ring();
+  } finally {
+    mock.timers.reset();
+  }
+}
+const stopContainer = () => {
+  world.api.container.running = false;
+  world.api.lose();
+};
+const asked = () => world.api.sent.filter((request) => request.url.endsWith("/api/unfinished-runs")).length;
+async function another() {
+  world = start();
+  await world.prepare();
+}
+
+test("a start that was saved and then refused is never a reason to start the API again", async () => {
+  for (const stopped of ["after every look", "before the first look"]) {
+    await another();
+    const { runs, ...before } = await work();
+    await tell("refuse start");
+    refused(await post("page", "/api/runs", start_, { as: "a" }), 503);
+    const { runs: now, ...rest } = await work();
+    assert.deepEqual([now, rest], [runs + 1, before]); // it is saved, but did nothing
+    assert.equal(looking().owed, undefined);
+    assert.ok(looking().asked);
+    if (stopped === "before the first look") stopContainer();
+    let looks = 0;
+    while (await look()) {
+      assert.ok((looks += 1) < 5);
+      assert.equal(looking()?.owed, undefined);
+    }
+    assert.equal(asked() > 0, stopped === "after every look");
+    stopContainer();
+    await world.api.ring({ late: true });
+    assert.equal(world.api.starts.length, 1); // only ours, in `another`
+    assert.deepEqual((await ask("api", "/api/unfinished-runs")).json, []);
+    assert.deepEqual({ ...(await work()), runs }, { ...before, runs });
+  }
+});
+
+test("a run that did begin starts the API again after it stopped, and is not paid for twice", async () => {
+  for (const reply of ["202", "lost"]) {
+    await another();
+    const before = await work();
+    const found = [await tell("found alpha"), await tell("found gamma")];
+    await tell("hang beta");
+    if (reply === "lost") {
+      const { API: real } = world;
+      world.API = async function (request, place) {
+        const response = await real.call(this, request, place);
+        if (request.method === "POST") throw new Error("the answer was lost");
+        return response;
+      };
+    }
+    const started = await post("page", "/api/runs", start_, { as: "a" });
+    assert.equal(started.status, reply === "202" ? 202 : 503);
+    assert.equal(Boolean(looking().owed), reply === "202");
+    await look();
+    assert.ok(looking().owed); // now it was seen to be working
+    const [run] = (await ask("api", "/api/unfinished-runs")).json;
+    if (reply === "202") assert.equal(run, started.json.id);
+    await until(async () => (await tell("found alpha")) > found[0] && (await tell("found gamma")) > found[1]);
+
+    await tell("stop");
+    stopContainer();
+    await tell("hang nothing");
+    // Nobody's visit starts it.
+    for (const as of ["a", "b", "stranger"]) refused(await ask("page", `/api/runs/${run}`, { as }), 503);
+    refused(await ask("page", `/api/runs/${run}`), 401);
+    assert.equal(world.api.starts.length, 1);
+    await tell("start");
+    const facts = (await work()).facts;
+    assert.equal(facts, before.facts + 3);
+    await look();
+    assert.equal(world.api.starts.length, 2);
+    const paths = world.api.sent.map((request) => new URL(request.url).pathname);
+    assert.deepEqual(paths.slice(-2), ["/api/health", "/api/unfinished-runs"]);
+
+    const done = await finished(run);
+    assert.equal(done.status, "done");
+    const { facts: all, explain, runs, reports } = await work();
+    // Only the question that was cut off is asked again.
+    assert.deepEqual([all, explain, runs, reports], [facts + 1, before.explain + 1, before.runs + 1, before.reports + 1]);
+    refused(await ask("page", `/api/runs/${run}`, { as: "b" }), 404);
+    for (let looks = 0; await look(); looks++) assert.ok(looks < 5);
+    assert.equal(looking(), undefined); // so it may sleep
+    assert.equal(world.api.starts.length, 2);
+  }
+});
+
+test("a sleeping or closed service stays that way, whoever asks", async () => {
+  const before = await work();
+  for (const why of ["asleep", "closed"]) {
+    world = start({ open: why !== "closed" });
+    for (const as of ["a", "b", "stranger"])
+      for (const [method, path, body] of [["GET", `/api/reports/${id}`], ["GET", "/api/session"], ["POST", "/api/runs", start_]]) {
+        const answer = await ask("page", path, { method, body, as });
+        refused(answer, 503, why);
+        assert.ok(!answer.text.includes(id));
+      }
+    refused(await ask("page", "/api/session"), 401);
+    if (why === "closed") {
+      await world.scheduled(); // the daily job
+      await world.api.ring({ late: true });
+    }
+    assert.deepEqual([world.api.events, world.api.sent, world.reader.events, world.api.alarmAt], [[], [], [], null]);
+  }
+  assert.deepEqual(await work(), before);
+});
+
+test("an answer that is not the API's is 502, and too many questions are 429", async () => {
+  await another();
+  await tell("stop"); // the container still counts as running, but nobody answers
+  refused(await ask("page", "/api/session", { as: "a" }), 503); // the Worker's own words
+  await tell("start");
+  const { fetch: real } = world;
+  world.fetch = async () => new Response(CANARY, { headers: { "content-type": "text/html" } });
+  refused(await ask("page", "/api/session", { as: "a" }), 502); // the page's
+  world.fetch = real;
+  const stranger = await tell("token stranger");
+  const got = new Set();
+  const someone = async (n) => {
+    for (; n < 130; n += 10) got.add((await ask("page", "/api/categories", { as: stranger })).status);
+  };
+  await Promise.all(Array.from({ length: 10 }, (_, n) => someone(n)));
+  assert.deepEqual([...got].sort(), [403, 429]);
+});
+
+test("no secret and nothing of A's is anywhere it should not be, and everything stops", async (t) => {
+  // What any browser can load without signing in.
+  const page = await ask("page", "/", { as: "a" });
+  const files = [...new Set(page.text.match(/\/_next\/static\/[^"\\]+/g))];
+  assert.ok(files.length > 3);
+  const loaded = await Promise.all(files.map(async (path) => (await fetch(PAGE + path)).text()));
+
+  python.stdin.end();
+  const [code] = await once(python, "exit"); // it has dropped its database
+  assert.equal(code, 0);
+  next.removeAllListeners("exit");
+  next.stdin.end();
+  await once(next, "exit");
+
+  const secrets = [env.API_TOKEN, env.API_INTERNAL_TOKEN, env.READER_TOKEN, env.CLERK_SECRET_KEY, DATABASE_URL, "PUBLIC KEY"];
+  const has = (text, words) => words.filter((word) => text.includes(word)).map((word) => word.slice(0, 4));
+  for (const { hop, path, text, headers } of answers) assert.deepEqual(has(text + JSON.stringify(headers), secrets), [], `${hop} ${path.slice(0, 40)}`);
+  for (const { as, text, path } of answers) if (as !== "a" && as !== "a token") assert.deepEqual(has(text, [CANARY, id, project.id]), [], path.slice(0, 40));
+  for (const text of loaded) assert.deepEqual(has(text, [...secrets, "API_TOKEN", "CLERK_", CANARY]), []);
+  const log = noise.join("\n");
+  assert.deepEqual(has(log, [...secrets, CANARY, id, project.id, "eyJ", "user_", "sess_"]), []);
+  t.diagnostic(`${answers.length} answers, ${files.length} open files and ${log.length} characters of log were looked through`);
+});
