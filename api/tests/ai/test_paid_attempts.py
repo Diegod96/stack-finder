@@ -1,6 +1,7 @@
 """One row for each attempt: what is sent once, what is answered again, and what a month holds."""
 
 import asyncio
+import contextlib
 from decimal import Decimal
 from typing import Any
 
@@ -16,7 +17,7 @@ from stack_finder.db import Conn
 from stack_finder.prices import job, store, vendors
 from stack_finder.shapes import SpendLimitReached
 from tests.conftest import save_project, save_run
-from tests.prices.conftest import PRICES, PRICING, VENDORS, Web
+from tests.prices.conftest import DOCS, PRICES, PRICING, VENDORS, Web
 from tests.workflow.conftest import request
 
 SCHEMA: dict[str, Any] = {"type": "object"}
@@ -269,17 +270,17 @@ async def test_the_months_as_proposed(db: Conn) -> None:
 
 # --- Two price checks of one tool -------------------------------------------------------------
 
+NOW = "Every plan now costs $22 per month"
 
-@pytest.mark.xfail(strict=True, reason="open gap: the second asks after the first has closed")
-async def test_two_price_checks_of_one_tool_pay_once(
-    db: Conn, db_url: str, ai: Claude, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The second has read what is published, and asks only when the first has saved and closed."""
+
+@pytest.fixture
+async def web(db: Conn, ai: Claude, monkeypatch: pytest.MonkeyPatch) -> Web:
+    """An invented vendor, read once, whose price then changed in a way only the AI can read."""
     listed = vendors.parse(VENDORS)
     web = Web(
         pages={
             PRICES: PRICING,
-            "https://acme.example.com/docs": "# Connecting\nDirect connections keep session locks.",
+            DOCS: "# Connecting\nDirect connections keep session locks.",
             job.RATES_URL: "<Cube time='2026-12-02'><Cube currency='USD' rate='1.20'/></Cube>",
         }
     )
@@ -287,12 +288,28 @@ async def test_two_price_checks_of_one_tool_pay_once(
         monkeypatch.setattr(module, "listings", lambda: listed)
     monkeypatch.setattr(job, "read_pages", web.read_pages)
     await job.run(db)
-    web.edit("$20 / month", "Every plan now costs $22 per month")
+    web.edit("$20 / month", NOW)
     web.tomorrow()
-    answer = {"id": "q0", "page": 1, "quote": "Every plan now costs $22 per month"}
-    ai.replies = [
-        message({"answers": [answer | {"value": "22", "currency": "USD"}], "not_stated": []})
-    ]
+    answer = {"id": "q0", "page": 1, "quote": NOW, "value": "22", "currency": "USD"}
+    ai.replies = [message({"answers": [answer], "not_stated": []})]
+    return web
+
+
+async def is_free(conn: Conn) -> bool:
+    """Whether another check of this tool could start now."""
+    name = "hashtextextended('checking:acme-db', 0)"
+    taken = await conn.execute(f"select pg_try_advisory_lock({name})".encode())
+    [(free,)] = await taken.fetchall()
+    if free:
+        await conn.execute(f"select pg_advisory_unlock({name})".encode())
+    await conn.commit()
+    return free
+
+
+async def test_two_price_checks_of_one_tool_pay_once(
+    db: Conn, db_url: str, ai: Claude, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first is held just before it asks, and the second starts meanwhile."""
     real, gate = job._ask, asyncio.Event()  # pyright: ignore[reportPrivateUsage]
     held: list[asyncio.Task[Any]] = []
 
@@ -303,10 +320,45 @@ async def test_two_price_checks_of_one_tool_pay_once(
 
     monkeypatch.setattr(job, "_ask", ask_late)
     async with await psycopg.AsyncConnection.connect(db_url) as other:
-        held.append(second := asyncio.create_task(job.run(other)))
+        held.append(first := asyncio.create_task(job.run(other)))
         await asyncio.sleep(0.5)
-        first = asyncio.create_task(job.run(db))
-        await asyncio.wait([first], timeout=2)
+        second = asyncio.create_task(job.run(db))
+        await asyncio.wait([second], timeout=1)
+        assert not second.done()
         gate.set()
-        await asyncio.gather(first, second)
+        await asyncio.wait_for(asyncio.gather(first, second), 20)
     assert len(ai.asked) == 1
+
+
+async def test_a_waiting_check_decides_from_what_was_saved_meanwhile(
+    db: Conn, db_url: str, ai: Claude, web: Web
+) -> None:
+    async with await psycopg.AsyncConnection.connect(db_url) as other:
+        await other.execute("select pg_advisory_lock(hashtextextended('checking:acme-db', 0))")
+        await other.commit()
+        waiting = asyncio.create_task(job.run(db))
+        await asyncio.wait([waiting], timeout=1)
+        assert not waiting.done()
+        await other.execute("update source_checks set last_checked_at = now() + interval '1 day'")
+        await other.commit()
+        # The holder dies, as a crash would end it: Postgres lets the next one through.
+        async with await psycopg.AsyncConnection.connect(db_url) as admin:
+            await admin.execute("select pg_terminate_backend(%s)", [other.info.backend_pid])
+        said = await asyncio.wait_for(waiting, 20)
+    assert said == ["acme-db: skipped, another run read newer pages"]
+    assert not ai.asked
+
+
+async def test_a_check_that_breaks_its_transaction_still_lets_go(
+    db: Conn, db_url: str, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(conn: Conn, *args: Any) -> list[str]:
+        with contextlib.suppress(psycopg.errors.DivisionByZero):
+            await conn.execute("select 1 / 0")  # and nothing but a rollback works now
+        raise RuntimeError("broke")
+
+    monkeypatch.setattr(job, "_check", broken)
+    [said] = await job.run(db)
+    assert "could not be checked: RuntimeError" in said
+    async with await psycopg.AsyncConnection.connect(db_url) as other:
+        assert await is_free(other)

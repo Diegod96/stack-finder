@@ -387,9 +387,7 @@ PRICE_SENT_ONCE = ["before_reserve", "reserved", "saved", "before_commit", "comm
 def test_a_price_check_cut_off(db_url: str, tmp_path: Path, cut: str) -> None:
     case = Case(db_url, "price", cut, tmp_path)
     case.run("start", cut, 0 if cut in LOST_ANSWER else DIED)
-    # One after the other. At once, the second can ask after the first has saved and closed: an open
-    # gap, which tests/ai/test_paid_attempts.py shows.
-    said = case.run("resume", "none") + case.run("resume", "none")
+    said = case.resume_twice_at_once() + case.run("resume", "none")
     # A reservation whose answer was lost was never claimed, so it is made again and sent once.
     sent = UNSURE.get(cut, {"lost_claim": 0}.get(cut, 1))
     assert case.sent() == sent == len([*case.receipts.iterdir()])
