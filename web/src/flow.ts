@@ -65,7 +65,7 @@ export type FlowApi = {
   getSizes(projectId: string, category: Category, signal: AbortSignal): Promise<Size[]>;
   getCategories(signal: AbortSignal): Promise<Category[]>;
   getProducts(category: Category, signal: AbortSignal): Promise<Product[]>;
-  startRun(request: StartRequest, signal: AbortSignal): Promise<Run>;
+  startRun(request: StartRequest, signal: AbortSignal): Promise<Pick<Run, "id">>;
   getRun(id: string, signal: AbortSignal): Promise<Run>;
   getReport(id: string, signal: AbortSignal): Promise<Report>;
 };
@@ -83,6 +83,21 @@ export function toSource(text: string): ProjectSource {
   const bare = /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?(\/\S*)?$/i.test(clean) && !/\.js$/i.test(clean);
   if (bare || /^https?:\/\/\S+$/i.test(clean)) return { kind: "site", text: withScheme(clean) };
   return { kind: "description", text: clean };
+}
+
+const DOT = "•";
+/** What stands in the page for words that may not be seen yet. */
+export const dots = (text: string) => DOT.repeat([...text].length);
+
+/** The draft after one edit of its dots, by hand or pasted. `from` is the letter where the selection
+ *  began before it, as new text can begin with a dot too, and `end` is where the caret is after it. */
+export function edited(draft: string, value: string, end: number, from: number): string {
+  const was = [...draft];
+  const before = [...value.slice(0, end)];
+  const after = was.length - [...value.slice(end)].length;
+  const words = before.findIndex((letter) => letter !== DOT);
+  const kept = Math.min(from, words < 0 ? before.length : words, after);
+  return [...was.slice(0, kept), ...before.slice(kept), ...was.slice(after)].join("");
 }
 
 function withScheme(link: string): string {
@@ -139,6 +154,8 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 
 export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
   let flow: Flow = { step: "start" };
+  let draft = "";
+  let earlier = "";
   let task = new AbortController();
   let list = new AbortController();
   const listeners = new Set<() => void>();
@@ -182,13 +199,17 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     if (!signal.aborted) edit({ products });
   }
 
-  async function follow(runId: string, signal: AbortSignal, setup?: Setup) {
+  /** `news` is what was already read about it, if anything. */
+  async function follow(runId: string, signal: AbortSignal, setup?: Setup, news?: Run) {
     let pause = POLL_MS;
     while (!signal.aborted) {
       try {
-        const run = await api.getRun(runId, signal);
+        const run = news ?? (await api.getRun(runId, signal));
+        news = undefined;
         if (signal.aborted) return;
         if (run.status === "done" && run.report) {
+          // Read again and still the same: it stays the same object, as the page keeps the edits by that.
+          if (flow.step === "report" && JSON.stringify(flow.report) === JSON.stringify(run.report)) return;
           return set({ step: "report", report: run.report, runId, setup });
         }
         const error = run.status === "done" ? "The run finished, but its report is missing." : undefined;
@@ -215,10 +236,58 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       return () => void listeners.delete(listener);
     },
 
+    /** What is typed in the box, which stays whatever step comes next. */
+    draft: () => draft,
+    write(text: string) {
+      draft = text;
+      listeners.forEach((l) => l());
+    },
+
+    /** The address of a run that was left while it went on, for the link back to it. */
+    earlier: () => earlier,
+    leave(address: string) {
+      earlier = address;
+      listeners.forEach((l) => l());
+    },
+
+    /** What is on the page now that is theirs. The error can say what was found in their project. */
+    shows(): "nothing" | "draft" | "results" {
+      if (flow.step === "start") return draft || earlier || flow.error ? "draft" : "nothing";
+      return flow.step === "reading" ? "draft" : "results";
+    },
+
+    /** Whether the start page would show something of theirs, if Back led there now. */
+    keeps: () => Boolean(draft || earlier || (flow.step === "running" && busy(flow))),
+
+    /** For another person, or nobody. */
+    forget() {
+      draft = earlier = "";
+      begin();
+      set({ step: "start" });
+    },
+
     /** Clears the page, without touching a run that is still going on the server. */
     reset() {
       begin();
       set({ step: "start" });
+    },
+
+    /** Reads what is on the page once more, before it is shown again. What is no longer theirs, or
+     *  no longer there, goes. For a run this is its next check, in place of the one that waited. */
+    async readAgain(signal: AbortSignal) {
+      const { runId = undefined, setup } = flow.step === "running" || flow.step === "report" ? flow : {};
+      const mine = runId ? begin() : task.signal;
+      try {
+        if (flow.step === "setup") await api.getSizes(flow.setup.project.id, flow.setup.category, signal);
+        else if (flow.step === "report" && !runId) await api.getReport(flow.report.id, signal);
+        else if (runId) void follow(runId, mine, setup, await api.getRun(runId, signal));
+      } catch (error) {
+        if (statusOf(error) !== 404) throw error;
+        if (mine.aborted) return;
+        begin();
+        if (runId) set({ step: "running", runId, offline: false, error: "That run could not be found." });
+        else set({ step: "start", error: "That could not be found any more." });
+      }
     },
 
     async readProject(text: string) {
@@ -252,7 +321,9 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         set({ step: "setup", setup, starting: false });
         await loadProducts();
       } catch (error) {
-        if (!signal.aborted) set({ step: "start", error: `That project could not be read. ${words(error)}` });
+        if (signal.aborted) return;
+        begin(); // the other call can still be waiting
+        set({ step: "start", error: `That project could not be read. ${words(error)}` });
       }
     },
 
@@ -283,15 +354,17 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       set({ step: "setup", setup, starting: true, unsure });
       try {
         // Sent once only. A run spends money, so it is never sent again without being asked.
-        const run = await api.startRun(toRequest(setup), signal);
+        const { id } = await api.startRun(toRequest(setup), signal);
         if (signal.aborted) return;
-        set({ step: "running", runId: run.id, run, setup, offline: false });
-        await follow(run.id, signal, setup);
+        set({ step: "running", runId: id, setup, offline: false });
+        await follow(id, signal, setup);
       } catch (error) {
         if (signal.aborted) return;
         // Only a clear refusal means nothing started. A lost answer may hide a run that did.
         const status = statusOf(error) ?? 0;
-        const refused = status >= 400 && status < 500;
+        // The Worker says that there is no capacity before it sends anything on, and only then.
+        const { unsent, capacity } = error as { unsent?: boolean; capacity?: boolean };
+        const refused = (status >= 400 && status < 500) || unsent || capacity;
         set({
           step: "setup",
           setup,
@@ -322,7 +395,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         const all = before.sizes.find((s) => s.name === size.name);
         return { ...size, usage: { ...all?.usage, ...size.usage } };
       });
-      const unsure = flow.step === "running" && flow.run?.status === "running";
+      const unsure = flow.step === "running" && (!flow.run || flow.run.status === "running");
       begin();
       set({ step: "setup", setup, starting: false, unsure });
     },

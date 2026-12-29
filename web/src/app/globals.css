@@ -1663,7 +1663,7 @@ pre {
     order: 1;
     flex-basis: 100%;
   }
-  .ask .badge {
+  .ask .badge:not([role="status"]) {
     display: none;
   }
   .brand {

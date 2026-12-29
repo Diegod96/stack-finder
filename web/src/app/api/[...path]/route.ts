@@ -1,9 +1,9 @@
-import { admitCall, MOST_BODY, Refused, refusal } from "../../../gate.ts";
+import { admitCall, MARK, MOST_BODY, Refused, refusal } from "../../../gate.ts";
 
 // Passes a call on to the API, with nothing in it that the browser could have made up.
 async function pass(request: Request): Promise<Response> {
   try {
-    const { token, settings, path } = admitCall(request);
+    const { token, settings, path, mark } = admitCall(request);
     const headers: Record<string, string> = {
       authorization: `Bearer ${settings.apiToken}`,
       "x-stack-user-token": token,
@@ -23,13 +23,15 @@ async function pass(request: Request): Promise<Response> {
     }).catch(() => null);
     const isJson = /^application\/json\b/.test(answer?.headers.get("content-type") ?? "");
     if (!answer || !isJson || (answer.status >= 300 && answer.status < 400)) {
-      await answer?.body?.cancel();
+      // Not awaited: Next keeps a second copy of each answer, and until that is read this never ends.
+      void answer?.body?.cancel().catch(() => {});
       throw new Refused(502, "The service did not answer. Try again.");
     }
-    return new Response(answer.body, {
-      status: answer.status,
-      headers: { "content-type": "application/json", "cache-control": "no-store" },
-    });
+    const about: Record<string, string> = { "content-type": "application/json", "cache-control": "no-store", [MARK]: mark };
+    const later = answer.headers.get("retry-after") ?? "";
+    if (/^\d{1,6}$/.test(later)) about["retry-after"] = later;
+    if (answer.headers.has("x-no-capacity")) about["x-no-capacity"] = "1";
+    return new Response(answer.body, { status: answer.status, headers: about });
   } catch (error) {
     return refusal(error);
   }

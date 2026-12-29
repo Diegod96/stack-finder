@@ -1,36 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { Decision, DecisionInputs, Report } from "./api";
-import { askWhatIf, holds, oneSide, sameAmounts, stepIn } from "./what-if.ts";
+import type { Hints, Report } from "./api";
+import { askWhatIf, holds, sameAmounts, stepIn } from "./what-if.ts";
 
 const report: Report = JSON.parse(
   readFileSync(new URL("../../api/src/stack_finder/sample/report.json", import.meta.url), "utf8"),
 );
 const { inputs } = report.decision;
 const start = inputs.size;
-
-test("only one amount is unsure, and only on one side", () => {
-  const asked = oneSide(inputs, start, "transfer_gb", "above")!;
-  assert.deepEqual(asked.size.usage.transfer_gb, { value: 8, low: 8, high: 30 });
-  for (const m of ["memory_gb", "storage_gb", "vcpu", "active_hours"] as const) {
-    const { value, low, high } = asked.size.usage[m];
-    assert.ok(low === value && high === value);
-  }
-  // Memory already sits at its lowest, so there is nothing to ask below it.
-  assert.equal(oneSide(inputs, start, "memory_gb", "below"), null);
-});
-
-test("an exact number is still tested over the starting range, or wider", () => {
-  const exact = structuredClone(inputs);
-  exact.size.usage.transfer_gb = { value: 40, low: 40, high: 40 };
-  assert.deepEqual(oneSide(exact, start, "transfer_gb", "below")!.size.usage.transfer_gb, {
-    value: 40,
-    low: 2,
-    high: 40,
-  });
-  assert.equal(oneSide(exact, start, "transfer_gb", "above"), null);
-});
 
 test("the blue stretch ends at the API's own number", () => {
   const flip = report.decision.flip!;
@@ -50,34 +28,39 @@ test("the same amounts in another order are not an edit", () => {
   assert.ok(!sameAmounts(start, { ...start, usage: { ...usage, vcpu: { ...usage.vcpu, low: 0.01 } } }));
 });
 
-test("questions, other sizes and the budget are all answered by the API", async () => {
-  const asked: DecisionInputs[] = [];
-  const nothing: Decision = { ...report.decision, outcome: "no_verified_fit", pick: null, flip: null };
-  nothing.inputs = structuredClone(inputs);
-  nothing.inputs.needs.find((n) => n.id === "budget")!.level = "must";
-  const edited = structuredClone(report.sizes);
-  edited.find((s) => s.name === "launch")!.usage.memory_gb = { value: 5, low: 5, high: 5 };
-  const below = { ...report.decision.flip!, to_value: 3 };
-  const yes = { ...report.decision, summary: "Backups required" };
-  const no = { ...report.decision, summary: "Backups optional" };
-  const found = await askWhatIf(nothing, report.sizes, edited, async (i) => {
-    asked.push(i);
-    const backups = i.needs.find((n) => n.id === "backups")!;
-    if (backups.level === "must") return yes;
-    if (backups.level === "not_needed") return no;
-    const transfer = i.size.usage.transfer_gb;
-    if (transfer.low < transfer.value && transfer.high === transfer.value) return { ...report.decision, flip: below };
-    return report.decision;
-  });
-  assert.equal(found.noBudget, report.decision);
-  assert.ok(asked.some((i) => i.needs.find((n) => n.id === "budget")!.level === "not_needed"));
-  assert.equal(asked.find((i) => i.size.name === "launch")!.size.usage.memory_gb.value, 5);
-  assert.deepEqual(Object.keys(found.sizes).sort(), ["demo", "launch"]);
-  assert.deepEqual(Object.keys(found.questions), ["backups"]);
-  assert.equal(found.questions.backups.yes, yes);
-  assert.equal(found.questions.backups.no, no);
-  assert.equal(found.zones.transfer_gb?.below, below);
-  assert.equal(found.zones.transfer_gb?.above, report.decision.flip);
+test("hints from every page end up beside their slider, question and size", async () => {
+  const flip = report.decision.flip!;
+  const say = (summary: string) => ({ ...report.decision, summary });
+  const pages: Hints[] = [
+    {
+      hints: [
+        { kind: "below", about: "transfer_gb", flip: { ...flip, to_value: 3 }, decision: null },
+        { kind: "above", about: "transfer_gb", flip: null, decision: null },
+        { kind: "yes", about: "backups", flip: null, decision: say("yes") },
+      ],
+      next_page: 1,
+    },
+    {
+      hints: [
+        { kind: "no", about: "backups", flip: null, decision: say("no") },
+        { kind: "size", about: "launch", flip: null, decision: say("launch") },
+        { kind: "no_budget", about: "", flip: null, decision: say("no budget") },
+      ],
+      next_page: null,
+    },
+  ];
+  const edited = structuredClone(report.decision);
+  edited.inputs.size.usage.transfer_gb = { value: 40, low: 40, high: 40 };
+  const asked: number[] = [];
+  const found = await askWhatIf(edited, report.sizes, async (page) => (asked.push(page), pages[page]));
+  assert.deepEqual(asked, [0, 1]);
+  // The range is the starting one, made wider for the person's own number.
+  assert.deepEqual(found.zones.transfer_gb, { low: 2, high: 40, below: { ...flip, to_value: 3 }, above: null });
+  assert.deepEqual(Object.keys(found.zones), ["memory_gb", "storage_gb", "transfer_gb"]);
+  assert.deepEqual([found.questions.backups.yes.summary, found.questions.backups.no.summary], ["yes", "no"]);
+  assert.deepEqual([found.sizes.launch?.summary, found.noBudget?.summary], ["launch", "no budget"]);
+  // Half of them would look like an answer, so then there are none.
+  await assert.rejects(askWhatIf(edited, report.sizes, async (page) => pages[page === 1 ? 2 : 0]));
 });
 
 test("a plan has no step in an answer that leaves it out", () => {

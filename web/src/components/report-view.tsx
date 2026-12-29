@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { decide, type DecisionInputs, type Need, type Report, type Size } from "@/api";
+import { decide, getHints, type Decision, type DecisionInputs, type Need, type Report, type Size } from "@/api";
 import { amount, changeFeedback, day, headline, LEVELS, METRICS, money, planName } from "@/facts";
 import { ABOUT } from "@/categories";
 import { decisionMarkdown } from "@/markdown";
@@ -16,24 +16,40 @@ import { Stories } from "./stories";
 import { Icon, ProjectLine, useHeading } from "./ui";
 
 type Choices = { inputs: DecisionInputs; sizes: Size[] };
+type Change = { label: string; before: Decision };
+type Edits = {
+  first: Choices;
+  choices: Choices;
+  confirmed: { choices: Choices; past: Choices[] };
+  past: Choices[];
+  decision: Decision;
+  change?: Change;
+};
+/** What the person did with each report, for when it is shown again after a pause. It goes when the
+ *  report does. */
+const EDITS = new WeakMap<Report, Edits>();
 
 export function ReportView(props: {
   report: Report;
   /** Every size with the edits made before the run. Missing after a reload. */
   sizes?: Size[];
   onBack?: (edits: { needs: Need[]; sizes: Size[]; size: Size["name"] }) => void;
+  /** Which sign-in this tab's storage is for. */
+  owner: string;
 }) {
   const { report, onBack } = props;
   const { products, project } = report;
-  const [decision, setDecision] = useState(report.decision);
+  const [before] = useState(() => EDITS.get(report));
+  const [decision, setDecision] = useState(before?.decision ?? report.decision);
   // Each size keeps its own edits while the person switches between them.
   const [first] = useState<Choices>(() => {
+    if (before) return before.first;
     const { inputs } = report.decision;
     return { inputs, sizes: (props.sizes ?? report.sizes).map((s) => (s.name === inputs.size.name ? inputs.size : s)) };
   });
-  const [choices, setChoices] = useState(first);
-  const [confirmed, setConfirmed] = useState({ choices: first, past: [] as Choices[] });
-  const storageKey = `scenario:${report.id}:${report.created_at}`;
+  const [choices, setChoices] = useState(before?.choices ?? first);
+  const [confirmed, setConfirmed] = useState(before?.confirmed ?? { choices: first, past: [] });
+  const storageKey = `scenario:${props.owner}:${report.id}:${report.created_at}`;
   const [saved, setSaved] = useState<Choices | null>(() => {
     try {
       const stored = sessionStorage.getItem(storageKey);
@@ -57,9 +73,12 @@ export function ReportView(props: {
       setStorageError(true);
     }
   }
-  const [past, setPast] = useState<Choices[]>([]);
-  const [change, setChange] = useState<{ label: string; before: typeof decision }>();
-  const [state, setState] = useState<"ready" | "working" | "failed">("ready");
+  const [past, setPast] = useState(before?.past ?? []);
+  const [change, setChange] = useState(before?.change);
+  // An edit that a pause cut off is not sent again by itself.
+  const [state, setState] = useState<"ready" | "working" | "failed">(
+    choices === confirmed.choices ? "ready" : "failed",
+  );
   const [asked, setAsked] = useState<{ decision: typeof decision; found: WhatIf }>();
   const [open, setOpen] = useState<OpenCell>();
   const [saving, setSaving] = useState(false);
@@ -78,13 +97,19 @@ export function ReportView(props: {
     [],
   );
 
+  useEffect(() => {
+    EDITS.set(report, { first, choices, confirmed, past, decision, change });
+  }, [report, first, choices, confirmed, past, decision, change]);
+
   // The extra answers behind the sliders and questions. The page works without them.
   useEffect(() => {
     if (state !== "ready") return;
     const stop = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const found = await askWhatIf(decision, report.sizes, sizes, (i) => decide(report.id, i, stop.signal));
+        const found = await askWhatIf(decision, report.sizes, (page) =>
+          getHints(report.id, decision.inputs, sizes, page, stop.signal),
+        );
         if (!stop.signal.aborted) setAsked({ decision, found });
       } catch {
         // Only the hints are missing. The answer itself is not affected.
@@ -312,7 +337,7 @@ export function ReportView(props: {
         </p>
       )}
       <div className="stack" aria-busy={state === "working"} inert={pending} style={pending ? { display: "none" } : undefined}>
-        <Chart reportId={report.id} products={products} decision={decision} onProof={showProof} />
+        <Chart storageKey={`chart:${props.owner}:${report.id}`} products={products} decision={decision} onProof={showProof} />
         <Growth report={report} decision={decision} sizes={confirmed.choices.sizes} whatIf={whatIf} onSize={switchSize} />
         <PlanTable report={report} decision={decision} open={open} onOpen={setOpen} />
       </div>

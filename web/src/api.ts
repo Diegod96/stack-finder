@@ -1,4 +1,5 @@
 import type { components } from "./api-types";
+import type { Checked, Guard } from "./session";
 
 // Shapes come from api/src/stack_finder/shapes.py. Run `make types` after it changes.
 type Shapes = components["schemas"];
@@ -25,15 +26,43 @@ export type StartRequest = Shapes["StartRequest"];
 export type RunEvent = Shapes["RunEvent"];
 export type Story = Shapes["Story"];
 export type Flip = Shapes["Flip"];
+export type Hints = Shapes["Hints"];
 export type CellStatus = Shapes["NumberFact"]["status"];
 export type FailureReason = NonNullable<Shapes["NumberFact"]["failure"]>;
 
+const MARK = "x-session-mark"; // both as in gate.ts
+const OVER = "x-session-over";
+const NO_CAPACITY = "x-no-capacity"; // as in cloud/src/admit.js
+
 class ApiError extends Error {
   status: number;
-  constructor(status: number, detail: unknown) {
+  /** When it can be tried again, if the service said so. */
+  at?: number;
+  /** Whose token has run out, when nothing else was wrong with it. */
+  over?: string;
+  /** Nothing runs that could answer, and asking again starts nothing. Any other 503 can pass. */
+  capacity: boolean;
+  constructor({ status, headers }: Response, detail: unknown) {
     super(typeof detail === "string" ? detail : `The server answered ${status}`);
     this.status = status;
+    this.over = headers.get(OVER) ?? undefined;
+    this.capacity = headers.has(NO_CAPACITY);
+    const seconds = headers.get("retry-after");
+    if (seconds) this.at = Date.now() + Number(seconds) * 1000;
   }
+}
+
+// Every call goes through this. The page puts its session here, which says when it may go.
+let guard: Guard = (work, { signal }) => work(undefined, signal ?? new AbortController().signal);
+export const guardWith = (next: Guard) => void (guard = next);
+
+/** Whether the person may still see their things. Also the only call that says which sign-in it is. */
+export async function checkSession(mark: string | undefined, signal?: AbortSignal): Promise<Checked> {
+  const response = await fetch("/api/session", { signal, cache: "no-store", headers: mark ? { [MARK]: mark } : {} });
+  const { expires_at } = await read<Shapes["Session"]>(response);
+  // This computer's clock can be wrong, and the date in the answer is up to a second old.
+  const now = Date.parse(response.headers.get("date") ?? "") || Date.now();
+  return { mark: response.headers.get(MARK), lasts: expires_at * 1000 - now - 1000 };
 }
 
 export async function getReport(id: string, signal?: AbortSignal): Promise<Report> {
@@ -55,30 +84,44 @@ export async function getProducts(category: Category, signal?: AbortSignal): Pro
 }
 
 export async function createProject(source: ProjectSource, signal?: AbortSignal): Promise<Project> {
-  return post("/api/projects", source, signal);
+  return post("/api/projects", source, signal, "stop");
 }
 
-export async function startRun(request: StartRequest, signal?: AbortSignal): Promise<Run> {
-  return post("/api/runs", request, signal);
+/** Only the id. It can be the one trace of a run we pay for, so it is waited for also when the page is
+ *  hidden. What the run says is then read with `getRun`, like any other time. */
+export async function startRun(request: StartRequest, signal?: AbortSignal): Promise<Pick<Run, "id">> {
+  return guard(async (mark, signal) => {
+    const { id } = await send<Run>("/api/runs", request, mark, signal);
+    return { id };
+  }, { signal, onPause: "finish" });
 }
 
 export async function getRun(id: string, signal?: AbortSignal): Promise<Run> {
   return get(`/api/runs/${encodeURIComponent(id)}`, signal);
 }
 
-export async function decide(
+// One open page. Its newest edit stops what is still worked out for the ones before.
+// The calls are counted, because they can pass each other on the way.
+const TAB = crypto.randomUUID();
+let turn = 0;
+
+function asked(reportId: string, { needs, size, preferred_plan_id }: DecisionInputs): Shapes["DecideRequest"] {
+  return { report_id: reportId, needs: needEdits(needs), size, preferred_plan_id, tab: TAB, turn: ++turn };
+}
+
+export async function decide(reportId: string, inputs: DecisionInputs, signal?: AbortSignal): Promise<Decision> {
+  return post("/api/decide", asked(reportId, inputs), signal, "again");
+}
+
+/** What would change that same answer. `sizes` are all three, with the person's edits. */
+export async function getHints(
   reportId: string,
   inputs: DecisionInputs,
+  sizes: Size[],
+  page: number,
   signal?: AbortSignal,
-): Promise<Decision> {
-  const { needs, size, preferred_plan_id } = inputs;
-  const body: Shapes["DecideRequest"] = {
-    report_id: reportId,
-    needs: needEdits(needs),
-    size,
-    preferred_plan_id,
-  };
-  return post("/api/decide", body, signal);
+): Promise<Hints> {
+  return post("/api/decide", { ...asked(reportId, inputs), hints: { sizes, page } }, signal, "again");
 }
 
 /** Only the person's answers. The API has the needs themselves, with their proof. */
@@ -91,23 +134,32 @@ export function needEdits(needs: Need[]): NeedEdit[] {
 }
 
 async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
-  return read(await fetch(url, { signal, cache: "no-store" }));
+  return guard(
+    async (mark, signal) =>
+      read<T>(await fetch(url, { signal, cache: "no-store", headers: mark ? { [MARK]: mark } : {} })),
+    { signal, onPause: "again" },
+  );
 }
 
-async function post<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
-  return read(response);
+async function post<T>(url: string, body: unknown, signal: AbortSignal | undefined, onPause: "again" | "stop"): Promise<T> {
+  return guard((mark, signal) => send<T>(url, body, mark, signal), { signal, onPause });
+}
+
+async function send<T>(url: string, body: unknown, mark: string | undefined, signal: AbortSignal): Promise<T> {
+  return read<T>(
+    await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(mark && { [MARK]: mark }) },
+      body: JSON.stringify(body),
+      signal,
+    }),
+  );
 }
 
 async function read<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new ApiError(response.status, body?.detail);
+    throw new ApiError(response, body?.detail);
   }
   return response.json();
 }

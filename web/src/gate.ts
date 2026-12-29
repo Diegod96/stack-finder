@@ -1,8 +1,11 @@
 // Who may pass. proxy.ts asks before anything is served, and the API route asks again by itself.
-import { createPublicKey, verify, type KeyObject } from "node:crypto";
+import { createHmac, createPublicKey, verify, type KeyObject } from "node:crypto";
 
 const MOST_QUERY = 8192;
 export const MOST_BODY = 131_072;
+const MOST_TOKEN = 4096;
+export const MARK = "x-session-mark";
+export const OVER = "x-session-over";
 
 // The only calls that exist for a browser, spelled exactly like this.
 const ROUTES: Record<string, RegExp> = {
@@ -21,14 +24,17 @@ type Settings = {
 
 export class Refused extends Error {
   status: number;
-  constructor(status: number, detail: string) {
+  /** Whose token it was, when only its time is over. The browser may just not have the next one yet. */
+  over?: string;
+  constructor(status: number, detail: string, over?: string) {
     super(detail);
     this.status = status;
+    this.over = over;
   }
 }
 
 /** Refuses an API call, or gives what is needed to pass it on. The body is not read here. */
-export function admitCall(request: Request): { token: string; settings: Settings; path: string } {
+export function admitCall(request: Request): { token: string; settings: Settings; path: string; mark: string } {
   // Next has already worked out any "..", and sent any "//" back as a redirect, before we are asked.
   // So this is the address that is passed on, whatever was typed.
   const { pathname, search } = new URL(request.url);
@@ -41,6 +47,9 @@ export function admitCall(request: Request): { token: string; settings: Settings
     throw new Refused(400, "The address is not valid");
   }
   const { token, settings } = admit(request);
+  const mark = markOf(token, settings);
+  // The page says which sign-in it was opened with. That can only refuse a call, never allow one.
+  if ((request.headers.get(MARK) ?? mark) !== mark) throw new Refused(412, "Your sign-in changed");
   if (request.method === "POST") {
     if (request.headers.get("origin") !== settings.origin) throw new Refused(403, "Not allowed from here");
     if ((request.headers.get("content-encoding") ?? "identity") !== "identity")
@@ -49,20 +58,34 @@ export function admitCall(request: Request): { token: string; settings: Settings
       throw new Refused(415, "Send JSON");
     if (Number(request.headers.get("content-length")) > MOST_BODY) throw new Refused(413, "That is too much text");
   }
-  return { token, settings, path: pathname + search };
+  return { token, settings, path: pathname + search, mark };
+}
+
+/** The same for each token of one sign-in, and another for any other, also of the same person. It is
+ *  how the page notices a change. Nobody can work out from it who they are, or make one up. */
+function markOf(token: string, { apiToken }: Settings): string {
+  const { iss, sub, sid } = json(token.split(".")[1]);
+  const about = JSON.stringify(["session mark", iss, sub, sid]);
+  return createHmac("sha256", apiToken).update(about).digest("base64url").slice(0, 22);
 }
 
 /** Refuses anyone without a valid sign-in. Whether they are a member is for the API to say. */
 export function admit(request: Request): { token: string; settings: Settings } {
   const settings = readSettings();
   const token = sessionCookie(request.headers.get("cookie") ?? "");
-  if (!token || !valid(token, settings)) throw new Refused(401, "Sign in first");
+  const good = token && valid(token, settings);
+  if (!good) throw new Refused(401, "Sign in first");
+  if (good === "over") throw new Refused(401, "Sign in first", markOf(token, settings));
   return { token, settings };
 }
 
 export function refusal(error: unknown): Response {
-  const { status, message } = error instanceof Refused ? error : new Refused(500, "Something went wrong");
-  return Response.json({ detail: message }, { status, headers: { "cache-control": "no-store" } });
+  const { status, message, over } = error instanceof Refused ? error : new Refused(500, "Something went wrong");
+  const headers = new Headers({ "cache-control": "no-store" });
+  // Nobody is signed in, so what the last person kept in this browser goes, also when no script runs.
+  if (over) headers.set(OVER, over);
+  else if (status === 401) headers.set("clear-site-data", '"storage"');
+  return Response.json({ detail: message }, { status, headers });
 }
 
 // Read each time. Anything missing or odd closes the whole site.
@@ -94,8 +117,8 @@ function sessionCookie(cookies: string): string | undefined {
   return found.length === 1 ? found[0].slice(name.length) : undefined; // two could be read two ways
 }
 
-function valid(token: string, { key, issuer, audience, origin }: Settings): boolean {
-  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return false;
+function valid(token: string, { key, issuer, audience, origin }: Settings): boolean | "over" {
+  if (token.length > MOST_TOKEN || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return false;
   const [head, body, signature] = token.split(".");
   try {
     const { alg, typ, cat, crit } = json(head);
@@ -106,19 +129,21 @@ function valid(token: string, { key, issuer, audience, origin }: Settings): bool
     const claims = json(body);
     const { iss, aud, azp, sub, sid, sts, exp, nbf, iat } = claims;
     const now = Date.now() / 1000;
-    return (
+    const ours =
+      claims.v === 2 &&
       iss === issuer &&
       aud === audience &&
       azp === origin &&
       typeof sub === "string" && /^user_\w+$/.test(sub) &&
       typeof sid === "string" && /^sess_\w+$/.test(sid) &&
       (sts === undefined || sts === "active") &&
-      [claims.typ, claims.type, claims.token_type].every((t) => t === undefined || t === "session_token") &&
+      [claims.typ, claims.type, claims.token_type, claims.token_use].every((kind) =>
+        [undefined, "session", "session_token"].includes(kind as string),
+      ) &&
       [exp, nbf, iat].every(Number.isFinite) &&
-      Number(exp) > now &&
       Number(nbf) <= now &&
-      Number(iat) <= now
-    );
+      Number(iat) <= now;
+    return ours && (Number(exp) > now || "over");
   } catch {
     return false;
   }

@@ -103,6 +103,7 @@ test("every listed call goes on with our own credentials and none of the caller'
     assert.deepEqual(Object.fromEntries(response.headers), {
       "cache-control": "no-store",
       "content-type": "application/json",
+      "x-session-mark": response.headers.get("x-session-mark"),
     });
     assert.deepEqual(await response.json(), { ok: 1 });
     assert.equal(seen.length, 1);
@@ -114,6 +115,67 @@ test("every listed call goes on with our own credentials and none of the caller'
     assert.equal(headers["content-type"], method === "POST" ? "application/json" : undefined);
     assert.equal(headers.cookie, undefined);
     assert.doesNotMatch(JSON.stringify(headers), /mine|evil/);
+  }
+});
+
+test("a page can tell that the sign-in changed, but not who anyone is", async () => {
+  const markOf = async (claims: object) => (await call(ask("/api/session", {}, `__session=${token(claims)}`))).headers.get("x-session-mark")!;
+  const mine = await markOf({});
+  assert.match(mine, /^[\w-]{22}$/);
+  assert.equal(await markOf({ iat: 1, exp: 9_999_999_999 }), mine); // a renewed token
+  const others = [await markOf({ sid: "sess_a2" }), await markOf({ sub: "user_b" }), await markOf({ sub: "user_b", sid: "sess_b" })];
+  assert.equal(new Set([mine, ...others]).size, 4);
+  process.env.API_TOKEN = "another"; // so nobody can work it out from ids that they know
+  assert.notEqual(await markOf({}), mine);
+  process.env.API_TOKEN = settings.API_TOKEN;
+
+  // Sent back it can only refuse, before anything is passed on. It is not passed on either.
+  for (const path of ["/api/runs/a", ...POSTS]) {
+    const post = POSTS.includes(path) && { method: "POST", body: "{}" };
+    const withMark = (mark: string, cookie?: string) => () => ask(path, { ...post, headers: { "x-session-mark": mark } }, cookie);
+    seen = [];
+    for (const wrong of [others[0], "", "x", `${mine}, ${mine}`]) await bothRefuse(withMark(wrong), 412);
+    await bothRefuse(withMark(mine, "x=1"), 401);
+    assert.equal((await call(withMark(mine)())).status, 200);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].headers["x-session-mark"], undefined);
+  }
+});
+
+test("without a sign-in the browser is told to drop what this site kept", async () => {
+  for (const response of [proxy(ask("/?run=a", {}, "")), proxy(ask("/api/session", {}, "")), await call(ask("/api/session", {}, ""))])
+    assert.equal(response.headers.get("clear-site-data"), '"storage"');
+  // Not by another refusal, as then someone else's things may be there.
+  const other = await call(ask("/api/session", { headers: { "x-session-mark": "x" } }));
+  assert.deepEqual([other.status, other.headers.get("clear-site-data")], [412, null]);
+
+  // Nor when a good token only ran out. Then it says whose that was, so the page can tell.
+  const mark = (await call(ask("/api/session"))).headers.get("x-session-mark");
+  const now = Math.floor(Date.now() / 1000);
+  for (const [claims, over, clear] of [
+    [{ exp: now - 1 }, mark, null],
+    [{ exp: now - 1, azp: "https://evil.test" }, null, '"storage"'],
+  ] as const) {
+    seen = [];
+    const cookie = `__session=${token(claims)}`;
+    for (const response of [proxy(ask("/?run=a", {}, cookie)), await call(ask("/api/session", {}, cookie))])
+      assert.deepEqual([response.status, response.headers.get("x-session-over"), response.headers.get("clear-site-data")], [401, over, clear]);
+    assert.equal(seen.length, 0);
+  }
+});
+
+test("when to try again is passed on, if it is a number of seconds", async () => {
+  for (const [said, passed] of [["30", "30"], ["soon", null], ["Wed, 21 Oct 2026 07:28:00 GMT", null], ["1".repeat(7), null]]) {
+    answer = (r) => r.writeHead(503, { "content-type": "application/json", "retry-after": said! }).end("{}");
+    assert.equal((await call(ask("/api/session"))).headers.get("retry-after"), passed);
+  }
+});
+
+test("that there is no capacity is passed on, and only that word", async () => {
+  for (const [said, passed] of [[{ "x-no-capacity": "canary" }, "1"], [{ "x-other": "1" }, null]] as const) {
+    answer = (r) => r.writeHead(503, { "content-type": "application/json", ...said }).end('{"detail":"No"}');
+    const response = await call(ask("/api/session"));
+    assert.deepEqual([response.headers.get("x-no-capacity"), response.headers.get("x-other")], [passed, null]);
   }
 });
 
@@ -162,6 +224,7 @@ test("only a session that we can prove gets in", async () => {
     sub: [undefined, "", "mch_a", "user_", "user_é", "user_a\n", ["user_a"]],
     sid: [undefined, "", "oat_a", "sess_", "sess_é", "sess_a\n", ["sess_a"]],
     sts: ["pending", null], typ: ["access"], type: ["m2m_token"], token_type: ["oauth_token"],
+    v: [undefined, 1, "2"], token_use: ["access"],
     exp: [undefined, now - 1, now, String(now + 60)], nbf: [undefined, now + 30], iat: [undefined, now + 3],
   };
   for (const [name, values] of Object.entries(claims))
@@ -172,7 +235,8 @@ test("only a session that we can prove gets in", async () => {
     await bothRefuse(() => ask("/api/runs", { method: "POST", body: "{}" }, cookie), 401, why);
     await refused(proxy(ask("/?run=a", {}, cookie)), 401, why);
   }
-  assert.equal((await call(ask("/api/session", {}, `__session=${token({ sts: "active" })}`))).status, 200);
+  for (const claims of [{ sts: "active" }, { typ: "session" }, { token_type: "session_token" }])
+    assert.equal((await call(ask("/api/session", {}, `__session=${token(claims)}`))).status, 200);
 });
 
 test("nothing opens while a setting is missing or wrong", async () => {
