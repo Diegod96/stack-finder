@@ -187,6 +187,7 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     }
     try:
         answers = await _ask(conn, x, [i for i in lost if i.plan.id not in missing], good)
+        read_in_full = True
     except NotAllowed:
         raise
     except Exception as error:  # no key, no money left, or no answer: try again tomorrow
@@ -195,7 +196,7 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
         if isinstance(error, ai.MayBePaid | ai.TakenOver):
             why = "An earlier AI call may have been charged, and it was not sent again"
         said.append(f"{id}: the AI could not read a changed page, kept the last facts. {why}")
-        answers = {}
+        answers, read_in_full = {}, False
     if await _read_since(conn, id, good):
         await conn.commit()
         return [*said, f"{id}: skipped, another run read newer pages"]
@@ -260,7 +261,8 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     for page in pages:
         # Without a new fingerprint, tomorrow's run looks at the page again.
         await _save_check(conn, id, page, None if unanswered else _fingerprint(page, x, after))
-    await ai.close_price_calls(conn, id)  # their answers are in what this saves
+    if read_in_full:  # otherwise what was answered is kept, and not paid for again
+        await ai.close_price_calls(conn, id)  # their answers are in what this saves
     await conn.commit()
     return said
 

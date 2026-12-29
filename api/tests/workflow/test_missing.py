@@ -305,6 +305,6 @@ async def test_a_replaced_container_goes_on(
     run = await finished(db, started.id)
     assert run.status == "done" and run.report
     assert run.report.decision.pick == "gamma/small"
-    # The same request both times, also once it is remembered. The real `ask` answers the second from
+    # The same request both times, also once it is remembered. The real `ask` answers it from
     # the saved reply and sends nothing (test_paid_crash.py). This stand-in has none.
     assert len(beta.models) == 2
