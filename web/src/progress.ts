@@ -12,17 +12,30 @@ const STAGES = [
 type Stage = {
   step: RunEvent["step"];
   label: string;
-  state: "done" | "now" | "waiting" | "stopped";
+  /** The last two are for a run that may have been charged. It can have gone on after its last event. */
+  state: "done" | "now" | "waiting" | "stopped" | "last" | "unrecorded";
 };
 
-export function stages(events: RunEvent[], status: Run["status"]): Stage[] {
+export function stages(events: RunEvent[], status: Run["status"], isUnsure = false): Stage[] {
   const reached = Math.max(0, ...events.map((e) => STAGES.findIndex(([step]) => step === e.step)));
-  return STAGES.map(([step, label], i) => {
+  return STAGES.map(([step, name], i) => {
+    const label = isUnsure && step === "deciding" ? "Compare the plans by rule" : name; // it has no winner
     if (status === "done" || i < reached) return { step, label, state: "done" };
-    if (i > reached) return { step, label, state: "waiting" };
-    return { step, label, state: status === "running" ? "now" : "stopped" };
+    if (i > reached) return { step, label, state: isUnsure ? "unrecorded" : "waiting" };
+    return { step, label, state: isUnsure ? "last" : status === "running" ? "now" : "stopped" };
   });
 }
+
+/** What is told of the steps that can name a winner, a runner-up or a price, in place of their own words. */
+const WITHOUT_RESULT: Partial<Record<RunEvent["step"], string>> = {
+  rechecking: "Checked how recent the prices are",
+  deciding: "Compared the plans by rule",
+  explaining: "Worked on the explanation",
+};
+
+/** The events of a run that ended without a report, with each cost as it was. */
+export const withoutResult = (events: RunEvent[]): RunEvent[] =>
+  events.map((e) => ({ ...e, message: WITHOUT_RESULT[e.step] ?? e.message }));
 
 /** What was spent on the first tool, once it is finished. Each event holds the total so far. */
 export function firstToolCost(events: RunEvent[]): number | null {

@@ -645,6 +645,43 @@ test("the first tool's cost is not told when the run may have been charged for t
     assert.match(html(run({ status, events })), /The first tool cost \$0\.00 to check/, status);
 });
 
+test("a run that may have been charged names no winner, and claims nothing about what is not on record", () => {
+  // As the workflow says them. The last three steps can name who is ahead, or a price.
+  const all = ([
+    ["first_tool", "Tidepool: found proof for 3 of 4 missing facts", 0.02],
+    ["other_tools", "Quarry DB: reading its pages for 2 missing facts", 0.04],
+    ["rechecking", "Prices checked again: Harbor Postgres and Juniper Postgres", 0.05],
+    ["deciding", report.decision.summary, 0.06],
+    ["explaining", "No written explanation, the AI could not be used. The decision stands", 0.07],
+  ] as const).map(([step, message, cost_usd], i) =>
+    ({ seq: i + 1, at: "2026-12-22T00:00:00Z", step, message, product_id: null, cost_usd }));
+  assert.match(report.decision.summary, /^Harbor 1 GB costs the least.*\$20\.35 a month/);
+  const html = (run: Run) => shown({ step: "running", runId: "r1", run, offline: false });
+
+  for (const [i, { step }] of all.entries()) {
+    const events = all.slice(0, i + 1);
+    const cut = html(maybeCharged({ events, reconciliation_estimate_usd: 0.03 }));
+    assert.match(cut, /This run made no final report/, step);
+    assert.doesNotMatch(cut, /Harbor|Juniper|20\.35|Pick the winner|No tool was picked|decision stands|not started|stopped here/, step);
+    // Only what a later step proves is done. Of the rest it says what is on record, and no more.
+    const said = [...cut.matchAll(/<li class="(\w+)">.*?<\/li>/g)].map(([, state]) => state);
+    assert.deepEqual(said, all.map((_, at) => (at < i ? "done" : at === i ? "last" : "unrecorded")), step);
+    assert.equal(cut.split("Last step on record").length, 2);
+    assert.equal(cut.split("Nothing on record").length, all.length - i);
+    // Every cost stays, each step's own and the estimate.
+    assert.deepEqual([...cut.matchAll(/<small>(\S+) so far/g)].map(([, cost]) => cost), events.map((e) => facts.money(e.cost_usd)));
+    assert.match(cut, /Possible charge, estimated<\/span><strong>\$0\.03</);
+    assert.equal(/The first tool cost \$0\.02 to check/.test(cut), i > 0);
+    assert.match(cut, /Tidepool: found proof for 3 of 4/); // a fact about a tool is no result
+
+    // Any other ending tells it all, as before.
+    const failed = html(run({ status: "failed", error: "No tools.", events }));
+    for (const { message } of events) assert.ok(failed.includes(message));
+    assert.match(failed, /No tool was picked.*Pick the winner by rule/);
+    assert.match(failed, /, stopped here/);
+  }
+});
+
 test("only kinds with tools are offered, and a run gets only its own amounts", async () => {
   const one = { low: 1, value: 1, high: 1 };
   const getSizes = async () =>

@@ -3,7 +3,7 @@
 import type { Product, RunEvent } from "@/api";
 import { money } from "@/facts";
 import { chosen, type Flow } from "@/flow";
-import { firstToolCost, MAYBE_CHARGED, possibleCharge, stages } from "@/progress";
+import { firstToolCost, MAYBE_CHARGED, possibleCharge, stages, withoutResult } from "@/progress";
 import { Icon, Logo, useHeading } from "./ui";
 
 export function ProgressView(props: {
@@ -75,7 +75,9 @@ export function ProgressView(props: {
         <p className="sub">
           {status === "running"
             ? "This page updates by itself. You can reload it and the run will still be here."
-            : "No tool was picked, because we never guess from half the facts."}
+            : isUnsure
+              ? "This run made no final report, so it recommends no tool."
+              : "No tool was picked, because we never guess from half the facts."}
         </p>
       </header>
 
@@ -106,7 +108,7 @@ export function ProgressView(props: {
           <h2 id="steps">{events.length ? "Steps" : "Research"}</h2>
           {events.length > 0 && (
             <ol className="stages">
-              {stages(events, status).map(({ step, label, state }) => (
+              {stages(events, status, isUnsure).map(({ step, label, state }) => (
                 <li key={step} className={state} aria-current={state === "now" ? "step" : undefined}>
                   <span className="stage-dot" aria-hidden="true">
                     {state === "done" && <Icon name="check" />}
@@ -114,11 +116,15 @@ export function ProgressView(props: {
                   </span>
                   <span>
                     {label}
-                    <span className="sr">
-                      {{ done: ", done", now: ", in progress", waiting: ", not started", stopped: ", stopped here" }[state]}
-                    </span>
+                    {state === "last" || state === "unrecorded" ? (
+                      <small>{state === "last" ? "Last step on record" : "Nothing on record"}</small>
+                    ) : (
+                      <span className="sr">
+                        {{ done: ", done", now: ", in progress", waiting: ", not started", stopped: ", stopped here" }[state]}
+                      </span>
+                    )}
                     {/* A charge that may have come after its last event would make this too low. */}
-                    {step === "first_tool" && first !== null && !(isUnsure && state === "stopped") && (
+                    {step === "first_tool" && first !== null && state !== "last" && (
                       <small>The first tool cost {money(first)} to check</small>
                     )}
                   </span>
@@ -154,7 +160,7 @@ export function ProgressView(props: {
           {!(isUnsure && last) && (
             <p role="status" className="sub">{last?.message ?? (status === "running" ? "Waiting for the first update." : "No steps were recorded.")}</p>
           )}
-          {tools.length ? <Tools tools={tools} events={events} /> : <Log events={events} />}
+          {tools.length ? <Tools tools={tools} events={events} /> : <Log events={isUnsure ? withoutResult(events) : events} />}
           {tools.length > 0 && events.length > 0 && (
             <details>
               <summary>Everything that happened ({events.length})</summary>
