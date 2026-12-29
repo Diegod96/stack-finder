@@ -243,7 +243,7 @@ export function offline({ env = {}, open = true, apiUrl } = {}) {
     world.env[name] = {
       getByName(id) {
         if (id !== "one") throw new Error(`no object is called ${id}`);
-        const names = ["fetch", "updatePrices", "lend", "halt"];
+        const names = ["fetch", "updatePrices", "lend", "halt", "stuck"];
         return Object.fromEntries(names.map((name) => [name, call(name)]));
       },
     };

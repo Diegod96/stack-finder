@@ -8,6 +8,8 @@ import { check, forget, reserve, stopped } from "./capacity.js";
 const MINUTE = 60_000; // also how long before its end a container is stopped, as in capacity.js
 const CHECK_EVERY_MS = 30_000;
 const PRICES_MAY_TAKE_MS = 14 * MINUTE; // Cloudflare ends a scheduled job after 15 minutes
+// How long we wait for Cloudflare to do one thing. Stopping both is over before the next try is due.
+const CALL_MAY_TAKE_MS = 10_000;
 
 // How long each may be awake from now, with starting, idling and stopping. The reader ends first.
 const FOR_PRICES = { api: 16 * MINUTE, reader: 15 * MINUTE };
@@ -27,10 +29,10 @@ const NO_START = {
 const OWNER = /^[0-9a-f]{32}$/; // a member's id in the database
 const DIGEST = /^[0-9a-f]{64}$/;
 
-// What the API may ask the reader for, and what for. Only the price job is told the second address.
-const PAGES = { __proto__: null, "/v2/scrape": "other", "/prices/v2/scrape": "price" };
+// What the API may ask the reader for. Each price job is told an address of its own, with a random id.
+const PAGE = /^(?:\/prices\/([0-9a-f-]{36}))?\/v2\/scrape$/;
 
-const MOST_FAILURES = 20; // in a row. Then the runs wait until something else starts the API
+const MOST_FAILURES = 20; // in a row. Then the runs wait until another one is accepted
 const RUN_ID = /^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$/; // uuid4().hex, from workflow/runs.py
 const OWNERSHIP = 1; // the rules about whose data is whose that the API must follow
 
@@ -43,6 +45,15 @@ const FEWER_RIGHTS = [
   "--ambient-caps=-all",
 ];
 
+// Waits for something, but no longer than the signal says. It can still happen after that, so then
+// nobody knows, and nobody here is told any more.
+const before = (signal, promise) =>
+  Promise.race([
+    promise,
+    new Promise((_, fail) => signal.addEventListener("abort", () => fail(signal.reason), { once: true })),
+  ]);
+const soon = (promise) => before(AbortSignal.timeout(CALL_MAY_TAKE_MS), promise);
+
 // index.js passes Cloudflare's own two classes, and the tests pass stand-ins. `periods` gives the approved
 // limits and the newest metering, as capacity.js wants them. Without it nothing is approved.
 export function create(DurableObject, WorkerEntrypoint, { open, periods = () => [] }) {
@@ -54,9 +65,10 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
   // What a call for a page may use: the reader's time that is paid for, or the status to refuse it with.
   // `again` asks only whether that may still go on.
   async function timeForPage(request, env, again) {
-    const use = request.method === "POST" && PAGES[new URL(request.url).pathname];
-    if (!isOpen(env) || !use || !same(request, env.READER_TOKEN)) return { status: 403 };
-    return env.API.getByName("one").lend(use, again);
+    const page = request.method === "POST" && PAGE.exec(new URL(request.url).pathname);
+    if (!isOpen(env) || !page || !same(request, env.READER_TOKEN)) return { status: 403 };
+    const [, job] = page;
+    return env.API.getByName("one").lend(job ? "price" : "other", again, job);
   }
 
   class Service extends DurableObject {
@@ -70,16 +82,24 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     }
 
     // Only true when it is certainly gone. If not, `stuck` keeps everything closed and tries again.
-    async remove() {
+    // Those that come together share one try, so none can end late and speak about a newer container.
+    remove() {
+      return (this.removing ??= this.tryToRemove().finally(() => (this.removing = undefined)));
+    }
+
+    async tryToRemove() {
       const { container } = this.ctx;
       this.healthy = false;
+      let isKnown = true;
       try {
-        if (container.running) await container.destroy();
-      } catch {
+        if (container.running) await soon(container.destroy());
+      } catch (error) {
+        isKnown = error?.name !== "TimeoutError"; // the next try finds out
         console.error(`${this.constructor.name} could not be stopped`);
       }
-      if (container.running) await this.stuck();
-      return !container.running;
+      const isGone = isKnown && !container.running;
+      if (!isGone) await this.stuck();
+      return isGone;
     }
 
     // Stops it, whatever it does, and whatever was about to use it.
@@ -105,7 +125,8 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     }
 
     // For our own work only, never for a person's call. `may` throws once the work that this is for
-    // may not go on. Starting takes a while, so it is asked again before each step.
+    // may not go on, or has no time left. Each step can take a while, so it is asked again before
+    // the next.
     ready(may) {
       return this.together("starting", () => this.start(may));
     }
@@ -128,6 +149,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       await this.beforeStart?.();
       const build = this.env.STACK_FINDER_BUILD_ID;
       await may();
+      this.startedAt = Date.now();
       container.start({ enableInternet: true, labels: { build }, ...this.options() });
       // Not `monitor()`: waiting on it keeps this object, and so the container, awake for longer.
       await this.stay();
@@ -147,7 +169,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
 
     // How long it stays awake when nobody asks anything.
     stay() {
-      return this.ctx.container.setInactivityTimeout(Math.min(this.idleMs, this.left()));
+      return soon(this.ctx.container.setInactivityTimeout(Math.min(this.idleMs, this.left())));
     }
 
     // It runs, and has proved what it is to this very object. Asks and changes nothing.
@@ -171,20 +193,20 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       const { container } = this.ctx;
       const { image } = this.options();
       for (let tries = 0; tries < 120 && container.running; tries++) {
+        const info = await soon(container.inspect()).catch(() => undefined);
         await may();
-        try {
-          const info = await container.inspect();
-          // The image is empty until it has started.
-          if (info?.image) {
-            if (info.image !== image) return false;
-            if (info.labels?.build !== this.env.STACK_FINDER_BUILD_ID) return false;
+        // The image is empty until it has started.
+        if (info?.image) {
+          if (info.image !== image) return false;
+          if (info.labels?.build !== this.env.STACK_FINDER_BUILD_ID) return false;
+          try {
             const response = await this.send(this.health, { ms: 2000 });
             const said = await response.text();
             if (response.ok) return this.isRight(said);
             if ([401, 403].includes(response.status)) return false; // it has another password
+          } catch {
+            // Not listening yet.
           }
-        } catch {
-          // Not listening yet.
         }
         await scheduler.wait(250);
       }
@@ -203,6 +225,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     host = "api";
     health = "/api/health";
     idleMs = 120_000;
+    calls = 0; // from people, that are being answered
 
     // The build comes from the image itself. Never pass it in `env`, or every image looks right.
     isRight(said) {
@@ -214,11 +237,11 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       }
     }
 
-    // All that the price job needs.
-    priceSettings() {
+    // All that the price job needs. The API itself gets the same, with the reader's usual address.
+    priceSettings(path = "") {
       const env = {
         DATABASE_URL: this.env.DATABASE_URL,
-        FIRECRAWL_LOCAL_URL: "http://reader.internal",
+        FIRECRAWL_LOCAL_URL: `http://reader.internal${path}`,
         FIRECRAWL_LOCAL_TOKEN: this.env.READER_TOKEN,
       };
       if (this.env.ANTHROPIC_API_KEY) env.ANTHROPIC_API_KEY = this.env.ANTHROPIC_API_KEY;
@@ -249,11 +272,8 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     }
 
     async beforeStart() {
-      await this.lookLater(); // it goes on with unfinished runs when it starts
-      await this.ctx.container.interceptOutboundHttp(
-        "reader.internal",
-        this.ctx.exports.ReaderGateway,
-      );
+      const { container, exports } = this.ctx;
+      await soon(container.interceptOutboundHttp("reader.internal", exports.ReaderGateway));
     }
 
     // The only place that sends anything to the API, so nothing reaches it without our own proof.
@@ -283,6 +303,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       const { storage } = this.ctx;
       const names = Object.keys(ahead);
       let leases = await this.settle();
+      let wantsMore = false;
       const ask = async (ahead, start) => {
         const now = Date.now();
         const until = {};
@@ -290,6 +311,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
           const lease = leases[name];
           if (!more && !lease?.open) return { ok: false, reason: "no_lease", about: name };
           const enough = lease?.open && (!more || lease.until - now >= least);
+          if (!enough) wantsMore = true;
           until[name] = enough ? lease.until : now + more;
         }
         return reserve(storage, { now, use, until, periods: periods(), start });
@@ -299,7 +321,8 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       let given = await ask(ahead, start);
       if (given.replayed) return given; // it gives no time, and no right to any
       // No more, but what was paid for may still be used up.
-      if (!given.ok && least === SOON && names.every((name) => leases[name]?.open)) given = await ask(kept);
+      const hasTime = names.every((name) => leases[name]?.open);
+      if (!given.ok && wantsMore && least === SOON && hasTime) given = await ask(kept);
       const isNew = given.ok && names.some((name) => given.leases[name].epoch !== leases[name]?.epoch);
       if (isNew || (given.ok && !this.armed)) {
         await this.arm(); // before anything runs on it
@@ -330,10 +353,10 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       return (this.stopping ??= this.ctx.storage.kv.get("stopping") ?? false);
     }
 
-    async setUnstopped(names) {
+    async setUnstopped(names, at) {
       const { kv } = this.ctx.storage;
       if (names.length) {
-        this.stopping = { names, at: Date.now() + CHECK_EVERY_MS };
+        this.stopping = { names, at };
         kv.put("stopping", this.stopping);
         await this.arm();
       } else {
@@ -342,23 +365,51 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       }
     }
 
-    stuck() {
-      return this.setUnstopped([...new Set([...(this.unstopped().names ?? []), "api"])]);
+    // Also for the reader's own object, when it could not stop its container. Never puts off a try.
+    stuck(name = "api") {
+      const { names = [], at = Infinity } = this.unstopped();
+      return this.setUnstopped([...new Set([...names, name])], Math.min(at, Date.now() + CHECK_EVERY_MS));
+    }
+
+    // Which containers may no longer go on, by the newest limits and metering. That is asked for all
+    // that can still be at work in the API, and not only for whoever set its time aside last.
+    async denied() {
+      const { storage } = this.ctx;
+      const names = [];
+      for (const [name, { open, use, until }] of Object.entries(this.leases())) {
+        if (!open) continue;
+        const uses = new Set([use]);
+        if (name === "api" && this.job) uses.add("price");
+        if (name === "api" && (await this.mayHaveOthers())) uses.add("other");
+        for (const one of uses) {
+          const all = { now: Date.now(), use: one, until: { [name]: until }, periods: periods() };
+          if (!(await reserve(storage, all)).ok) names.push(name);
+        }
+      }
+      return names;
+    }
+
+    // Can this container be at work on something else than prices? Yes, if we did not see it start.
+    async mayHaveOthers() {
+      if (this.calls || !this.startedAt) return true;
+      const { owed = 0, asked = 0 } = await this.plan();
+      return Math.max(owed, asked) >= this.startedAt;
     }
 
     // Stops each container whose time is over, or throws. Gives the leases as they are then.
     // The alarm asks with `again`. That tries once more what could not be stopped, and also stops what
     // may no longer go on by the newest limits and metering.
     async settle({ again = false } = {}) {
-      while (this.halting) await this.halting;
       const { container, storage } = this.ctx;
+      this.job ??= storage.kv.get("pricing") ?? false;
+      const denied = again ? await this.denied() : [];
+      while (this.halting) await this.halting;
+      // Nothing is waited for from here until it is decided.
       const leases = this.leases();
       const unstopped = this.unstopped();
       if (unstopped && !again) throw noCapacity("The service is still stopping. Try again later.");
-      const mayGoOn = async (name, { use, until }) => {
-        const all = { now: Date.now(), use, until: { [name]: until }, periods: periods() };
-        return (await reserve(storage, all)).ok;
-      };
+      // A price job that is over its time, or that nobody waits for any more, can still be running.
+      const isLost = this.job && !this.isPricing();
       const due = [];
       for (const name of ["api", "reader"]) {
         const lease = leases[name];
@@ -369,8 +420,9 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
           lease?.open &&
           (due.includes("api") || // nobody else needs the reader
             Date.now() >= lease.until - MINUTE ||
-            (again && !(await mayGoOn(name, lease))));
-        if (isOff || isOver || unstopped?.names?.includes(name)) due.push(name);
+            denied.includes(name));
+        const isKnown = unstopped?.names?.includes(name) || (name === "api" && isLost);
+        if (isOff || isOver || isKnown) due.push(name);
       }
       if (!due.length) return leases;
       this.halting = this.stopAll(due)
@@ -383,27 +435,33 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     // Says in the book that a container stopped once it is certainly gone, and not before.
     async stopAll(names) {
       const { container, storage } = this.ctx;
+      const at = Date.now() + CHECK_EVERY_MS; // for the next try, however long this one takes
+      if (names.includes("api")) this.job?.off?.abort();
       // Written down first, or a crash in between would lose it.
-      if (container.running || names.includes("reader")) await this.setUnstopped(names).catch(() => {});
+      if (container.running || names.includes("reader")) await this.setUnstopped(names, at).catch(() => {});
       const failed = [];
       for (const name of names) {
         let gone = false;
         try {
           const { epoch } = this.leases()[name] ?? {};
-          gone = await (name === "api" ? this.halt() : this.env.READER.getByName("one").halt(epoch));
+          gone = await (name === "api" ? this.halt() : soon(this.env.READER.getByName("one").halt(epoch)));
         } catch {
           console.error("could not reach the reader to stop it");
         }
         const { open, epoch } = this.leases()[name] ?? {};
         if (gone && open) gone = stopped(storage, { now: Date.now(), instance: name, epoch }).ok;
         if (!gone) failed.push(name);
+        else if (name === "api") this.endJob();
       }
-      if (failed.length || this.unstopped()) await this.setUnstopped(failed);
+      const { names: known = [] } = this.unstopped();
+      failed.push(...known.filter((name) => !names.includes(name))); // the reader said so meanwhile
+      if (failed.length || known.length) await this.setUnstopped(failed, at);
       return !failed.length;
     }
 
-    // This object has one alarm. It is for whichever comes first: a look at the runs, or a container
-    // that must stop. While one could not be stopped there are no looks, only another try.
+    // This object has one alarm. It is for whichever comes first: a look at the runs, a container that
+    // must stop, or whether a price job may go on. While one could not be stopped there are no looks,
+    // only another try.
     async arm() {
       const { storage } = this.ctx;
       this.armed = false;
@@ -412,6 +470,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         .filter((lease) => lease.open)
         .map(({ until }) => until - MINUTE)
         .filter((stop) => stop > Date.now() || !this.unstopped());
+      if (this.isPricing() && !this.unstopped()) stops.push(Math.min(this.job.at, this.job.end));
       const next = Math.min(at, ...stops);
       if (next === Infinity) await storage.deleteAlarm();
       else if ((await storage.getAlarm()) !== next) await storage.setAlarm(next);
@@ -425,6 +484,8 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       this.waking = (this.waking ?? 0) + 1; // so nobody takes its time for that of one that stopped
       try {
         await this.cover(use, ahead, least);
+        // Ask it for its unfinished runs, which is what makes it go on with them. Never for prices.
+        if (use === "other" && !this.ctx.container.running) await this.lookLater();
         const may = this.goingOn(use);
         await this.ready(may);
         await may(); // it can have been started for something else
@@ -434,14 +495,17 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     }
 
     // For the reader and its gateway: until when it may work on a page, or the status to refuse with.
-    // Only our own price job can ask for prices, and only while we know that it runs.
-    async lend(use, again) {
-      const isOurs = () => use !== "price" || this.pricing;
+    // Only our own price job can ask for prices, with its own id, and only while we know that it runs.
+    // `end` is for this page, and `stopBy` for the reader.
+    async lend(use, again, job) {
+      const isOurs = () => use !== "price" || (this.isPricing() && this.job.id === job);
       try {
         if (!isOurs() || !(await this.isVerified(use))) return { status: 403 };
         const more = again || use === "price" ? KEEP : FOR_A_WHILE.reader;
         const { leases } = await this.cover(use, { api: KEEP, reader: more });
-        return isOurs() ? leases.reader : { status: 403 };
+        if (!isOurs()) return { status: 403 };
+        const { stopBy } = leases.reader;
+        return { ...leases.reader, end: use === "price" ? Math.min(stopBy, this.job.end) : stopBy };
       } catch (error) {
         if (error instanceof Refusal) return { status: 503 };
         throw error;
@@ -466,13 +530,19 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         this.mustBeWarm(); // before anything is counted, asked or planned
         const { api } = (await this.cover("other", { api: KEEP })).leases; // more only for a member, see below
         this.mustBeWarm(); // it can have stopped, or be replaced, meanwhile
-        if (init.method === "POST" && path.split("?")[0] === "/api/runs") return this.startRun(path, init);
-        const response = await this.send(path, { ...init, stopBy: api.stopBy });
-        // The API let this person in, so it may stay awake for them. If not, it still ends on time.
-        if (response.ok && api.until - Date.now() < SOON) {
-          await this.cover("other", { api: FOR_A_WHILE.api }).catch(() => {}); // they still get their answer
+        this.calls += 1;
+        try {
+          const isStart = init.method === "POST" && path.split("?")[0] === "/api/runs";
+          if (isStart) return await this.startRun(path, init);
+          const response = await this.send(path, { ...init, stopBy: api.stopBy });
+          // The API let this person in, so it may stay awake for them. If not, it still ends on time.
+          if (response.ok && api.until - Date.now() < SOON) {
+            await this.cover("other", { api: FOR_A_WHILE.api }).catch(() => {}); // they still get their answer
+          }
+          return await onlyJson(response);
+        } finally {
+          this.calls -= 1;
         }
-        return onlyJson(response);
       });
     }
 
@@ -489,10 +559,12 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         const answer = await onlyJson(response);
         if (!response.ok) return answer;
         const said = await answer.text();
-        if (![200, 202].includes(status) || !namesRun(said)) {
+        // An old start is found or it is not. It cannot be accepted again.
+        const isAccepted = status === 202 && reservation.startsWith("new:");
+        if (!(status === 200 || isAccepted) || !namesRun(said)) {
           throw new Refusal(502, "The service failed. Try again.");
         }
-        owed = status === 202 && reservation.startsWith("new:");
+        owed = isAccepted;
         return new Response(said, { status, headers: answer.headers });
       } finally {
         // 202 with a run: it was accepted, and that is saved. 4xx: none was. Anything else is unclear,
@@ -548,18 +620,55 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       return this.pricing;
     }
 
+    // `pricing` is stored while the command can be running, and only this object, which waits for it,
+    // knows the rest. So a new object finds a job that it knows nothing about, and stops it.
+    isPricing() {
+      return Boolean(this.job?.off) && Date.now() < this.job.end;
+    }
+
+    // Only when its command certainly does not run.
+    endJob() {
+      if (!this.job) return;
+      this.ctx.storage.kv.delete("pricing");
+      this.job = false;
+    }
+
     // Its words stay out of the log, because they can hold addresses.
     async runPrices() {
+      const { container, storage } = this.ctx;
       const end = Date.now() + PRICES_MAY_TAKE_MS; // starting the container counts too
       await this.wake("price", FOR_PRICES, ALL);
-      await this.cover("price", { api: KEEP, reader: KEEP });
-      const signal = AbortSignal.timeout(Math.max(0, Math.min(end - Date.now(), this.left())));
+      const off = new AbortController();
+      const job = { id: crypto.randomUUID(), end, off, at: Date.now() + CHECK_EVERY_MS };
+      storage.kv.put("pricing", true);
+      this.job = job;
+      const mustBeTheJob = () => {
+        if (this.job !== job) throw noCapacity("The service was stopped. Try again later.");
+      };
+      try {
+        await this.arm();
+        await this.cover("price", { api: KEEP, reader: KEEP });
+        mustBeTheJob();
+      } catch (error) {
+        if (this.job === job) this.endJob(); // it had not begun
+        throw error;
+      }
       const command = [...FEWER_RIGHTS, "stack-finder", "prices", "run"];
       const quiet = { stdout: "ignore", stderr: "ignore" };
       try {
-        const env = { ...this.priceSettings(), FIRECRAWL_LOCAL_URL: "http://reader.internal/prices" };
-        return await (await this.ctx.container.exec(command, { env, signal, ...quiet })).exitCode;
+        const left = Math.max(0, Math.min(end - Date.now(), this.left()));
+        const signal = AbortSignal.any([off.signal, AbortSignal.timeout(left)]);
+        const env = this.priceSettings(`/prices/${job.id}`);
+        const run = async () => (await container.exec(command, { env, signal, ...quiet })).exitCode;
+        const exitCode = await before(signal, run());
+        mustBeTheJob();
+        this.endJob();
+        await this.arm().catch(() => {}); // only so that the alarm does not come for nothing
+        return exitCode;
       } catch {
+        // Nobody knows whether it still runs, so what it runs in must stop. If not now, by the alarm.
+        if (this.job === job) this.job = true;
+        await this.settle().catch(() => {});
         throw new Error("the price job did not finish");
       }
     }
@@ -577,8 +686,9 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     // --- Looking in on the runs
 
     // The API answers before a run is over. Look in on it until none are left, so the container
-    // stays awake, and comes back if it stopped. When the API starts, it goes on with unfinished
-    // runs. It also ends any run that takes over an hour.
+    // stays awake, and comes back if it stopped. Only this question makes the API go on with
+    // unfinished runs, and it is only asked when other work than prices is allowed. The API also ends
+    // any run that takes over an hour.
     //
     // The plan is stored, because an object can be lost at any time:
     //   at        when to look. An alarm that comes earlier is an old one
@@ -606,6 +716,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     // Stopping comes first, and never waits for the gate to be open.
     async alarm() {
       this.armed = false;
+      if (this.isPricing()) this.job.at = Date.now() + CHECK_EVERY_MS;
       const isDone = await this.settle({ again: true }).then(Boolean, () => false);
       if (isDone && isOpen(this.env)) await this.look();
       await this.arm();
@@ -625,8 +736,8 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         if (owed) await this.wake("other", container.running ? { api } : FOR_A_WHILE);
         else if (!(await this.isVerified("other"))) throw new Error("not the right build, or no answer");
         else await this.cover("other", { api: KEEP });
-        const response = await this.send("/api/unfinished-runs", { ms: 10_000 });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const response = await onlyJson(await this.send("/api/unfinished-runs", { ms: 10_000 }));
+        if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
         const said = await response.json();
         // This list can give the right to start the API, so one wrong entry spoils all of it.
         if (!Array.isArray(said) || !said.every(isRun)) throw new Error("not a list of runs");
@@ -685,30 +796,33 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       return over ? undefined : stopBy;
     }
 
-    // Asks the API object about one page, each time anew, and throws when it may not go on. That is also
-    // when the reader was stopped after the page came, even if it has new time since.
+    // Asks the API object about one page, each time anew, and gives when that page must end. Throws when
+    // it may not go on. That is also when the reader was stopped after the page came, even if it has new
+    // time since, and when the answer took so long that the time is over.
     goingOn(request) {
       const { stops } = this;
       const { storage } = this.ctx;
       const mustNotHaveStopped = () => {
         if (this.stops !== stops) throw new Refusal(503, "The reader was stopped");
       };
+      const newest = () => {
+        mustNotHaveStopped();
+        const { epoch = 0, over } = this.lease() ?? {};
+        if (over) throw new Refusal(503, "The reader is still stopping");
+        return epoch;
+      };
       return async ({ again = true } = {}) => {
         for (let tries = 0; tries < 2; tries++) {
           mustNotHaveStopped();
-          const lease = await timeForPage(request, this.env, again);
-          if (!lease.stopBy) throw new Refusal(lease.status, "Not allowed");
-          mustNotHaveStopped();
-          const { epoch: known, over } = this.lease() ?? {};
-          if (over) throw new Refusal(503, "The reader is still stopping");
-          if (known > lease.epoch) continue; // another page got newer time meanwhile, so ask for that
+          const { status, end, ...lease } = await timeForPage(request, this.env, again);
+          if (!lease.stopBy) throw new Refusal(status, "Not allowed");
+          const isNew = newest() < lease.epoch;
           // The alarm comes first. If it cannot be set, the next page must try that again.
-          if (known === lease.epoch && (await storage.getAlarm()) !== null) return;
-          await storage.setAlarm(lease.stopBy);
-          mustNotHaveStopped();
-          if (this.lease()?.over) throw new Refusal(503, "The reader is still stopping");
-          storage.kv.put("lease", lease);
-          return;
+          if (isNew || (await storage.getAlarm()) === null) await storage.setAlarm(lease.stopBy);
+          if (newest() > lease.epoch) continue; // another page got newer time, so ask for that
+          if (isNew) storage.kv.put("lease", lease);
+          this.left(end);
+          return end;
         }
         throw new Refusal(503, "Its time changed too often");
       };
@@ -730,6 +844,10 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       const { storage } = this.ctx;
       storage.kv.put("lease", { ...this.lease(), over: true });
       await storage.setAlarm(Date.now() + CHECK_EVERY_MS);
+      // Nothing else may go on either. The API's object tries too, and only that opens it again.
+      await soon(this.env.API.getByName("one").stuck("reader")).catch(() => {
+        console.error("could not tell the API's object that the reader is stuck"); // the next try does
+      });
     }
 
     async alarm() {
@@ -751,15 +869,14 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     }
 
     async check(may) {
-      await may();
       await this.ready(may);
+      await may();
       const { container } = this.ctx;
       try {
-        const check = await container.exec(["healthcheck.sh"], {
-          env: { CHECK_ONLY: "1", FIRECRAWL_LOCAL_TOKEN: this.env.READER_TOKEN },
-          signal: AbortSignal.timeout(Math.min(15_000, this.left())),
-        });
-        if ((await check.output()).exitCode === 0) return;
+        const signal = AbortSignal.timeout(Math.min(15_000, this.left()));
+        const env = { CHECK_ONLY: "1", FIRECRAWL_LOCAL_TOKEN: this.env.READER_TOKEN };
+        const run = async () => (await container.exec(["healthcheck.sh"], { env, signal })).output();
+        if ((await before(signal, run())).exitCode === 0) return;
       } catch {
         console.error("could not check the reader");
       }
@@ -775,8 +892,8 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         await may({ again: false });
         const body = await request.text(); // this can take any time
         await this.checked(may);
-        await may();
-        return await this.send("/v2/scrape", { method: "POST", body });
+        const stopBy = await may();
+        return await this.send("/v2/scrape", { method: "POST", body, stopBy });
       } catch (error) {
         if (error instanceof Refusal) return new Response(null, { status: error.status });
         throw error;
