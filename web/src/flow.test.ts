@@ -456,6 +456,7 @@ function tab(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = [], others:
     tell: (message) => (told.push(message), others.forEach((other) => other.heard(message))),
     now: () => clock.now,
   });
+  control.subscribe(() => control.shows() === "draft" && session.tick()); // as page.tsx does
   /** Time passes as in a page that is painted each second. */
   async function pass(ms: number) {
     for (const end = clock.now + ms; clock.now < end; ) {
@@ -923,58 +924,111 @@ test("a draft is as private as a report", async () => {
   }
 });
 
-test("the first words on a page that was empty for long are checked at once, and stay meanwhile", async () => {
-  async function empty(...given: Parameters<typeof tab>) {
-    const page = tab(...given);
+test("the first words on a page that was empty for long are hidden until a real check says yes", async () => {
+  async function empty(lasts = MINUTE, away = 60 * MINUTE) {
+    const page = tab();
+    page.says.push(page.good("a", lasts));
     await page.session.open();
     page.asked.length = 0;
-    await page.pass(60 * MINUTE);
-    assert.deepEqual([page.asked, page.session.isWatched()], [[], false]);
+    await page.pass(away);
+    assert.deepEqual([page.why(), page.asked, page.session.isWatched()], ["open", [], false]);
     page.session.touch();
     return page;
   }
-  for (const [said, why, left] of [
-    [undefined, "open", "New"],
-    [problem(412, "Your sign-in changed"), "changed", ""],
-    [new TypeError("offline"), "unchecked", "New"],
-  ] as const) {
+  for (const [lasts, away] of [[MINUTE, 60 * MINUTE], [MINUTE, 45_000], [12_000, 12_000]]) {
+    for (const [said, why, left] of [
+      [undefined, "open", "New"],
+      [problem(412, "Your sign-in changed"), "changed", ""],
+      [problem(401, "Sign in again"), "signed out", ""],
+      [asleep(), "capacity", "New"],
+      [new TypeError("offline"), "unchecked", "New"],
+    ] as const) {
+      const page = await empty(lasts, away);
+      const answer = Promise.withResolvers<Checked>();
+      page.says.push(answer.promise);
+      const seen: string[] = [];
+      page.session.subscribe(() => seen.push(page.why()));
+      page.control.write("N");
+      assert.deepEqual([page.why(), page.asked], ["checking", ["check"]]); // before anything is painted
+      page.control.write("New");
+      await page.pass(20_000);
+      assert.deepEqual([page.why(), page.asked], ["checking", ["check"]]);
+      if (said) answer.reject(said);
+      else answer.resolve(page.good());
+      await settle();
+      assert.deepEqual([seen, page.control.draft()], [["checking", why], left]);
+      await page.pass(9000);
+      assert.deepEqual([page.why(), page.asked.length], [why, 1]);
+    }
+  }
+  // An answer that itself took too long, no answer at all, and hidden while it waits.
+  for (const how of ["too late", "never", "hidden"]) {
     const page = await empty();
     const answer = Promise.withResolvers<Checked>();
     page.says.push(answer.promise);
     page.control.write("New");
-    await page.pass(14_000);
-    assert.deepEqual([page.why(), page.asked], ["open", ["check"]]);
-    if (said) answer.reject(said);
-    else answer.resolve(page.good());
-    await settle();
-    assert.deepEqual([page.why(), page.control.draft()], [why, left]);
-    await page.pass(15_000);
-    assert.equal(page.why(), why);
+    await page.pass(how === "hidden" ? 1000 : 50_000);
+    assert.equal(page.why(), "checking");
+    if (how === "hidden") page.session.hide("hidden");
+    if (how !== "never") answer.resolve(page.good());
+    await page.pass(MINUTE);
+    assert.equal(page.why(), { "too late": "unchecked", never: "checking", hidden: "hidden" }[how]);
+    assert.deepEqual([page.asked, page.control.draft()], [["check"], "New"]);
   }
-  // No answer, so after as long as for any check that is late.
-  const slow = await empty();
-  slow.says.push(new Promise(() => {}));
-  slow.control.write("New");
-  await slow.pass(15_000);
-  assert.equal(slow.why(), "open"); // it was seen a second after it was typed
-  await slow.pass(1000);
-  assert.deepEqual([slow.why(), slow.asked], ["unchecked", ["check"]]);
-  // It is not a check: until there is one, nothing else goes.
-  const asks = await empty();
-  const answer = Promise.withResolvers<Checked>();
-  asks.says.push(answer.promise);
-  void asks.control.openDemo();
-  await asks.pass(5000);
-  assert.deepEqual([asks.why(), asks.asked], ["open", ["check"]]);
-  answer.resolve(asks.good());
+  // Hidden and resumed while it waits: the check that was cut off neither opens the page nor stops Resume.
+  const twice = await empty();
+  const [first, second] = [Promise.withResolvers<Checked>(), Promise.withResolvers<Checked>()];
+  twice.says.push(first.promise, second.promise);
+  twice.control.write("New");
+  twice.session.hide("hidden");
+  const opening = twice.session.open();
+  first.resolve(twice.good());
   await settle();
-  assert.deepEqual(asks.asked, ["check", "getReport"]);
-  at(asks.control, "report");
-  // What was shown again and is emptied is quiet again.
-  asks.control.reset();
-  asks.asked.length = 0;
-  await asks.pass(60 * MINUTE);
-  assert.deepEqual([asks.why(), asks.asked], ["open", []]);
+  assert.equal(twice.why(), "checking");
+  second.resolve(twice.good());
+  await opening;
+  assert.deepEqual([twice.why(), twice.control.draft()], ["open", "New"]);
+  // Nor does one from before a pause that ends only now, when the page has been empty since.
+  const old = Promise.withResolvers<Checked>();
+  twice.says.push(old.promise);
+  await twice.pass(31_000);
+  twice.session.hide("hidden");
+  await twice.session.open();
+  twice.control.write("");
+  await twice.pass(60 * MINUTE);
+  twice.session.touch();
+  twice.control.write("Newer");
+  old.resolve(twice.good());
+  await settle();
+  assert.equal(twice.why(), "unchecked");
+  // Typed while the last check still holds: seen, and for no longer than that check allows.
+  for (const [lasts, left] of [[MINUTE, 5000], [42_000, 2000]]) {
+    const page = await empty(lasts, 40_000);
+    page.says.push(new Promise(() => {}));
+    page.control.write("New");
+    await page.pass(left - 1000);
+    assert.equal(page.why(), "open");
+    await page.pass(1000);
+    assert.deepEqual([page.why(), page.asked], ["unchecked", ["check"]]);
+  }
+  // What is asked for first, waits for that same check.
+  for (const [ask, call] of [["openDemo", "getReport"], ["readProject", "createProject"]] as const) {
+    const page = await empty();
+    const answer = Promise.withResolvers<Checked>();
+    page.says.push(answer.promise);
+    void page.control[ask]("An app");
+    await page.pass(5000);
+    assert.deepEqual([page.why(), page.asked], ["checking", ["check"]]);
+    answer.resolve(page.good());
+    await settle();
+    assert.deepEqual([page.why(), page.asked.slice(0, 2)], ["open", ["check", call]]);
+    // Empty again, it is quiet again.
+    page.control.reset();
+    page.control.write("");
+    page.asked.length = 0;
+    await page.pass(60 * MINUTE);
+    assert.deepEqual([page.why(), page.asked], ["open", []]);
+  }
 });
 
 test("five minutes with tokens of a minute, each replaced after 45 seconds, take ten checks after the first", async () => {

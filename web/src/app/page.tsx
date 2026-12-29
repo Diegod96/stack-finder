@@ -130,6 +130,8 @@ export default function Home() {
       frame = session.isWatched() ? requestAnimationFrame(look) : 0;
     }
     const timer = setInterval(() => (frame ? session.tick() : look()), 1000);
+    // At once, so that the first words on a page that was empty for long are not painted unchecked.
+    const drafts = control.subscribe(() => control.shows() === "draft" && session.tick());
     document.addEventListener("visibilitychange", seen);
     window.addEventListener("pagehide", hide);
     tabs?.addEventListener("message", heard);
@@ -139,13 +141,14 @@ export default function Home() {
     return () => {
       session.hide("hidden");
       clearInterval(timer);
+      drafts();
       cancelAnimationFrame(frame);
       document.removeEventListener("visibilitychange", seen);
       window.removeEventListener("pagehide", hide);
       tabs?.removeEventListener("message", heard);
       byHand.forEach((name) => window.removeEventListener(name, touched, { capture: true }));
     };
-  }, [session]);
+  }, [control, session]);
 
   useEffect(() => {
     if (!flow || flow !== control.get() || (flow.step === "reading" && flow.what === "demo")) return;
@@ -197,6 +200,7 @@ export default function Home() {
               <input
                 id="project"
                 required
+                autoFocus={flow.step === "start" && text !== ""} // it was hidden while someone typed
                 disabled={locked}
                 aria-describedby={flow.step === "start" ? "project-use" : undefined}
                 maxLength={20000}

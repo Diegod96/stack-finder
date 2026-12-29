@@ -168,6 +168,16 @@ export function createSession(env: Env) {
     }
   }
 
+  /** Nobody checked the page while it was empty. So its first words are hidden until a check says yes. */
+  async function uncover() {
+    const { signal } = cut;
+    set({ state: "checking" });
+    await renew();
+    if (signal.aborted) return;
+    if (isOver()) pause("unchecked");
+    else set({ state: "open" });
+  }
+
   function tick() {
     if (view.state !== "open") return;
     const shown = env.shows();
@@ -175,9 +185,8 @@ export function createSession(env: Env) {
     wasEmpty = shown === "nothing";
     if (wasEmpty) return;
     if (env.now() - touched >= IDLE_MS || env.now() < touched) return pause("idle");
-    // The first words on an empty page. They stay for as long as when any other check is due.
-    if (isFirst && isOver()) lease = { began: env.now() - RENEW_MS, ends: Infinity };
-    if (isOver()) pause("unchecked");
+    if (isFirst && isOver()) void uncover();
+    else if (isOver()) pause("unchecked");
     else if (!isFresh()) void renew();
   }
 
@@ -247,7 +256,7 @@ export function createSession(env: Env) {
     hide(why: Why) {
       if (env.shows() !== "nothing") pause(why);
     },
-    /** Before each frame, and each second. */
+    /** Before each frame, each second and when a draft changes. */
     tick,
     isWatched: () => view.state === "open" && env.shows() !== "nothing",
     /** A press, a key or a scroll by hand. Not a timer, an answer or a script. */

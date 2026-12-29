@@ -337,6 +337,7 @@ async function browser(use) {
       now: () => clock.now,
     });
     api.guardWith(session.guard);
+    flow.subscribe(() => flow.shows() === "draft" && session.tick());
     tabs.push({ session });
     if (run) void flow.resume(run);
     await session.open();
