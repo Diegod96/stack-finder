@@ -1,7 +1,7 @@
 // Runs the real Worker code in this process, with stand-ins for what Cloudflare provides.
 // No network, account or Docker. This is the only place that opens the gate, and it is not deployed.
 import { createServer } from "node:http";
-import { createHash, generateKeyPairSync, sign, timingSafeEqual } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign, timingSafeEqual } from "node:crypto";
 import { scheduler as nodeScheduler } from "node:timers/promises";
 import { create } from "../src/worker.js";
 
@@ -225,7 +225,11 @@ export function offline({ env = {}, open = true, apiUrl } = {}) {
       const existing = this.started.has(request.headers.get("idempotency-key"));
       return Response.json({ owner: this.owner, digest, existing });
     },
-    reply: ({ url }) => Response.json({ ok: true }, { status: url.endsWith("/api/runs") ? 202 : 200 }),
+    // A run's id as the API makes it.
+    reply: ({ url }) =>
+      url.endsWith("/api/runs")
+        ? Response.json({ id: randomUUID().replaceAll("-", "") }, { status: 202 })
+        : Response.json({ ok: true }),
     async READER(request) {
       const { pathname } = new URL(request.url);
       return Response.json(pathname === "/health" ? { status: "ok" } : { markdown: "a page" });
