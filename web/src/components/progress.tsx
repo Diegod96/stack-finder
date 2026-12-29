@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { Product, RunEvent } from "@/api";
 import { money } from "@/facts";
 import { chosen, type Flow } from "@/flow";
@@ -16,32 +17,31 @@ export function ProgressView(props: {
   const heading = useHeading();
 
   const events = run?.events ?? [];
-  const resume = (
-    <p>
-      <a href={`?run=${encodeURIComponent(props.flow.runId)}`}>Resume this run</a>
-      {" · "}Save this link to check progress without starting another run.
-    </p>
-  );
+  // After a possible charge nothing is offered, also when a later look at the run fails.
+  const charge = run && possibleCharge(run);
+  const isUnsure = charge !== undefined;
+  const gone = props.flow.gone;
+  const back = <CopyLink runId={props.flow.runId} />;
   const check = <button type="button" onClick={props.onRetry}>Check again</button>;
   const recovery = (
     <div className="row">
-      {error && check}
+      {error && !gone && check}
       {setup ? (
         <button type="button" className="primary" onClick={props.onBack}>Change needs or tools</button>
       ) : (
-        <button type="button" className="primary" onClick={props.onReset}>Start again</button>
+        <button type="button" className="primary" onClick={props.onReset}>Set up a new run</button>
       )}
     </div>
   );
-  if (!run || error) {
+  if (!run || (error && !isUnsure)) {
     return (
       <article className="stack">
         <header className="intro">
           <h1 ref={heading} tabIndex={-1}>
-            {error ? "Run unavailable" : "Looking up this run"}
+            {!error ? "Looking up this run" : gone ? "We can’t find this run" : "We couldn’t open this run"}
           </h1>
           {error ? (
-            <p role="alert">{error} Checking again only looks up this run.</p>
+            <p role="alert">{gone ? "Check that the link is complete." : `${error} Checking again only looks up this run.`}</p>
           ) : (
             <p role="status" className="sub">
               {offline ? "We lost touch with the server. We’ll keep checking." : "Checking status. No new research will start."}
@@ -49,17 +49,22 @@ export function ProgressView(props: {
           )}
         </header>
         {run && <p>Last reported research cost: {money(run.cost_usd)} of {money(run.limit_usd)}.</p>}
-        {offline && resume}
+        {offline && back}
         {offline && <div className="row">{check}</div>}
-        {error && recovery}
+        {error ? (
+          recovery
+        ) : (
+          <div className="columns" aria-hidden="true">
+            <div className="placeholder" />
+            <div className="placeholder" />
+          </div>
+        )}
       </article>
     );
   }
   const status = run.status;
   const last = events.at(-1);
   const first = firstToolCost(events);
-  const charge = possibleCharge(run);
-  const isUnsure = charge !== undefined;
   // What was last said of each tool can sound as if it still goes on. After this ending it is only history.
   const tools = setup && !isUnsure ? chosen(setup) : [];
   const about = setup ? ` for ${setup.project.name}` : "";
@@ -74,13 +79,15 @@ export function ProgressView(props: {
     <article className="stack">
       <header className="intro">
         <h1 ref={heading} tabIndex={-1}>{title}</h1>
-        <p className="sub">
-          {status === "running"
-            ? "This page updates by itself. You can reload it and the run will still be here."
-            : isUnsure
+        {status === "running" ? (
+          back
+        ) : (
+          <p className="sub">
+            {isUnsure
               ? "This run made no final report, so it recommends no tool."
               : "No tool was picked, because we never guess from half the facts."}
-        </p>
+          </p>
+        )}
       </header>
 
       {status === "stopped_at_limit" && (
@@ -98,13 +105,13 @@ export function ProgressView(props: {
           <p>{isUnsure ? MAYBE_CHARGED : run.error ?? "Something went wrong."}</p>
         </div>
       )}
-      {offline && (
+      {offline && !isUnsure && (
         <div role="status" className="change warn">
           <p>We lost touch with the server. The run may still be going, so we keep checking. Checking again only looks up this run.</p>
           {check}
         </div>
       )}
-      {status === "running" ? resume : !isUnsure && recovery}
+      {status !== "running" && !isUnsure && recovery}
 
       <div className="columns">
         <section className="card pad" aria-labelledby="steps">
@@ -160,8 +167,9 @@ export function ProgressView(props: {
 
         <section className="card pad" aria-labelledby="news">
           <h2 id="news">{tools.length ? "Tools" : "What happened"}</h2>
+          {/* The list shows the newest message. This one reads it out. */}
           {!(isUnsure && last) && (
-            <p role="status" className="sub">{last?.message ?? (status === "running" ? "Waiting for the first update." : "No steps were recorded.")}</p>
+            <p role="status" className={last ? "sr" : "sub"}>{last?.message ?? (status === "running" ? "Waiting for the first update." : "No steps were recorded.")}</p>
           )}
           {tools.length ? <Tools tools={tools} events={events} /> : <Log events={isUnsure ? withoutResult(events) : events} />}
           {tools.length > 0 && events.length > 0 && (
@@ -173,6 +181,34 @@ export function ProgressView(props: {
         </section>
       </div>
     </article>
+  );
+}
+
+/** The way back to this run. */
+function CopyLink({ runId }: { runId: string }) {
+  const [said, setSaid] = useState("");
+  const [link, setLink] = useState(""); // shown when copying is refused
+  const copy = async () => {
+    const url = new URL(`?run=${encodeURIComponent(runId)}`, location.href).href;
+    try {
+      await navigator.clipboard.writeText(url);
+      setSaid("Copied");
+    } catch {
+      setLink(url);
+      setSaid("Select the link and copy it");
+    }
+  };
+  return (
+    <>
+      <p className="sub">This page updates by itself. You can close it and come back with this link.</p>
+      <div className="row run-copy">
+        <button type="button" onClick={copy}>Copy link</button>
+        <span role="status" className="sub">{said}</span>
+      </div>
+      {link && (
+        <input className="run-link" readOnly value={link} autoFocus aria-label="Link to this run" onFocus={(e) => e.currentTarget.select()} />
+      )}
+    </>
   );
 }
 
@@ -201,7 +237,6 @@ function Log({ events }: { events: RunEvent[] }) {
       {events.map((e) => (
         <li key={e.seq}>
           <span>{e.message}</span>
-          <small>{money(e.cost_usd ?? 0)} so far</small>
         </li>
       ))}
     </ol>

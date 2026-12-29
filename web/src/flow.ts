@@ -57,6 +57,8 @@ export type Flow =
       /** The last check for news failed. The run itself goes on. */
       offline: boolean;
       error?: string;
+      /** The API says there is no such run. */
+      gone?: boolean;
     }
   | { step: "report"; report: Report; runId?: string; setup?: Setup };
 
@@ -168,6 +170,17 @@ export function startToRepeat(setup: Setup): Start | undefined {
 
 const words = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong.");
 const statusOf = (error: unknown) => (error as { status?: number }).status;
+
+/** The API's reasons for a link that reaches nothing we may read, as `projects/` words them. */
+const NOT_OPEN = /project is private|private or does not exist|could not be found|link is not valid|not a link to a GitHub|with error (401|403|404|410)\./;
+
+/** Why a project was not read. The API says other reasons in whole sentences. */
+function unread(error: unknown) {
+  const said = words(error);
+  if (statusOf(error) === 422 && NOT_OPEN.test(said))
+    return "We couldn’t read that project. It may be private, or the link may be wrong.";
+  return said.endsWith(".") ? said : `We couldn’t read that project. ${said}.`;
+}
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((done) => {
@@ -281,7 +294,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
           const isGone = statusOf(error) === 404;
           if (isGone || isLast) {
             const why = isGone ? "That run could not be found." : "The run should have ended by now, but we could not reach the server.";
-            return set({ step: "running", runId, run, setup, offline: false, error: why });
+            return set({ step: "running", runId, run, setup, offline: false, error: why, gone: isGone });
           }
           set({ step: "running", runId, run, setup, offline: true });
           pause = retry;
@@ -359,7 +372,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
         if (statusOf(error) !== 404) throw error;
         if (mine.aborted) return;
         begin();
-        if (runId) set({ step: "running", runId, offline: false, error: "That run could not be found." });
+        if (runId) set({ step: "running", runId, offline: false, error: "That run could not be found.", gone: true });
         else set({ step: "start", error: "That could not be found any more." });
       }
     },
@@ -397,7 +410,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
       } catch (error) {
         if (signal.aborted) return;
         begin(); // the other call can still be waiting
-        set({ step: "start", error: `That project could not be read. ${words(error)}` });
+        set({ step: "start", error: unread(error) });
       }
     },
 

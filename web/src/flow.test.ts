@@ -141,6 +141,29 @@ test("a project that cannot be read says why", async () => {
   assert.match(at(flow, "start").error!, /Paste a link/);
 });
 
+test("only an answer that means private or a wrong link is told that way, and every other keeps its words", async () => {
+  const told = async (error: Error) => {
+    const { flow } = world({ createProject: async () => Promise.reject(error) });
+    await flow.readProject("https://github.com/a/b");
+    return at(flow, "start").error;
+  };
+  const shut = "We couldn’t read that project. It may be private, or the link may be wrong.";
+  for (const why of [
+    "That project is private or does not exist.",
+    "That address could not be found.",
+    "The site answered with error 404.",
+  ])
+    assert.equal(await told(problem(422, why)), shut, why);
+  for (const why of [
+    "The site took too long to answer.",
+    "That link points to a private address, so it was not opened.",
+    "The site answered with error 500.",
+  ])
+    assert.equal(await told(problem(422, why)), why);
+  assert.equal(await told(problem(429, "Too many projects today.")), "Too many projects today.");
+  assert.equal(await told(new TypeError("Failed to fetch")), "We couldn’t read that project. Failed to fetch.");
+});
+
 test("the limit and a failure keep the setup, and never show a report", async () => {
   for (const last of [
     run({ status: "stopped_at_limit", cost_usd: 0.49 }),
@@ -611,18 +634,24 @@ test("a possible charge that is not known is never zero, and other endings stay 
     html(maybeCharged({ reconciliation_estimate_usd: value })).match(/estimated<\/span><strong>([^<]*)/)?.[1];
   assert.deepEqual([0, 0.0004, 0.03, 1.5].map(amount), ["$0.00", "under $0.01", "$0.03", "$1.50"]);
   assert.deepEqual([undefined, null, -1, NaN, Infinity, "0.03"].map(amount), Array(6).fill("Unknown"));
+  // Nor does a later look at it that fails add one.
+  for (const later of [{ offline: true }, { offline: false, error: "That run could not be found.", gone: true }]) {
+    const still = shown({ step: "running", runId: "r1", run: maybeCharged(), ...later });
+    assert.match(still, /Research stopped\. A charge may have occurred\. No retry was sent\./);
+    assert.doesNotMatch(still, /<button|<a |<input/);
+  }
   // The amount alone is enough, in case the words ever differ.
   assert.doesNotMatch(html(maybeCharged({ error: null, reconciliation_estimate_usd: 0 })), /<button/);
 
   for (const change of [{ reconciliation_estimate_usd: null }, { reconciliation_estimate_usd: -1 }, {}]) {
     const failed = html(run({ status: "failed", error: "No tools.", ...change }));
-    assert.match(failed, /<p>No tools\.<\/p>.*Start again<\/button>/);
+    assert.match(failed, /<p>No tools\.<\/p>.*Set up a new run<\/button>/);
     assert.doesNotMatch(failed, /Possible charge/);
   }
   const amounts = { reconciliation_estimate_usd: 0.03 };
-  assert.match(html({ ...run({ status: "stopped_at_limit" }), ...amounts }), /Start again<\/button>/);
+  assert.match(html({ ...run({ status: "stopped_at_limit" }), ...amounts }), /Set up a new run<\/button>/);
   const going = html({ ...run(), ...amounts });
-  assert.match(going, /Resume this run/);
+  assert.match(going, /Copy link<\/button>/);
   assert.doesNotMatch(going, /Possible charge/);
 });
 
@@ -638,7 +667,7 @@ test("the first tool's cost is not told when the run may have been charged for t
   const cut = html(maybeCharged({ events, reconciliation_estimate_usd: 0.03 }));
   assert.doesNotMatch(cut, /The first tool cost/);
   assert.match(cut, /Possible charge, estimated<\/span><strong>\$0\.03</);
-  assert.equal(cut.split("<small>$0.00 so far</small>").length, 3); // what each step said stays
+  assert.equal(cut.split("<li><span>Tidepool: ").length, 3); // what each step said stays
 
   // Once the run went on to the other tools, that cost is known. Other endings tell it as before.
   const further = [...events, event(3, "first_tool", "Tidepool: checked", 0.02), event(4, "other_tools", "Quarry DB: reading its pages", 0.02)];
@@ -670,8 +699,8 @@ test("a run that may have been charged names no winner, and claims nothing about
     assert.deepEqual(said, all.map((_, at) => (at < i ? "done" : at === i ? "last" : "unrecorded")), step);
     assert.equal(cut.split("Last step on record").length, 2);
     assert.equal(cut.split("Nothing on record").length, all.length - i);
-    // Every cost stays, each step's own and the estimate.
-    assert.deepEqual([...cut.matchAll(/<small>(\S+) so far/g)].map(([, cost]) => cost), events.map((e) => facts.money(e.cost_usd)));
+    // What was spent and the estimate stay.
+    assert.match(cut, /\$0\.12 of \$0\.50/);
     assert.match(cut, /Possible charge, estimated<\/span><strong>\$0\.03</);
     assert.equal(/The first tool cost \$0\.02 to check/.test(cut), i > 0);
     assert.match(cut, /Tidepool: found proof for 3 of 4/); // a fact about a tool is no result
@@ -976,7 +1005,10 @@ test("a run is read each second until it must have ended, then once more, and by
     assert.deepEqual(reads, [0, 1000, 2000, 3000, 4000, 5000]);
     assert.match(at(flow, "running").error!, says);
     assert.equal(at(flow, "running").run?.status, "running"); // what was last known stays, and it is not called failed
-    assert.match(shown(flow.get()), /Run unavailable.*Checking again only looks up this run.*Check again<\/button>/);
+    if (at(flow, "running").gone) {
+      assert.match(shown(flow.get()), /We can’t find this run.*Set up a new run<\/button>/);
+      assert.doesNotMatch(shown(flow.get()), /Check again/);
+    } else assert.match(shown(flow.get()), /We couldn’t open this run.*Checking again only looks up this run.*Check again<\/button>/);
     for (let press = 1; press <= 3; press++) {
       void flow.resume("r1");
       await time.until(MANY * (press + 1));
@@ -1037,7 +1069,7 @@ test("while the server is out of reach a press reads at once, and only when noth
   await again.time.until(MANY);
   assert.deepEqual(again.reads.map((at, n, all) => at - (all[n - 1] ?? 0)), [0, 1000, 1000, 2000, 4000, 8000, 8000, 1000, 1000, 1000]);
   // Also before anything was read of it.
-  assert.match(shown({ step: "running", runId: "r1", offline: true }), /Resume this run.*Check again<\/button>/);
+  assert.match(shown({ step: "running", runId: "r1", offline: true }), /Copy link<\/button>.*Check again<\/button>/);
 });
 
 test("an answer from before the one that is shown takes nothing back, and no ended run goes on", async () => {

@@ -257,7 +257,8 @@ export default function Home() {
           required
           autoFocus={flow.step === "start" && text !== ""} // it was hidden while someone typed
           disabled={locked}
-          aria-describedby={flow.step === "start" ? "project-use" : undefined}
+          aria-invalid={flow.step === "start" && !!flow.error}
+          aria-describedby={flow.step !== "start" ? undefined : flow.error ? "project-error project-use" : "project-use"}
           maxLength={20000}
           autoComplete="off"
           spellCheck={false}
@@ -305,7 +306,7 @@ export default function Home() {
             <a href={previousRun}>Check the earlier run</a> before starting another. Research may still be in progress.
           </p>
         )}
-        {flow.step === "start" && flow.error && <p role="alert" className="change bad">{flow.error}</p>}
+        {flow.step === "start" && flow.error && <p id="project-error" role="alert" className="change bad">{flow.error}</p>}
         {reading && (
           <p role="status" className="placeholder pad">
             {reading === "demo"
