@@ -240,7 +240,7 @@ test("each call has one row, a refusal only a count, and neither holds a word th
     const row = (command) => ({ command, at: START, outcome: "answered", ended: START });
     assert.deepEqual(audit(world[name]), ["status", "stop", "stop", "export"].map(row));
     const refused = { "unknown no_command": { times: 50, first: START, last: START } };
-    assert.deepEqual(world[name].data.get("operator"), { calls: 4, refused });
+    assert.deepEqual(world[name].data.get("operator"), { calls: 4, refused, closing: "noted" });
     assert.deepEqual((await ask(world[name], "export")).audit, { calls: 5, refused: 50 });
   }
 });
@@ -814,9 +814,11 @@ test("an old time that cannot be taken back is doubted, also by a new object", a
       const seen = await ask(place, "status");
       assert.deepEqual([seen.shutdown, seen.operatorMustRetry], ["not_confirmed", true], seenBy);
       const answer = await ask(place, "stop");
-      assert.deepEqual([answer.ok, answer.closed.confirmed], [true, LATER], seenBy);
+      // A status had read the alarm. The others could not even begin to.
+      const shutdown = seenBy === "status" ? "drained" : "incomplete";
+      assert.deepEqual([answer.shutdown, answer.closed.confirmed], [shutdown, LATER], seenBy);
       place.lose();
-      assert.equal((await ask(place, "status")).shutdown, "drained");
+      assert.equal((await ask(place, "status")).shutdown, shutdown);
     }
   }
 });
@@ -838,8 +840,8 @@ test("when the doubt cannot be kept either, what shows it is left running", asyn
         const seen = await ask(place, "status");
         // With a broken disk the next try was set all the same.
         assert.deepEqual([seen.shutdown, seen.operatorMustRetry], ["not_confirmed", broken === "put"]);
-        const answer = await ask(place, "stop");
-        assert.deepEqual([answer.ok, answer.closed.confirmed], [true, LATER]);
+        const { shutdown, closed } = await ask(place, "stop");
+        assert.deepEqual([shutdown, closed.confirmed], ["drained", LATER]);
       }
     }
   }
@@ -859,7 +861,7 @@ test("one that starts while it is being stopped gets a new time, or none", async
       };
       world.destroyFails = !isStopped;
       const answer = await ask(place, "stop");
-      const next = START + TRY_AGAIN; // from the first stop, and not put off
+      const next = LATER + TRY_AGAIN;
       const state = isStopped ? [true, "drained", LATER, null] : [false, "not_confirmed", null, next];
       const { ok, shutdown, closed, alarms } = answer;
       assert.deepEqual([ok, shutdown, closed.confirmed, alarms.set], state, during);
@@ -950,6 +952,152 @@ test("a lost alarm stays known when the next try is set in its place", async () 
     const seen = await ask(place, "status");
     assert.deepEqual([seen.shutdown, seen.operatorMustRetry], ["not_confirmed", true]);
     assert.equal((await ask(place, "stop")).shutdown, "incomplete");
+  }
+});
+
+test("a stop whose record is gone goes on by its alarm, and is never complete", async () => {
+  for (const name of NAMES) {
+    for (const how of ["lost", "never written"]) {
+      mock.timers.setTime(START);
+      const world = await funded();
+      world.reader.data.delete("lease"); // without one its usual alarm does nothing
+      shut(world);
+      const place = world[name];
+      const was = records(place);
+      world.destroyFails = true;
+      mock.timers.setTime(LATER);
+      const mend = how === "lost" ? () => {} : breakPut(place, (key) => key === "closed");
+      assert.equal((await ask(place, "stop")).ok, false);
+      mend();
+      place.data.delete("closed");
+      place.lose();
+      const seen = await ask(place, "status");
+      const isLost = how === "lost";
+      assert.equal(seen.shutdown, isLost ? "unavailable" : "not_confirmed");
+      assert.deepEqual([seen.operatorMustRetry, seen.operatorMustReconcile], [true, isLost]);
+
+      shut(world, gateWith(undefined));
+      world.destroyFails = false;
+      mock.timers.setTime(place.alarmAt);
+      await place.ring();
+      assert.deepEqual([place.container.running, place.alarmAt, records(place)], [false, null, was]);
+      shut(world);
+      for (const command of ["status", "stop", "status"]) {
+        const answer = await ask(place, command);
+        assert.deepEqual([answer.shutdown, answer.operatorMustReconcile], ["incomplete", true], how);
+        place.lose();
+      }
+    }
+  }
+});
+
+test("a second stop does not take the alarm of a try whose record is gone for an old one", async () => {
+  for (const name of NAMES) {
+    for (const how of ["lost", "never written"]) {
+      mock.timers.setTime(START);
+      const world = shut(await funded());
+      const place = world[name];
+      if (how === "never written") place.alarmAt = null; // so the try sets its own
+      world.destroyFails = true;
+      const mend = how === "lost" ? () => {} : breakPut(place, (key) => key === "closed");
+      assert.equal((await ask(place, "stop")).ok, false);
+      mend();
+      place.data.delete("closed");
+      place.lose();
+      world.destroyFails = false;
+      assert.notEqual(place.alarmAt, null);
+      for (const command of ["stop", "status", "stop"]) {
+        const answer = await ask(place, command);
+        assert.deepEqual([answer.shutdown, answer.operatorMustReconcile], ["incomplete", true], how);
+        assert.equal(place.container.running, false);
+        place.lose();
+      }
+    }
+  }
+});
+
+test("an alarm that was seen is saved or known to be lost, also when it comes at once", async () => {
+  const due = START + 7 * MINUTE;
+  for (const name of NAMES) {
+    for (const how of ["stop", "stop that cannot write", "stop that is full", "status"]) {
+      mock.timers.setTime(START);
+      const world = shut(offline());
+      const place = world[name];
+      if (how === "stop that is full") {
+        place.data.set("closed", { ...none, saved: Array.from({ length: 100 }, (_, i) => i) });
+      }
+      assert.equal((await ask(place, "stop")).shutdown, "drained");
+      place.alarmAt = due; // by a release from before this one
+      const { getAlarm } = place.storage;
+      place.storage.getAlarm = async () => {
+        const alarm = await getAlarm();
+        place.alarmAt = null; // it comes right after it was read
+        return alarm;
+      };
+      const mend = breakPut(place, (key) => how.includes("write") && key === "closed");
+      const first = await ask(place, how.split(" ")[0]);
+      place.storage.getAlarm = getAlarm;
+      mend();
+      place.lose();
+      await place.ring({ late: true });
+      place.lose();
+      const isSaved = how === "stop";
+      const shutdown = { stop: "drained", "stop that is full": "incomplete" }[how] ?? "not_confirmed";
+      assert.equal(first.shutdown, shutdown, how);
+      for (const command of ["stop", "status"]) {
+        const answer = await ask(place, command);
+        assert.equal(answer.shutdown, isSaved ? "drained" : "incomplete", how);
+        assert.equal(answer.alarms.saved.includes(due), isSaved);
+      }
+    }
+  }
+});
+
+test("an alarm at the time of a try that was cancelled is an alarm like any other", async () => {
+  for (const name of NAMES) {
+    mock.timers.setTime(START);
+    const world = shut(await funded());
+    const place = world[name];
+    const { alarmAt } = place;
+    world.destroyFails = true;
+    mock.timers.setTime(LATER);
+    const { set: ours } = (await ask(place, "stop")).alarms;
+    // Something else was set in place of ours while that one was still to come.
+    place.alarmAt = ours + 1;
+    assert.equal((await ask(place, "status")).alarms.isRetry, false);
+    world.destroyFails = false;
+    assert.deepEqual((await ask(place, "stop")).alarms.saved, [alarmAt, ours + 1]);
+
+    place.alarmAt = ours;
+    place.lose();
+    assert.equal((await ask(place, "status")).alarms.isRetry, false);
+    await place.ring({ late: true }); // not taken for an early one of ours
+    const { shutdown, alarms } = await ask(place, "status");
+    assert.deepEqual([shutdown, alarms.set, alarms.saved], ["drained", null, [alarmAt, ours + 1, ours]]);
+  }
+});
+
+test("an audit that fails never makes a stop look better than it is", async () => {
+  for (const name of NAMES) {
+    const [, place] = await startedAgain(name);
+    const mend = breakPut(place, (key) => key === "closed");
+    await ask(place, "stop"); // from here there is doubt
+    mend();
+    const heal = breakPut(place, (key, value) => key === "operator" && value.doubt === false);
+    const answer = await ask(place, "stop");
+    assert.deepEqual([answer.ok, answer.shutdown, answer.operatorMustRetry], [false, "not_confirmed", true]);
+    heal();
+    place.lose();
+    assert.equal((await ask(place, "status")).shutdown, "not_confirmed");
+
+    // Neither the audit nor the record says anything any more. It is stopped, and that is all.
+    place.data.delete("closed");
+    place.data.set("operator", "canary");
+    place.container.running = true;
+    place.lose();
+    await place.ring({ late: true });
+    assert.equal(place.container.running, false);
+    assert.deepEqual(await ask(place, "status"), undone("status", "audit"));
   }
 });
 
