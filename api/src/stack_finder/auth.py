@@ -116,13 +116,18 @@ def verify(token: str) -> Principal | None:
     header, claims = found["header"], found["payload"]
     # Clerk signs other tokens with the same key, so what kind it is matters too.
     other_type = any(
-        claims.get(name) not in (None, "session", "session_token")
-        for name in ("typ", "type", "token_type")
+        name in claims and claims[name] not in ("session", "session_token")
+        for name in ("typ", "type", "token_type", "token_use")
+    )
+    # The library also takes "1" and true for a date, and knows one thing that `crit` can ask for.
+    odd = "crit" in header or any(
+        type(claims[name]) not in (int, float) for name in ("exp", "nbf", "iat")
     )
     if (
         header.get("typ") != "JWT"
         or header.get("cat") != SESSION_TOKEN
         or other_type
+        or odd
         or claims["v"] != 2
         or claims.get("sts", "active") != "active"
         or claims["azp"] != ours.origin

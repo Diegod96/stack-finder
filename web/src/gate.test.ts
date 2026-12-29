@@ -162,6 +162,7 @@ test("only a session that we can prove gets in", async () => {
     sub: [undefined, "", "mch_a", "user_", "user_é", "user_a\n", ["user_a"]],
     sid: [undefined, "", "oat_a", "sess_", "sess_é", "sess_a\n", ["sess_a"]],
     sts: ["pending", null], typ: ["access"], type: ["m2m_token"], token_type: ["oauth_token"],
+    v: [undefined, 1, "2"], token_use: ["access"],
     exp: [undefined, now - 1, now, String(now + 60)], nbf: [undefined, now + 30], iat: [undefined, now + 3],
   };
   for (const [name, values] of Object.entries(claims))
@@ -172,7 +173,8 @@ test("only a session that we can prove gets in", async () => {
     await bothRefuse(() => ask("/api/runs", { method: "POST", body: "{}" }, cookie), 401, why);
     await refused(proxy(ask("/?run=a", {}, cookie)), 401, why);
   }
-  assert.equal((await call(ask("/api/session", {}, `__session=${token({ sts: "active" })}`))).status, 200);
+  for (const claims of [{ sts: "active" }, { typ: "session" }, { token_type: "session_token" }])
+    assert.equal((await call(ask("/api/session", {}, `__session=${token(claims)}`))).status, 200);
 });
 
 test("nothing opens while a setting is missing or wrong", async () => {

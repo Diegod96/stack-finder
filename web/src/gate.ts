@@ -3,6 +3,7 @@ import { createPublicKey, verify, type KeyObject } from "node:crypto";
 
 const MOST_QUERY = 8192;
 export const MOST_BODY = 131_072;
+const MOST_TOKEN = 4096;
 
 // The only calls that exist for a browser, spelled exactly like this.
 const ROUTES: Record<string, RegExp> = {
@@ -95,7 +96,7 @@ function sessionCookie(cookies: string): string | undefined {
 }
 
 function valid(token: string, { key, issuer, audience, origin }: Settings): boolean {
-  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return false;
+  if (token.length > MOST_TOKEN || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return false;
   const [head, body, signature] = token.split(".");
   try {
     const { alg, typ, cat, crit } = json(head);
@@ -107,13 +108,16 @@ function valid(token: string, { key, issuer, audience, origin }: Settings): bool
     const { iss, aud, azp, sub, sid, sts, exp, nbf, iat } = claims;
     const now = Date.now() / 1000;
     return (
+      claims.v === 2 &&
       iss === issuer &&
       aud === audience &&
       azp === origin &&
       typeof sub === "string" && /^user_\w+$/.test(sub) &&
       typeof sid === "string" && /^sess_\w+$/.test(sid) &&
       (sts === undefined || sts === "active") &&
-      [claims.typ, claims.type, claims.token_type].every((t) => t === undefined || t === "session_token") &&
+      [claims.typ, claims.type, claims.token_type, claims.token_use].every((kind) =>
+        [undefined, "session", "session_token"].includes(kind as string),
+      ) &&
       [exp, nbf, iat].every(Number.isFinite) &&
       Number(exp) > now &&
       Number(nbf) <= now &&

@@ -4,7 +4,7 @@ const AUDIENCE = "stack-finder";
 const SESSION = "cl_B7d4PD111AAA"; // Clerk puts this category in the header of session tokens only
 const MOST_QUERY = 8192; // bytes, without the "?"
 const MOST_BODY = 131_072; // bytes
-const MOST_TOKEN = 8192;
+const MOST_TOKEN = 4096;
 
 // The whole list. /api/health and /api/unfinished-runs are only for this Worker's own calls.
 const ROUTES = {
@@ -101,7 +101,7 @@ async function readJson(request) {
     parse(bytes);
     return bytes;
   } catch (error) {
-    throw error === tooLong ? error : new Refusal(400, "That is not valid JSON");
+    throw error === tooLong ? error : new Refusal(422, "That is not valid JSON");
   }
 }
 
@@ -127,6 +127,7 @@ async function isSession(token, env) {
     const claims = parse(bytesOf(body));
     const now = Date.now() / 1000;
     return (
+      claims.v === 2 &&
       claims.iss === env.CLERK_ISSUER &&
       claims.aud === AUDIENCE &&
       claims.azp === env.APP_ORIGIN &&
