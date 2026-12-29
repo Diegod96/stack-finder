@@ -1,0 +1,129 @@
+// Who may pass. proxy.ts asks before anything is served, and the API route asks again by itself.
+import { createPublicKey, verify, type KeyObject } from "node:crypto";
+
+const MOST_QUERY = 8192;
+export const MOST_BODY = 131_072;
+
+// The only calls that exist for a browser, spelled exactly like this.
+const ROUTES: Record<string, RegExp> = {
+  GET: /^\/api\/(categories|products|sizes|session|(runs|reports)\/[A-Za-z0-9_-]{1,128})$/,
+  POST: /^\/api\/(projects|runs|decide)$/,
+};
+
+type Settings = {
+  api: string;
+  apiToken: string;
+  origin: string;
+  issuer: string;
+  audience: string;
+  key: KeyObject;
+};
+
+export class Refused extends Error {
+  status: number;
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.status = status;
+  }
+}
+
+/** Refuses an API call, or gives what is needed to pass it on. The body is not read here. */
+export function admitCall(request: Request): { token: string; settings: Settings; path: string } {
+  // Next has already worked out any "..", and sent any "//" back as a redirect, before we are asked.
+  // So this is the address that is passed on, whatever was typed.
+  const { pathname, search } = new URL(request.url);
+  if (!ROUTES[request.method]?.test(pathname)) throw new Refused(404, "Not found");
+  if (search.length - 1 > MOST_QUERY) throw new Refused(413, "The address is too long");
+  try {
+    if (request.url.includes("#")) throw new Error(); // no browser sends one, not even an empty one
+    decodeURIComponent(search);
+  } catch {
+    throw new Refused(400, "The address is not valid");
+  }
+  const { token, settings } = admit(request);
+  if (request.method === "POST") {
+    if (request.headers.get("origin") !== settings.origin) throw new Refused(403, "Not allowed from here");
+    if ((request.headers.get("content-encoding") ?? "identity") !== "identity")
+      throw new Refused(415, "Send it uncompressed");
+    if (!/^application\/json(; ?charset=utf-8)?$/i.test(request.headers.get("content-type") ?? ""))
+      throw new Refused(415, "Send JSON");
+    if (Number(request.headers.get("content-length")) > MOST_BODY) throw new Refused(413, "That is too much text");
+  }
+  return { token, settings, path: pathname + search };
+}
+
+/** Refuses anyone without a valid sign-in. Whether they are a member is for the API to say. */
+export function admit(request: Request): { token: string; settings: Settings } {
+  const settings = readSettings();
+  const token = sessionCookie(request.headers.get("cookie") ?? "");
+  if (!token || !valid(token, settings)) throw new Refused(401, "Sign in first");
+  return { token, settings };
+}
+
+export function refusal(error: unknown): Response {
+  const { status, message } = error instanceof Refused ? error : new Refused(500, "Something went wrong");
+  return Response.json({ detail: message }, { status, headers: { "cache-control": "no-store" } });
+}
+
+// Read each time. Anything missing or odd closes the whole site.
+function readSettings(): Settings {
+  const env = process.env;
+  try {
+    const { API_TOKEN: apiToken, CLERK_ISSUER: issuer, CLERK_AUDIENCE: audience } = env;
+    const pem = env.CLERK_JWT_KEY?.trim();
+    if (!apiToken || !issuer || audience !== "stack-finder" || apiToken === env.API_INTERNAL_TOKEN) throw new Error();
+    if (!pem?.startsWith("-----BEGIN PUBLIC KEY-----")) throw new Error(); // never a private one
+    const key = createPublicKey(pem);
+    if (key.asymmetricKeyType !== "rsa" || key.asymmetricKeyDetails!.modulusLength! < 2048) throw new Error();
+    return { api: exactOrigin(env.API_URL), origin: exactOrigin(env.APP_ORIGIN), apiToken, issuer, audience, key };
+  } catch {
+    throw new Refused(503, "Sign-in is not set up"); // without the reason, which could hold a secret
+  }
+}
+
+function exactOrigin(value = ""): string {
+  const { origin, protocol, hostname } = new URL(value);
+  const local = protocol === "http:" && ["localhost", "127.0.0.1"].includes(hostname);
+  if (origin !== value || (protocol !== "https:" && !local)) throw new Error();
+  return origin;
+}
+
+function sessionCookie(cookies: string): string | undefined {
+  const name = "__session=";
+  const found = cookies.split(";").map((c) => c.trim()).filter((c) => c.startsWith(name));
+  return found.length === 1 ? found[0].slice(name.length) : undefined; // two could be read two ways
+}
+
+function valid(token: string, { key, issuer, audience, origin }: Settings): boolean {
+  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return false;
+  const [head, body, signature] = token.split(".");
+  try {
+    const { alg, typ, cat, crit } = json(head);
+    // `cat` is Clerk's mark for a session. The same key also signs its other tokens.
+    if (alg !== "RS256" || typ !== "JWT" || cat !== "cl_B7d4PD111AAA" || crit !== undefined) return false;
+    if (!verify("RSA-SHA256", Buffer.from(`${head}.${body}`), key, Buffer.from(signature, "base64url")))
+      return false;
+    const claims = json(body);
+    const { iss, aud, azp, sub, sid, sts, exp, nbf, iat } = claims;
+    const now = Date.now() / 1000;
+    return (
+      iss === issuer &&
+      aud === audience &&
+      azp === origin &&
+      typeof sub === "string" && /^user_\w+$/.test(sub) &&
+      typeof sid === "string" && /^sess_\w+$/.test(sid) &&
+      (sts === undefined || sts === "active") &&
+      [claims.typ, claims.type, claims.token_type].every((t) => t === undefined || t === "session_token") &&
+      [exp, nbf, iat].every(Number.isFinite) &&
+      Number(exp) > now &&
+      Number(nbf) <= now &&
+      Number(iat) <= now
+    );
+  } catch {
+    return false;
+  }
+}
+
+function json(part: string): Record<string, unknown> {
+  return JSON.parse(Buffer.from(part, "base64url").toString());
+}
