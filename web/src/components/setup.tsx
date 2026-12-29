@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { Category } from "@/api";
 import { ABOUT } from "@/categories";
-import { chosen, type Setup } from "@/flow";
+import { chosen, startToRepeat, type Setup } from "@/flow";
 import { Amounts, Needs } from "./inputs";
 import { Choice, Icon, Logo, ProjectLine, useHeading } from "./ui";
 
@@ -32,6 +32,7 @@ export function SetupView(props: {
   const replace = (next: typeof size) =>
     onEdit({ sizes: setup.sizes.map((s) => (s.name === next.name ? next : s)) });
   const picked = chosen(setup).length;
+  const repeats = props.unsure && startToRepeat(setup);
   const uses = new Set((project.uses ?? []).map((u) => u.product_id));
 
   return (
@@ -128,7 +129,9 @@ export function SetupView(props: {
             {props.error && <p role="alert" className="refusal">{props.error}</p>}
             {props.unsure ? (
               <p ref={warning} tabIndex={-1} className="risk">
-                The earlier run may still be going. Starting another could make us pay twice for research.
+                {repeats
+                  ? "This start got no clear answer before, so its run may be going. Trying it again asks for that same run and never starts a second one."
+                  : "The earlier run may still be going. Starting another could make us pay twice for research."}
               </p>
             ) : !props.error && (
               <p className="sub">We pay for research up to a limit per run. Your monthly tool budget is separate.</p>
@@ -142,7 +145,7 @@ export function SetupView(props: {
             aria-busy={starting}
             onClick={props.onStart}
           >
-            {starting ? "Starting" : props.unsure ? "Start another run" : `Compare ${picked} ${picked === 1 ? "tool" : "tools"}`}
+            {starting ? "Starting" : repeats ? "Try that start again" : props.unsure ? "Start another run" : `Compare ${picked} ${picked === 1 ? "tool" : "tools"}`}
             <Icon name="arrow" />
           </button>
         </div>

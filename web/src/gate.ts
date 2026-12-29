@@ -13,6 +13,9 @@ const ROUTES: Record<string, RegExp> = {
   POST: /^\/api\/(projects|runs|decide)$/,
 };
 
+// Which start it is. The page makes one with crypto.randomUUID() for each that the person asks for.
+const START_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 type Settings = {
   api: string;
   apiToken: string;
@@ -33,8 +36,10 @@ export class Refused extends Error {
   }
 }
 
+type Admitted = { token: string; settings: Settings; path: string; mark: string; startKey?: string };
+
 /** Refuses an API call, or gives what is needed to pass it on. The body is not read here. */
-export function admitCall(request: Request): { token: string; settings: Settings; path: string; mark: string } {
+export function admitCall(request: Request): Admitted {
   // Next has already worked out any "..", and sent any "//" back as a redirect, before we are asked.
   // So this is the address that is passed on, whatever was typed.
   const { pathname, search } = new URL(request.url);
@@ -50,6 +55,7 @@ export function admitCall(request: Request): { token: string; settings: Settings
   const mark = markOf(token, settings);
   // The page says which sign-in it was opened with. That can only refuse a call, never allow one.
   if ((request.headers.get(MARK) ?? mark) !== mark) throw new Refused(412, "Your sign-in changed");
+  let startKey: string | undefined;
   if (request.method === "POST") {
     if (request.headers.get("origin") !== settings.origin) throw new Refused(403, "Not allowed from here");
     if ((request.headers.get("content-encoding") ?? "identity") !== "identity")
@@ -57,8 +63,12 @@ export function admitCall(request: Request): { token: string; settings: Settings
     if (!/^application\/json(; ?charset=utf-8)?$/i.test(request.headers.get("content-type") ?? ""))
       throw new Refused(415, "Send JSON");
     if (Number(request.headers.get("content-length")) > MOST_BODY) throw new Refused(413, "That is too much text");
+    if (pathname === "/api/runs") {
+      startKey = request.headers.get("idempotency-key") ?? ""; // one that was sent twice has a comma
+      if (!START_KEY.test(startKey)) throw new Refused(400, "This start has no valid key");
+    }
   }
-  return { token, settings, path: pathname + search, mark };
+  return { token, settings, path: pathname + search, mark, startKey };
 }
 
 /** The same for each token of one sign-in, and another for any other, also of the same person. It is

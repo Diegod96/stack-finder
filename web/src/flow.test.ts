@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Need, Product, Report, Run, Size, StartRequest } from "./api";
-import { checkSession, decide, getHints, getRun, guardWith, needEdits, startRun } from "./api.ts";
+import { checkSession, createProject, decide, getHints, getRun, guardWith, needEdits, startRun } from "./api.ts";
 import type { operations } from "./api-types";
-import { busy, chosen, createFlow, dots, edited, toSource, type Flow, type FlowApi } from "./flow.ts";
+import { busy, chosen, createFlow, dots, edited, startToRepeat, toSource, type Flow, type FlowApi, type Setup } from "./flow.ts";
 import { firstToolCost, stages } from "./progress.ts";
 import { clearTab, createSession, type Checked, type Message } from "./session.ts";
 
@@ -203,6 +203,121 @@ test("a refused retry keeps the warning about the first start", async () => {
   const now = at(flow, "setup");
   assert.equal(now.unsure, true);
   assert.match(now.error!, /Too many\./);
+});
+
+const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const lost = () => new TypeError("Failed to fetch");
+/** Answers each start in turn: an error, or the id of its run. `starts` is each as it would be sent. */
+function answering(...answers: (Error | string)[]) {
+  const starts: { key: string; body: string }[] = [];
+  const startRun: FlowApi["startRun"] = async (request, key) => {
+    starts.push({ key, body: JSON.stringify(request) });
+    const next = answers.shift();
+    if (typeof next !== "string") throw next ?? new Error("asked too often");
+    return { id: next };
+  };
+  return { startRun, starts };
+}
+
+test("a start without a clear answer is asked for again as the very same one, until a run is known", async () => {
+  const { startRun, starts } = answering(lost(), problem(502, "No"), problem(503, "No"), new SyntaxError("Not JSON"), "r1");
+  const reads: string[] = [];
+  const getRun = async (id: string) => (reads.push(id), run({ status: "done", report }));
+  const { flow } = world({ startRun, getRun });
+  await flow.readProject("words");
+  assert.equal(startToRepeat(at(flow, "setup").setup), undefined);
+  for (let presses = 1; presses <= 4; presses++) {
+    await Promise.all([flow.startRun(), flow.startRun(), flow.startRun()]); // pressed fast
+    const { setup, unsure, error } = at(flow, "setup");
+    assert.deepEqual([starts.length, unsure, error, setup.unanswered?.length], [presses, true, undefined, 1]);
+    assert.equal(startToRepeat(setup)?.key, starts[0].key);
+  }
+  await flow.startRun();
+  assert.match(starts[0].key, UUID4);
+  assert.deepEqual(starts, Array(5).fill(starts[0]));
+  assert.deepEqual([at(flow, "report").runId, reads], ["r1", ["r1"]]); // from here on it is only read
+
+  // That one is settled, so the same inputs are a new start, which the person asks for.
+  flow.back();
+  const { setup, unsure } = at(flow, "setup");
+  assert.deepEqual([startToRepeat(setup), unsure], [undefined, false]);
+  await flow.startRun();
+  assert.notEqual(starts[5].key, starts[0].key);
+});
+
+test("other inputs are another start, and only the first ones ask for the first start again", async () => {
+  const { startRun, starts } = answering(lost(), lost(), lost(), "r2", "r1");
+  const products = [...report.products];
+  const { flow } = world({ startRun, getProducts: async () => [...products] }, [
+    run({ id: "r2", status: "done", report }), run({ status: "done", report }),
+  ]);
+  const again = () => startToRepeat(at(flow, "setup").setup)?.key;
+  await flow.readProject("words");
+  await flow.startRun();
+  const [first] = starts;
+
+  products.reverse(); // the same list, that now comes in another order
+  await flow.loadProducts();
+  assert.notDeepEqual(chosen(at(flow, "setup").setup).map((p) => p.id), JSON.parse(first.body).product_ids);
+  assert.equal(again(), first.key);
+  await flow.startRun();
+  assert.deepEqual(starts[1], first); // word for word as it was sent
+
+  const { needs, sizes, size } = at(flow, "setup").setup;
+  const edits: Partial<Setup>[] = [
+    { skipped: [report.products[0].id] }, { size: sizes.find((s) => s.name !== size)!.name },
+    { needs: needs.map((need) => answered(need, "nice")) }, { category: "app_hosting" },
+  ];
+  for (const edit of edits) {
+    const before = at(flow, "setup").setup;
+    flow.edit(edit);
+    assert.deepEqual([again(), at(flow, "setup").unsure], [undefined, true], Object.keys(edit)[0]);
+    flow.edit(before);
+    assert.equal(again(), first.key);
+  }
+
+  flow.edit({ skipped: [report.products[0].id] });
+  await flow.startRun();
+  assert.notEqual(starts[2].key, first.key);
+  assert.notEqual(starts[2].body, first.body);
+  await flow.startRun(); // now this one is repeated, and answered
+  assert.deepEqual(starts[3], starts[2]);
+  assert.equal(at(flow, "report").runId, "r2");
+
+  flow.back(); // which says nothing about the first
+  assert.deepEqual([at(flow, "setup").unsure, again()], [true, undefined]);
+  flow.edit({ skipped: [] });
+  await flow.startRun();
+  assert.deepEqual([starts[4], at(flow, "report").runId], [first, "r1"]);
+  flow.back();
+  assert.equal(at(flow, "setup").unsure, false);
+});
+
+test("a refusal ends a new start, but never the doubt about an earlier one", async () => {
+  const refusals = [problem(409, "No."), problem(422, "No."), problem(429, "No."), asleep(), Object.assign(new Error("No."), { unsent: true })];
+  for (const refusal of refusals) {
+    const { startRun, starts } = answering(refusal, lost(), refusal, refusal, "r1");
+    const { flow } = world({ startRun }, [run({ status: "done", report })]);
+    await flow.readProject("words");
+    await flow.startRun();
+    const clear = at(flow, "setup");
+    assert.deepEqual([clear.unsure, startToRepeat(clear.setup)], [false, undefined]);
+    assert.match(clear.error!, /^The run did not start\./);
+    await flow.startRun(); // so this is a new one, and it is lost
+    assert.notEqual(starts[1].key, starts[0].key);
+
+    await flow.startRun();
+    const doubt = at(flow, "setup");
+    assert.deepEqual([doubt.unsure, startToRepeat(doubt.setup)?.key], [true, starts[1].key]);
+    assert.match(doubt.error!, /^That try did not go through\./); // not that no run began
+
+    flow.edit({ skipped: [report.products[0].id] });
+    await flow.startRun(); // another one, that is refused, so only the first stays in doubt
+    flow.edit({ skipped: [] });
+    await flow.startRun();
+    assert.deepEqual(starts.map((s) => starts.findIndex((other) => other.key === s.key)), [0, 1, 1, 3, 1]);
+    at(flow, "report");
+  }
 });
 
 test("an empty box leaves a run alone", async () => {
@@ -1746,6 +1861,71 @@ test("a read is cut off by hiding and asked again after Resume. A late answer co
   assert.equal(at(page.control, "report").report.id, report.id);
 });
 
+test("a start in doubt is kept for its own sign-in, and never sent again by itself", async () => {
+  const { startRun, starts } = answering(lost(), lost(), lost(), "r1", lost(), lost());
+  const page = await withSetup({ startRun });
+  const start = async () => (void page.control.startRun(), settle());
+  await start();
+  for (const why of ["hidden", "idle", "unchecked"] as const) {
+    page.session.hide(why);
+    await page.pass(10 * MINUTE);
+    await page.session.open(); // Resume
+    await page.pass(20_000);
+    assert.equal(starts.length, 1, why);
+  }
+  await start();
+  assert.deepEqual(starts[1], starts[0]);
+
+  // Neither the key nor the project is where another person, or a reload, could find it.
+  assert.doesNotMatch(JSON.stringify([page.storage, page.told, page.asked]), new RegExp(`${starts[0].key}|${report.project.id}`));
+
+  const ends = [
+    () => page.session.heard({ mark: "b" }),
+    () => (page.says.push(problem(401, "Sign in first")), page.pass(MINUTE)),
+    () => page.control.reset(),
+  ];
+  for (const [i, end] of ends.entries()) {
+    const sent = starts.length;
+    await end();
+    assert.deepEqual(page.control.get(), { step: "start" });
+    await page.control.startRun();
+    if (page.why() !== "open") await page.session.open();
+    await page.control.readProject("An app"); // the same project, and the same inputs
+    assert.deepEqual([startToRepeat(at(page.control, "setup").setup), !!at(page.control, "setup").unsure], [undefined, false]);
+    assert.equal(starts.length, sent);
+    await start();
+    assert.equal(new Set(starts.map((s) => s.key)).size, i + 2);
+    if (page.control.get().step === "report") page.control.back();
+  }
+});
+
+test("the key goes out with a start and nothing else, and an answer without a run is no answer", async () => {
+  const real = globalThis.fetch;
+  const key = "0b0e7a52-6f0f-4c55-9d53-2f6a8f1f7a11";
+  const seen: [string, string | null, string][] = [];
+  let answer = () => Response.json({ id: "r9" }, { status: 202 });
+  globalThis.fetch = async (url, init) => {
+    seen.push([String(url), new Headers(init?.headers).get("idempotency-key"), String(init?.body)]);
+    return answer();
+  };
+  try {
+    const request = { project_id: "p1" } as StartRequest;
+    const { inputs } = report.decision;
+    assert.deepEqual(await startRun(request, key), { id: "r9" });
+    await Promise.all([getRun("r9"), decide("r9", inputs), getHints("r9", inputs, report.sizes, 0), createProject({ kind: "site", text: "x" })]);
+    assert.deepEqual(seen[0], ["/api/runs", key, '{"project_id":"p1"}']); // the key is in no body or address
+    assert.deepEqual(seen.slice(1).map(([, sent]) => sent), [null, null, null, null]);
+    assert.doesNotMatch(JSON.stringify(seen.slice(1)), new RegExp(key));
+    for (const body of ["{}", "null", '{"id":null}', '{"id":7}', '{"id":""}', '{"id":"a/b"}', "<p>", ""]) {
+      answer = () => new Response(body, { status: 200 });
+      const error: { status?: number } = await startRun(request, key).then(() => assert.fail(body), (e) => e);
+      assert.equal(error.status, undefined, body); // so the flow takes it as no clear answer
+    }
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test("a start that was sent before the page was hidden is not lost, sent twice or followed unseen", async () => {
   const accepted = Promise.withResolvers<Run>();
   let starts = 0;
@@ -1890,7 +2070,7 @@ test("every call says which sign-in it is for, and none leaves a hidden page", a
     assert.deepEqual(hints, { ...first, turn: Number(first.turn) + 1, hints: { sizes: report.sizes, page: 0 } });
     assert.match(String(first.tab), /^[0-9a-f-]{36}$/);
     // Of an accepted start only its id is kept.
-    assert.deepEqual(await startRun({} as StartRequest), { id: "r9" });
+    assert.deepEqual(await startRun({} as StartRequest, crypto.randomUUID()), { id: "r9" });
     seen.pop();
     page.control.write("a draft");
     page.session.hide("hidden");

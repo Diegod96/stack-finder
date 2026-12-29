@@ -3,7 +3,7 @@ import { admitCall, MARK, MOST_BODY, Refused, refusal } from "../../../gate.ts";
 // Passes a call on to the API, with nothing in it that the browser could have made up.
 async function pass(request: Request): Promise<Response> {
   try {
-    const { token, settings, path, mark } = admitCall(request);
+    const { token, settings, path, mark, startKey } = admitCall(request);
     const headers: Record<string, string> = {
       authorization: `Bearer ${settings.apiToken}`,
       "x-stack-user-token": token,
@@ -13,6 +13,7 @@ async function pass(request: Request): Promise<Response> {
       body = await readJson(request);
       headers.origin = settings.origin;
       headers["content-type"] = "application/json";
+      if (startKey) headers["idempotency-key"] = startKey;
     }
     const answer = await fetch(settings.api + path, {
       method: request.method,

@@ -29,7 +29,12 @@ export type Setup = {
   products: { state: "loading" } | { state: "failed"; why: string } | { state: "ready"; list: Product[] };
   /** Left out by the person, for each category. */
   skipped: string[];
+  /** Starts that got no clear answer. Kept only here, so they go when the setup goes, also on a reload. */
+  unanswered?: Start[];
 };
+
+/** One start that the person asked for, as it was sent. */
+export type Start = { key: string; request: StartRequest };
 
 export type Flow =
   | { step: "start"; error?: string }
@@ -65,7 +70,7 @@ export type FlowApi = {
   getSizes(projectId: string, category: Category, signal: AbortSignal): Promise<Size[]>;
   getCategories(signal: AbortSignal): Promise<Category[]>;
   getProducts(category: Category, signal: AbortSignal): Promise<Product[]>;
-  startRun(request: StartRequest, signal: AbortSignal): Promise<Pick<Run, "id">>;
+  startRun(request: StartRequest, key: string, signal: AbortSignal): Promise<Pick<Run, "id">>;
   getRun(id: string, signal: AbortSignal): Promise<Run>;
   getReport(id: string, signal: AbortSignal): Promise<Report>;
 };
@@ -140,6 +145,21 @@ function toRequest(setup: Setup): StartRequest {
     size: sizesFor(setup).find((s) => s.name === setup.size)!,
     product_ids: chosen(setup).map((p) => p.id),
   };
+}
+
+/** The same for the same inputs, in whatever order they come. */
+const inAnyOrder = (request: StartRequest) =>
+  JSON.stringify(request, (_, value) => {
+    if (Array.isArray(value)) return [...value].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+    return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort()) : value;
+  });
+
+/** The start without a clear answer that these very inputs were sent with. To ask for it again can never
+ *  begin a second run. With any other inputs it is another start, which can. */
+export function startToRepeat(setup: Setup): Start | undefined {
+  if (!setup.unanswered?.length) return undefined;
+  const now = inAnyOrder(toRequest(setup));
+  return setup.unanswered.find((start) => inAnyOrder(start.request) === now);
 }
 
 const words = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong.");
@@ -350,14 +370,18 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       if (flow.step !== "setup" || flow.starting) return;
       const { setup, unsure } = flow;
       if (!chosen(setup).length) return set({ ...flow, error: "Choose at least one tool to compare." });
+      const repeated = startToRepeat(setup);
+      const start = repeated ?? { key: crypto.randomUUID(), request: toRequest(setup) };
+      const others = setup.unanswered?.filter((other) => other !== start);
       const signal = begin();
       set({ step: "setup", setup, starting: true, unsure });
       try {
         // Sent once only. A run spends money, so it is never sent again without being asked.
-        const { id } = await api.startRun(toRequest(setup), signal);
+        const { id } = await api.startRun(start.request, start.key, signal);
         if (signal.aborted) return;
-        set({ step: "running", runId: id, setup, offline: false });
-        await follow(id, signal, setup);
+        const settled = { ...setup, unanswered: others };
+        set({ step: "running", runId: id, setup: settled, offline: false });
+        await follow(id, signal, settled);
       } catch (error) {
         if (signal.aborted) return;
         // Only a clear refusal means nothing started. A lost answer may hide a run that did.
@@ -367,11 +391,12 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         const refused = (status >= 400 && status < 500) || unsent || capacity;
         set({
           step: "setup",
-          setup,
+          setup: repeated || refused ? setup : { ...setup, unanswered: [...(others ?? []), start] },
           starting: false,
           // A refusal now says nothing about an earlier start that got no answer.
           unsure: unsure || !refused,
-          error: refused ? `The run did not start. ${words(error)}` : undefined,
+          // Nor about the run of the start that it was asked for again.
+          error: refused ? `${repeated ? "That try did not go through." : "The run did not start."} ${words(error)}` : undefined,
         });
       }
     },
@@ -395,7 +420,8 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         const all = before.sizes.find((s) => s.name === size.name);
         return { ...size, usage: { ...all?.usage, ...size.usage } };
       });
-      const unsure = flow.step === "running" && (!flow.run || flow.run.status === "running");
+      const isGoing = flow.step === "running" && (!flow.run || flow.run.status === "running");
+      const unsure = isGoing || Boolean(setup.unanswered?.length);
       begin();
       set({ step: "setup", setup, starting: false, unsure });
     },
