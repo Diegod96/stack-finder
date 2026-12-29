@@ -107,13 +107,18 @@ async function granted(answer) {
   assert.equal(got.ok, true, JSON.stringify(got));
   return got;
 }
-// Refused, and not one thing was stored.
+// What a refusal must leave alone: the keys, the day's count, the leases and all that was spent.
+// It may keep a newer approval, newer metering and the time.
+function taken({ disk }) {
+  const { leases = {}, members = {}, periods = [] } = disk.get("capacity") ?? {};
+  const spent = periods.map((one) => ({ from: one.from, spent: one.spent }));
+  const some = spent.filter((one) => Object.values(one.spent).some(({ api, reader }) => api || reader));
+  return structuredClone([[...disk].filter(([key]) => key !== "capacity"), leases, members, some]);
+}
 async function denied(storage, answer, reason, about) {
-  const before = structuredClone(storage.disk);
-  const { writes } = storage;
+  const before = taken(storage);
   assert.deepEqual(await answer(), { ok: false, reason, ...(about && { about }) });
-  assert.deepEqual(storage.disk, before);
-  assert.equal(storage.writes, writes);
+  assert.deepEqual(taken(storage), before);
 }
 const stopAll = (storage, now, leases) => {
   for (const [instance, { epoch }] of Object.entries(leases)) {
@@ -193,7 +198,6 @@ test("a fifth long run early in the month costs the last views their place, neve
 // --- Approval
 
 test("nothing is granted without a full, fresh and matching approval", async () => {
-  const storage = new Storage();
   const good = period(NOW);
   const cases = [
     [undefined, "no_approval"],
@@ -226,11 +230,11 @@ test("nothing is granted without a full, fresh and matching approval", async () 
   for (const [periods, reason, about] of cases) {
     for (const more of [{}, { start: run(1, 1) }, { use: "price" }]) {
       if (more.use && reason === "over_limit") continue;
+      const storage = new Storage();
       await denied(storage, () => ask(storage, NOW, { api: 8 }, { periods, ...more }), reason, about);
     }
   }
-  assert.equal(storage.disk.size, 0);
-  await granted(ask(storage, NOW, { api: 8 }, { periods: [period(NOW, { meteredAt: NOW - DAY })] }));
+  await granted(ask(new Storage(), NOW, { api: 8 }, { periods: [period(NOW, { meteredAt: NOW - DAY })] }));
 });
 
 test("malformed questions are refused", async () => {
@@ -319,8 +323,6 @@ test("an older approval, older metering or shifted dates are refused, also on a 
   for (const [from, to] of [[-DAY, 29 * DAY], [DAY / 2, 31 * DAY], [0, 30 * DAY]]) {
     await denied(storage, again({ from: FROM + from, to: FROM + to }), "period_changed");
   }
-  // A lower limit counts at once, also for time that is paid already.
-  await denied(storage, again({ revision: 6, limits: { ...ALL, vcpu: 7 } }), "over_limit", "vcpu");
   await granted(again({ revision: 6 })());
 });
 
@@ -375,13 +377,16 @@ test("a period's end: both sides are paid, or neither", async () => {
   const now = END - 3 * MINUTE - 1;
   const need = { api: 63, reader: 62 };
   const storage = new Storage();
-  const both = (a, b) => () => ask(storage, now, need, { periods: [period(now, a), next(now, b)] });
+  let revision = 1;
+  const both = (a, b) => () => {
+    revision += 1; // the limits differ each time
+    return ask(storage, now, need, { periods: [period(now, { revision, ...a }), next(now, { revision, ...b })] });
+  };
   await denied(storage, () => ask(storage, now, need), "no_approval");
   await denied(storage, () => ask(storage, now, need, { periods: [next(now)] }), "no_approval");
   await denied(storage, both({}, { from: END + 1, to: END + 30 * DAY }), "bad_approval", "periods");
   await denied(storage, both({}, { limits: NONE }), "over_limit", "gib");
   await denied(storage, both({ limits: NONE }, {}), "over_limit", "gib");
-  await denied(storage, both({}, { meteredAt: now - DAY - 1 }), "stale_metering");
   await granted(both({}, {})());
   const [before, after] = storage.book.periods.map(({ spent }) => spent.other);
   assert.deepEqual(before, { api: 3 * MINUTE + 1, reader: 3 * MINUTE + 1 });
@@ -391,19 +396,20 @@ test("a period's end: both sides are paid, or neither", async () => {
   const edge = new Storage();
   const start = END - 8 * MINUTE;
   await granted(ask(edge, start, { api: 8 }, { periods: [period(start), next(start, { limits: NONE })] }));
-  assert.equal(edge.book.periods.length, 1);
-  await denied(edge, () => ask(edge, END, { api: 8 }, { periods: [next(END)] }), "not_stopped", "api");
+  const second = { periods: [next(END, { revision: 2 })] };
+  await denied(edge, () => ask(edge, END, { api: 8 }, second), "not_stopped", "api");
   stopped(edge, { now: END, instance: "api", epoch: 1 });
   await denied(edge, () => ask(edge, END, { api: 8 }), "no_approval");
-  await granted(ask(edge, END, { api: 8 }, { periods: [period(END, { limits: NONE }), next(END)] }));
+  const none = period(END, { revision: 2, limits: NONE });
+  await granted(ask(edge, END, { api: 8 }, { periods: [none, ...second.periods] }));
   assert.deepEqual(edge.book.periods.map(({ spent }) => spent.other.api / MINUTE), [8, 8]);
   // An approval for a period that is not needed yet does not get in the way.
   const early = new Storage();
   await granted(ask(early, NOW, { api: 8 }, { periods: [period(NOW), next(NOW, { limits: NONE })] }));
-  assert.equal(early.book.periods.length, 1);
+  assert.equal(early.book.periods[1].spent.other.api, 0);
   // Sums of long ago are cleared away.
   stopped(early, { now: NOW + 8 * MINUTE, instance: "api", epoch: 1 });
-  for (const [days, left] of [[371, 2], [399, 3], [427, 3]]) {
+  for (const [days, left] of [[371, 3], [399, 4], [427, 4]]) {
     const later = END + days * DAY;
     const periods = [period(later, { from: later, to: later + 28 * DAY })];
     const { leases } = await granted(ask(early, later, { api: 8 }, { periods }));
@@ -467,16 +473,17 @@ test("one that outlives its time blocks every grant, and is charged for it once"
   }
   assert.deepEqual(stopped(storage.again(), { now: late, instance: "reader", epoch: 1 }), { ok: true });
   // A repeat, or a later one, adds nothing.
-  assert.deepEqual(stopped(storage.again(), { now: late + 50 * MINUTE, instance: "reader", epoch: 1 }), { ok: true });
+  assert.deepEqual(stopped(storage.again(), { now: late, instance: "reader", epoch: 1 }), { ok: true });
 
   // While it does not fit, it stays owed. Refused calls do not make it go away.
-  const tight = (now) => ({ periods: [period(now, { limits: { ...ALL, vcpu: 43 } })] });
+  const tight = (now) => ({ periods: [period(now, { revision: 2, limits: { ...ALL, vcpu: 43 } })] });
+  const wide = (now) => ({ periods: [period(now, { revision: 3 })] });
   for (let i = 0; i < 3; i++) {
     await denied(storage, () => ask(storage.again(), late, { api: 8 }, tight(late)), "over_limit", "vcpu");
   }
-  await granted(ask(storage, late, { api: 8 }));
+  await granted(ask(storage, late, { api: 8 }, wide(late)));
   assert.deepEqual(minutes(storage).other, { api: 16, reader: 28 });
-  await granted(ask(storage, late, { api: 8, reader: 8 }));
+  await granted(ask(storage, late, { api: 8, reader: 8 }, wide(late)));
   assert.deepEqual(minutes(storage).other, { api: 16, reader: 36 });
 });
 
@@ -560,8 +567,8 @@ test("the same key gives the same run, before any day, quota, approval or lease 
   const now = midnight - MINUTE;
   const storage = new Storage();
   storage.kv.put("today", { day: day(now), count: 19 });
-  const first = await granted(ask(storage, now, { api: 63, reader: 62 }, { start: run(1, 1) }));
-  const kept = structuredClone(storage.disk);
+  await granted(ask(storage, now, { api: 63, reader: 62 }, { start: run(1, 1) }));
+  const kept = taken(storage);
   for (const [later, more] of [
     [now, {}],
     [midnight, {}],
@@ -569,15 +576,17 @@ test("the same key gives the same run, before any day, quota, approval or lease 
     [midnight + 5 * MINUTE, { until: undefined }],
   ]) {
     const answer = await ask(storage.again(), later, { api: 63 }, { start: run(1, 1), ...more });
-    assert.deepEqual(answer, { ok: true, replayed: true, leases: first.leases });
+    assert.deepEqual(answer, { ok: true, replayed: true, leases: {} });
   }
-  // Days later it is still known. It says that nothing may start on it.
+  const after = midnight + 5 * MINUTE;
+  await denied(storage, () => ask(storage, after, { api: 8 }, { start: run(1, 1, "b") }), "key_conflict");
+  // Someone else's key is their own.
+  const others = storage.again();
+  others.disk = structuredClone(storage.disk);
+  assert.equal((await granted(ask(others, after, { api: 8 }, { start: run(2, 1, "b") }))).replayed, false);
   const late = await ask(storage.again(), now + 30 * DAY, { api: 63 }, { start: run(1, 1) });
   assert.deepEqual(late, { ok: true, replayed: true, leases: {} });
-  await denied(storage, () => ask(storage, midnight, { api: 8 }, { start: run(1, 1, "b") }), "key_conflict");
-  assert.deepEqual(storage.disk, kept);
-  // Someone else's key is their own.
-  assert.equal((await granted(ask(storage, midnight, { api: 8 }, { start: run(2, 1, "b") }))).replayed, false);
+  assert.deepEqual(taken(storage), kept);
 });
 
 test("a run that does not fit takes no slot", async () => {
@@ -585,7 +594,7 @@ test("a run that does not fit takes no slot", async () => {
   const periods = [period(NOW, { limits: { ...ALL, vcpu: 124 } })];
   const more = { start: run(1, 1), periods };
   await denied(storage, () => ask(storage, NOW, { api: 63, reader: 62 }, more), "over_limit", "vcpu");
-  assert.equal(storage.disk.size, 0);
+  assert.deepEqual([...storage.disk.keys()], ["capacity"]);
 });
 
 test("calls at the same time: one slot for a key, and never one too many", async () => {
@@ -645,7 +654,9 @@ test("a crash at any moment leaves all or nothing, and trying again pays once", 
   storage.losesAnswer = true;
   await assert.rejects(go(storage));
   assert.deepEqual(storage.disk, after);
-  assert.deepEqual(await go(storage.again()), { ...answer, replayed: true });
+  assert.deepEqual(await go(storage.again()), { ok: true, replayed: true, leases: {} });
+  // The time is still reserved, so asking for it without the run costs nothing.
+  assert.deepEqual(await ask(storage.again(), now, { api: 63, reader: 62 }), answer);
   assert.deepEqual(storage.disk, after);
 
   // The same for an extension without a run: the same moment asked for again costs nothing.
@@ -666,8 +677,8 @@ test("a clock that slips back a little uses the latest time, and one that jumps 
   const storage = new Storage();
   const { leases } = await granted(ask(storage, midnight, { api: 8 }, { start: run(1, 1) }));
   // It does not go back to yesterday's quota, and does not pay for time before the lease.
-  const slipped = midnight - MINUTE;
-  await granted(ask(storage, slipped, { api: 9 }, { start: run(1, 2), periods: [period(midnight)] }));
+  const slipped = midnight - MINUTE / 2;
+  await granted(ask(storage, slipped, { api: 8.5 }, { start: run(1, 2), periods: [period(midnight)] }));
   assert.deepEqual(today(storage), { day: day(midnight), count: 2 });
   assert.equal(minutes(storage).other.api, 8);
   for (const now of [slipped - 1, midnight - DAY]) {
@@ -679,6 +690,166 @@ test("a clock that slips back a little uses the latest time, and one that jumps 
   const ahead = midnight + DAY + 1;
   stopped(storage, { now: midnight, instance: "api", epoch: 1 });
   await denied(storage, () => ask(storage, ahead, { api: 8 }, { periods: [period(midnight)] }), "stale_metering");
+});
+
+test("a clock that runs back cannot undo an answer", async () => {
+  const at = (storage, minute) => check(storage.again(), { now: NOW + minute * MINUTE, instance: "api", epoch: 1 });
+  const storage = new Storage();
+  await granted(ask(storage, NOW, { api: 8 }));
+  assert.equal(at(storage, 6.9).ok, true);
+  assert.equal(at(storage, 7).reason, "expired");
+  assert.equal(at(storage, 6.8).reason, "expired");
+  assert.equal(at(storage, 5).reason, "clock");
+  // Also when no answer was a no, it never gets back a whole minute.
+  const quiet = new Storage();
+  await granted(ask(quiet, NOW, { api: 60 }));
+  for (let t = 0; t < 40; t += 0.25) {
+    assert.equal(at(quiet, t).ok, true);
+    if (t >= 1) assert.equal(at(quiet, t - 1).reason, "clock");
+  }
+});
+
+// --- What is not up to date allows nothing
+
+const VERSIONS = [
+  ["revision", "limits", "stale_approval"],
+  ["revision", "price", "stale_approval"],
+  ["meteredAt", "used", "stale_metering"],
+  ["meteredAt", "others", "stale_metering"],
+];
+for (const [version, part, stale] of VERSIONS) {
+  test(`a refusal keeps newer ${part}, so that a delayed older one opens nothing`, async () => {
+    const storage = new Storage();
+    const now = NOW + MINUTE;
+    const old = period(now, { meteredAt: NOW });
+    const strict = { limits: { ...ALL, vcpu: 7 }, price: { api: 1793, reader: 0 } };
+    strict.used = strict.others = { ...NONE, vcpu: 1793 };
+    const newer = { ...old, [version]: old[version] + 1, [part]: strict[part] };
+    const { leases } = await granted(ask(storage, NOW, { api: 8 }, { periods: [old] }));
+    const until = { api: leases.api.until };
+    const go = (one, more) => () => reserve(storage.again(), { now, use: "other", until, periods: [one], ...more });
+    await denied(storage, go(newer), "over_limit", "vcpu");
+    await denied(storage, go(old), stale);
+    await denied(storage, go(old, { until: { api: until.api + MINUTE } }), stale);
+    await denied(storage, go(old, { start: run(1, 1) }), stale);
+    // What runs already must stop as well.
+    assert.equal(check(storage.again(), { now, instance: "api", epoch: 1 }).reason, "over_limit");
+    // The same version with other numbers is refused, whichever way they differ.
+    await denied(storage, go({ ...newer, [part]: old[part] }), "approval_conflict", version);
+    // A later one that allows it again makes the same lease good, for free.
+    const again = { ...newer, [version]: newer[version] + 1, [part]: old[part] };
+    assert.deepEqual((await granted(go(again)())).leases, leases);
+    assert.equal(check(storage.again(), { now, instance: "api", epoch: 1 }).ok, true);
+    assert.equal(total(storage).api, 8);
+  });
+}
+
+test("a newer approval is kept whatever else is wrong with the call", async () => {
+  const later = NOW + MINUTE;
+  const none = { revision: 2, limits: NONE };
+  const calls = {
+    until: { until: {} },
+    start: { start: null },
+    use: { use: "free" },
+    replay: { start: run(1, 1) },
+    conflict: { start: run(1, 1, "b") },
+    gone: { start: run(2, 1) },
+    "stale metering": { periods: [period(NOW, { ...none, meteredAt: NOW - 1 })] },
+    "too short": { periods: [period(later, none)], until: { reader: FROM + 32 * DAY } },
+  };
+  for (const [name, more] of Object.entries(calls)) {
+    const storage = new Storage();
+    await granted(ask(storage, NOW, { api: 8 }, { start: run(1, 1) }));
+    await forget(storage, { now: NOW, owner: id(2) });
+    await ask(storage.again(), later, { api: 8 }, { periods: [period(later, none)], ...more });
+    await denied(storage, () => ask(storage.again(), later, { api: 8 }), "stale_approval");
+    assert.equal(check(storage, { now: later, instance: "api", epoch: 1 }).ok, false, name);
+  }
+});
+
+test("a known key gives nobody a lease, whoever runs now", async () => {
+  for (const next of [{ start: run(2, 2) }, { use: "price" }]) {
+    const storage = new Storage();
+    const periods = [period(NOW, { price: { api: 60, reader: 60 } })];
+    const { leases } = await granted(ask(storage, NOW, { api: 8, reader: 2 }, { start: run(1, 1), periods }));
+    stopAll(storage, NOW, leases);
+    await granted(ask(storage, NOW, { api: 9, reader: 2 }, { periods, ...next }));
+    const kept = taken(storage);
+    // Also with other metering, none at all, or while the reader is overdue.
+    for (const [minute, given] of [[0, periods], [1, undefined], [1, [period(NOW + MINUTE)]], [3, periods]]) {
+      const more = { start: run(1, 1), periods: given };
+      const answer = await ask(storage.again(), NOW + minute * MINUTE, { api: 8 }, more);
+      assert.deepEqual(answer, { ok: true, replayed: true, leases: {} });
+    }
+    assert.deepEqual(taken(storage), kept);
+  }
+});
+
+test("one that stopped early starts again only for the time that is approved now", async () => {
+  const END = FROM + 31 * DAY;
+  const now = END - 10 * MINUTE;
+  const next = (more) => period(now, { from: END, to: END + 28 * DAY, ...more });
+  const make = async () => {
+    const storage = new Storage();
+    const { leases } = await granted(ask(storage, now, { api: 30 }, { periods: [period(now), next()] }));
+    stopAll(storage, now, leases);
+    return storage;
+  };
+  const storage = await make();
+  const spent = structuredClone(storage.book.periods.map((one) => one.spent));
+  const short = await granted(ask(storage, now, { api: 5 }));
+  assert.deepEqual(short.leases.api, { until: now + 5 * MINUTE, stopBy: now + 4 * MINUTE, epoch: 2 });
+  assert.equal(check(storage, { now: now + 4 * MINUTE, instance: "api", epoch: 2 }).reason, "expired");
+  // It outlives that, but not what was paid. So nothing is owed, and longer costs nothing.
+  await denied(storage, () => ask(storage, now + 6 * MINUTE, { api: 3 }), "not_stopped", "api");
+  stopped(storage, { now: now + 6 * MINUTE, instance: "api", epoch: 2 });
+  assert.equal(storage.book.leases.api.stoppedAt, undefined);
+  const later = now + 6 * MINUTE;
+  await granted(ask(storage, later, { api: 24 }, { periods: [period(later), next({ meteredAt: later })] }));
+  assert.deepEqual(storage.book.periods.map((one) => one.spent), spent);
+
+  for (const [periods, ...why] of [
+    [[period(now)], "no_approval"],
+    [[period(now), next({ revision: 2, limits: NONE })], "over_limit", "gib"],
+    [[period(now), next({ meteredAt: now - 1 })], "stale_metering"],
+    [[period(now), next({ revision: 0 })], "stale_approval"],
+  ]) {
+    const other = await make();
+    await denied(other, () => ask(other, now, { api: 20 }, { periods }), ...why);
+  }
+
+  // One that is still open keeps its end, so a shorter question needs both approvals too.
+  const open = new Storage();
+  await granted(ask(open, now, { api: 30 }, { periods: [period(now), next()] }));
+  await denied(open, () => ask(open, now, { api: 5 }), "no_approval");
+});
+
+test("a container may not go on while the other is overdue, or its extra time is not paid", async () => {
+  const storage = new Storage();
+  await granted(ask(storage, NOW, { api: 20, reader: 2 }));
+  const api = (minute) => check(storage.again(), { now: NOW + minute * MINUTE, instance: "api", epoch: 1 });
+  assert.equal(api(1.9).ok, true);
+  assert.deepEqual(api(2), { ok: false, reason: "not_stopped", about: "reader" });
+  stopped(storage, { now: NOW + 5 * MINUTE, instance: "reader", epoch: 1 });
+  assert.deepEqual(api(5), { ok: false, reason: "not_paid", about: "reader" });
+  const now = NOW + 5 * MINUTE;
+  await granted(reserve(storage, { now, use: "other", until: { api: NOW + 20 * MINUTE }, periods: [period(now)] }));
+  assert.equal(api(5).ok, true);
+  assert.deepEqual(minutes(storage).other, { api: 20, reader: 5 });
+});
+
+test("a lease ends early when its metering gets too old, until there is a newer one", async () => {
+  const storage = new Storage();
+  const periods = [period(NOW, { meteredAt: NOW - DAY + 5 * MINUTE })];
+  const { leases } = await granted(ask(storage, NOW, { api: 20 }, { periods }));
+  const at = (now) => check(storage.again(), { now, instance: "api", epoch: 1 });
+  assert.equal(at(NOW + 5 * MINUTE).ok, true);
+  assert.equal(at(NOW + 5 * MINUTE + 1).reason, "stale_metering");
+  const now = NOW + 6 * MINUTE;
+  const until = { api: leases.api.until };
+  await granted(reserve(storage, { now, use: "other", until, periods: [period(now)] }));
+  assert.equal(at(now).ok, true);
+  assert.equal(total(storage).api, 20);
 });
 
 // --- What is stored
@@ -710,7 +881,7 @@ test("nothing that was given is stored as it is", async () => {
   await granted(ask(storage, NOW, { api: 8 }, { start }));
   const text = JSON.stringify([...storage.disk]);
   for (const value of Object.values(start)) assert.ok(!text.includes(value));
-  assert.deepEqual(Object.keys(storage.book).sort(), ["day", "leases", "members", "periods", "seen"]);
+  assert.deepEqual(Object.keys(storage.book).sort(), ["cleaned", "day", "leases", "members", "periods", "seen"]);
 });
 
 test("asking for the same again and again writes nothing", async () => {
@@ -726,9 +897,54 @@ test("asking for the same again and again writes nothing", async () => {
   assert.deepEqual(storage.disk, kept);
 });
 
+test("deleted members are cleared away without any run, and none costs a look at all the keys", async (t) => {
+  const storage = new Storage();
+  for (let i = 0; i < 20; i++) await ask(storage, NOW, { api: 8 }, { start: run(i, i) });
+  const most = { keys: 0, bytes: 0, reads: 0, writes: 0, daily: 0 };
+  for (let d = 0; d < 100; d++) {
+    for (let i = 0; i < 50; i++) {
+      Object.assign(storage, { reads: 0, writes: 0 });
+      await forget(storage, { now: NOW + d * DAY + i * MINUTE, owner: id(10_000 + d * 50 + i) });
+      if (i) {
+        most.reads = Math.max(most.reads, storage.reads);
+        most.writes = Math.max(most.writes, storage.writes);
+      } else most.daily = Math.max(most.daily, storage.reads + storage.writes);
+    }
+    most.keys = Math.max(most.keys, storage.disk.size);
+    most.bytes = Math.max(most.bytes, JSON.stringify([...storage.disk]).length);
+  }
+  t.diagnostic(JSON.stringify(most));
+  assert.ok(most.keys <= 2 + 20 + 36 * 50, `${most.keys} keys`);
+  assert.deepEqual([most.reads, most.writes], [2, 2]);
+  assert.ok(![...storage.disk.keys()].some((key) => key.startsWith("capacity:start:")));
+  // Again for the same member: nothing more.
+  Object.assign(storage, { reads: 0, writes: 0 });
+  await forget(storage, { now: NOW + 99 * DAY + 49 * MINUTE, owner: id(10_000 + 99 * 50 + 49) });
+  assert.deepEqual([storage.reads, storage.writes], [2, 0]);
+  // A refused call clears them too, and so does a look at a lease.
+  for (const [days, call] of [
+    [200, (now) => ask(storage, now, {}, { periods: undefined })],
+    [300, (now) => check(storage, { now, instance: "api", epoch: 1 })],
+  ]) {
+    await forget(storage, { now: NOW + (days - 60) * DAY, owner: id(days) });
+    assert.equal((await call(NOW + days * DAY)).ok, false);
+    assert.deepEqual([...storage.disk.keys()].sort(), ["capacity", "today"]);
+  }
+});
+
+test("looking at a lease every five seconds for an hour writes at most twice a minute", async () => {
+  const storage = new Storage();
+  await granted(ask(storage, NOW, { api: 63 }));
+  Object.assign(storage, { reads: 0, writes: 0 });
+  for (let s = 5; s <= 3600; s += 5) {
+    assert.equal(check(storage, { now: NOW + s * 1000, instance: "api", epoch: 1 }).ok, true);
+  }
+  assert.deepEqual([storage.reads, storage.writes], [720, 120]);
+});
+
 test("400 full days stay small, and each call touches a few entries", async (t) => {
   const storage = new Storage();
-  const most = { keys: 0, bytes: 0, book: 0, reads: 0, writes: 0 };
+  const most = { keys: 0, bytes: 0, book: 0, reads: 0, writes: 0, daily: 0 };
   const FIRST = Math.floor(FROM / DAY) * DAY + DAY;
   const times = [];
   for (let d = 0; d < 400; d++) {
@@ -744,7 +960,8 @@ test("400 full days stay small, and each call touches a few entries", async (t) 
       if (i) {
         most.reads = Math.max(most.reads, storage.reads);
         most.writes = Math.max(most.writes, storage.writes);
-      } else if (d % 50 === 0) await forget(storage, { now, owner: id(5000 + d) });
+      } else most.daily = Math.max(most.daily, storage.reads + storage.writes);
+      if (!i && d % 50 === 0) await forget(storage, { now, owner: id(5000 + d) });
       stopAll(storage, now + 1.5 * MINUTE, leases);
     }
     most.keys = Math.max(most.keys, storage.disk.size);

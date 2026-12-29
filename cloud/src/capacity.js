@@ -5,7 +5,8 @@
 // never from a request. Without an approval that says otherwise, everything is refused.
 //
 // Each change is one synchronous transaction, so calls cannot get between each other, and a crash
-// leaves all of it or none. Time that was reserved is never given back.
+// leaves all of it or none. Time that was reserved is never given back. A refusal spends nothing, but
+// it does keep what makes us stricter: a newer approval, newer metering and the latest time.
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -14,7 +15,9 @@ const RUNS_PER_DAY = 20; // for everyone together, and in the same counter as wo
 const RUNS_PER_MEMBER = 2; // a day
 const MOST_AHEAD = 63 * MINUTE; // what one call may reserve: a run of an hour, with its start and end
 const STOP_BEFORE = MINUTE; // stopping takes time too, and that time must already be paid for
-const CLOCK_SLIP = MINUTE; // a clock may run back this much. We then use the latest time we saw
+// A clock may run back this much, and then we use the latest time we stored. That one is at most as
+// much behind the latest time we saw, so together a clock never gets back a whole minute.
+const CLOCK_SLIP = MINUTE / 2;
 const METERING_LASTS = DAY;
 const KEEP_STARTS = 35 * DAY; // after this only the API still knows a start key or a deleted member
 const KEEP_PERIODS = 400 * DAY;
@@ -33,44 +36,44 @@ for (const size of Object.values(SIZES)) {
 const MOST = { gib: 3600, vcpu: 1800, gb: 12_000, cost: 30_000_000 };
 
 const BOOK = "capacity"; // the times, the periods and today's members
-const START = "capacity:start:"; // one for each start key
+const START = "capacity:start:"; // one for each start key, sorted by member
 const GONE = "capacity:gone:"; // one for each deleted member
 
 // Reserves time before a container starts or stays awake longer, and with `start` also one of the
-// day's runs. All of it or nothing.
+// day's runs. All of it or nothing. Asking again for time that is reserved already costs nothing, and
+// is the way to go on under a newer approval.
 //
 //   until    { api, reader }: when each must be gone, with starting, idling and stopping included.
-//            Leave out the one that is not needed. Time that is already reserved costs nothing more.
+//            Leave out the one that is not needed.
 //   use      "price" for the daily job, which has its own share. "other" for everything else.
 //   periods  the approvals for the billing periods that the time falls in, one or two:
-//            { from, to, revision, meteredAt, rates, limits, used, others, price }
-//            `limits` is for this account. `used` is what this project used and is not counted here,
-//            `others` is what anything else used or may still use. All three as { gib, vcpu, gb, cost }.
-//            `price` is the share of the daily job, as minutes of { api, reader }.
-//   start    { owner, key, digest } of a run that the API has allowed. The same key again gives the
-//            same run, takes nothing and reserves nothing. No lease in the answer means: do not start.
+//            { from, to, revision, limits, price, meteredAt, used, others, rates }
+//            `limits` is for this account and `price` the share of the daily job, as minutes of
+//            { api, reader }. Neither may change without a higher `revision`.
+//            `used` is what this project used and is not counted here, `others` is what anything else
+//            used or may still use. Neither may change without a later `meteredAt`.
+//            `limits`, `used` and `others` are { gib, vcpu, gb, cost }.
+//   start    { owner, key, digest } of a run that the API has allowed. The same key again says
+//            `replayed`, takes nothing and allows nothing: to start a container, ask without `start`.
 export async function reserve(storage, { now, use, until, periods, start }) {
-  if (start !== undefined && !(isStart(start) && use === "other")) return no("invalid", "start");
+  const isWrong = start !== undefined && !(isStart(start) && use === "other");
+  if (isWrong) start = undefined;
   // Only hashes are stored. Ids and keys are random, so without the list of members they say nothing.
   const owner = start && (await hash(start.owner));
-  const key = start && START + (await hash(start.owner, start.key));
+  const key = start && `${START}${owner}:${await hash(start.key)}`;
   const digest = start && (await hash(start.owner, start.key, start.digest));
 
-  return storage.transactionSync(() => {
-    const { kv } = storage;
-    const book = open(kv);
-    const time = timeOf(book, now);
-    if (!time) return no("clock");
+  return change(storage, now, (kv, stored, time) => {
+    const problem = learn(stored, periods, time);
+    if (isWrong) return no("invalid", "start");
     if (start) {
       if (kv.get(GONE + owner)) return no("owner_gone");
       const known = kv.get(key);
-      if (known) {
-        if (known.digest !== digest) return no("key_conflict");
-        return { ok: true, replayed: true, leases: usable(book, time) };
-      }
+      if (known && known.digest !== digest) return no("key_conflict");
+      if (known) return { ok: true, replayed: true, leases: {} };
     }
+    if (problem) return problem;
 
-    // Is it a fair question, and is it approved?
     if (!["price", "other"].includes(use)) return no("invalid", "use");
     const names = isObject(until) ? Object.keys(until) : [];
     const isTime = (name) =>
@@ -79,27 +82,36 @@ export async function reserve(storage, { now, use, until, periods, start }) {
       until[name] > time + STOP_BEFORE &&
       until[name] <= time + MOST_AHEAD;
     if (!names.length || !names.every(isTime)) return no("invalid", "until");
-    const problem = badPeriods(book, periods, time);
-    if (problem) return problem;
-    const last = Math.max(...names.map((name) => until[name]));
-    const needed = periods.filter(({ from, to }) => from < last && time < to);
-    // Two of them always touch, so nothing between these moments is left out.
-    if (!needed.length || needed[0].from > time || needed.at(-1).to < last) return no("no_approval");
-    // One that outlived its time may still run, and nobody knows for how long.
-    for (const [name, lease] of Object.entries(book.leases)) {
-      if (lease.open && time >= lease.until) return no("not_stopped", name);
-    }
 
-    // The run. `book` is a copy, so until the end nothing is stored.
-    const before = JSON.stringify(book);
-    const day = new Date(time).toISOString().slice(0, 10);
-    const isNewDay = book.day !== day;
+    // From here on we work on a copy, and a refusal throws it away.
+    const book = structuredClone(stored);
+    for (const name of names) book.leases[name] ??= { epoch: 0, until: 0, paid: 0, open: false };
+    // One that is still open keeps its later end, so that end must be approved as well.
+    const ends = names.map((name) => {
+      const lease = book.leases[name];
+      return lease.open ? Math.max(lease.until, until[name]) : until[name];
+    });
+    const last = Math.max(...ends);
+    if (!covering(periods, time, last)) return no("no_approval");
+    const needed = covering(book.periods, time, last);
+
+    for (const [name, lease] of Object.entries(book.leases)) {
+      if (!lease.stoppedAt) continue;
+      // It ran on after its time. What fell between known periods goes to the current one.
+      const lost = charge(book, name, "other", lease.paid, lease.stoppedAt);
+      needed.find(({ from }) => from <= time).spent.other[name] += lost;
+      delete lease.stoppedAt;
+    }
+    const loose = exposed(book, time);
+    if (loose) return loose;
+
     let count;
+    const day = new Date(time).toISOString().slice(0, 10);
     if (start) {
       const today = kv.get("today");
       if (today !== undefined && !isToday(today)) return no("bad_state", "today");
       if (today?.day > day) return no("clock");
-      if (isNewDay) Object.assign(book, { day, members: {} });
+      if (book.day !== day) Object.assign(book, { day, members: {} });
       count = today?.day === day ? today.count : 0;
       if (count >= RUNS_PER_DAY) return no("day_limit");
       const own = book.members[owner] ?? 0;
@@ -107,79 +119,52 @@ export async function reserve(storage, { now, use, until, periods, start }) {
       book.members[owner] = own + 1;
     }
 
-    // The time.
-    for (const { from, to, revision, meteredAt } of needed) {
-      let period = book.periods.find((one) => one.from === from);
-      if (!period) {
-        period = { from, to, spent: { price: { api: 0, reader: 0 }, other: { api: 0, reader: 0 } } };
-        book.periods.push(period);
-      }
-      Object.assign(period, { revision, meteredAt });
-    }
-    const spentIn = ({ from }) => book.periods.find((one) => one.from === from).spent;
-    for (const [name, lease] of Object.entries(book.leases)) {
-      if (!lease.stoppedAt) continue;
-      // It ran on after its time. That is charged here. What fell between known periods goes to this one.
-      const lost = charge(book, name, "other", lease.until, lease.stoppedAt);
-      spentIn(needed[0]).other[name] += lost;
-      delete lease.stoppedAt;
-    }
-    for (const name of names) {
-      const lease = (book.leases[name] ??= { epoch: 0, until: 0, open: false });
-      if (lease.open && until[name] <= lease.until) continue;
-      charge(book, name, use, Math.max(time, lease.until), until[name]);
-      lease.until = Math.max(lease.until, until[name]);
-      lease.open = true;
-      lease.epoch += 1;
-    }
-    for (const approval of needed) {
-      const over = tooMuch(spentIn(approval), approval, use);
-      if (over) return over;
-    }
+    names.forEach((name, i) => {
+      const lease = book.leases[name];
+      if (lease.open && ends[i] === lease.until) return;
+      charge(book, name, use, Math.max(time, lease.paid), ends[i]);
+      // A stopped one that starts again may have paid for longer than it is now allowed to run.
+      const paid = Math.max(lease.paid, ends[i]);
+      Object.assign(lease, { epoch: lease.epoch + 1, until: ends[i], paid, open: true, use });
+    });
+    const over = unfunded(needed, time, use);
+    if (over) return over;
 
     if (start) {
       kv.put("today", { day, count: count + 1 });
-      kv.put(key, { owner, digest, at: time });
-      if (isNewDay) prune(kv, time);
+      kv.put(key, { digest, at: time });
     }
-    if (JSON.stringify(book) !== before) save(kv, book, time);
-    const leases = usable(book, time);
-    return {
-      ok: true,
-      replayed: false,
-      leases: Object.fromEntries(names.map((name) => [name, leases[name]])),
-    };
+    Object.assign(stored, book);
+    const leases = Object.fromEntries(names.map((name) => [name, deadline(book.leases[name])]));
+    return { ok: true, replayed: false, leases };
   });
 }
 
 // May this container start, or go on, right now? Ask just before, with the epoch from the lease.
-// It must be gone by `until`, so begin to stop it at `stopBy`.
+// It must be gone by `until`, so begin to stop it at `stopBy`, or at once when the answer is no.
 export function check(storage, { now, instance, epoch }) {
-  const book = open(storage.kv);
-  const time = timeOf(book, now);
-  if (!time) return no("clock");
-  const lease = Object.hasOwn(SIZES, instance) ? book.leases[instance] : undefined;
-  if (!lease) return no("no_lease");
-  if (lease.epoch !== epoch) return no("old_epoch");
-  if (!lease.open) return no("stopped");
-  const live = usable(book, time)[instance];
-  return live ? { ok: true, ...live } : no("expired");
+  return change(storage, now, (kv, book, time) => {
+    const lease = leaseOf(book, instance);
+    if (!lease) return no("no_lease");
+    if (lease.epoch !== epoch) return no("old_epoch");
+    if (!lease.open) return no("stopped");
+    if (time >= lease.until - STOP_BEFORE) return no("expired");
+    const needed = covering(book.periods, time, lease.until);
+    const refusal = exposed(book, time) ?? (needed ? unfunded(needed, time, lease.use) : no("no_approval"));
+    return refusal ?? { ok: true, ...deadline(lease) };
+  });
 }
 
 // The container is certainly gone. Only say so when it is. Until then its time runs on, and once
 // that is over nothing more is granted. An answer that belongs to an older lease changes nothing.
 export function stopped(storage, { now, instance, epoch }) {
-  return storage.transactionSync(() => {
-    const book = open(storage.kv);
-    const time = timeOf(book, now);
-    if (!time) return no("clock");
-    const lease = Object.hasOwn(SIZES, instance) ? book.leases[instance] : undefined;
+  return change(storage, now, (kv, book, time) => {
+    const lease = leaseOf(book, instance);
     if (!lease) return no("no_lease");
     if (lease.epoch !== epoch) return no("old_epoch");
     if (lease.open) {
       lease.open = false;
-      if (time > lease.until) lease.stoppedAt = time; // the next grant pays for this
-      save(storage.kv, book, time);
+      if (time > lease.paid) lease.stoppedAt = time; // the next grant pays for this
     }
     return { ok: true };
   });
@@ -190,18 +175,11 @@ export function stopped(storage, { now, instance, epoch }) {
 export async function forget(storage, { now, owner }) {
   if (!isId(owner)) return no("invalid", "owner");
   const who = await hash(owner);
-  return storage.transactionSync(() => {
-    const { kv } = storage;
-    const book = open(kv);
-    const time = timeOf(book, now);
-    if (!time) return no("clock");
-    if (!kv.get(GONE + who)) kv.put(GONE + who, { at: time });
-    for (const [key, known] of [...kv.list({ prefix: START })]) {
-      if (known.owner === who) kv.delete(key);
-    }
-    if (book.members[who]) {
+  return change(storage, now, (kv, book, time) => {
+    if (!kv.get(GONE + who)) {
+      kv.put(GONE + who, { at: time });
+      for (const [key] of [...kv.list({ prefix: `${START}${who}:` })]) kv.delete(key);
       delete book.members[who];
-      save(kv, book, time);
     }
     return { ok: true };
   });
@@ -212,6 +190,8 @@ const isObject = (value) => typeof value === "object" && value !== null && !Arra
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const isId = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const hasAll = (value, names) => isObject(value) && names.every((name) => isCount(value[name]));
+const leaseOf = (book, name) => (Object.hasOwn(SIZES, name) ? book.leases[name] : undefined);
+const deadline = ({ until, epoch }) => ({ until, stopBy: until - STOP_BEFORE, epoch });
 
 // A key must be long enough that nobody makes the same one twice.
 function isStart(start) {
@@ -223,17 +203,30 @@ function isToday(today) {
   return isObject(today) && /^\d{4}-\d\d-\d\d$/.test(today.day) && isCount(today.count);
 }
 
-function open(kv) {
-  return kv.get(BOOK) ?? { seen: 0, leases: {}, periods: [], day: "", members: {} };
+// Every call goes through here. The book is stored when it changed. The time is stored with it, with
+// every refusal, and when it moved enough, so that a clock that runs back cannot undo an answer.
+function change(storage, now, work) {
+  return storage.transactionSync(() => {
+    const { kv } = storage;
+    const book = kv.get(BOOK) ?? { seen: 0, cleaned: 0, leases: {}, periods: [], day: "", members: {} };
+    if (!isCount(now) || now < book.seen - CLOCK_SLIP || now >= Date.UTC(9999, 0)) return no("clock");
+    const time = Math.max(now, book.seen);
+    const before = JSON.stringify(book);
+    if (time - book.cleaned >= DAY) clean(kv, book, time);
+    const answer = work(kv, book, time);
+    const moved = time - book.seen;
+    if (JSON.stringify(book) !== before || moved >= CLOCK_SLIP || (moved && !answer.ok)) {
+      kv.put(BOOK, { ...book, seen: time });
+    }
+    return answer;
+  });
 }
 
-function save(kv, book, time) {
-  book.seen = time;
+// Once a day, whoever calls and whatever the answer is.
+// ponytail: reads every key of the last 35 days. Sort them by day if there are ever many thousands.
+function clean(kv, book, time) {
+  book.cleaned = time;
   book.periods = book.periods.filter(({ to }) => to > time - KEEP_PERIODS);
-  kv.put(BOOK, book);
-}
-
-function prune(kv, time) {
   for (const prefix of [START, GONE]) {
     for (const [key, { at }] of [...kv.list({ prefix })]) {
       if (at < time - KEEP_STARTS) kv.delete(key);
@@ -241,21 +234,8 @@ function prune(kv, time) {
   }
 }
 
-// The time to use. Never earlier than one we used before. Nothing if the clock cannot be right.
-function timeOf({ seen }, now) {
-  if (!isCount(now) || now < seen - CLOCK_SLIP || now >= Date.UTC(9999, 0)) return undefined;
-  return Math.max(now, seen);
-}
-
-// The leases that still allow work.
-function usable({ leases }, time) {
-  const live = Object.entries(leases).filter(([, one]) => one.open && time < one.until - STOP_BEFORE);
-  return Object.fromEntries(
-    live.map(([name, { until, epoch }]) => [name, { until, stopBy: until - STOP_BEFORE, epoch }]),
-  );
-}
-
-function badPeriods(book, periods, time) {
+// Checks the approvals and remembers what is new in them, also when the call is then refused.
+function learn(book, periods, time) {
   if (!Array.isArray(periods) || !periods.length) return no("no_approval");
   if (periods.length > 2) return no("bad_approval", "periods");
   for (const period of periods) {
@@ -265,7 +245,6 @@ function badPeriods(book, periods, time) {
     if (!isCount(from) || !isCount(to) || days < 28 || days > 31) return no("bad_approval", "dates");
     if (!isCount(revision)) return no("bad_approval", "revision");
     if (!isCount(meteredAt) || meteredAt > time) return no("bad_approval", "meteredAt");
-    if (time - meteredAt > METERING_LASTS) return no("stale_metering");
     for (const name of ["limits", "used", "others"]) {
       if (!hasAll(period[name], RESOURCES)) return no("bad_approval", name);
     }
@@ -273,45 +252,89 @@ function badPeriods(book, periods, time) {
     if (!isObject(rates) || Object.keys(RATES).some((name) => rates[name] !== RATES[name])) {
       return no("bad_approval", "rates");
     }
-    for (const known of book.periods) {
-      if (known.from === from && known.to === to) {
-        if (revision < known.revision) return no("stale_approval");
-        if (meteredAt < known.meteredAt) return no("stale_metering");
-      } else if (known.from < to && from < known.to) return no("period_changed");
-    }
+    const other = (known) => known.from !== from || known.to !== to;
+    if (book.periods.some((known) => other(known) && overlap(known, from, to))) return no("period_changed");
   }
   if (periods.length === 2 && periods[0].to !== periods[1].from) return no("bad_approval", "periods");
-  return undefined;
+  if (!periods.some((period) => overlap(period, time, time + 1))) return no("no_approval");
+
+  let problem;
+  for (const period of periods) {
+    let known = book.periods.find(({ from }) => from === period.from);
+    if (!known) {
+      const spent = { price: { api: 0, reader: 0 }, other: { api: 0, reader: 0 } };
+      known = { from: period.from, to: period.to, spent, revision: -1, meteredAt: -1 };
+      book.periods.push(known);
+    }
+    // The approval and the metering each have their own version, and only ever go forward.
+    for (const [version, parts, stale] of [
+      ["revision", { limits: RESOURCES, price: Object.keys(SIZES) }, "stale_approval"],
+      ["meteredAt", { used: RESOURCES, others: RESOURCES }, "stale_metering"],
+    ]) {
+      const news = { [version]: period[version] };
+      for (const [part, names] of Object.entries(parts)) {
+        news[part] = Object.fromEntries(names.map((name) => [name, period[part][name]]));
+      }
+      const isSame = (part) => JSON.stringify(news[part]) === JSON.stringify(known[part]);
+      if (news[version] > known[version]) Object.assign(known, news);
+      else if (news[version] < known[version]) problem ??= no(stale);
+      else if (!Object.keys(parts).every(isSame)) problem ??= no("approval_conflict", version);
+    }
+  }
+  return problem;
+}
+
+// How much of the time between these two moments falls in this period.
+const overlap = (period, from, to) => Math.max(0, Math.min(to, period.to) - Math.max(from, period.from));
+
+// The periods that this time falls in. Nothing if a part of it falls in none.
+function covering(periods, from, to) {
+  const found = periods.filter((period) => overlap(period, from, to));
+  const sum = found.reduce((all, period) => all + overlap(period, from, to), 0);
+  return sum === to - from ? found : undefined;
 }
 
 // Adds the time to each period it falls in. Gives back what fell in none.
 function charge(book, name, use, from, to) {
   let left = Math.max(0, to - from);
   for (const period of book.periods) {
-    const inside = Math.max(0, Math.min(to, period.to) - Math.max(from, period.from));
+    const inside = overlap(period, from, to);
     period.spent[use][name] += inside;
     left -= inside;
   }
   return left;
 }
 
+// While one may still run after its time, or did and that is not paid, neither of them may work.
+function exposed(book, time) {
+  for (const [name, lease] of Object.entries(book.leases)) {
+    if (lease.open && time >= lease.until) return no("not_stopped", name);
+    if (lease.stoppedAt) return no("not_paid", name);
+  }
+  return undefined;
+}
+
+// Is what is spent in these periods still allowed, by numbers that are fresh?
 // All sums are whole numbers, far below what a number can hold exactly. Compared so that anything
 // that is not a number is refused too.
-function tooMuch(spent, { limits, used, others, price }, use) {
-  if (use === "price") {
-    for (const name of Object.keys(SIZES)) {
-      if (!(spent.price[name] <= price[name] * MINUTE)) return no("price_limit", name);
+function unfunded(periods, time, use) {
+  for (const { spent, limits, used, others, price, meteredAt } of periods) {
+    if (!(time - meteredAt <= METERING_LASTS)) return no("stale_metering");
+    if (use === "price") {
+      for (const name of Object.keys(SIZES)) {
+        if (!(spent.price[name] <= price[name] * MINUTE)) return no("price_limit", name);
+      }
     }
-  }
-  for (const resource of RESOURCES) {
-    let sum = 0;
-    for (const [name, size] of Object.entries(SIZES)) {
-      // Other work must leave alone what the daily job may still need.
-      const kept = use === "price" ? 0 : Math.max(0, price[name] * MINUTE - spent.price[name]);
-      sum += (spent.price[name] + spent.other[name] + kept) * size[resource];
+    for (const resource of RESOURCES) {
+      let sum = 0;
+      for (const [name, size] of Object.entries(SIZES)) {
+        // Other work must leave alone what the daily job may still need.
+        const kept = use === "price" ? 0 : Math.max(0, price[name] * MINUTE - spent.price[name]);
+        sum += (spent.price[name] + spent.other[name] + kept) * size[resource];
+      }
+      const room = Math.min(MOST[resource], limits[resource] - others[resource]) - used[resource];
+      if (!(sum <= room * MINUTE)) return no("over_limit", resource);
     }
-    const room = Math.min(MOST[resource], limits[resource] - others[resource]) - used[resource];
-    if (!(sum <= room * MINUTE)) return no("over_limit", resource);
   }
   return undefined;
 }
