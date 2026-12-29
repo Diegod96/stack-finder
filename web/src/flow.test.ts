@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { test } from "node:test";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import type { Need, Product, Report, Run, Size, StartRequest } from "./api";
 import { checkSession, createProject, decide, getHints, getRun, guardWith, needEdits, startRun } from "./api.ts";
 import type { operations } from "./api-types";
+import { ABOUT } from "./categories/index.ts";
+import * as flowModule from "./flow.ts";
 import { busy, chosen, createFlow, dots, edited, startToRepeat, toSource, type Flow, type FlowApi, type Setup } from "./flow.ts";
 import { firstToolCost, stages } from "./progress.ts";
 import { clearTab, createSession, type Checked, type Message } from "./session.ts";
@@ -318,6 +324,130 @@ test("a refusal ends a new start, but never the doubt about an earlier one", asy
     assert.deepEqual(starts.map((s) => starts.findIndex((other) => other.key === s.key)), [0, 1, 1, 3, 1]);
     at(flow, "report");
   }
+});
+
+/** The real setup view, without a browser. The parts it is made of stay unopened. */
+const SetupView = (() => {
+  const file = readFileSync(new URL("./components/setup.tsx", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(file, {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const part = () => null;
+  const parts: Record<string, unknown> = {
+    "@/flow": flowModule,
+    "@/categories": { ABOUT },
+    "./inputs": { Amounts: part, Needs: part },
+    "./ui": { Choice: part, Icon: part, Logo: part, ProjectLine: part, useHeading: () => null },
+  };
+  const real = createRequire(import.meta.url);
+  const exports: { SetupView?: (props: object) => ReactNode } = {};
+  new Function("require", "exports", outputText)((name: string) => parts[name] ?? real(name), exports);
+  return exports.SetupView!;
+})();
+
+type Props = { children?: ReactNode; className?: string; [name: string]: unknown };
+/** What is on the page now: its start button, and how the amounts are changed. */
+function look(flow: ReturnType<typeof createFlow>) {
+  const { setup, starting, unsure } = at(flow, "setup");
+  let view: ReactNode;
+  const props = { setup, starting, unsure, onEdit: flow.edit, onStart: flow.startRun };
+  const html = renderToStaticMarkup(createElement(() => (view = SetupView(props))));
+  const all: ReactElement<Props>[] = [];
+  (function open(node: ReactNode) {
+    if (Array.isArray(node)) return node.forEach(open);
+    if (!isValidElement<Props>(node)) return;
+    all.push(node);
+    open(node.props.children);
+  })(view);
+  const button = all.find((e) => e.props.className === "primary")!;
+  const amounts = all.find((e) => "onReset" in e.props)!.props as unknown as {
+    size: Size;
+    onChange: (metric: "storage_gb", value: number) => void;
+    onReset: () => void;
+  };
+  const click = button.props.onClick as (event: { detail: number }) => void;
+  return { html, amounts, key: button.key, label: [button.props.children].flat()[0], click };
+}
+/** A press the way a browser does it. Going down leaves the box, which can change the page. The click
+ *  comes only when the button that it went down on is still there. `detail` counts quick clicks. */
+async function press(flow: ReturnType<typeof createFlow>, leave = () => {}, detail = 1) {
+  const down = look(flow);
+  leave();
+  const up = look(flow);
+  if (up.key === down.key) up.click({ detail });
+  await settle();
+  return down.label;
+}
+
+test("a press on a start to repeat never begins another, whatever leaving a box changes", async () => {
+  const { startRun, starts } = answering(lost(), lost(), lost(), lost(), "r1");
+  const { flow } = world({ startRun }, [run({ status: "done", report })]);
+  await flow.readProject("words");
+  const label = () => look(flow).label;
+  const store = (value: number) => () => look(flow).amounts.onChange("storage_gb", value);
+  const reset = () => look(flow).amounts.onReset();
+  const guess = look(flow).amounts.size.usage.storage_gb.value;
+
+  // Before anything is in doubt, one press still both leaves the box and starts, with what was typed.
+  assert.match(String(await press(flow, store(guess + 1))), /^Compare /);
+  assert.equal(JSON.parse(starts[0].body).size.usage.storage_gb.value, guess + 1);
+  assert.equal(label(), "Try that start again");
+
+  // Another amount: that press does nothing, nor does the rest of a double click, but the next one starts.
+  assert.equal(await press(flow, store(guess + 2)), "Try that start again");
+  assert.equal(label(), "Start another run");
+  await press(flow, undefined, 2);
+  assert.equal(starts.length, 1);
+  await press(flow);
+  assert.equal(starts.length, 2);
+  assert.notEqual(starts[1].key, starts[0].key);
+
+  // From one start to repeat to another, and each way between those and a new one.
+  assert.equal(await press(flow, store(guess + 1)), "Try that start again");
+  assert.deepEqual([starts.length, label()], [2, "Try that start again"]);
+  reset();
+  assert.equal(await press(flow, store(guess + 2)), "Start another run");
+  assert.deepEqual([starts.length, label()], [2, "Try that start again"]);
+  await press(flow);
+  assert.deepEqual(starts[2], starts[1]);
+
+  // The guess itself is in doubt. The same number typed is exact, so it is another start, until a reset.
+  reset();
+  await press(flow);
+  assert.equal(starts.length, 4);
+  assert.equal(await press(flow, store(guess)), "Try that start again");
+  assert.deepEqual([starts.length, label()], [4, "Start another run"]);
+  assert.equal(await press(flow, reset), "Start another run");
+  assert.deepEqual([starts.length, label()], [4, "Try that start again"]);
+
+  const { html } = look(flow);
+  for (const { key } of starts) assert.ok(!html.includes(key));
+  await press(flow, () => {}, 0); // by keyboard
+  assert.deepEqual(starts[4], starts[3]);
+  at(flow, "report");
+});
+
+test("a press that was taken before a box was left does only what its button said", async () => {
+  const { startRun, starts } = answering(lost(), lost());
+  const { flow } = world({ startRun });
+  await flow.readProject("words");
+  const first = look(flow).amounts.size.usage.storage_gb.value;
+  const store = (value: number) => look(flow).amounts.onChange("storage_gb", value);
+  const late = async (before: number, after: number) => {
+    store(before);
+    const { click } = look(flow); // held on to, as if the page had not been drawn again yet
+    store(after);
+    click({ detail: 1 });
+    await settle();
+  };
+  store(first);
+  await press(flow);
+  store(first + 1);
+  await press(flow);
+  await late(first, first + 2); // a repeat, to a new start
+  await late(first, first + 1); // to another repeat
+  await late(first + 2, first); // a new start, to a repeat
+  assert.deepEqual([starts.length, at(flow, "setup").starting], [2, false]);
 });
 
 test("an empty box leaves a run alone", async () => {

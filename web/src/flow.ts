@@ -366,11 +366,14 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       return loadProducts();
     },
 
-    async startRun() {
+    /** `shown` is the start that the pressed button said it repeats, or null for a new one. Leaving a
+     *  box can change that in the middle of the press, and then nothing is sent. */
+    async startRun(shown?: Start | null) {
       if (flow.step !== "setup" || flow.starting) return;
       const { setup, unsure } = flow;
       if (!chosen(setup).length) return set({ ...flow, error: "Choose at least one tool to compare." });
       const repeated = startToRepeat(setup);
+      if (shown !== undefined && shown !== (repeated ?? null)) return;
       const start = repeated ?? { key: crypto.randomUUID(), request: toRequest(setup) };
       const others = setup.unanswered?.filter((other) => other !== start);
       const signal = begin();

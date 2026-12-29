@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { Category } from "@/api";
 import { ABOUT } from "@/categories";
-import { chosen, startToRepeat, type Setup } from "@/flow";
+import { chosen, startToRepeat, type Setup, type Start } from "@/flow";
 import { Amounts, Needs } from "./inputs";
 import { Choice, Icon, Logo, ProjectLine, useHeading } from "./ui";
 
@@ -16,7 +16,7 @@ export function SetupView(props: {
   onEdit: (change: Partial<Setup>) => void;
   onCategory: (category: Category) => void;
   onReload: () => void;
-  onStart: () => void;
+  onStart: (shown: Start | null) => void;
 }) {
   const { setup, starting, onEdit } = props;
   const { project, products, category } = setup;
@@ -32,7 +32,7 @@ export function SetupView(props: {
   const replace = (next: typeof size) =>
     onEdit({ sizes: setup.sizes.map((s) => (s.name === next.name ? next : s)) });
   const picked = chosen(setup).length;
-  const repeats = props.unsure && startToRepeat(setup);
+  const repeats = startToRepeat(setup) ?? null;
   const uses = new Set((project.uses ?? []).map((u) => u.product_id));
 
   return (
@@ -138,12 +138,16 @@ export function SetupView(props: {
             )}
           </div>
           <button
+            // Another button for each start to repeat, and for a new one. A press that also leaves a box can
+            // change which it is, and then does not count: what it would do was never on the button.
+            key={repeats ? setup.unanswered!.indexOf(repeats) : "new"}
             type="button"
             className="primary"
             disabled={!picked || starting}
             aria-describedby="run-notice"
             aria-busy={starting}
-            onClick={props.onStart}
+            // Nor does the second half of a double click, as the first can have changed it.
+            onClick={(e) => e.detail < 2 && props.onStart(repeats)}
           >
             {starting ? "Starting" : repeats ? "Try that start again" : props.unsure ? "Start another run" : `Compare ${picked} ${picked === 1 ? "tool" : "tools"}`}
             <Icon name="arrow" />
