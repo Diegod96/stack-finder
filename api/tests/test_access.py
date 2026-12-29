@@ -984,7 +984,6 @@ async def test_a_call_that_waited_for_its_turn_is_checked_after_it(
         for _ in range(auth.CALLS_AT_ONCE):
             turns.release()
         assert [r.status_code for r in await asyncio.gather(*asked)] == [then] * len(paths)
-    assert turns._value == auth.CALLS_AT_ONCE  # each was given back
 
 
 async def test_nobody_waits_for_ever(db: Conn, monkeypatch: pytest.MonkeyPatch) -> None:

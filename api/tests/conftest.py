@@ -21,8 +21,9 @@ from .people import A_ID, B_ID, C_ID, A, B, C, Clerk, settings
 
 
 @pytest.fixture(autouse=True)
-def clerk(monkeypatch: pytest.MonkeyPatch) -> Clerk:
-    """Signing in works, offline. Nothing is remembered from another test."""
+def clerk(monkeypatch: pytest.MonkeyPatch) -> Iterator[Clerk]:
+    """Signing in works, offline. Nothing is remembered from another test, and every turn that was
+    taken is given back once."""
     for name, value in settings().items():
         monkeypatch.setenv(name, value)
     clerk = Clerk()
@@ -31,9 +32,11 @@ def clerk(monkeypatch: pytest.MonkeyPatch) -> Clerk:
     for name in ("_yes", "_asking", "_recent"):
         monkeypatch.setattr(auth, name, {})
     # Each test has its own event loop, and these stay with the first one that waits.
-    monkeypatch.setattr(auth, "_turns", asyncio.Semaphore(auth.CALLS_AT_ONCE))
-    monkeypatch.setattr(runs, "_turns", asyncio.Semaphore(runs.RUNS_AT_ONCE))
-    return clerk
+    calls, works = asyncio.Semaphore(auth.CALLS_AT_ONCE), asyncio.Semaphore(runs.RUNS_AT_ONCE)
+    monkeypatch.setattr(auth, "_turns", calls)
+    monkeypatch.setattr(runs, "_turns", works)
+    yield clerk
+    assert (calls._value, works._value) == (auth.CALLS_AT_ONCE, runs.RUNS_AT_ONCE)
 
 
 @pytest.fixture(autouse=True)

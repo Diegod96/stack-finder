@@ -296,19 +296,25 @@ SignedIn = Annotated[Principal, Depends(signed_in)]
 _turns = asyncio.Semaphore(CALLS_AT_ONCE)
 
 
-@asynccontextmanager
-async def turn() -> AsyncIterator[None]:
-    """Around each connection for a person's request, never one inside another. First come, first
-    served, and 503 after a while. Check them after this, as access can end during the wait."""
+async def take_turn() -> Callable[[], None]:
+    """Before each connection for a person's request, and never while they have another. Call what
+    this gives once, after that connection is closed. First come, first served, and 503 after a
+    while. Check them after this, as access can end during the wait."""
     try:
         async with asyncio.timeout(A_TURN_MAY_TAKE_S):
             await _turns.acquire()
     except TimeoutError:
         raise HTTPException(503, "Too many people are asking. Try again.") from None
+    return _turns.release
+
+
+@asynccontextmanager
+async def turn() -> AsyncIterator[None]:
+    release = await take_turn()
     try:
         yield
     finally:
-        _turns.release()
+        release()
 
 
 async def check_member(who: Principal, *, fresh: bool = False) -> None:

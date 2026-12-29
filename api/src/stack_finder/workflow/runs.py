@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -15,7 +16,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from .. import ai, stories
-from ..auth import Principal, check_access, last_yes
+from ..auth import Principal, check_access, last_yes, take_turn
 from ..db import Conn, connect
 from ..logs import broke
 from ..permission import NotAllowed, check_allowed, only_while
@@ -35,6 +36,8 @@ _OWNED = "runs r join members m on m.id = r.owner_id and m.disabled_at is null"
 _ENDED_WHY = f"{ENDED}. Sign in and start a new run."
 
 log = logging.getLogger(__name__)
+type Held = ExitStack[bool | None]
+
 _tasks: dict[str, asyncio.Task[None]] = {}
 _turns = asyncio.Semaphore(RUNS_AT_ONCE)  # the others wait, and are checked when they begin
 
@@ -110,9 +113,13 @@ async def start_run(run_id: str, db_url: str, who: Principal) -> None:
     The session is written first, but only saved by the run itself, after this last check. Until
     then its row is locked, so `resume_unfinished_runs` leaves it alone. If this is refused or cut
     off, Postgres undoes it, and the run can never spend.
+
+    The person's turn goes with that connection to the run, which soon gives up both.
     """
-    conn = await AsyncConnection.connect(db_url)
-    try:
+    with ExitStack() as held:
+        held.callback(await take_turn())
+        conn = await AsyncConnection.connect(db_url)
+        held.callback(conn.pgconn.finish)
         given = await conn.execute(
             "update runs set session_id = %s "
             "where id = %s and status = 'running' and session_id is null",
@@ -121,10 +128,7 @@ async def start_run(run_id: str, db_url: str, who: Principal) -> None:
         if given.rowcount != 1:
             raise HTTPException(503, "Starting the run took too long. Try again.")
         await check_access(who, lambda: _check_starter(conn, run_id, who))
-    except BaseException:
-        await conn.close()
-        raise
-    _work_on(run_id, db_url, conn)
+        _work_on(run_id, db_url, held.pop_all(), conn)
 
 
 async def resume_unfinished_runs(db_url: str) -> list[str]:
@@ -157,7 +161,7 @@ async def resume_unfinished_runs(db_url: str) -> list[str]:
         found = await rows.fetchall()
     for id, may_work in found:
         if may_work and id not in _tasks:
-            _work_on(id, db_url)
+            _work_on(id, db_url, ExitStack())
     # One that was just accepted is still saving its session.
     return [id for id, may_work in found if may_work or id in _tasks]
 
@@ -170,37 +174,38 @@ async def stop_background_runs() -> None:
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def _work_on(run_id: str, db_url: str, starting: Conn | None = None) -> None:
-    task = asyncio.create_task(_run(run_id, db_url, starting), name=f"run {run_id}")
+def _work_on(run_id: str, db_url: str, held: Held, starting: Conn | None = None) -> None:
+    task = asyncio.create_task(_run(run_id, db_url, held, starting), name=f"run {run_id}")
     _tasks[run_id] = task
-    task.add_done_callback(lambda done: _forget(run_id, done, starting))
+    task.add_done_callback(lambda done: _forget(run_id, done, held))
 
 
-def _forget(run_id: str, done: asyncio.Task[None], starting: Conn | None) -> None:
+def _forget(run_id: str, done: asyncio.Task[None], held: Held) -> None:
     _tasks.pop(run_id, None)
-    if starting:
-        starting.pgconn.finish()  # a task that is cancelled before it begins never closes it
+    held.close()  # here, as a task that is cancelled before it begins runs none of its code
     # Otherwise Python logs all that it says.
     if not done.cancelled() and (error := done.exception()):
         log.error("run %s could not be ended: %s", run_id, broke(error))
 
 
-async def _run(run_id: str, db_url: str, starting: Conn | None) -> None:
+async def _run(run_id: str, db_url: str, held: Held, starting: Conn | None) -> None:
     """Work until the run is over. When cancelled it stays `running`, and is resumed later.
-    `starting` holds its session, not saved yet."""
+    `starting` holds its session, not saved yet. `held` is what others wait for: that connection
+    and the turn of the person, and then a turn to work. Closing it twice does nothing."""
     try:
         if starting:
-            try:
-                await starting.commit()
-            finally:
-                await starting.close()
-        async with _turns:
-            await _work(run_id, db_url)
+            await starting.commit()
+            held.close()
+        await _turns.acquire()
+        held.callback(_turns.release)
+        await _work(run_id, db_url)
     except Exception as error:
         log.error("run %s failed: %s", run_id, broke(error))
         why = f"Something went wrong ({type(error).__name__}). Start a new run to try again."
         if isinstance(error, CannotRun):
             why = str(error)
+        if starting:
+            starting.pgconn.finish()  # so that the next one is in its place, in the same turn
         async with connect(db_url) as conn:
             await _finish(conn, run_id, "failed", why)
 

@@ -23,7 +23,6 @@ from .auth import (
     count_import,
     internal,
     settings,
-    turn,
 )
 from .db import Conn, database_url
 from .gate import Gate
@@ -179,8 +178,7 @@ async def create_run(who: SignedIn, request: StartRequest) -> Run:
         )
         saved = await workflow.save_run(conn, run, owner_id=owner_id)
     # Until this it cannot do any work. It checks them again, last before the answer.
-    async with turn():
-        await workflow.start_run(saved.id, database_url(), who)
+    await workflow.start_run(saved.id, database_url(), who)
     return saved
 
 

@@ -4,6 +4,7 @@ asks Claude and the paid reader runs here, up to stand-ins that listen on this m
 import asyncio
 import logging
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from decimal import Decimal
@@ -33,7 +34,16 @@ from .people import A_ID, B_ID, A, Clerk, acting_as, token
 from .prices.conftest import nested
 from .reader.test_pages import Reader, scraped
 from .test_access import DESCRIPTION, SIZE, Clock, clock, until, written
-from .workflow.conftest import COST, World, body, finished, request, two_days_ago, world
+from .workflow.conftest import (
+    COST,
+    World,
+    body,
+    finished,
+    product,
+    request,
+    two_days_ago,
+    world,
+)
 
 __all__ = ["ai", "clock", "world"]  # fixtures
 
@@ -341,12 +351,14 @@ async def test_an_accepted_run_whose_session_cannot_be_saved_never_works(
 ) -> None:
     """The person already has their 202."""
     await save_project(db, request().project)
-    real, failed = AsyncConnection.commit, 0
+    real, failed, free = AsyncConnection.commit, 0, set[int]()
 
     async def commit(conn: Any) -> None:
         nonlocal failed
         task = asyncio.current_task()
         mine = task and task.get_name().startswith("run ")
+        if mine:
+            free.add(auth._turns._value)  # pyright: ignore[reportPrivateUsage]
         if mine and (not failed or fails == "all that it saves"):
             failed += 1
             if failed > 1:
@@ -359,6 +371,7 @@ async def test_an_accepted_run_whose_session_cannot_be_saved_never_works(
         answer = await client.post("/api/runs", json=body(request()))
         assert answer.status_code == 202
         await until(lambda: not [t for t in asyncio.all_tasks() if t.get_name()[:4] == "run "])
+        assert free == {auth.CALLS_AT_ONCE - 1}  # what says that it failed is in the same turn
         monkeypatch.setattr(AsyncConnection, "commit", real)
         # Nothing holds the row, and nothing is a reason to start the API again.
         await db.execute("select from runs for update nowait")
@@ -400,6 +413,149 @@ async def test_a_run_that_is_cancelled_before_it_begins_lets_go_of_its_row(
     ended = await finished(db, run.id)
     assert ended.status == "failed" and ended.cost_usd == 0 and world.untouched()
     assert (await db.execute("select from runs where session_id is null")).rowcount == 1
+
+
+async def hold_first_commits(db: Conn) -> None:
+    """In Postgres itself. Saving the session of a run waits until `let_them_commit`."""
+    await db.execute(
+        "create function hold() returns trigger language plpgsql as "
+        "$$ begin perform pg_advisory_xact_lock_shared(42); return null; end $$"
+    )
+    await db.execute(
+        "create constraint trigger hold after update of session_id on runs "
+        "deferrable initially deferred for each row execute function hold()"
+    )
+    await db.execute("select pg_advisory_lock(42)")
+    await db.commit()
+
+
+async def let_them_commit(db: Conn) -> None:
+    await db.execute("select pg_advisory_unlock(42)")
+    await db.commit()
+
+
+@pytest.mark.parametrize("when", ["waiting", "just let in", "connecting", "checking", "saving"])
+async def test_a_start_that_is_cut_off_gives_up_its_connection_and_its_turn(
+    when: str,
+    db: Conn,
+    db_url: str,
+    world: World,
+    clerk: Clerk,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await save_project(db, request().project)
+    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    await db.commit()
+    turns, most = auth._turns, auth.CALLS_AT_ONCE  # pyright: ignore[reportPrivateUsage]
+    real, opened, here = AsyncConnection.connect, list[Conn](), asyncio.Event()
+
+    async def connect(*args: Any, **more: Any) -> Conn:
+        here.set()
+        if when == "connecting":
+            await asyncio.Event().wait()
+        opened.append(await real(*args, **more))
+        return opened[-1]
+
+    monkeypatch.setattr(AsyncConnection, "connect", connect)
+    if when == "saving":
+        await hold_first_commits(db)
+        await workflow.start_run(run.id, db_url, A)
+        await until_blocked(db)
+        await workflow.stop_background_runs()
+        await let_them_commit(db)
+    else:
+        others = most if when in ("waiting", "just let in") else 0
+        for _ in range(others):
+            await turns.acquire()
+        clerk.answering.clear()
+        starting = asyncio.create_task(workflow.start_run(run.id, db_url, A))
+        if others:
+            await until(lambda: turns._waiters)
+            if when == "just let in":
+                turns.release()
+                others -= 1
+        elif when == "connecting":
+            await here.wait()
+        else:
+            await until(lambda: clerk.asked)
+            assert turns._value == most - 1
+        starting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+        for _ in range(others):
+            turns.release()
+        clerk.answering.set()
+    assert turns._value == most
+    assert len(opened) == (when in ("checking", "saving")) and all(c.closed for c in opened)
+
+    monkeypatch.setattr(AsyncConnection, "connect", real)
+    await age(db)  # waits for the row, so it hangs if that is still locked
+    assert await workflow.resume_unfinished_runs(db_url) == []
+    assert (await finished(db, run.id)).status == "failed" and world.untouched()
+
+
+async def test_the_most_connections_there_can_be(
+    db: Conn, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a restart, with every run at its busiest, and all starts stuck in their COMMIT."""
+    world.products = [product(f"p{n}", 10 + n) for n in range(1 + runs.TOOLS_AT_ONCE)]
+    await save_project(db, request().project)
+    left = [await workflow.save_run(db, request(), owner_id=A_ID) for _ in range(9)]
+    await db.execute("update runs set session_id = 'sess_a'")
+    await db.commit()
+    await hold_first_commits(db)
+    look, looks, go_on = runs._check_starter, Counter[str](), asyncio.Event()  # pyright: ignore[reportPrivateUsage]
+
+    async def slow(conn: Conn, run_id: str, who: Principal) -> None:
+        await look(conn, run_id, who)
+        looks[run_id] += 1
+        if looks[run_id] > 4:  # from here on it works on the other tools
+            await go_on.wait()
+
+    monkeypatch.setattr(runs, "_check_starter", slow)
+    monkeypatch.setattr(auth, "A_TURN_MAY_TAKE_S", 1)
+    seen = set[int]()
+
+    async def connections() -> int:
+        others = await db.execute(
+            "select from pg_stat_activity "
+            "where datname = current_database() and pid <> pg_backend_pid()"
+        )
+        await db.commit()
+        seen.add(others.rowcount)
+        return others.rowcount
+
+    async def until_there_are(wanted: int) -> None:
+        async with asyncio.timeout(20):
+            while True:
+                if await connections() == wanted:
+                    return
+                await asyncio.sleep(0.01)
+
+    for_runs = runs.RUNS_AT_ONCE * (1 + 2 * runs.TOOLS_AT_ONCE)
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        # Our Worker asks one question at a time, but more at once start nothing twice.
+        lists = await asyncio.gather(*(cloud.get("/api/unfinished-runs") for _ in range(4)))
+        assert [r.json() for r in lists] == [[run.id for run in left]] * 4
+        await until_there_are(for_runs)
+        assert len(looks) == runs.RUNS_AT_ONCE
+        starts = [
+            asyncio.create_task(client.post("/api/runs", json=body(request()))) for _ in range(40)
+        ]
+        await until_there_are(for_runs + auth.CALLS_AT_ONCE)
+        while not all(start.done() for start in starts):
+            await connections()
+            assert (await cloud.get("/api/unfinished-runs")).status_code == 200
+            assert (await cloud.get("/api/health")).status_code == 200
+        assert max(seen) <= for_runs + auth.CALLS_AT_ONCE + 1  # one that Postgres is still ending
+        answers = [start.result() for start in starts]
+        assert Counter(a.status_code for a in answers) == {202: auth.CALLS_AT_ONCE, 503: 24}
+        go_on.set()
+        await let_them_commit(db)
+        accepted = [a.json()["id"] for a in answers if a.status_code == 202]
+        for id in [*(run.id for run in left), *accepted]:
+            assert (await finished(db, id)).status == "done"
+    assert world.explained == len(left) + len(accepted)  # each once
 
 
 async def test_only_one_of_two_can_have_the_row(
