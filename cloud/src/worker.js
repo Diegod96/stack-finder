@@ -4,6 +4,7 @@
 // No container runs for a minute that capacity.js has not set aside first, in the API object's storage.
 import { admit, answer, configured, noCapacity, Refusal, same } from "./admit.js";
 import { check, forget, reserve, stopped } from "./capacity.js";
+import { close, isClosing, operate } from "./closed.js";
 
 const MINUTE = 60_000; // also how long before its end a container is stopped, as in capacity.js
 const CHECK_EVERY_MS = 30_000;
@@ -55,8 +56,9 @@ const before = (signal, promise) =>
 const soon = (promise) => before(AbortSignal.timeout(CALL_MAY_TAKE_MS), promise);
 
 // index.js passes Cloudflare's own two classes, and the tests pass stand-ins. `periods` gives the approved
-// limits and the newest metering, as capacity.js wants them. Without it nothing is approved.
-export function create(DurableObject, WorkerEntrypoint, { open, periods = () => [] }) {
+// limits and the newest metering, as capacity.js wants them. Without it nothing is approved. `operator`
+// says who may use closed.js. Without it nobody may.
+export function create(DurableObject, WorkerEntrypoint, { open, periods = () => [], operator }) {
   const isOpen = (env) => open === true && configured(env);
   const mustBeOpen = (env) => {
     if (!isOpen(env)) throw noCapacity("Stack Finder is closed");
@@ -77,6 +79,16 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     // may be any. A new object does not know, so it says yes. This gives no right to anything.
     others = new Set(["what came before"]);
     runs = undefined;
+
+    // See closed.js. No address leads here.
+    operate(command, proof) {
+      return operate(this, { open, operator, soon }, command, proof);
+    }
+
+    // Only with a gate that is shut, so an open one does not even read it.
+    isClosing() {
+      return open !== true && isClosing(this.ctx.storage);
+    }
 
     // How long this container may still work.
     left(stopBy = this.stopBy()) {
@@ -486,6 +498,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     // must stop, or whether a price job may go on. While one could not be stopped there are no looks,
     // only another try.
     async arm() {
+      if (this.isClosing()) return;
       const { storage } = this.ctx;
       this.armed = false;
       const { at = Infinity } = this.unstopped() || (isOpen(this.env) ? await this.plan() : {});
@@ -739,6 +752,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
 
     // Stopping comes first, and never waits for the gate to be open.
     async alarm() {
+      if (this.isClosing()) return close(this, soon);
       this.armed = false;
       if (this.isPricing()) this.job.at = Date.now() + CHECK_EVERY_MS;
       const isDone = await this.settle({ again: true }).then(Boolean, () => false);
@@ -857,6 +871,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
 
     // The API object calls this with the lease that is over. A newer one goes on.
     async halt(epoch = Infinity) {
+      if (this.isClosing()) return close(this, soon);
       const { storage } = this.ctx;
       if (this.lease()?.epoch > epoch) return false;
       const gone = await super.halt();
@@ -882,6 +897,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     // The API's object is told even if the alarm cannot be set, and the other way round. It tries too.
     // Without either it knows when the reader's time was over, and asks before anything else goes on.
     async stuck() {
+      if (this.isClosing()) return;
       const { storage } = this.ctx;
       storage.kv.put("lease", { ...this.lease(), over: true });
       const told = soon(this.env.API.getByName("one").stuck("reader")).catch(() => {
@@ -891,6 +907,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     }
 
     async alarm() {
+      if (this.isClosing()) return close(this, soon);
       const { stopBy, over } = this.lease() ?? { stopBy: Infinity };
       if (over || stopBy <= Date.now()) await this.halt();
       else if (stopBy < Infinity) await this.ctx.storage.setAlarm(stopBy);
