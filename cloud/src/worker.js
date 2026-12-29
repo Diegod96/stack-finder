@@ -374,6 +374,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     }
 
     async setUnstopped(names, at, by) {
+      if (this.isClosing()) throw noCapacity("Stack Finder is closed"); // the records stay as they are
       const { kv } = this.ctx.storage;
       if (names.length) {
         this.stopping = { names, at, ...(by && { by }) };
@@ -484,7 +485,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         } catch {
           console.error("could not reach the reader to stop it");
         }
-        if (this.isClosing()) return false; // the records stay as they are
+        if (this.isClosing()) return false;
         const { open, epoch } = this.leases()[name] ?? {};
         if (gone && open) gone = stopped(storage, { now: Date.now(), instance: name, epoch }).ok;
         if (!gone) failed.push(name);

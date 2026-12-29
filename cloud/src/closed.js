@@ -12,15 +12,20 @@
 // An answer is no backup. A restore needs all that the object has stored, from a protected copy. Answers
 // leave out what says who started what (`members` in `capacity`, capacity:start:*, capacity:gone:*), the
 // build ids in `looking` and `refused`, and the rows about each call.
+//
+// Nobody sees a container that starts and stops again between two looks. `confirmed` is the first time it
+// was seen to be gone. `at` in an answer is the last, so only that one is safe to charge until.
 
 export const REVISION = 1; // of this gate. Raise it when what is below changes
 const TRY_AGAIN_MS = 30_000;
 const MOST_SAVED = 100; // alarms. More than one or two would mean that something else sets them
 const MOST_CALLS = 10_000; // that are written down one by one
 const FOR_STOPS = 1000; // of those, so that asking for the status can never use up the last one
+const MOST_COUNTED = 10_000; // rows of each kind that an export counts
 
 const COMMANDS = ["status", "stop", "export"];
-const OUTCOMES = ["answered", "not_confirmed", "failed"];
+const OUTCOMES = ["answered", "not_confirmed", "incomplete", "failed"];
+const CAPTURES = ["done", "pending", "lost"]; // is each alarm that was set also saved?
 const CLOSED = "closed";
 const AUDIT = "operator"; // how many calls were allowed, and what was refused how often
 const rowKey = (number) => `${AUDIT}:${String(number).padStart(6, "0")}`;
@@ -53,7 +58,9 @@ export async function operate(object, gate, asked, proof) {
     // Both must say so: this very stop, and what is seen after it.
     const isGone = isStop ? await close(object, gate.soon).catch(() => undefined) : true;
     answer = await look(object, name, command, isGone);
-    outcome = isStop && answer.shutdown !== "drained" ? "not_confirmed" : "answered";
+    const { shutdown } = answer;
+    if (!isStop || shutdown === "drained") outcome = "answered";
+    else outcome = shutdown === "incomplete" ? shutdown : "not_confirmed";
   } catch {
     // Its words can hold anything, so they go nowhere. What was begun stays written down.
   }
@@ -91,7 +98,7 @@ function writeRow(kv, key, value) {
 
 function readAudit(kv) {
   const audit = kv.get(AUDIT) ?? { calls: 0, refused: {} };
-  const isRight = isCount(audit.calls) && isObject(audit.refused);
+  const isRight = isCount(audit.calls) && isObject(audit.refused) && isFlag(audit.doubt ?? false);
   if (!isRight || !Object.values(audit.refused).every((one) => isCount(one?.times))) {
     throw new Error("not what was written");
   }
@@ -107,6 +114,19 @@ function tally(storage, kind) {
     audit.refused[kind] = { times: times + 1, first, last: now };
     writeRow(storage.kv, AUDIT, audit);
   });
+}
+
+// Doubt about `confirmed`, for when that itself cannot be taken back. A new one ends it.
+function setDoubt(storage, doubt) {
+  storage.transactionSync(() => writeRow(storage.kv, AUDIT, { ...readAudit(storage.kv), doubt }));
+}
+
+function isDoubted(kv) {
+  try {
+    return readAudit(kv).doubt === true;
+  } catch {
+    return true;
+  }
 }
 
 const isRow = (row) =>
@@ -147,6 +167,7 @@ const isSound = (closed) =>
   isObject(closed) &&
   [closed.revision, closed.since, closed.tries].every(isCount) &&
   [closed.confirmed, closed.retry].every(isTime) &&
+  CAPTURES.includes(closed.capture) &&
   Array.isArray(closed.saved) &&
   closed.saved.every(isCount);
 
@@ -165,12 +186,43 @@ function note(storage, change) {
     const { kv } = storage;
     const known = kv.get(CLOSED);
     if (known !== undefined && !isSound(known)) throw new Error("not what was written");
-    const none = { revision: REVISION, since: Date.now(), tries: 0, saved: [], retry: null, confirmed: null };
-    const closed = { ...none, ...known };
-    const next = { ...closed, revision: REVISION, ...change(closed) };
+    const none = { since: Date.now(), tries: 0, saved: [], capture: "done", retry: null, confirmed: null };
+    const closed = { ...none, ...known, revision: REVISION };
+    const next = { ...closed, ...change(closed) };
     writeRow(kv, CLOSED, next);
     return next;
   });
+}
+
+// It was seen to run, so the time at which it was gone is wrong. Throws when that cannot be kept anywhere.
+function withdraw(storage) {
+  try {
+    return note(storage, () => ({ confirmed: null }));
+  } catch {
+    setDoubt(storage, true);
+    return storage.kv.get(CLOSED);
+  }
+}
+
+// Saves the alarm that is set. That it is not known yet is written first, so that it stays known when
+// this fails. An alarm that was missed can be saved later, but once it has come nobody knows its time:
+// then it is lost for good, and somebody must compare the records. `before` and `after` change the rest.
+async function capture(storage, before, after) {
+  let was;
+  note(storage, (closed) => {
+    was = closed.capture;
+    return { ...before(closed), capture: was === "lost" ? was : "pending" };
+  });
+  const alarm = await storage.getAlarm();
+  const closed = note(storage, (closed) => {
+    const { saved, retry } = closed;
+    const isNew = alarm !== null && alarm !== retry && !saved.includes(alarm);
+    if (isNew && saved.length >= MOST_SAVED) throw new Error("too many alarms to save");
+    const isLost = was === "lost" || (was === "pending" && alarm === null);
+    const all = isNew ? [...saved, alarm] : saved;
+    return { ...after(closed), saved: all, capture: isLost ? "lost" : "done" };
+  });
+  return { alarm, retry: closed.retry };
 }
 
 /** An alarm of an object for which it has begun. One that comes before the next try is due does nothing. */
@@ -196,49 +248,62 @@ async function tryToClose(object, soon) {
   const { kv } = storage;
   const isCold = () => container.running === false;
   const known = kv.get(CLOSED);
-  if (isSound(known) && isDone(known) && isCold()) {
+  const isTrusted = isSound(known) && isDone(known) && !isDoubted(kv);
+  if (isTrusted && known.capture !== "pending" && isCold()) {
     const alarm = await storage.getAlarm().catch(() => "unavailable");
     if (alarm === null && isCold()) return true;
   }
 
-  const keep = (saved, alarm, retry) => {
-    if (alarm === null || alarm === retry || saved.includes(alarm)) return saved;
-    if (saved.length >= MOST_SAVED) throw new Error("too many alarms to save");
-    return [...saved, alarm];
-  };
   let isNoted = false;
+  let ran = false;
   try {
-    // That it must stop comes first, before any wait. What was confirmed before is no longer true if it
-    // runs. From then on no other work sets an alarm, and each alarm that comes tries this again.
-    const wasCold = isCold();
-    note(storage, ({ tries, confirmed }) => ({ tries: tries + 1, confirmed: wasCold ? confirmed : null }));
-    const alarm = await storage.getAlarm();
-    const { retry } = note(storage, ({ saved, retry }) => ({
-      saved: keep(saved, alarm, retry),
-      retry: wasCold ? retry : nextTry(retry),
-    }));
-    if (!wasCold && alarm !== retry) await storage.setAlarm(retry); // in place of the old one
-    await storage.sync(); // now it is on the disk
+    // That it must stop comes first, before any wait. From then on no other work sets an alarm, and
+    // each alarm that comes tries this again.
+    do {
+      const isHot = !isCold();
+      ran ||= isHot;
+      const { alarm, retry } = await capture(
+        storage,
+        ({ tries, confirmed }) => ({ tries: tries + 1, confirmed: isHot || !isTrusted ? null : confirmed }),
+        ({ retry }) => ({ retry: isHot ? nextTry(retry) : retry }),
+      );
+      if (isHot && alarm !== retry) await storage.setAlarm(retry); // in place of the old one
+      await storage.sync(); // now it is on the disk
+    } while (!ran && !isCold()); // it began to run meanwhile, so once more
     isNoted = true;
   } catch {
     // What was set is not cancelled then, and nothing is confirmed. The container must stop anyway.
     console.error("the closed procedure could not be written down");
+    // But an old time must be off the disk before the only thing that shows it is wrong is gone. If that
+    // is not certain this throws, and it runs on until somebody tries again.
+    if ((ran || !isCold()) && isSound(known) && known.confirmed !== null) {
+      withdraw(storage);
+      await storage.sync();
+    }
   }
 
   const isGone = await destroy(object, soon);
-  if (!isGone && isClosing(storage) && (await storage.getAlarm()) === null) {
-    await storage.setAlarm(nextTry(kv.get(CLOSED)?.retry));
+  if (isGone && isNoted) {
+    const nothing = () => ({});
+    const confirm = ({ confirmed }) => ({ confirmed: isCold() ? (confirmed ?? Date.now()) : null });
+    await capture(storage, nothing, confirm); // work from before can have set one more
+    if (isCold()) {
+      if (isDoubted(kv)) attempt(() => setDoubt(storage, false));
+      await storage.deleteAlarm();
+      if (isCold()) return true;
+    }
+    withdraw(storage);
   }
-  if (!isNoted) return undefined;
-  if (!isGone) return false;
-  const last = await storage.getAlarm(); // work from before can have set one more
-  if (!isCold()) return undefined;
-  note(storage, ({ saved, retry, confirmed }) => ({
-    saved: keep(saved, last, retry),
-    confirmed: confirmed ?? Date.now(),
-  }));
-  await storage.deleteAlarm();
-  return true;
+  // It may still run, so there must be an alarm. If it cannot be set and known as ours, this throws.
+  if (!isCold() && isClosing(storage) && (await storage.getAlarm()) === null) {
+    const closed = kv.get(CLOSED);
+    const retry = nextTry(closed?.retry);
+    if (isSound(closed)) {
+      note(storage, ({ capture }) => ({ retry, capture: capture === "pending" ? "lost" : capture }));
+    }
+    await storage.setAlarm(retry);
+  }
+  return isNoted ? false : undefined;
 }
 
 // Only an answer in time, and a container that says it does not run, count. An answer that comes late
@@ -306,12 +371,12 @@ async function look(object, name, command, isGone) {
   const running = isFlag(container?.running) ? container.running : "unavailable";
   // It ran again, so the time at which it was gone is not true any more, also when it stops by itself.
   if (running === true && isSound(closed) && closed.confirmed !== null) {
-    closed = note(storage, () => ({ confirmed: null }));
+    closed = withdraw(storage);
   }
   const seen = shutdown(object, closed, running, alarm);
   const state = isGone || seen === "unavailable" ? seen : "not_confirmed";
   const isRetry = alarm !== null && alarm === closed?.retry; // ours, and not a time that is to be kept
-  const isSettled = ["not_asked", "drained"].includes(state);
+  const isSettled = ["not_asked", "drained", "incomplete"].includes(state);
   const answer = {
     object: name,
     gate: { open: false, revision: REVISION },
@@ -320,6 +385,8 @@ async function look(object, name, command, isGone) {
     shutdown: state,
     // Nothing is certain to try again by itself.
     operatorMustRetry: isGone === undefined || !(isSettled || (isSound(closed) && isRetry)),
+    // No try can prove this any more: an alarm came before it was saved, or the record is unreadable.
+    operatorMustReconcile: closed !== undefined && (!isSound(closed) || closed.capture === "lost"),
     closed: pick(closed, CLOSING),
     alarms: { set: alarm, isRetry, saved: pick(closed?.saved, [isCount]) },
   };
@@ -344,7 +411,9 @@ function shutdown(object, closed, running, alarm) {
   if (closed === undefined) return "not_asked";
   if (!isSound(closed) || running === "unavailable" || alarm === "unavailable") return "unavailable";
   const isBusy = object.closing || object.halting || object.removing || object.starting;
-  return isDone(closed) && !running && alarm === null && !isBusy ? "drained" : "not_confirmed";
+  const isGone = isDone(closed) && !running && alarm === null && !isBusy;
+  if (!isGone || closed.capture === "pending" || isDoubted(object.ctx.storage.kv)) return "not_confirmed";
+  return closed.capture === "lost" ? "incomplete" : "drained";
 }
 
 function auditOf(kv) {
@@ -359,7 +428,10 @@ function auditOf(kv) {
 function withheld(kv, book) {
   const rows = (prefix) => {
     let count = 0;
-    for (const _ of kv.list({ prefix })) count += 1;
+    for (const _ of kv.list({ prefix, limit: MOST_COUNTED + 1 })) {
+      count += 1;
+      if (count > MOST_COUNTED) return `more than ${MOST_COUNTED}`;
+    }
     return count;
   };
   return {
