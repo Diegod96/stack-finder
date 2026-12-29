@@ -110,13 +110,18 @@ async def serve(origin: str, url: str, patch: pytest.MonkeyPatch) -> None:
         finally:
             clerk.broken = None
 
-    def begin(port: int) -> tuple[uvicorn.Server, asyncio.Task[None], int]:
+    async def begin(port: int) -> tuple[uvicorn.Server, asyncio.Task[None], int]:
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
         listening = socket.create_server(("127.0.0.1", port))  # the server closes it
         port = listening.getsockname()[1]
-        return server, asyncio.create_task(server.serve(sockets=[listening])), port
+        running = asyncio.create_task(server.serve(sockets=[listening]))
+        while not server.started:  # so whoever is told may ask at once
+            if running.done():
+                raise SystemExit("the API did not start")
+            await asyncio.sleep(0.01)
+        return server, running, port
 
-    server, running, port = begin(0)
+    server, running, port = await begin(0)
     here = f"http://127.0.0.1:{port}"
     print(json.dumps({"url": here, "settings": settings(origin)}), flush=True)
     while line := await asyncio.to_thread(sys.stdin.readline):
@@ -128,7 +133,7 @@ async def serve(origin: str, url: str, patch: pytest.MonkeyPatch) -> None:
                 server.should_exit = True
                 await running
             case ["start"]:
-                server, running, _ = begin(port)
+                server, running, _ = await begin(port)
             case _:
                 said = answer(line, origin, url, clerk, world)
         print(json.dumps(said), flush=True)

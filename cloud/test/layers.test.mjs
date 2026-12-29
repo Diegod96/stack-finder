@@ -7,9 +7,10 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
-import { after, mock, test } from "node:test";
+import { after, mock, test as nodeTest } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 import { listen, offline } from "./harness.mjs";
 
 const folder = (path) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
@@ -20,54 +21,132 @@ const CANARY = `canary${randomBytes(6).toString("hex")}`; // in A's project, and
 
 // --- Three layers. Each process gets only its own settings, and no secret as an argument.
 
+const names = {}; // each secret, and what a failure calls it instead
+/** A failure is printed, also by CI. It keeps its reason and place, and loses all that is private. */
+function safe(error) {
+  let text = String(error?.stack ?? error);
+  for (const [secret, name] of Object.entries(names)) text = text.replaceAll(secret, `<${name}>`);
+  text = text
+    .replace(/-----BEGIN[^]*?(-----END[^-]*-----|$)/g, "<key>")
+    .replace(/eyJ[\w.-]*/g, "<token>")
+    .replace(/\b(?!file:)\w+:\/\/[^\s"'`,)]+/g, "<address>")
+    .replace(/\b\d+\.\d+\.\d+\.\d+(:\d+)?/g, "<address>")
+    .replace(/\b[0-9a-f]{32}\b/g, "<id>");
+  // A new one, because the first also carries what was compared and where it could not connect.
+  return Object.assign(new Error(), { stack: text.slice(0, 4000) });
+}
+const safely = async (work) => {
+  try {
+    return await work();
+  } catch (error) {
+    throw safe(error);
+  }
+};
+const test = (name, work) => nodeTest(name, { timeout: 90_000 }, (t) => safely(() => work(t)));
+async function within(seconds, what, promise) {
+  const over = new AbortController();
+  const late = wait(seconds * 1000, undefined, { signal: over.signal }).then(() => assert.fail(`${what} took over ${seconds} s`));
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    over.abort();
+    late.catch(() => {});
+  }
+}
+
 const processes = [];
-const noise = []; // all that any of them logs
-function run(command, args, cwd, env) {
+const noise = []; // all that any of them logs. Never shown, only looked through at the end
+function run(what, command, args, cwd, env) {
   const child = spawn(command, args, { cwd, env: { PATH, HOME, TMPDIR, ...env } });
   child.stderr.on("data", (text) => noise.push(String(text)));
-  processes.push(child);
-  return child;
+  child.stdin.on("error", () => {}); // it is gone, which `ended` says
+  const ended = new Promise((done) => child.on("error", (error) => done(error.code)).on("exit", (code, signal) => done(code ?? signal)));
+  const tooSoon = ended.then((how) => assert.fail(`${what} stopped too soon (${how}). Run it by hand to see why`));
+  tooSoon.catch(() => {});
+  processes.push({ what, child, ended });
+  return { child, ended, tooSoon };
 }
 // Both stop when their input ends, which it also does when this process is killed.
-after(() => processes.forEach((child) => child.stdin.end()));
 const STOPS = 'data:text/javascript,process.stdin.resume().on("end", () => process.exit())';
+let worker;
+async function stop() {
+  worker?.close();
+  for (const { child } of processes) child.stdin.end();
+  const all = await Promise.allSettled(
+    processes.map(({ what, child, ended }) =>
+      within(15, `stopping ${what}`, ended).catch(async (error) => {
+        child.kill("SIGINT"); // with this the API still drops its database
+        await within(5, what, ended).catch(() => child.kill("SIGKILL"));
+        throw error;
+      }),
+    ),
+  );
+  for (const { reason } of all) if (reason) throw reason;
+}
+// A test that never ends would keep this process open after that.
+const finish = () => stop().finally(() => setTimeout(() => process.exit(1), 5_000).unref());
+after(() => safely(finish));
 for (const name of ["log", "info", "warn", "error"]) mock.method(console, name, (...said) => noise.push(said.join(" ")));
 
-const spare = createServer().listen(0, "127.0.0.1");
-await once(spare, "listening");
-const PORT = spare.address().port;
-await new Promise((done) => spare.close(done));
-const PAGE = `http://127.0.0.1:${PORT}`;
-
-const python = run(folder("api/.venv/bin/python"), ["-m", "tests.serve", PAGE], folder("api"), { DATABASE_URL });
-const lines = createInterface({ input: python.stdout })[Symbol.asyncIterator]();
-const read = async () => {
-  const { value, done } = await lines.next();
-  assert.ok(!done, `the API stopped: ${noise.join("")}`);
-  return JSON.parse(value);
-};
-const { url: API, settings } = await read();
+let world, env, API, PAGE, python, next, read;
+let arrived = 0; // calls that the page's server passed on
+const start = (more) => offline({ env, apiUrl: API, ...more });
 const tell = async (line) => {
-  python.stdin.write(`${line}\n`);
+  python.child.stdin.write(`${line}\n`);
   return read();
 };
+async function begin() {
+  assert.ok(DATABASE_URL, "Run this through make, which sets DATABASE_URL");
+  names[DATABASE_URL] = "DATABASE_URL";
+  names[CANARY] = "canary";
+  const spare = createServer().listen(0, "127.0.0.1");
+  await once(spare, "listening");
+  const { port } = spare.address();
+  await new Promise((done) => spare.close(done));
+  PAGE = `http://127.0.0.1:${port}`;
 
-const env = { ...settings, API_TOKEN: secret(), READER_TOKEN: secret() };
-const start = (more) => offline({ env, apiUrl: API, ...more });
-let world = start();
-await world.prepare();
-let arrived = 0; // calls that the page's server passed on
-const worker = await listen({ fetch: (request) => ((arrived += 1), world.fetch(request)) });
-after(() => worker.close());
+  python = run("the API", folder("api/.venv/bin/python"), ["-m", "tests.serve", PAGE], folder("api"), { DATABASE_URL });
+  const lines = createInterface({ input: python.child.stdout })[Symbol.asyncIterator]();
+  read = async () => {
+    const line = await within(60, "an answer of the API's process", Promise.race([lines.next(), python.tooSoon]));
+    if (line.done) return python.tooSoon;
+    try {
+      return JSON.parse(line.value);
+    } catch {
+      assert.fail("the API's process said something that is not JSON"); // the reason would quote it
+    }
+  };
+  const said = await read(); // only once it takes requests
+  API = said.url;
+  env = { ...said.settings, API_TOKEN: secret(), READER_TOKEN: secret() };
+  for (const name of ["API_TOKEN", "API_INTERNAL_TOKEN", "READER_TOKEN", "CLERK_SECRET_KEY"]) names[env[name]] = name;
 
-const next = run(process.execPath, ["--import", STOPS, "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(PORT)], folder("web"), {
-  NEXT_TELEMETRY_DISABLED: "1",
-  API_URL: worker.url,
-  ...Object.fromEntries(["API_TOKEN", "APP_ORIGIN", "CLERK_ISSUER", "CLERK_AUDIENCE", "CLERK_JWT_KEY"].map((name) => [name, env[name]])),
-});
-await new Promise((ready, fail) => {
-  next.on("exit", () => fail(new Error(`the page did not start: ${noise.join("")}`)));
-  next.stdout.on("data", (text) => noise.push(String(text)) && /Ready in/.test(noise.join("")) && ready());
+  world = start();
+  await within(60, "the Worker's check of the API", world.prepare());
+  worker = await listen({ fetch: (request) => ((arrived += 1), world.fetch(request)) });
+  next = run("the page", process.execPath, ["--import", STOPS, "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], folder("web"), {
+    NEXT_TELEMETRY_DISABLED: "1",
+    API_URL: worker.url,
+    ...Object.fromEntries(["API_TOKEN", "APP_ORIGIN", "CLERK_ISSUER", "CLERK_AUDIENCE", "CLERK_JWT_KEY"].map((name) => [name, env[name]])),
+  });
+  let out = "";
+  const ready = new Promise((done) => {
+    next.child.stdout.on("data", (text) => {
+      noise.push(String(text));
+      if (/Ready in/.test((out += text))) done();
+    });
+  });
+  // Without a build it says it is ready, and then stops.
+  const answers = ready.then(() => fetch(`${PAGE}/api/health`)).catch(() => next.tooSoon);
+  await within(60, "starting the page", Promise.race([answers, next.tooSoon]));
+}
+await safely(async () => {
+  try {
+    await begin();
+  } catch (error) {
+    await finish().catch(() => {}); // or what did start would keep this process open
+    throw error;
+  }
 });
 
 // --- How each layer is asked
@@ -165,7 +244,7 @@ test("A makes a project, starts one run, opens its link again and edits the answ
     { size: start_.size, needs: [{ id: need.id, level: "not_needed" }] },
   ]) {
     const answer = await post("page", "/api/decide", { report_id: id, ...edit }, { as: "a" });
-    assert.equal(answer.status, 200, answer.text);
+    assert.equal(answer.status, 200);
     assert.deepEqual(answer.json, (await post("api", "/api/decide", { report_id: id, ...edit }, { as: "a" })).json);
   }
   assert.deepEqual(await work(), before);
@@ -575,19 +654,21 @@ test("no secret and nothing of A's is anywhere it should not be, and everything 
   assert.ok(files.length > 3);
   const loaded = await Promise.all(files.map(async (path) => (await fetch(PAGE + path)).text()));
 
-  python.stdin.end();
-  const [code] = await once(python, "exit"); // it has dropped its database
-  assert.equal(code, 0);
-  next.removeAllListeners("exit");
-  next.stdin.end();
-  await once(next, "exit");
+  await stop();
+  assert.equal(await python.ended, 0); // it has dropped its database
 
-  const secrets = [env.API_TOKEN, env.API_INTERNAL_TOKEN, env.READER_TOKEN, env.CLERK_SECRET_KEY, DATABASE_URL, "PUBLIC KEY"];
-  const has = (text, words) => words.filter((word) => text.includes(word)).map((word) => word.slice(0, 4));
+  const secrets = [...Object.keys(names).filter((secret) => secret !== CANARY), "PUBLIC KEY"];
+  const has = (text, words) => words.filter((word) => text.includes(word)).map((word) => names[word] ?? "something private");
   for (const { hop, path, text, headers } of answers) assert.deepEqual(has(text + JSON.stringify(headers), secrets), [], `${hop} ${path.slice(0, 40)}`);
   for (const { as, text, path } of answers) if (as !== "a" && as !== "a token") assert.deepEqual(has(text, [CANARY, id, project.id]), [], path.slice(0, 40));
   for (const text of loaded) assert.deepEqual(has(text, [...secrets, "API_TOKEN", "CLERK_", CANARY]), []);
   const log = noise.join("\n");
   assert.deepEqual(has(log, [...secrets, CANARY, id, project.id, "eyJ", "user_", "sess_"]), []);
+  // Nor in what a failure prints.
+  const all = [...secrets, env.CLERK_JWT_KEY, API, PAGE, worker.url, CANARY, id, `eyJ${"a".repeat(50)}.b-_c.d`];
+  let failure;
+  await safely(() => assert.deepEqual(all, [])).catch((error) => (failure = inspect(error)));
+  assert.match(failure, /<API_TOKEN>[^]*<token>/);
+  assert.deepEqual(has(failure, [...all.slice(0, -1), "eyJ", "b-_c", "127.0.0.1"].filter((word) => word !== "PUBLIC KEY")), []);
   t.diagnostic(`${answers.length} answers, ${files.length} open files and ${log.length} characters of log were looked through`);
 });
