@@ -140,6 +140,7 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
   let flow: Flow = { step: "start" };
   let draft = "";
+  let earlier = "";
   let task = new AbortController();
   let list = new AbortController();
   const listeners = new Set<() => void>();
@@ -225,15 +226,22 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       listeners.forEach((l) => l());
     },
 
-    /** What is on the page now that is theirs. */
+    /** The address of a run that was left while it went on, for the link back to it. */
+    earlier: () => earlier,
+    leave(address: string) {
+      earlier = address;
+      listeners.forEach((l) => l());
+    },
+
+    /** What is on the page now that is theirs. The error can say what was found in their project. */
     shows(): "nothing" | "draft" | "results" {
-      if (flow.step === "start") return draft ? "draft" : "nothing";
+      if (flow.step === "start") return draft || earlier || flow.error ? "draft" : "nothing";
       return flow.step === "reading" ? "draft" : "results";
     },
 
     /** For another person, or nobody. */
     forget() {
-      draft = "";
+      draft = earlier = "";
       begin();
       set({ step: "start" });
     },

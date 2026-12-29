@@ -924,6 +924,48 @@ test("a draft is as private as a report", async () => {
   }
 });
 
+test("a link to an earlier run, or an error, is not an empty page", async () => {
+  for (const kept of ["the link", "the error"]) {
+    for (const [said, why, stays] of [
+      [undefined, "open", true],
+      [problem(412, "Your sign-in changed"), "changed", false],
+      [problem(401, "Sign in again"), "signed out", false],
+      [problem(403, "You are not a member"), "not a member", false],
+      [new TypeError("offline"), "unchecked", true],
+    ] as const) {
+      const projects = [report.project]; // the second cannot be read
+      const createProject = async () => projects.pop() ?? Promise.reject(problem(422, "Nothing was found in A's project"));
+      const page = await withSetup({ createProject }, [run()]);
+      if (kept === "the link") {
+        void page.control.startRun();
+        await settle();
+        page.control.leave("?run=r1"); // as page.tsx does for Back
+        page.control.reset();
+      } else {
+        page.control.write("A's project");
+        await page.control.readProject("A's project");
+      }
+      page.control.write("Another");
+      page.control.write(""); // all else that could be seen is gone by hand
+      const left = () => page.control.earlier() || (page.control.get() as { error?: string }).error;
+      assert.deepEqual([page.control.get().step, !!left()], ["start", true]);
+      page.asked.length = 0;
+      if (said) page.says.push(said);
+      await page.pass(30_000);
+      assert.deepEqual([page.why(), !!left(), page.asked], [why, stays, ["check"]], `${kept}, ${why}`);
+      page.session.hide("hidden");
+      if (stays && !said) assert.equal(page.why(), "hidden");
+      page.asked.length = 0;
+      await page.pass(60 * MINUTE);
+      assert.deepEqual(page.asked, []);
+      if (!stays) continue;
+      // Another tab says it is over.
+      page.session.heard({ over: "a" });
+      assert.deepEqual([page.why(), !!left()], ["changed", false]);
+    }
+  }
+});
+
 test("the first words on a page that was empty for long are hidden until a real check says yes", async () => {
   async function empty(lasts = MINUTE, away = 60 * MINUTE) {
     const page = tab();

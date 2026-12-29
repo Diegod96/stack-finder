@@ -56,7 +56,7 @@ export default function Home() {
   const [control] = useState(() => createFlow(api));
   const flow = useSyncExternalStore<Flow | null>(control.subscribe, control.get, () => null);
   const text = useSyncExternalStore(control.subscribe, control.draft, () => "");
-  const [previousRun, setPreviousRun] = useState("");
+  const previousRun = useSyncExternalStore(control.subscribe, control.earlier, () => "");
   const [session] = useState(() =>
     createSession({
       check: api.checkSession,
@@ -71,7 +71,6 @@ export default function Home() {
         if (mark) return;
         history.replaceState(null, "", location.pathname);
         control.forget();
-        setPreviousRun("");
       },
       tell: (message) => tabs?.postMessage(message),
       now: Date.now,
@@ -90,8 +89,8 @@ export default function Home() {
         return;
       }
       const target = currentRoute();
-      if (current.step === "running" && busy(current)) setPreviousRun(route(current));
-      else setPreviousRun((previous) => previous === target ? "" : previous);
+      if (current.step === "running" && busy(current)) control.leave(route(current));
+      else if (control.earlier() === target) control.leave("");
       control.reset();
       const id = new URLSearchParams(location.search).get("run");
       if (id) void control.resume(id);
