@@ -944,6 +944,50 @@ test("121 questions at once from two tabs are 120 answers and one 429, and our o
   }
 });
 
+test("the operator deletes A while two tabs show a report and an edit, and B notices nothing", (t) =>
+  browser(async ({ jar, open, pass }) => {
+    await tell("forget");
+    const made = (await post("page", "/api/projects", { kind: "description", text: "Another Postgres app" }, { as: "b" })).json;
+    const b = (await post("page", "/api/runs", { ...start_, project_id: made.id }, { as: "b" })).json.id;
+    const readB = async () => (await ask("page", `/api/runs/${b}`, { as: "b" })).json;
+    const ofB = await until(async () => ((found) => found.status === "done" && found)(await readB()));
+    const [one, two] = [await open(id), await open(id)];
+    await one.api.decide(id, { ...report.decision.inputs, size: report.sizes.at(-1) });
+    two.flow.reset();
+    two.flow.write(`Another app ${CANARY}`);
+    two.session.hide("hidden");
+    assert.ok(one.sees() && two.sees());
+    const before = await work();
+
+    const began = performance.now();
+    const said = await tell("delete a"); // the real command, while the API runs
+    t.diagnostic(`the command took ${Math.round(performance.now() - began)} ms, and A was out after ${Math.round(said.seconds_until_kept_out * 1000)} ms of it`);
+    assert.equal(said.did, "deleted");
+    const { deleted } = said;
+    assert.ok(deleted.reports && deleted.checkpoints && deleted.checkpoint_blobs && deleted.members === 1);
+    const after = await work();
+    for (const what in before) assert.equal(after[what], before[what] && before[what] - (deleted[what] ?? 0), what);
+
+    for (const hop in HOPS)
+      for (const path of ["/api/session", `/api/runs/${id}`, `/api/reports/${id}`, "/api/reports/demo"]) refused(await ask(hop, path, { as: "a" }), 403);
+    pass(30_000); // the next check that is due anyway
+    await until(() => one.session.get().state === "paused");
+    assert.deepEqual([one.why(), one.sees(), two.why(), two.sees()], ["not a member", false, "changed", false]);
+    await two.session.open(); // a Resume
+    assert.deepEqual([two.why(), two.sees()], ["not a member", false]);
+    assert.equal(await tell("member a yes"), "refused");
+    assert.equal((await tell("delete a")).did, "nothing, it was done before");
+
+    refused(await ask("page", `/api/runs/${id}`, { as: "b" }), 404); // as for a link to nothing
+    assert.deepEqual(await readB(), ofB);
+    assert.equal((await post("page", "/api/decide", { report_id: b, size: start_.size }, { as: "b" })).status, 200);
+    assert.deepEqual((await ask("api", "/api/unfinished-runs")).json, []);
+    assert.deepEqual(await work(), after);
+    jar.token = await tell("token b");
+    const page = await open(b);
+    assert.ok(page.why() === "open" && page.flow.get().step === "report" && !page.sees());
+  }));
+
 test("no secret and nothing of A's is anywhere it should not be, and everything stops", async (t) => {
   // What any browser can load without signing in.
   const page = await ask("page", "/", { as: "a" });

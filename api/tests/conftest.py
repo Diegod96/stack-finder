@@ -4,6 +4,7 @@ import socket
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from importlib.resources import files
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import psycopg
@@ -15,6 +16,7 @@ from psycopg.types.json import Jsonb
 from stack_finder import auth, hints, workflow
 from stack_finder.db import Conn, database_url, migrate
 from stack_finder.shapes import Project, Run, RunRequest
+from stack_finder.suppression import IDENTITY, Ledger
 from stack_finder.workflow import runs
 
 from .people import A_ID, B_ID, C_ID, A, B, C, Clerk, settings
@@ -100,8 +102,24 @@ def add_people(url: str) -> None:
             )
 
 
+def make_ledger(url: str, path: Path) -> None:
+    """An empty one that knows this database, which `deletion new` only makes before any member."""
+    with psycopg.connect(url) as conn:
+        row = conn.execute(f"select {IDENTITY}".encode()).fetchone()
+    assert row
+    path.touch(0o600)
+    path.write_text(Ledger(databases=[row[0]]).model_dump_json())
+
+
 @pytest.fixture
-def old_url() -> Iterator[str]:
+def ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "ledger.json"
+    monkeypatch.setenv("DELETION_LEDGER", str(path))
+    return path
+
+
+@pytest.fixture
+def old_url(ledger: Path) -> Iterator[str]:
     """A database from before anything had an owner, for tests that then migrate it."""
     with own_database() as name:
         with psycopg.connect(url_of(name)) as conn:
@@ -110,13 +128,15 @@ def old_url() -> Iterator[str]:
                 if file.name < "0005":
                     conn.execute(file.read_bytes())
                     conn.execute("insert into migrations values (%s, now())", [file.name])
+        make_ledger(url_of(name), ledger)
         yield url_of(name)
 
 
 @pytest.fixture
-def db_url(migrated: str) -> Iterator[str]:
+def db_url(migrated: str, ledger: Path) -> Iterator[str]:
     """A database with empty tables, for this test only."""
     with own_database(copy_of=migrated) as name:
+        make_ledger(url_of(name), ledger)
         yield url_of(name)
 
 

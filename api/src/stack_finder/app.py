@@ -1,5 +1,6 @@
 """The HTTP API. Nothing gets here without passing gate.py."""
 
+import asyncio
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -14,7 +15,7 @@ from psycopg import DataError
 from psycopg.types.json import Jsonb
 from starlette.exceptions import HTTPException as RoutingError
 
-from . import hints, prices, projects, rules, workflow
+from . import auth, hints, prices, projects, rules, workflow
 from .auth import (
     Principal,
     SignedIn,
@@ -57,6 +58,17 @@ log = logging.getLogger(__name__)
 FIXED = {"demo": demo_report, "sample": sample_report}
 
 
+FORGET_EVERY_S = 10
+
+
+async def _forget() -> None:
+    """Also when nobody asks for anything, so what is only kept here is gone within a minute."""
+    while True:
+        await asyncio.sleep(FORGET_EVERY_S)
+        auth.forget_old()
+        hints.forget_old()
+
+
 @asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     # These write whole addresses, with ids in them, for every request.
@@ -66,9 +78,11 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     # GET /api/health has shown that this is the right build.
     if settings() is None:
         log.warning("Sign-in is not set up, so every request is refused")
+    forgetting = asyncio.create_task(_forget())
     try:
         yield
     finally:
+        forgetting.cancel()
         await workflow.stop_background_runs()
         await close_clerk()
 

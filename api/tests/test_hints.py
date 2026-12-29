@@ -662,5 +662,7 @@ def test_tabs_that_were_closed_are_forgotten(monkeypatch: pytest.MonkeyPatch) ->
         hints.newest(
             A, api.DecideRequest(report_id="demo", size=size, tab=f"tab-{n}-00001", turn=1)
         )
-        clock.now += 60
+        clock.now += 20
+    assert len(tabs) == 3
+    hints.forget_old()
     assert [tab for *_, tab in tabs] == ["tab-1-00001", "tab-2-00001"]

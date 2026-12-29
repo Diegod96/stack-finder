@@ -10,7 +10,8 @@ made here and never leaves this process. After that it answers each line it is s
                         a2 is a, signed in again
     session a revoked   what Clerk says from now on. `active` takes it back
     clerk down          or `clerk up`
-    member a no         or `member a yes`
+    member a no         or `member a yes`. It says "refused" for someone who was deleted
+    delete a            the operator's real command, in a process of its own. Only a, made up here
     calls               how often each outside thing was used so far
     rows                how much is saved
     found beta          how often a run has saved that it is done with this product
@@ -32,6 +33,8 @@ import json
 import os
 import socket
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
 import psycopg
@@ -45,8 +48,8 @@ from stack_finder.app import app
 from stack_finder.auth import Principal
 from stack_finder.db import migrate
 
-from .conftest import add_people, go_offline, own_database, url_of
-from .people import KEY, STRANGER, A, B, C, Clerk, settings, token
+from .conftest import add_people, go_offline, make_ledger, own_database, url_of
+from .people import A_ID, KEY, STRANGER, A, B, C, Clerk, settings, token
 from .workflow.conftest import World
 
 A_AGAIN = Principal(A.issuer, A.subject, f"{A.session}_2")
@@ -62,12 +65,15 @@ def answer(line: str, origin: str, url: str, clerk: Clerk, world: World) -> obje
         case ["clerk", "down" | "up" as how]:
             clerk.broken = httpx.Response(500) if how == "down" else None
         case ["member", name, "yes" | "no" as how]:
-            with psycopg.connect(url) as conn:
-                conn.execute(
-                    "update members set disabled_at = case when %s then now() end "
-                    "where subject = %s",
-                    [how == "no", PEOPLE[name].subject],
-                )
+            query = (
+                "update members set disabled_at = case when %s then now() end where subject = %s"
+            )
+            try:
+                with psycopg.connect(url) as conn:
+                    done = conn.execute(query, [how == "no", PEOPLE[name].subject])
+            except psycopg.errors.RaiseException:
+                return "refused"
+            return "ok" if done.rowcount else "refused"
         case ["calls"]:
             return {
                 "clerk": clerk.asked.total(),
@@ -99,6 +105,25 @@ def answer(line: str, origin: str, url: str, clerk: Clerk, world: World) -> obje
         case _:
             raise SystemExit(f"tests.serve does not know: {line}")
     return "ok"
+
+
+async def delete_a(url: str) -> object:
+    """As an operator does it: ask, and then confirm. Its output says nothing about who it is."""
+    who = {"owner_id": str(A_ID), "issuer": A.issuer, "subject": A.subject}
+    said = dict[str, object]()
+    for _ in range(2):
+        process = await asyncio.create_subprocess_exec(
+            *(sys.executable, "-m", "stack_finder", "deletion", "delete"),
+            env=os.environ | {"DELETION_DATABASE_URL": url},
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        out, _ = await process.communicate(json.dumps(who).encode())
+        said = json.loads(out)
+        if "code" not in said:
+            break
+        who["code"] = str(said["code"])
+    return said
 
 
 async def serve(origin: str, url: str, patch: pytest.MonkeyPatch) -> None:
@@ -154,6 +179,8 @@ async def serve(origin: str, url: str, patch: pytest.MonkeyPatch) -> None:
                 saving.pop().set_result(None)
             case ["fail", "commit"]:
                 saving.pop().set_exception(psycopg.OperationalError("made up"))
+            case ["delete", "a"]:
+                said = await delete_a(url)
             case ["stop"]:
                 server.should_exit = True
                 await running
@@ -167,12 +194,19 @@ async def serve(origin: str, url: str, patch: pytest.MonkeyPatch) -> None:
 
 
 def main(origin: str) -> None:
-    with pytest.MonkeyPatch.context() as patch, own_database() as name:
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        TemporaryDirectory() as folder,
+        own_database() as name,
+    ):
         go_offline(patch)
         url = url_of(name)
         asyncio.run(migrate(url))
         add_people(url)
-        for setting, value in (settings(origin) | {"DATABASE_URL": url}).items():
+        ledger = Path(folder, "ledger.json")
+        make_ledger(url, ledger)
+        ours = {"DATABASE_URL": url, "DELETION_LEDGER": str(ledger)}
+        for setting, value in (settings(origin) | ours).items():
             patch.setitem(os.environ, setting, value)
         asyncio.run(serve(origin, url, patch))
 

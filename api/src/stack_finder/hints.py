@@ -25,7 +25,7 @@ PER_PAGE = 24
 BATCHES_PER_MINUTE = 40
 ANOTHER_MAY_TAKE_S = 5  # of the same person, in another tab
 A_BATCH_MAY_TAKE_S = 15
-A_TAB_IS_KEPT_S = 120
+A_TAB_IS_KEPT_S = 45
 
 type Kind = Literal["below", "above", "yes", "no", "size", "no_budget"]
 type _Person = tuple[str, str]  # issuer, subject
@@ -65,8 +65,6 @@ def newest(who: Principal, request: DecideRequest) -> int:
     if request.tab is None or request.turn is None:
         return 0
     now = time.monotonic()
-    for old in [key for key, tab in _tabs.items() if now - tab.used >= A_TAB_IS_KEPT_S]:
-        del _tabs[old]
     tab = _tab_of(who, request)
     if tab and request.turn < tab.turn:
         raise _old()
@@ -74,6 +72,15 @@ def newest(who: Principal, request: DecideRequest) -> int:
         tab = _tabs[_key(who, request)] = _Tab(0, 0, now)
     tab.generation, tab.turn, tab.used = next(_generations), request.turn, now
     return tab.generation
+
+
+def forget_old() -> None:
+    """Of a tab that stopped asking, such as one that was closed or whose person was deleted."""
+    now = time.monotonic()
+    for key in [key for key, tab in _tabs.items() if now - tab.used >= A_TAB_IS_KEPT_S]:
+        del _tabs[key]
+    for person in [person for person, times in _batches.items() if now - times[-1] >= 60]:
+        del _batches[person]
 
 
 def _old() -> HTTPException:
@@ -124,8 +131,6 @@ async def let_others_first() -> None:
 async def batch(who: Principal) -> AsyncIterator[None]:
     """One at a time for each person. Counted before any work, and also when it is then stopped."""
     person, now = (who.issuer, who.subject), time.monotonic()
-    for gone in [key for key, times in _batches.items() if now - times[-1] >= 60]:
-        del _batches[gone]
     times = _batches.setdefault(person, deque())
     while times and now - times[0] >= 60:
         times.popleft()

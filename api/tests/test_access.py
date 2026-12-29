@@ -244,7 +244,8 @@ async def test_what_each_request_asks_the_database(
             assert short == wanted, (url, asked)
         asked.clear()
         assert (await cloud.get("/api/unfinished-runs")).json() == []
-        assert len(asked) == 2 and "for update of r skip locked" in asked[1]
+        # Whether this database may be used comes first.
+        assert len(asked) == 3 and "for update of r skip locked" in asked[2]
 
 
 async def test_the_question_every_thirty_seconds_does_not_read_all_runs(
@@ -261,7 +262,7 @@ async def test_the_question_every_thirty_seconds_does_not_read_all_runs(
     await db.commit()
     asked.clear()
     assert await workflow.resume_unfinished_runs(db_url) == []
-    plan = await (await db.execute(f"explain {asked[1]}".encode(), [[], "why"])).fetchall()
+    plan = await (await db.execute(f"explain {asked[2]}".encode(), [[], "why"])).fetchall()
     text = str(plan)
     assert text.count("runs_running") == 2 and "Seq Scan on runs" not in text, text
 
@@ -942,6 +943,7 @@ def test_people_who_stopped_asking_are_forgotten(clock: Clock) -> None:
     auth.count_request(B)
     clock.now += 30
     auth.count_request(C)
+    auth.forget_old()
     assert [subject for _, subject in recent] == [B.subject, C.subject]  # A was a minute ago
 
 

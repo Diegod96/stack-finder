@@ -34,7 +34,7 @@ curl http://127.0.0.1:30000/api/reports/demo
 
 `make check-layers` builds the page and runs it with the Worker's code, the API and a database of its own, over real HTTP. Made-up members sign in with keys that are made for that one run. Clerk, web pages and AI are stand-ins, so it calls nobody and costs nothing. It needs `make setup` once, and is part of `make check`. `cloud/test/layers.test.mjs` is the test, and `api/tests/serve.py` says how to run that API by hand.
 
-`make preview` runs the same three layers to look at in a browser. It prints an address for a report of A and one of B, and takes lines such as `b`, `out`, `revoke` and `down` to switch person, sign out, end access or stop the API. `wait 5` delays each check of the sign-in by five seconds. The browser gets no sign-in and is kept on this machine.
+`make preview` runs the same three layers to look at in a browser. It prints an address for a report of A and one of B, and takes lines such as `b`, `out`, `revoke` and `down` to switch person, sign out, end access or stop the API. `delete a` deletes A for good, with the real command. `wait 5` delays each check of the sign-in by five seconds. The browser gets no sign-in and is kept on this machine.
 
 ### What an error means
 
@@ -45,6 +45,7 @@ curl http://127.0.0.1:30000/api/reports/demo
 | 502 | the page or the Worker | what came back from the next layer was not an answer from Stack Finder: nothing, a crash, a redirect or a web page |
 | 503 | the page | its sign-in settings are missing or wrong |
 | 503 | the Worker | it is closed, or the API is asleep. A visit never wakes it. These have the header `x-no-capacity`, and the page asks nothing more until Resume |
+| 503 | the API | It has no ledger of deletions, or one that does not match the database: see "Delete a member" |
 | 503 | the API | Clerk cannot say whether the session is active, too many calls are waiting, or starting a run took too long. Both proxies pass it on |
 
 After a 502 or 503 to a start, the run may exist. The Worker looks for it, and it goes on only if the API had accepted it.
@@ -69,9 +70,36 @@ make clean   # delete this checkout's database, containers and images
 
 `make bench ARGS="native docker --out /a/folder/outside/git"` times the containers against this Mac. `bench/run.py` says how. Run one at a time, with nothing else heavy going on.
 
+## Delete a member
+
+Only at the command line, by an operator, never through the page or the API. The API can go on meanwhile. It has two settings:
+
+- `DELETION_LEDGER`: a private file (mode 600) outside the database that lists every deletion. The API reads it before it shows, resumes or pays for anything, and answers 503 without it. Never put it in the same backup as the database. Always use the newest copy.
+- `DELETION_DATABASE_URL`: a database role for this only. `deletion grants NAME` prints what it needs. It never falls back to `DATABASE_URL`.
+
+```
+stack-finder deletion new              # once, for a database that has no members yet
+stack-finder deletion delete < who     # counts what there is, and gives a code
+stack-finder deletion delete < who     # with that code, deletes it
+stack-finder deletion replay < head    # in a restored backup
+```
+
+`who` is a private file with `{"owner_id": …, "issuer": …, "subject": …, "code": …}`. All three must be one and the same member. They are not taken as arguments, because other programs can see those.
+
+- It keeps them out first, and that stays, whatever happens next. Then it deletes run by run. What was already asked of the AI is let finish, so its cost is known.
+- Exit code 3 means that it is not finished: run the same command again. After success it changes nothing.
+- What stays is a row with a random id and a hash, and what their calls cost by day and model, without anyone's id. Rows from before anything had an owner are counted and left alone.
+- Keep the `head` of the last answer. It is how `replay` knows an old copy of the ledger.
+
+**To restore a backup**, restore it to a separate database, run `migrate`, then `replay`, and only then point the API at it. Until `replay` is done, the API, unfinished runs and the daily job all refuse to work there.
+
+What this cannot notice: an old copy of the ledger put back together with an old backup, in the very same database. Both then agree on a time before the deletion. So keep the ledger where only the newest copy exists, and never restore over the database in use.
+
+The API's own role must be able to read `pg_control_system()` and `pg_control_checkpoint()`, which Postgres allows every role unless that was taken away. Otherwise all is refused. This was tried on Postgres 17 on this machine, not on Neon: whether its roles may, and whether a restored branch counts as another database there, must be checked before hosting.
+
 ## Hosting
 
-**Do not deploy this version.** Signing in is not finished. `cloud/src/index.js` keeps the Worker shut: no visit, alarm or daily job starts a container.
+**Do not deploy this version.** Signing in is not finished, and it is not decided how the hosted API gets the ledger of deletions. Without it every request is refused. `cloud/src/index.js` keeps the Worker shut: no visit, alarm or daily job starts a container.
 
 The page is on Vercel, the API and page reader are on Cloudflare Containers, and the database is on Neon. All of it is private.
 

@@ -22,6 +22,7 @@ from ..logs import broke
 from ..permission import NotAllowed, check_allowed, only_while
 from ..shapes import Report, Run, RunEvent, RunRequest
 from ..sizes import sizes_for
+from ..suppression import check_open, when_open
 from .steps import ENDED, STOPPED, CannotRun, State, Steps, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
@@ -169,6 +170,7 @@ async def resume_unfinished_runs(db_url: str) -> list[str]:
     try:
         async with asyncio.timeout(SHORT_S), connect(db_url) as conn:
             await conn.set_autocommit(True)
+            await check_open(conn)
             if late := [*(_to_accept - _not_listed)]:
                 await conn.execute(_ACCEPT, [late])
                 _to_accept.difference_update(late)
@@ -396,13 +398,18 @@ async def _look(who: Principal, run_id: str, db_url: str) -> None:
 
 
 async def _check_starter(conn: Conn, run_id: str, who: Principal) -> None:
-    """403 unless they are still a member, and the run is theirs and of this same session."""
-    found = await conn.execute(
-        f"select from {_OWNED} "
-        "where r.id = %s and m.issuer = %s and m.subject = %s and r.session_id = %s",
-        [run_id, who.issuer, who.subject, who.session],
+    """403 unless they are still a member, and the run is theirs and of this same session. 503 when
+    this database may not be used."""
+    found = await when_open(
+        conn,
+        f"select r.id from {_OWNED} where r.id = %(run_id)s and m.issuer = %(issuer)s "
+        "and m.subject = %(subject)s and r.session_id = %(session)s",
+        run_id=run_id,
+        issuer=who.issuer,
+        subject=who.subject,
+        session=who.session,
     )
-    if not found.rowcount:
+    if not found:
         raise HTTPException(403, "You are not a member")
 
 
@@ -472,8 +479,10 @@ async def _save(
             yes = last_yes(who)
             try:
                 await _check_starter(conn, run_id, who)
-            except HTTPException:  # a no is final, also when they are let in again right after
-                raise NotAllowed from None
+            except HTTPException as no:
+                if no.status_code != 503:  # final, also when they are let in again right after
+                    raise NotAllowed from None
+                yes = None
             if yes and last_yes(who) is yes:
                 return  # which saves it
             await conn.rollback()

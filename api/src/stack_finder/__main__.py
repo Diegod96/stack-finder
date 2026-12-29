@@ -5,7 +5,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from . import prices
+from . import deletion, prices
 from .db import database_url, migrate
 
 
@@ -16,6 +16,7 @@ def main() -> None:
     openapi = commands.add_parser("openapi", help="write the API description for the web types")
     openapi.add_argument("path", type=Path)
     prices.add_commands(commands.add_parser("prices", help="manage the price list"))
+    deletion.add_commands(commands.add_parser("deletion", help="delete a member for good"))
     args = parser.parse_args()
 
     if args.command == "migrate":
@@ -24,7 +25,7 @@ def main() -> None:
         from .app import app
 
         args.path.write_text(json.dumps(app.openapi(), indent=2) + "\n")
-    elif args.command == "prices":
+    elif args.command in ("prices", "deletion"):
         raise SystemExit(args.run(args))
 
 

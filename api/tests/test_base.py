@@ -293,6 +293,7 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
             "0006_sessions.sql",
             "0007_running.sql",
             "0008_accepted.sql",
+            "0009_deletions.sql",
         ]
         assert await migrate(old_url) == []
         assert await rows() == before

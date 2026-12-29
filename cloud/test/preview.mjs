@@ -20,6 +20,9 @@ const HELP = `
   expire          this sign-in's token is not renewed any more, and ends within a minute
   revoke, allow   Clerk says this sign-in is over, or good again. It can take 60 s to show
   remove, member  A is no longer a member, or is again
+  delete a        deletes A and all that is A's for good, with the operator's real command.
+                  B is not touched. With "slow" research of A's it gives up after 200 s, and
+                  can be repeated once the API was stopped
   down, up        the API's container is not running, or is. Nothing may start it by itself
   slow, fast      new research never ends, or does
   wait 5          the answer to each check of the sign-in comes 5 s late. 0 to 60, and 0 ends it
@@ -173,7 +176,10 @@ const DO = {
   revoke: () => tell(`session ${who} revoked`),
   allow: () => tell(`session ${who} active`),
   remove: () => tell("member a no"),
-  member: () => tell("member a yes"),
+  async member() {
+    if ((await tell("member a yes")) !== "ok") console.log("Refused: A was deleted.");
+  },
+  "delete a": async () => console.log(await tell("delete a")),
   down() {
     world.api.container.running = false;
     world.api.lose();

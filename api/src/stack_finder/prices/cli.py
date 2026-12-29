@@ -19,6 +19,7 @@ from ..logs import broke, kind_of
 from ..reader import check_quote, read_pages
 from ..shapes import AnyFact, Evidence, MoneyFact, PageRequest
 from ..stories import cleanup_expired_stories
+from ..suppression import check_open
 from . import store
 from .job import NOT_CHECKED, name_of, refresh_rates, run
 from .logos import save_logos
@@ -93,6 +94,8 @@ def _main(work: Awaitable[None]) -> int:
 async def _run(args: argparse.Namespace) -> None:
     if unknown := set(args.product) - set(listings()):
         raise CommandError(f"Not on the price list: {', '.join(sorted(unknown))}")
+    async with connect(database_url()) as conn:
+        await check_open(conn)  # not in a backup that is being put back
     problems: list[str] = []
     try:
         # First, so it happens on days when the page reader does not start.

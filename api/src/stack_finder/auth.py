@@ -28,6 +28,7 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from fastapi import Depends, HTTPException, Request
 
 from .db import Conn, connect, database_url
+from .suppression import when_open
 
 YES_LASTS_S = 10
 CLERK_MAY_TAKE_S = 3
@@ -251,8 +252,7 @@ def _check_token(who: Principal) -> None:
 
 async def _ask_clerk(key: _Session, ends: float) -> None:
     started = time.monotonic()
-    for old in [k for k, y in _yes.items() if k == key or started - y.asked >= YES_LASTS_S]:
-        del _yes[old]
+    _yes.pop(key, None)
     _, subject, session = key
     ours = settings()
     unknown = HTTPException(503, "Your sign-in could not be checked. Try again.")
@@ -371,14 +371,17 @@ async def as_member(
 
 
 async def owner(conn: Conn, who: Principal) -> UUID:
-    found = await conn.execute(
-        "select id from members where issuer = %s and subject = %s and disabled_at is null",
-        [who.issuer, who.subject],
+    """The one way in for a person. 503 when this database may not be used."""
+    found = await when_open(
+        conn,
+        "select id from members "
+        "where issuer = %(issuer)s and subject = %(subject)s and disabled_at is null",
+        issuer=who.issuer,
+        subject=who.subject,
     )
-    row = await found.fetchone()
-    if row is None:
+    if not found:
         raise HTTPException(403, "You are not a member")
-    return row[0]
+    return found[0][0]
 
 
 # --- Limits -------------------------------------------------------------------
@@ -391,15 +394,21 @@ def count_request(who: Principal) -> None:
     """Every request of a person counts, in all their tabs, before any work is done for it."""
     now = time.monotonic()
     person = who.issuer, who.subject
-    if person not in _recent:  # a good moment to forget those who stopped asking
-        for gone in [key for key, times in _recent.items() if now - times[-1] >= 60]:
-            del _recent[gone]
     times = _recent.setdefault(person, deque())
     while times and now - times[0] >= 60:
         times.popleft()
     if len(times) >= REQUESTS_PER_MINUTE:
         raise HTTPException(429, "Too many requests. Wait a minute and try again.")
     times.append(now)
+
+
+def forget_old() -> None:
+    """Of those who stopped asking nothing stays here, also when they are no longer a member."""
+    now = time.monotonic()
+    for key in [key for key, yes in _yes.items() if now - yes.asked >= YES_LASTS_S]:
+        del _yes[key]
+    for person in [person for person, times in _recent.items() if now - times[-1] >= 60]:
+        del _recent[person]
 
 
 async def count_import(conn: Conn, owner_id: UUID) -> None:
