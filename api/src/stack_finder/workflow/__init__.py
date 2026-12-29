@@ -10,7 +10,6 @@ from .runs import (
     save_run,
     start_run,
     stop_background_runs,
-    unfinished_runs,
 )
 
 __all__ = [
@@ -20,5 +19,4 @@ __all__ = [
     "save_run",
     "start_run",
     "stop_background_runs",
-    "unfinished_runs",
 ]

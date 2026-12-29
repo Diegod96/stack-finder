@@ -3,6 +3,7 @@ asks Claude and the paid reader runs here, up to stand-ins that listen on this m
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from decimal import Decimal
@@ -16,8 +17,10 @@ from fastapi import HTTPException
 from psycopg import AsyncConnection
 
 from stack_finder import ai as ai_folder
+from stack_finder import app as app_module
 from stack_finder import auth, prices, projects, reader, workflow
 from stack_finder.ai import claude, facts
+from stack_finder.auth import Principal
 from stack_finder.db import Conn
 from stack_finder.permission import NotAllowed, only_while
 from stack_finder.reader import pages
@@ -26,11 +29,11 @@ from stack_finder.workflow import runs
 
 from .ai.conftest import Claude, ai, message
 from .conftest import save_project, start
-from .people import A_ID, A, Clerk, acting_as, token
+from .people import A_ID, B_ID, A, Clerk, acting_as, token
 from .prices.conftest import nested
 from .reader.test_pages import Reader, scraped
 from .test_access import DESCRIPTION, SIZE, Clock, clock, until, written
-from .workflow.conftest import World, body, finished, request, two_days_ago, world
+from .workflow.conftest import COST, World, body, finished, request, two_days_ago, world
 
 __all__ = ["ai", "clock", "world"]  # fixtures
 
@@ -51,6 +54,38 @@ async def saved(db: Conn) -> list[int]:
     await db.commit()
     assert row
     return [*row]
+
+
+# The ways in which access ends, and what the answer is then.
+HOW = {
+    "revoked": 401,
+    "outage": 503,
+    "revoked, asked by another tab": 401,
+    "outage, seen by another tab": 503,
+    "removed, and another tab gets a new yes": 403,
+    "removed, and another tab gets a new yes at the same time": 403,
+}
+
+
+async def sign_in_ends(how: str, clerk: Clerk, clock: Clock, db: Conn) -> None:
+    """Within the ten seconds only another tab's question can tell."""
+    if how.startswith("removed"):
+        await remove_a(db)
+        clock.now += 0 if how.endswith("same time") else 10.5
+        asked = clerk.asked["sess_a"]
+        async with acting_as(A) as tab:
+            assert (await tab.get("/api/session")).status_code == 403
+        assert clerk.asked["sess_a"] == asked + 1 and auth.last_yes(A)
+        return
+    if how.startswith("revoked"):
+        clerk.status["sess_a"] = "revoked"
+    else:
+        clerk.broken = httpx.Response(500)
+    if how.endswith("tab"):
+        with pytest.raises(HTTPException):
+            await auth.check_session(A, fresh=True)
+    else:
+        clock.now += 10
 
 
 # --- Before a run is saved ----------------------------------------------------
@@ -74,7 +109,7 @@ async def test_a_refused_start_leaves_nothing_behind(
     async def meanwhile(conn: Conn, scope: str, limit_usd: Decimal) -> None:
         await real(conn, scope, limit_usd)
         if how == "token":
-            clock.now += 61
+            clock.now += 120
         elif how == "removed":
             await remove_a(db)
         elif how == "revoked":
@@ -96,11 +131,14 @@ async def test_a_run_is_saved_before_it_starts(
     db: Conn, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await save_project(db, request().project)
-    seen: list[tuple[str, str]] = []
-    monkeypatch.setattr(workflow, "start_run", lambda id, _, session: seen.append((id, session)))
+    begin = AsyncMock()
+    monkeypatch.setattr(workflow, "start_run", begin)
     async with acting_as(A) as client:
         run = (await client.post("/api/runs", json=body(request()))).json()
-    assert seen == [(run["id"], "sess_a")] and await saved(db) == [1, 1]
+    assert begin.await_args and await saved(db) == [1, 1]
+    id, _, who = begin.await_args.args
+    assert id == run["id"] and who.session == "sess_a"
+    assert (await db.execute("select from runs where session_id is null")).rowcount == 1
 
 
 @pytest.mark.parametrize(
@@ -140,13 +178,13 @@ async def test_a_start_that_is_refused_after_it_was_saved_never_spends(
         slow += 1
         await db.rollback()
         if how == "token":
-            clock.now += 61
+            clock.now += 120
         elif how == "removed":
             await remove_a(db)
         elif how == "lost connection":
             raise psycopg.OperationalError("canary")
         elif how != "nothing":
-            await sign_in_ends(how, clerk, clock)
+            await sign_in_ends(how, clerk, clock, db)
 
     monkeypatch.setattr(AsyncConnection, "commit", commit)
     async with acting_as(A) as client:
@@ -178,19 +216,141 @@ async def test_a_start_that_is_refused_after_it_was_saved_never_spends(
     assert world.untouched() and clerk.asked == asked
 
 
-async def test_asking_what_is_unfinished_does_not_end_a_run_that_is_just_starting(
-    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    await save_project(db, request().project)
-    real = workflow.start_run
+class Held:
+    """Stops at one look at the members, until it is let go."""
 
-    async with acting_as(None) as cloud, acting_as(A) as client:
-        waiting: list[tuple[str, str, str | None]] = []
-        monkeypatch.setattr(workflow, "start_run", lambda *args: waiting.append(args))
-        started = (await client.post("/api/runs", json=body(request()))).json()
-        assert (await cloud.get("/api/unfinished-runs")).json() == [started["id"]]
-        real(*waiting[0])
-        assert (await finished(db, started["id"])).status == "done"
+    def __init__(self, patch: pytest.MonkeyPatch, place: Any, name: str, at: int = 1) -> None:
+        self.here, self.go_on = asyncio.Event(), asyncio.Event()
+        real, looks = getattr(place, name), 0
+
+        async def slow(*args: Any) -> Any:
+            nonlocal looks
+            found = await real(*args)
+            looks += 1
+            if looks == at:
+                self.here.set()
+                await self.go_on.wait()
+            return found
+
+        patch.setattr(place, name, slow)
+
+
+async def test_a_start_that_took_too_long_is_refused(
+    db: Conn, world: World, clerk: Clerk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Our Worker's question comes first: the run was saved, but has no session yet."""
+    await save_project(db, request().project)
+    held = Held(monkeypatch, auth, "owner", at=3)  # after it was saved
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        starting = await started_by(client, held)
+        [id] = (await cloud.get("/api/unfinished-runs")).json()  # not at once
+        await age(db)
+        for listed in await ask_five_times(cloud):
+            assert listed in ([], [id])  # one may be ending it while another looks
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
+        held.go_on.set()
+        answer = await starting
+        assert answer.status_code == 503 and id not in answer.text
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
+    run = await finished(db, id)
+    assert run.status == "failed" and run.cost_usd == 0 and world.untouched()
+    assert (await db.execute("select from runs where session_id is not null")).rowcount == 0
+
+
+@pytest.mark.parametrize("how", ["nothing", "lost connection", *HOW])
+async def test_a_start_that_is_being_checked_is_not_ended(
+    how: str,
+    db: Conn,
+    world: World,
+    clerk: Clerk,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The start comes first: its session is written, and it waits for its last check."""
+    await save_project(db, request().project)
+    held = Held(monkeypatch, auth, "owner", at=3)
+    last = Held(monkeypatch, runs, "_check_starter")
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        starting = await started_by(client, held)
+        await age(db)
+        held.go_on.set()
+        await last.here.wait()
+        [[id], *more] = await ask_five_times(cloud)
+        assert more == [[id]] * 4
+        assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("run ")]
+        if how == "lost connection":
+            await db.execute(
+                "select pg_terminate_backend(pid) from pg_stat_activity "
+                "where state = 'idle in transaction' and pid <> pg_backend_pid() "
+                "and datname = current_database()"
+            )
+            await db.commit()
+            clock.now += 10  # so it must look again
+        elif how != "nothing":
+            await sign_in_ends(how, clerk, clock, db)
+        last.go_on.set()
+        answer = await starting
+        if how == "nothing":
+            assert answer.status_code == 202 and answer.json()["id"] == id
+            assert (await finished(db, id)).status == "done" and world.explained == 1
+            assert world.asked == {"alpha": 1, "beta": 1, "gamma": 1}
+            assert (await cloud.get("/api/unfinished-runs")).json() == []
+            return
+        assert answer.status_code == (HOW | {"lost connection": 500})[how]
+        assert id not in answer.text
+        # Then all is well again, and it still ends without any work.
+        clerk.broken, clerk.status["sess_a"] = None, "active"
+        await db.execute("update members set disabled_at = null")
+        await db.commit()
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
+    run = await finished(db, id)
+    assert run.status == "failed" and run.cost_usd == 0 and world.untouched()
+
+
+async def test_only_one_of_two_can_have_the_row(
+    db: Conn, db_url: str, world: World, clerk: Clerk
+) -> None:
+    """The same race inside Postgres, where the second waits for the first."""
+    await save_project(db, request().project)
+    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    await db.commit()
+    await db.execute("update runs set status = 'failed' where id = %s", [run.id])
+    starting = asyncio.create_task(workflow.start_run(run.id, db_url, A))
+    async with await psycopg.AsyncConnection.connect(db_url) as other:
+        await until_blocked(other)
+    await db.commit()
+    with pytest.raises(HTTPException, match="503"):
+        await starting
+    # Nor may one be started twice, or for another session.
+    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    await db.commit()
+    await workflow.start_run(run.id, db_url, A)
+    assert (await finished(db, run.id)).status == "done"
+    asked = world.asked.copy()
+    with pytest.raises(HTTPException, match="503"):
+        await workflow.start_run(run.id, db_url, Principal(A.issuer, A.subject, "sess_other"))
+    assert world.asked == asked
+
+
+async def started_by(client: httpx.AsyncClient, held: Held) -> asyncio.Task[httpx.Response]:
+    """A start that waits at `held`, with a token that lasts longer than that."""
+    client.headers["x-stack-user-token"] = token(A, exp=int(time.time()) + 600)
+    starting = asyncio.create_task(client.post("/api/runs", json=body(request())))
+    async with asyncio.timeout(20):
+        await held.here.wait()
+    return starting
+
+
+async def ask_five_times(cloud: httpx.AsyncClient) -> list[list[str]]:
+    """At once, and without waiting for a row that is locked."""
+    async with asyncio.timeout(10):
+        asking = [cloud.get("/api/unfinished-runs") for _ in range(5)]
+        return [answer.json() for answer in await asyncio.gather(*asking)]
+
+
+async def age(db: Conn) -> None:
+    await db.execute("update runs set created_at = created_at - interval '2 min'")
+    await db.commit()
 
 
 # --- While Clerk is asked for the last time -----------------------------------
@@ -250,11 +410,11 @@ async def test_a_run_whose_member_is_removed_while_clerk_is_asked(
     await db.execute("update runs set session_id = %s", [A.session])
     await db.commit()
     still_allowed = runs._still_allowed  # pyright: ignore[reportPrivateUsage]
-    await still_allowed(run.id, db_url)
+    await still_allowed(A, run.id, db_url)
     auth._yes.clear()  # pyright: ignore[reportPrivateUsage]
     clerk.asked.clear()
     clerk.answering.clear()
-    asking = asyncio.create_task(still_allowed(run.id, db_url))
+    asking = asyncio.create_task(still_allowed(A, run.id, db_url))
     await until(lambda: clerk.asked)
     await remove_a(db)
     clerk.answering.set()
@@ -262,31 +422,48 @@ async def test_a_run_whose_member_is_removed_while_clerk_is_asked(
         await asking
 
 
+async def test_it_must_still_be_the_same_person(
+    db: Conn, db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Being a member with an active session is not enough. It is about this one."""
+    await save_project(db, request().project)
+    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    await db.execute("update runs set session_id = %s", [A.session])
+    await db.commit()
+    still_allowed = runs._still_allowed  # pyright: ignore[reportPrivateUsage]
+    await still_allowed(A, run.id, db_url)
+    await db.execute("update runs set session_id = 'sess_other'")
+    await db.commit()
+    with pytest.raises(NotAllowed):
+        await still_allowed(A, run.id, db_url)
+
+    monkeypatch.setattr(auth, "owner", AsyncMock(side_effect=[A_ID, B_ID]))
+    async with acting_as(A) as client:
+        assert (await client.get("/api/products")).status_code == 403
+
+
 # --- While the membership is looked up for the last time -----------------------
-
-HOW = ["revoked", "outage", "revoked, asked by another tab", "outage, seen by another tab"]
-
-
-async def sign_in_ends(how: str, clerk: Clerk, clock: Clock) -> None:
-    """Within the ten seconds only another tab's question can tell."""
-    if how.startswith("revoked"):
-        clerk.status["sess_a"] = "revoked"
-    else:
-        clerk.broken = httpx.Response(500)
-    if how.endswith("tab"):
-        with pytest.raises(HTTPException):
-            await auth.check_session(A, fresh=True)
-    else:
-        clock.now += 10
 
 
 @pytest.mark.parametrize("how", HOW)
 @pytest.mark.parametrize(
     ("what", "last"),
-    [("read", 2), ("read", 3), ("decide", 3), ("import", 2), ("start", 2)],
-    ids=["read", "read, to send", "decide, to send", "import, to save", "start, to save"],
+    [
+        ("read", 1),
+        ("read", 2),
+        ("decide", 1),
+        ("decide", 2),
+        ("import", 1),
+        ("import", 2),
+        ("import", 3),
+        ("start", 1),
+        ("start", 2),
+        ("start", 3),
+        ("start", 4),
+        ("sample", 1),
+    ],
 )
-async def test_a_sign_in_that_ends_during_the_last_look_at_the_members(
+async def test_a_sign_in_that_ends_during_a_look_at_the_members(
     what: str,
     last: int,
     how: str,
@@ -297,39 +474,122 @@ async def test_a_sign_in_that_ends_during_the_last_look_at_the_members(
     clock: Clock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """`last` is which look. The first lets them in, and the last is just before the answer."""
     run = await finished(db, (await start(db, request(), db_url=db_url)).id)
     before, did, looks = await written(db), await saved(db), 0
-    real = auth.owner
+    loaded = 0
 
-    async def slow(*args: Any) -> Any:
-        nonlocal looks
-        found = await real(*args)
-        looks += 1
-        if looks == last:
-            await sign_in_ends(how, clerk, clock)
-        return found
+    def slow(real: Callable[..., Awaitable[Any]]) -> Any:
+        async def look(*args: Any) -> Any:
+            nonlocal looks
+            found = await real(*args)
+            looks += 1
+            if looks == last:
+                await sign_in_ends(how, clerk, clock, db)
+            return found
+
+        return look
+
+    def counted(real: Callable[..., Awaitable[Any]]) -> Any:
+        async def load(*args: Any) -> Any:
+            nonlocal loaded
+            loaded += 1
+            return await real(*args)
+
+        return load
 
     async def read_project(_: ProjectSource) -> Project:
         nonlocal looks
         looks = 0  # the ones after this are for saving it
         return request().project.model_copy(update={"id": "new"})
 
-    monkeypatch.setattr(auth, "owner", slow)
+    monkeypatch.setattr(auth, "owner", slow(auth.owner))
+    monkeypatch.setattr(runs, "_check_starter", slow(runs._check_starter))  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(workflow, "get_report", counted(workflow.get_report))
+    monkeypatch.setattr("stack_finder.app._project", counted(app_module._project))  # pyright: ignore[reportPrivateUsage]
     monkeypatch.setattr(projects, "read_project", read_project)
     if what == "import":
-        monkeypatch.setattr("stack_finder.app.count_import", AsyncMock())
+        monkeypatch.setattr("stack_finder.app.as_member", only_the_second(app_module.as_member))
     how_sent, url, sent = {
         "read": ("GET", f"/api/reports/{run.id}", None),
+        "sample": ("GET", "/api/reports/sample", None),
         "decide": ("POST", "/api/decide", {"report_id": run.id, "size": SIZE}),
         "import": ("POST", "/api/projects", DESCRIPTION),
         "start": ("POST", "/api/runs", body(request())),
     }[what]
     async with acting_as(A) as client:
         answer = await client.request(how_sent, url, json=sent)
-    assert answer.status_code == (401 if how.startswith("revoked") else 503)
-    assert "beta" not in answer.text
-    assert await written(db) == before and await saved(db) == did
+    assert answer.status_code == HOW[how] and looks >= last
+    assert "beta" not in answer.text and "id" not in answer.json()
+    assert loaded == (what in ("read", "decide", "start") and last > 1)
+    # What was already saved is only refused, and a run like that has no session.
+    late = last > 2 and what in ("import", "start")
+    assert await written(db) == before + late
+    assert await saved(db) == [n + (late and what == "start") for n in did]
+    without = await db.execute("select from runs where session_id is null")
+    assert without.rowcount == (late and what == "start")
     assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("run ")]
+
+
+def only_the_second(real: Any) -> Any:
+    """Leaves out the first part of an import, which counts that they tried."""
+    first = True
+
+    @asynccontextmanager
+    async def as_member(*args: Any, **more: Any) -> AsyncIterator[Any]:
+        nonlocal first
+        if first:
+            first = False
+            conn = AsyncMock()
+            conn.execute.return_value.fetchone.return_value = (1,)
+            yield conn, A_ID
+            return
+        async with real(*args, **more) as found:
+            yield found
+
+    return as_member
+
+
+@pytest.mark.parametrize("how", ["nothing", *HOW])
+@pytest.mark.parametrize("what", ["decide", "start", "import", "sizes"])
+async def test_a_refusal_about_what_is_theirs_is_also_only_for_members(
+    what: str,
+    how: str,
+    db: Conn,
+    db_url: str,
+    world: World,
+    clerk: Clerk,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Access ends while the thing is read that the refusal is about."""
+    run = await finished(db, (await start(db, request(), db_url=db_url)).id)
+
+    def slow(real: Callable[..., Awaitable[Any]]) -> Any:
+        async def read(*args: Any) -> Any:
+            try:
+                return await real(*args)
+            finally:
+                if how != "nothing":
+                    await sign_in_ends(how, clerk, clock, db)
+
+        return read
+
+    monkeypatch.setattr(workflow, "get_report", slow(workflow.get_report))
+    monkeypatch.setattr("stack_finder.app._project", slow(app_module._project))  # pyright: ignore[reportPrivateUsage]
+    unreadable = AsyncMock(side_effect=projects.ProjectNotReadable("canary"))
+    monkeypatch.setattr(projects, "read_project", slow(unreadable))
+    other = [{"id": "canary", "level": "must", "max_usd_per_month": None}]
+    how_sent, url, sent, status = {
+        "decide": ("POST", "decide", {"report_id": run.id, "size": SIZE, "needs": other}, 422),
+        "start": ("POST", "runs", body(request()) | {"needs": other}, 422),
+        "import": ("POST", "projects", DESCRIPTION, 422),
+        "sizes": ("GET", "sizes?project_id=canary&category=database", None, 404),
+    }[what]
+    async with acting_as(A) as client:
+        answer = await client.request(how_sent, f"/api/{url}", json=sent)
+    assert answer.status_code == (status if how == "nothing" else HOW[how]), answer.text
+    assert await saved(db) == [1, 1]
 
 
 async def test_a_slow_last_look_is_made_again_but_not_for_ever(
@@ -346,11 +606,11 @@ async def test_a_slow_last_look_is_made_again_but_not_for_ever(
 
     monkeypatch.setattr(auth, "owner", slow)
     async with acting_as(A) as client:
-        assert (await client.get("/api/categories")).status_code == 200
-        assert clerk.asked == {"sess_a": 2} and looks == 4  # one of each was repeated
+        assert (await client.get("/api/products")).status_code == 200
+        assert clerk.asked == {"sess_a": 2} and looks == 3  # one of each was repeated
         looks, slow_ones = 0, 1000
         client.headers["x-stack-user-token"] = token(A, exp=int(clock.now) + 300)
-        assert (await client.get("/api/categories")).status_code == 503
+        assert (await client.get("/api/products")).status_code == 503
         assert looks == 1 + auth.CHECKS_AT_MOST
 
 
@@ -370,7 +630,7 @@ async def test_nothing_is_bought_when_the_sign_in_ends_during_the_last_look(
     run = await workflow.save_run(db, request(), owner_id=A_ID)
     await db.execute("update runs set session_id = %s", [A.session])
     await db.commit()
-    real_look, real_connect = runs._starter, runs.connect  # pyright: ignore[reportPrivateUsage]
+    real_look, real_connect = runs._check_starter, runs.connect  # pyright: ignore[reportPrivateUsage]
     looks = left = 0
     leaving = how.endswith("leaving")
 
@@ -378,8 +638,8 @@ async def test_nothing_is_bought_when_the_sign_in_ends_during_the_last_look(
         nonlocal looks
         found = await real_look(*args)
         looks += 1
-        if looks == 4 and not leaving:  # two for each check, and the second check is the last
-            await sign_in_ends(how, clerk, clock)
+        if looks == 2 and not leaving:  # one for each check, and the second check is the last
+            await sign_in_ends(how, clerk, clock, db)
         return found
 
     @asynccontextmanager
@@ -389,20 +649,20 @@ async def test_nothing_is_bought_when_the_sign_in_ends_during_the_last_look(
             yield conn
         left += 1
         if left == 2 and leaving:
-            await sign_in_ends(how, clerk, clock)
+            await sign_in_ends(how, clerk, clock, db)
 
-    monkeypatch.setattr(runs, "_starter", slow)
+    monkeypatch.setattr(runs, "_check_starter", slow)
     monkeypatch.setattr(runs, "connect", connect)
     ai.replies = [message({})]
 
     async def pay() -> object:
-        only_while(lambda: runs._still_allowed(run.id, db_url))  # pyright: ignore[reportPrivateUsage]
+        only_while(lambda: runs._still_allowed(A, run.id, db_url))  # pyright: ignore[reportPrivateUsage]
         return await claude.ask(
             db, run.id, purpose="x", model=claude.CHEAP, system="S", content=[], schema={}
         )
 
     paying = asyncio.create_task(pay())
-    if how.startswith("revoked"):
+    if how.startswith(("revoked", "removed")):
         with pytest.raises(NotAllowed):
             await paying
         assert not ai.asked and await ai_folder.spent(db, run.id) == 0
@@ -417,8 +677,16 @@ async def test_nothing_is_bought_when_the_sign_in_ends_during_the_last_look(
 # --- While a report is saved --------------------------------------------------
 
 
-@pytest.mark.parametrize("how", ["removed", "revoked", "outage"])
-@pytest.mark.parametrize("wait", ["adding up the costs", "the last write"])
+@pytest.mark.parametrize(
+    ("wait", "how"),
+    [
+        *((wait, how) for wait in ("adding up the costs", "the last write") for how in HOW),
+        ("adding up the costs", "removed"),
+        ("the last write", "removed"),
+        # Only removed after the last look is the same as removed after it was saved.
+        *(("the last look", how) for how in HOW),
+    ],
+)
 async def test_no_report_is_saved_when_access_ends_meanwhile(
     wait: str,
     how: str,
@@ -431,17 +699,19 @@ async def test_no_report_is_saved_when_access_ends_meanwhile(
 ) -> None:
     monkeypatch.setattr(runs, "ASK_AGAIN_S", 0.01)
     real_spent, real_finish = ai_folder.spent, runs._finish  # pyright: ignore[reportPrivateUsage]
-    ended = False
+    real_look, real_ask = runs._check_starter, auth._ask_clerk  # pyright: ignore[reportPrivateUsage]
+    ended = ending = writing = False
 
     async def end() -> None:
-        nonlocal ended
+        nonlocal ended, ending
         if ended or not world.stories_read:  # the costs are also added up for each event
             return
-        ended = True
+        ended = ending = True
         if how == "removed":
             await remove_a(db)
         else:
-            await sign_in_ends(how, clerk, clock)
+            await sign_in_ends(how, clerk, clock, db)
+        ending = False
 
     async def spent(*args: Any) -> Decimal:
         found = await real_spent(*args)
@@ -450,18 +720,33 @@ async def test_no_report_is_saved_when_access_ends_meanwhile(
         return found
 
     async def finish(conn: Conn, run_id: str, status: str, error: str | None = None) -> None:
+        nonlocal writing
         await real_finish(conn, run_id, status, error)
-        if wait == "the last write" and status == "done":
+        writing = status == "done"
+        if wait == "the last write" and writing:
             await end()
 
+    async def look(*args: Any) -> None:
+        await real_look(*args)
+        if wait == "the last look" and writing:
+            await end()
+
+    async def ask(*args: Any) -> None:
+        if world.stories_read and not ending:  # the run asks, which must not hold any row then
+            async with await psycopg.AsyncConnection.connect(db_url) as other:
+                await other.execute("select from runs for update nowait")
+        await real_ask(*args)
+
+    monkeypatch.setattr(auth, "_ask_clerk", ask)
     monkeypatch.setattr(ai_folder, "spent", spent)
+    monkeypatch.setattr(runs, "_check_starter", look)
     monkeypatch.setattr(runs, "_finish", finish)
     started = await start(db, request(), db_url=db_url)
     paid = "select count(*), sum(actual_usd) from ai_calls"
     reports = "select from reports where run_id = %s"
     costs = None
-    if how == "outage":
-        await until(lambda: ended)
+    if how.startswith("outage"):
+        await until(lambda: ended and not ending)
         asked = clerk.asked["sess_a"]
         await until(lambda: clerk.asked["sess_a"] > asked + 3)
         # It waits with nothing saved, and nothing locked.
@@ -472,7 +757,7 @@ async def test_no_report_is_saved_when_access_ends_meanwhile(
         await db.commit()
         clerk.broken = None
     run = await finished(db, started.id)
-    if how == "outage":
+    if how.startswith("outage"):
         assert run.status == "done" and run.report
         assert (await db.execute(reports, [started.id])).rowcount == 1
         assert await (await db.execute(paid)).fetchone() == costs  # nothing was paid for again
@@ -480,6 +765,7 @@ async def test_no_report_is_saved_when_access_ends_meanwhile(
     else:
         assert run.status == "failed" and run.error and "sign-in" in run.error
         assert run.report is None and (await db.execute(reports, [started.id])).rowcount == 0
+        assert await ai_folder.spent(db, started.id) == run.cost_usd == 4 * COST  # as before
     assert ended
 
 

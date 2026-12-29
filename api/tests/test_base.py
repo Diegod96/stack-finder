@@ -287,7 +287,11 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
             return found
 
         before = await rows()
-        assert await migrate(old_url) == ["0005_ownership.sql", "0006_sessions.sql"]
+        assert await migrate(old_url) == [
+            "0005_ownership.sql",
+            "0006_sessions.sql",
+            "0007_running.sql",
+        ]
         assert await migrate(old_url) == []
         assert await rows() == before
         owners = "select owner_id from projects union all select owner_id from runs"
@@ -332,14 +336,15 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
                 change = f"update legacy_claims set {column} = %s where id = 'cut off'"
                 await refused(f"legacy_claims_{column}_check", change, blank)
         await refused("with a proof", own_run, A_ID, "cut off")
-        assert await workflow.unfinished_runs(conn) == []
+        assert await workflow.resume_unfinished_runs(old_url) == []
         await write("update legacy_claims set spend_proof = 'the bill' where id = 'cut off'")
         for change in ("status = 'done'", "id = 'r'", "request = request || '{\"size\": 1}'"):
             both = own_run.replace(" where", f", {change} where")
             await refused("with a proof", both, A_ID, "cut off")
         await write(own_run, A_ID, "cut off")
         assert await rows() == before
-        assert await workflow.unfinished_runs(conn) == ["cut off"]
+        assert await workflow.resume_unfinished_runs(old_url) == ["cut off"]
+        assert await rows() == before  # it has no session, so nothing goes on with it
         await refused(
             "belongs_to_its_run", "update reports set run_id = 'done' where run_id is null"
         )

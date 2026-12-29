@@ -145,7 +145,8 @@ async def test_a_run_continues_where_it_stopped(db: Conn, db_url: str, world: Wo
 
     world.hang_on = set()
     assert await workflow.resume_unfinished_runs(db_url) == [started.id]
-    assert await workflow.resume_unfinished_runs(db_url) == []  # it is already on its way
+    assert await workflow.resume_unfinished_runs(db_url) == [started.id]  # already on its way
+    assert [t.get_name() for t in asyncio.all_tasks()].count(f"run {started.id}") == 1
     run = await finished(db, started.id)
     assert run.status == "done" and run.report
     assert run.report.decision.pick == "beta/small"
@@ -369,7 +370,7 @@ async def test_a_run_that_takes_too_long_is_ended(db: Conn, db_url: str, world: 
     async with asyncio.timeout(20):
         await world.hanging.wait()
     await workflow.stop_background_runs()
-    assert await workflow.unfinished_runs(db) == [started.id]
+    assert await workflow.resume_unfinished_runs(db_url) == [started.id]
 
     await db.execute("update runs set created_at = now() - interval '61 minutes'")
     await db.commit()
@@ -378,7 +379,7 @@ async def test_a_run_that_takes_too_long_is_ended(db: Conn, db_url: str, world: 
     run = await finished(db, started.id)
     assert run.status == "failed" and run.error and "too long" in run.error
     assert world.asked == asked  # nothing more was paid for
-    assert await workflow.unfinished_runs(db) == []
+    assert await workflow.resume_unfinished_runs(db_url) == []
 
 
 async def test_asking_what_is_unfinished_goes_on_with_it(
@@ -410,7 +411,7 @@ async def test_waiting_for_another_process_does_not_end_its_run(
     await db.commit()
     await workflow.resume_unfinished_runs(db_url)
     await asyncio.sleep(1)
-    assert await workflow.unfinished_runs(db) == [started.id]
+    assert await workflow.resume_unfinished_runs(db_url) == [started.id]
     await db.execute("select pg_advisory_unlock_all()")
     await db.commit()
     assert (await finished(db, started.id)).status == "failed"

@@ -2,6 +2,7 @@
 carry signed tokens through gate.py, and only the network between us and Clerk is a stand-in."""
 
 import asyncio
+import gc
 import json
 import logging
 import time
@@ -12,6 +13,7 @@ from unittest.mock import AsyncMock
 from urllib.parse import unquote
 
 import httpx
+import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -185,6 +187,80 @@ async def test_our_workers_own_calls(monkeypatch: pytest.MonkeyPatch) -> None:
         assert await statuses(client, INSIDE) == [404, 404]
 
 
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Everything that Postgres is asked, also what psycopg adds, and each new connection."""
+    said: list[str] = []
+    real = psycopg.AsyncConnection.connect
+    add, run = psycopg.AsyncConnection._exec_command, psycopg.AsyncCursor.execute  # pyright: ignore[reportPrivateUsage, reportUnknownMemberType, reportUnknownVariableType]
+
+    async def connect(*args: Any, **more: Any) -> Any:
+        said.append("connect")
+        return await real(*args, **more)
+
+    def command(self: Any, query: Any, *args: Any) -> Any:
+        said.append(query.decode().lower())
+        return add(self, query, *args)
+
+    async def execute(self: Any, query: Any, *args: Any, **more: Any) -> Any:
+        text = " ".join(str(query).split())
+        said.append("member" if "disabled_at" in text and "issuer" in text else text)
+        return await run(self, query, *args, **more)
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", connect)
+    monkeypatch.setattr(psycopg.AsyncConnection, "_exec_command", command)
+    monkeypatch.setattr(psycopg.AsyncCursor, "execute", execute)
+    return said
+
+
+async def test_what_each_request_asks_the_database(
+    db: Conn, db_url: str, world: World, asked: list[str]
+) -> None:
+    run = await finished(db, (await start(db, request(), db_url=db_url)).id)
+    once, twice = ["connect", "member"], ["connect", "member", ..., "member"]
+    write = ["connect", "member", ..., "begin", "member", "commit", "member"]  # begins when used
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        for how, url, sent, wanted in (
+            ("GET", "/api/session", None, once),
+            ("GET", "/api/categories", None, once),
+            ("GET", "/api/sizes", None, once),
+            ("GET", "/api/reports/sample", None, once),
+            ("POST", "/api/decide", {"report_id": "sample", "size": SIZE}, once),
+            ("GET", "/api/sizes?project_id=p1&category=database", None, twice),
+            ("GET", f"/api/runs/{run.id}", None, twice),
+            ("GET", f"/api/reports/{run.id}", None, twice),
+            ("POST", "/api/decide", {"report_id": run.id, "size": SIZE}, twice),
+            ("POST", "/api/projects", DESCRIPTION, [*write, *write]),
+        ):
+            asked.clear()
+            assert (await client.request(how, url, json=sent)).status_code == 200
+            steps = [q if q in ("connect", "member", "begin", "commit") else ... for q in asked]
+            short = [q for n, q in enumerate(steps) if q is not ... or steps[n - 1] is not ...]
+            assert short == wanted, (url, asked)
+        asked.clear()
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
+        assert len(asked) == 2 and "for update of r skip locked" in asked[1]
+
+
+async def test_the_question_every_thirty_seconds_does_not_read_all_runs(
+    db: Conn, db_url: str, asked: list[str]
+) -> None:
+    await save_project(db, request().project)
+    await db.execute(
+        "insert into runs (id, request, status, owner_id, project_id, session_id) select "
+        "n, '{\"project\": {\"id\": \"p1\"}}', 'done', %s, 'p1', 's' "
+        "from generate_series(1, 5000) n",
+        [A_ID],
+    )
+    await db.execute("analyze runs")
+    await db.commit()
+    asked.clear()
+    assert await workflow.resume_unfinished_runs(db_url) == []
+    plan = await (await db.execute(f"explain {asked[1]}".encode(), ["why"])).fetchall()
+    text = str(plan)
+    assert text.count("runs_running") == 2 and "Seq Scan on runs" not in text, text
+
+
 # --- Tokens -------------------------------------------------------------------
 
 LATER = int(time.time()) + 3600
@@ -321,7 +397,8 @@ async def test_nobody_gets_in_until_everything_is_set_up(
         assert (await client.get("/api/reports/sample")).status_code == 401
         client.headers = headers(None) | ({"authorization": "Bearer "} if not value else {})
         assert await statuses(client, INSIDE) == [401, 401]
-        assert await workflow.unfinished_runs(db) == ["r"]  # not ended because of our mistake
+        left = await db.execute("select from runs where status = 'running'")
+        assert left.rowcount == 1  # not ended because of our mistake
     assert world.untouched()
 
 
@@ -610,6 +687,57 @@ async def test_nobody_gets_in_while_clerk_cannot_say(
     assert "canary" not in caplog.text and await written(db) == 0
 
 
+async def test_one_connection_to_clerk_for_all_questions(
+    clerk: Clerk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made: list[dict[str, Any]] = []
+    sent: list[httpx.Request] = []
+
+    class Client(httpx.AsyncClient):
+        def __init__(self, **how: Any) -> None:
+            made.append(how)
+            super().__init__(**how)
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        found = await clerk.transport.handle_async_request(request)
+        found.headers["set-cookie"] = "canary=1; Domain=clerk.com; Path=/"
+        return found
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setattr(auth, "transport", httpx.MockTransport(answer))
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    for opened in (1, 2):
+        async with app.router.lifespan_context(app), acting_as(A) as client, acting_as(B) as other:
+            for page in (client, other, client):
+                assert (await page.get("/api/session")).status_code == 200
+            ours = auth._http  # pyright: ignore[reportPrivateUsage]
+            assert ours and not ours.is_closed and not ours.follow_redirects
+        assert ours.is_closed and len(made) == opened  # and a new one when it starts again
+    assert not made[0]["trust_env"] and made[0]["limits"].keepalive_expiry > auth.YES_LASTS_S
+    # What was for one person is not in the next question, whoever that is about.
+    assert [r.url.path[-6:] for r in sent] == ["sess_a", "sess_b", "sess_a"] * 2
+    for each in sent:
+        assert each.url.host == "api.clerk.com" and "cookie" not in each.headers
+
+
+async def test_a_refusal_that_nobody_waits_for_is_not_logged(clerk: Clerk) -> None:
+    said: list[dict[str, Any]] = []
+    asyncio.get_running_loop().set_exception_handler(lambda _, about: said.append(about))
+    clerk.answering.clear()
+    clerk.status["sess_a"] = "revoked"
+    asking = [asyncio.create_task(auth.check_session(A)) for _ in range(2)]
+    await until(lambda: clerk.asked)
+    while asking:  # and forget them, as Python only complains once nothing points at the question
+        asking[0].cancel()
+        await asyncio.gather(asking.pop(0), return_exceptions=True)
+    clerk.answering.set()
+    await until(lambda: not auth._asking)  # pyright: ignore[reportPrivateUsage]
+    gc.collect()
+    await asyncio.sleep(0)
+    assert not said and clerk.asked["sess_a"] == 1
+
+
 async def test_clerk_does_not_answer(clerk: Clerk, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(auth, "CLERK_MAY_TAKE_S", 0.05)
     clerk.answering.clear()
@@ -701,7 +829,7 @@ async def test_access_that_ends_during_a_long_read(
         ("stack_finder.workflow.get_report", "POST", "/api/decide", {"report_id": "{run}"}),
         ("stack_finder.projects.read_project", "POST", "/api/projects", DESCRIPTION),
         ("stack_finder.app._project", "POST", "/api/runs", {}),
-        ("stack_finder.auth.owner", "GET", "/api/reports/sample", None),
+        ("stack_finder.auth.owner", "GET", "/api/products", None),
     ],
     ids=["read", "decide", "import", "start", "last check"],
 )
@@ -728,7 +856,7 @@ async def test_a_token_that_ends_during_a_request(
         calls += 1
         found = request().project if name == "read_project" else await real(*args)
         if name != "owner" or calls == 2:  # the second is just before the answer is sent
-            clock.now += 61
+            clock.now += 120
         return found
 
     monkeypatch.setattr(place, slow)
@@ -770,7 +898,7 @@ async def test_a_run_goes_on_after_the_token_that_started_it(
         started = await client.post("/api/runs", json=body(request()))
         assert started.status_code == 202
         await until(lambda: world.pages_read == 3)
-        clock.now += 61
+        clock.now += 120
         world.slow_pages["beta"].set()
         assert (await finished(db, started.json()["id"])).status == "done"
         assert (await client.get("/api/categories")).status_code == 401
@@ -819,7 +947,7 @@ async def test_ten_imports_a_day(db: Conn, monkeypatch: pytest.MonkeyPatch) -> N
 
 @pytest.mark.parametrize("how", ["revoked", "removed"])
 async def test_a_run_pays_for_nothing_more_once_its_sign_in_ends(
-    how: str, db: Conn, world: World, clerk: Clerk, clock: Clock
+    how: str, db: Conn, db_url: str, world: World, clerk: Clerk, clock: Clock
 ) -> None:
     await save_project(db, request().project)
     world.slow_pages = {"beta": asyncio.Event(), "gamma": asyncio.Event()}
@@ -844,7 +972,7 @@ async def test_a_run_pays_for_nothing_more_once_its_sign_in_ends(
     await db.execute("update members set disabled_at = null where id = %s", [A_ID])
     await db.commit()
     await workflow.stop_background_runs()
-    assert await workflow.unfinished_runs(db) == []
+    assert await workflow.resume_unfinished_runs(db_url) == []
 
 
 @pytest.mark.parametrize(
@@ -929,6 +1057,7 @@ async def test_a_run_from_before_sign_ins_does_no_more_work(
     await db.execute("select pg_advisory_lock(hashtextextended('checkpoint tables', 0))")
     started = await start(db, request(), db_url=db_url)
     await until_it_has_a_session(db)
+    clerk.asked.clear()
     await db.execute("update runs set session_id = null")
     await db.execute("select pg_advisory_unlock_all()")
     await db.commit()

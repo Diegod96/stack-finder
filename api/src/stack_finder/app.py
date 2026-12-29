@@ -15,8 +15,16 @@ from psycopg.types.json import Jsonb
 from starlette.exceptions import HTTPException as RoutingError
 
 from . import prices, projects, rules, workflow
-from .auth import SignedIn, as_member, count_import, internal, settings
-from .db import Conn, connect, database_url
+from .auth import (
+    SignedIn,
+    as_member,
+    check_member,
+    close_clerk,
+    count_import,
+    internal,
+    settings,
+)
+from .db import Conn, database_url
 from .gate import Gate
 from .sample import demo_report, sample_report
 from .shapes import (
@@ -58,6 +66,7 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await workflow.stop_background_runs()
+        await close_clerk()
 
 
 app = FastAPI(
@@ -101,8 +110,8 @@ async def get_health() -> dict[str, str | int]:
 @app.get("/api/session")
 async def get_session(who: SignedIn) -> Session:
     """Always asks Clerk again. For a page that shows something private, to know it still may."""
-    async with as_member(who, fresh=True):
-        return Session(expires_at=int(who.expires_at))
+    await check_member(who, fresh=True)
+    return Session(expires_at=int(who.expires_at))
 
 
 @app.get("/api/sizes")
@@ -114,19 +123,20 @@ async def get_sizes(
     Give the id from POST /api/projects and the category of the run to start from the memory that
     the project's own files ask for. Send one of these sizes to POST /api/runs.
     """
-    async with as_member(who) as (conn, owner_id):
+    if project_id is None or category is None:
+        await check_member(who)
         if project_id is None and category is None:
             return SIZES
-        if project_id is None or category is None:
-            raise HTTPException(422, "Give both project_id and category, or neither")
+        raise HTTPException(422, "Give both project_id and category, or neither")
+    async with as_member(who) as (conn, owner_id):
         return starting_sizes(category, await _project(conn, project_id, owner_id))
 
 
 @app.get("/api/categories")
 async def get_categories(who: SignedIn) -> list[Category]:
     """The kinds of tool there is something to choose from."""
-    async with as_member(who):
-        return prices.offered()
+    await check_member(who)
+    return prices.offered()
 
 
 @app.get("/api/products")
@@ -139,13 +149,14 @@ async def get_products(who: SignedIn, category: Category | None = None) -> list[
 @app.post("/api/projects")
 async def create_project(who: SignedIn, source: ProjectSource) -> Project:
     """Read a project and save it. 422 with a plain reason when it cannot be read."""
-    async with as_member(who) as (conn, owner_id):  # not held while reading
+    async with as_member(who, writes=True) as (conn, owner_id):  # not held while reading
         await count_import(conn, owner_id)
     try:
         project = await projects.read_project(source)
     except projects.ProjectNotReadable as error:
+        await check_member(who)  # reading can take long, and this says what was found
         raise HTTPException(422, str(error)) from error
-    async with as_member(who) as (conn, owner_id):
+    async with as_member(who, writes=True) as (conn, owner_id):
         await conn.execute(
             "insert into projects (id, project, owner_id) values (%s, %s, %s)",
             [project.id, Jsonb(project.model_dump(mode="json")), owner_id],
@@ -156,7 +167,7 @@ async def create_project(who: SignedIn, source: ProjectSource) -> Project:
 @app.post("/api/runs", status_code=202)
 async def create_run(who: SignedIn, request: StartRequest) -> Run:
     """Start a recommendation. Poll GET /api/runs/{id} for progress."""
-    async with as_member(who, fresh=True) as (conn, owner_id):
+    async with as_member(who, fresh=True, writes=True) as (conn, owner_id):
         project = await _project(conn, request.project_id, owner_id)
         project.needs = _edited(project.needs, request.needs)
         run = RunRequest(
@@ -166,8 +177,8 @@ async def create_run(who: SignedIn, request: StartRequest) -> Run:
             product_ids=request.product_ids,
         )
         saved = await workflow.save_run(conn, run, owner_id=owner_id)
-    # Only now, as they were checked again after it was saved. Until this it cannot do any work.
-    workflow.start_run(saved.id, database_url(), who.session)
+    # Until this it cannot do any work. It checks them again, last before the answer.
+    await workflow.start_run(saved.id, database_url(), who)
     return saved
 
 
@@ -175,10 +186,7 @@ async def create_run(who: SignedIn, request: StartRequest) -> Run:
 async def get_unfinished_runs() -> list[str]:
     """For cloud/, which keeps this process awake until there are none. Goes on with any that
     nothing is working on, such as after a restart. Nothing else starts them again."""
-    url = database_url()
-    await workflow.resume_unfinished_runs(url)
-    async with connect(url) as conn:
-        return await workflow.unfinished_runs(conn)
+    return await workflow.resume_unfinished_runs(database_url())
 
 
 @app.get("/api/runs/{run_id}")
@@ -193,6 +201,9 @@ async def get_run(who: SignedIn, run_id: str) -> Run:
 @app.get("/api/reports/{report_id}")
 async def get_report(who: SignedIn, report_id: str) -> Report:
     """A finished report. `demo` and `sample` are always there, for every member."""
+    if report_id in FIXED:
+        await check_member(who)
+        return FIXED[report_id]()
     async with as_member(who) as (conn, owner_id):
         return await _report(conn, report_id, owner_id)
 
@@ -200,6 +211,9 @@ async def get_report(who: SignedIn, report_id: str) -> Report:
 @app.post("/api/decide")
 async def decide(who: SignedIn, request: DecideRequest) -> Decision:
     """Recalculate a report with edited needs or size. No AI calls."""
+    if request.report_id in FIXED:
+        await check_member(who)
+        return decided(FIXED[request.report_id](), request)
     async with as_member(who) as (conn, owner_id):
         return decided(await _report(conn, request.report_id, owner_id), request)
 
@@ -220,8 +234,6 @@ def decided(report: Report, request: DecideRequest) -> Decision:
 
 
 async def _report(conn: Conn, report_id: str, owner_id: UUID) -> Report:
-    if report_id in FIXED:
-        return FIXED[report_id]()
     report = await workflow.get_report(conn, report_id, owner_id)
     if report is None:
         raise HTTPException(404, "No such report")

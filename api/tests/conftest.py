@@ -26,6 +26,7 @@ def clerk(monkeypatch: pytest.MonkeyPatch) -> Clerk:
         monkeypatch.setenv(name, value)
     clerk = Clerk()
     monkeypatch.setattr(auth, "transport", clerk.transport)
+    monkeypatch.setattr(auth, "_http", None)
     for name in ("_yes", "_asking", "_recent"):
         monkeypatch.setattr(auth, name, {})
     return clerk
@@ -128,5 +129,5 @@ async def start(conn: Conn, request: RunRequest, *, db_url: str) -> Run:
     await save_project(conn, request.project)
     run = await workflow.save_run(conn, request, owner_id=A_ID)
     await conn.commit()
-    workflow.start_run(run.id, db_url, A.session)
+    await workflow.start_run(run.id, db_url, A)
     return run

@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import lru_cache
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from math import inf
 from re import fullmatch
 from typing import Annotated, NamedTuple
@@ -141,45 +142,91 @@ def _is_id(kind: str, value: object) -> bool:
 
 type _Session = tuple[str, str, str]  # issuer, subject, session
 
+
+class Yes(NamedTuple):
+    """One answer of Clerk. Compare with `is`, as another can have the same times."""
+
+    asked: float  # when we did
+    ends: float  # the token that we asked for
+
+
 transport: httpx.AsyncBaseTransport | None = None  # tests put a stand-in for Clerk here
-# When we asked, for each that was active, and when the token that we asked for ends.
-_yes: dict[_Session, tuple[float, float]] = {}
+_http: httpx.AsyncClient | None = None
+_yes: dict[_Session, Yes] = {}
 _asking: dict[_Session, asyncio.Task[None]] = {}
+
+
+def _clerk() -> httpx.AsyncClient:
+    """One for all questions, as setting up a safe connection takes longer than asking. Only for
+    Clerk. It keeps no cookies and follows no redirects, so no answer changes the next question."""
+    global _http
+    if _http is None:
+        _http = httpx.AsyncClient(
+            transport=transport,
+            trust_env=False,
+            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
+            # A page asks every ten seconds or so, and httpx would hang up after five.
+            limits=httpx.Limits(
+                max_connections=100, max_keepalive_connections=20, keepalive_expiry=60
+            ),
+        )
+    return _http
+
+
+async def close_clerk() -> None:
+    global _http
+    http, _http = _http, None
+    if http:
+        await http.aclose()
 
 
 async def check_session(who: Principal, *, fresh: bool = False) -> None:
     """401 when the session or the token is over, 503 when Clerk cannot say. Requests that arrive
     together share one question. `fresh` never takes an earlier answer."""
-    if is_active(who) and not fresh:
+    if last_yes(who) and not fresh:
         return
     key = who.issuer, who.subject, who.session
     task = _asking.get(key)
     if task is None:
         task = _asking[key] = asyncio.create_task(_ask_clerk(key, who.expires_at))
-        task.add_done_callback(lambda _: _asking.pop(key, None))
+        task.add_done_callback(lambda done: _answered(key, done))
     await asyncio.shield(task)  # one that gives up does not take the answer from the others
     _check_token(who)  # again, as it can end while we wait
 
 
-def is_active(who: Principal) -> bool:
-    """Whether Clerk's last yes still counts, at once and without asking. 401 when the token is
+def _answered(key: _Session, done: asyncio.Task[None]) -> None:
+    del _asking[key]
+    if not done.cancelled():
+        done.exception()  # or Python logs it when everyone who asked has given up
+
+
+def last_yes(who: Principal) -> Yes | None:
+    """Clerk's last yes if it still counts, at once and without asking. 401 when the token is
     over. Someone else's newer question takes the yes away until it is answered."""
     _check_token(who)
-    asked, ends = _yes.get((who.issuer, who.subject, who.session), (-inf, -inf))
-    return time.monotonic() - asked < YES_LASTS_S and time.time() < ends
+    yes = _yes.get((who.issuer, who.subject, who.session))
+    if yes and time.monotonic() - yes.asked < YES_LASTS_S and time.time() < yes.ends:
+        return yes
+    return None
 
 
-async def check_access(who: Principal, member: Callable[[], Awaitable[object]]) -> None:
+async def check_access[T](
+    who: Principal, member: Callable[[], Awaitable[T]], *, fresh: bool = False
+) -> T:
     """Both the session and the membership are good now, not each at its own moment. `member` looks
     it up, and raises when it is over. 503 when that cannot be said in a few tries.
 
-    Save, send or pay right after this, with nothing in between that can wait.
+    The yes from before the look must still be there after it. A newer one says nothing about a
+    membership that was read earlier. Save, send or pay right after this, with nothing in between
+    that can wait.
     """
     for _ in range(CHECKS_AT_MOST):
-        await check_session(who)
-        await member()  # after Clerk, which can take long to answer. But so can this
-        if is_active(who):
-            return
+        await check_session(who, fresh=fresh)
+        fresh = False  # what comes after this is newer
+        yes = last_yes(who)
+        found = await member()  # after Clerk, which can take long to answer. But so can this
+        if yes and last_yes(who) is yes:
+            return found
     raise HTTPException(503, "Your sign-in could not be checked. Try again.")
 
 
@@ -190,7 +237,7 @@ def _check_token(who: Principal) -> None:
 
 async def _ask_clerk(key: _Session, ends: float) -> None:
     started = time.monotonic()
-    for old in [k for k, (asked, _) in _yes.items() if k == key or started - asked >= YES_LASTS_S]:
+    for old in [k for k, y in _yes.items() if k == key or started - y.asked >= YES_LASTS_S]:
         del _yes[old]
     _, subject, session = key
     ours = settings()
@@ -198,11 +245,8 @@ async def _ask_clerk(key: _Session, ends: float) -> None:
     if ours is None:
         raise unknown
     try:
-        async with (
-            asyncio.timeout(CLERK_MAY_TAKE_S),
-            httpx.AsyncClient(transport=transport, trust_env=False) as http,
-        ):
-            reply = await http.get(
+        async with asyncio.timeout(CLERK_MAY_TAKE_S):
+            reply = await _clerk().get(
                 f"https://api.clerk.com/v1/sessions/{session}",
                 headers={"authorization": f"Bearer {ours.clerk_secret}"},
             )
@@ -217,7 +261,7 @@ async def _ask_clerk(key: _Session, ends: float) -> None:
         raise unknown from None
     if told != (session, subject, "active"):
         raise HTTPException(401, "Sign in again")
-    _yes[key] = started, ends
+    _yes[key] = Yes(started, ends)
 
 
 # --- Members ------------------------------------------------------------------
@@ -239,21 +283,50 @@ def internal(request: Request) -> None:
 SignedIn = Annotated[Principal, Depends(signed_in)]
 
 
+async def check_member(who: Principal, *, fresh: bool = False) -> None:
+    """For an answer that is ready at once. 403 for a stranger or a former member."""
+
+    async def look() -> None:
+        async with connect(database_url()) as conn:
+            await conn.set_autocommit(True)
+            await owner(conn, who)
+
+    await check_access(who, look, fresh=fresh)
+
+
 @asynccontextmanager
-async def as_member(who: Principal, *, fresh: bool = False) -> AsyncIterator[tuple[Conn, UUID]]:
+async def as_member(
+    who: Principal, *, fresh: bool = False, writes: bool = False
+) -> AsyncIterator[tuple[Conn, UUID]]:
     """A connection and the owner id. 403 for a stranger or a former member.
 
-    Both checks are made again before anything is saved, and again before anything is sent back,
-    because what is in between may have taken long, also saving itself. So what was saved can
-    still be refused, and must do no harm by then.
+    Both checks are made again before anything is sent back, also a refusal that may tell something
+    about what is theirs, because what is in between may have taken long. With `writes` it is all
+    one transaction, and they are made before it is saved too. As saving can also take long, what
+    was saved can still be refused, and must do no harm by then.
     """
-    await check_session(who, fresh=fresh)
-    async with connect(database_url()) as conn:  # commits, unless something is raised
-        yield conn, await owner(conn, who)
-        await check_access(who, lambda: owner(conn, who))
-        await conn.commit()
+    await check_session(who, fresh=fresh)  # before there is a connection
+    async with connect(database_url()) as conn:
         await conn.set_autocommit(True)  # so that leaving the connection waits for nothing
-        await check_access(who, lambda: owner(conn, who))
+        owner_id = await check_access(who, lambda: owner(conn, who))
+
+        async def check_again() -> None:
+            if await check_access(who, lambda: owner(conn, who)) != owner_id:
+                raise HTTPException(403, "You are not a member")
+
+        await conn.set_autocommit(not writes)
+        try:
+            yield conn, owner_id
+        except HTTPException:
+            await conn.rollback()
+            await conn.set_autocommit(True)
+            await check_again()
+            raise
+        if writes:
+            await check_again()
+            await conn.commit()
+            await conn.set_autocommit(True)
+        await check_again()
 
 
 async def owner(conn: Conn, who: Principal) -> UUID:

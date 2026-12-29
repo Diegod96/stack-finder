@@ -16,7 +16,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from .. import ai, stories
-from ..auth import Principal, check_access, is_active
+from ..auth import Principal, check_access, last_yes
 from ..db import Conn, connect
 from ..logs import broke
 from ..permission import NotAllowed, check_allowed, only_while
@@ -38,15 +38,12 @@ log = logging.getLogger(__name__)
 _tasks: dict[str, asyncio.Task[None]] = {}
 
 
-class CannotSay(Exception):
-    """Whether access is over is not known now. Ask again later."""
-
-
 async def save_run(conn: Conn, request: RunRequest, *, owner_id: UUID) -> Run:
     """Add a run and its spending limit. The caller commits, and only then calls `start_run`.
 
     It has no session yet, and without one a run does no work and ends as failed. So one that is
-    saved and then refused, or cut off before `start_run`, can never spend, whatever happens next.
+    saved and then refused, or cut off before `start_run` is done, can never spend, whatever
+    happens next.
 
     Its spending limit is `STACK_FINDER_RUN_LIMIT_USD` or `DEFAULT_RUN_LIMIT_USD`.
     """
@@ -105,26 +102,61 @@ async def get_report(conn: Conn, report_id: str, owner_id: UUID) -> Report | Non
     return Report.model_validate(row[0]) if row else None
 
 
-async def unfinished_runs(conn: Conn) -> list[str]:
-    rows = await conn.execute(
-        f"select r.id from {_OWNED} where r.status = 'running' order by r.created_at"
-    )
-    return [id for (id,) in await rows.fetchall()]
+async def start_run(run_id: str, db_url: str, who: Principal) -> None:
+    """Let a saved run spend for the session of `who`, and work on it in the background. Raises an
+    HTTPException when they may no longer start it, or when it was ended for taking too long.
+
+    The session is written first, but only saved by the run itself, after this last check. Until
+    then its row is locked, so `resume_unfinished_runs` leaves it alone. If this is refused or cut
+    off, Postgres undoes it, and the run can never spend.
+    """
+    conn = await AsyncConnection.connect(db_url)
+    try:
+        given = await conn.execute(
+            "update runs set session_id = %s "
+            "where id = %s and status = 'running' and session_id is null",
+            [who.session, run_id],
+        )
+        if given.rowcount != 1:
+            raise HTTPException(503, "Starting the run took too long. Try again.")
+        await check_access(who, lambda: _check_starter(conn, run_id, who))
+    except BaseException:
+        await conn.close()
+        raise
+    _work_on(run_id, db_url, conn)
 
 
 async def resume_unfinished_runs(db_url: str) -> list[str]:
-    """Resume every owned run still marked `running`. Returns resumed run ids."""
+    """Every owned run that is still `running`, oldest first. Goes on with those that this process
+    is not working on.
+
+    One that has no session yet may be about to get it, which locks its row. Otherwise it ends here
+    once it is a minute old. Postgres lets only one of the two happen.
+    """
     async with connect(db_url) as conn:
-        ids = await unfinished_runs(conn)
-        # One without a session may be about to get it. If not, it is ended here a minute later.
+        await conn.set_autocommit(True)
         rows = await conn.execute(
-            "select id from runs where session_id is null and created_at > now() - interval '1 min'"
+            f"""
+            with late as (
+                select r.id from {_OWNED}
+                where r.status = 'running' and r.session_id is null
+                    and r.created_at <= now() - interval '1 min'
+                for update of r skip locked
+            ), ended as (
+                update runs set status = 'failed', error = %s, finished_at = now()
+                where id in (select id from late) returning id
+            )
+            select r.id, r.session_id is not null from {_OWNED}
+            where r.status = 'running' and r.id not in (select id from ended)
+            order by r.created_at
+            """,
+            [_ENDED_WHY],
         )
-        starting = {id for (id,) in await rows.fetchall()}
-    ids = [id for id in ids if id not in _tasks.keys() | starting]
-    for id in ids:
-        start_run(id, db_url)
-    return ids
+        found = await rows.fetchall()
+    for id, may_work in found:
+        if may_work and id not in _tasks:
+            _work_on(id, db_url)
+    return [id for id, _ in found]
 
 
 async def stop_background_runs() -> None:
@@ -135,12 +167,8 @@ async def stop_background_runs() -> None:
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def start_run(run_id: str, db_url: str, session_id: str | None = None) -> None:
-    """Work on a saved run in the background, unless this process already does. A new one needs the
-    session that may pay for it."""
-    if run_id in _tasks:
-        return
-    task = asyncio.create_task(_run(run_id, db_url, session_id), name=f"run {run_id}")
+def _work_on(run_id: str, db_url: str, starting: Conn | None = None) -> None:
+    task = asyncio.create_task(_run(run_id, db_url, starting), name=f"run {run_id}")
     _tasks[run_id] = task
     task.add_done_callback(lambda done: _forget(run_id, done))
 
@@ -152,14 +180,15 @@ def _forget(run_id: str, done: asyncio.Task[None]) -> None:
         log.error("run %s could not be ended: %s", run_id, broke(error))
 
 
-async def _run(run_id: str, db_url: str, session_id: str | None) -> None:
-    """Work until the run is over. When cancelled it stays `running`, and is resumed later."""
+async def _run(run_id: str, db_url: str, starting: Conn | None) -> None:
+    """Work until the run is over. When cancelled it stays `running`, and is resumed later.
+    `starting` holds its session, not saved yet."""
     try:
-        if session_id:
-            async with connect(db_url) as conn:
-                await conn.execute(
-                    "update runs set session_id = %s where id = %s", [session_id, run_id]
-                )
+        if starting:
+            try:
+                await starting.commit()
+            finally:
+                await starting.close()
         await _work(run_id, db_url)
     except Exception as error:
         log.error("run %s failed: %s", run_id, broke(error))
@@ -181,21 +210,26 @@ async def _work(run_id: str, db_url: str) -> None:
 
         async with connect(db_url) as conn:
             rows = await conn.execute(
-                f"select r.request, r.status, r.created_at from {_OWNED} where r.id = %s", [run_id]
+                "select r.request, r.status, r.created_at, m.issuer, m.subject, r.session_id "
+                f"from {_OWNED} where r.id = %s",
+                [run_id],
             )
             row = await rows.fetchone()
             if row is None or row[1] != "running":
                 return
             if await _finish_stopped(conn, run_id):
                 return  # a tool that was cut off must not be paid for after all
+            if row[5] is None:
+                return await _finish(conn, run_id, "failed", _ENDED_WHY)
+        who = Principal(*row[3:])
         request = RunRequest.model_validate(row[0])
         left = row[2] + LONGEST_RUN - datetime.now(UTC)
         limit = asyncio.timeout(left.total_seconds())
-        only_while(lambda: _still_allowed(run_id, db_url))
+        only_while(lambda: _still_allowed(who, run_id, db_url))
         try:
             async with limit:
                 await check_allowed()
-                await _follow_steps(run_id, request, saver, db_url)
+                await _follow_steps(who, run_id, request, saver, db_url)
         except NotAllowed:
             async with connect(db_url) as conn:
                 await _finish(conn, run_id, "failed", _ENDED_WHY)
@@ -207,42 +241,37 @@ async def _work(run_id: str, db_url: str) -> None:
                 await _finish(conn, run_id, "failed", why)
 
 
-async def _still_allowed(run_id: str, db_url: str) -> None:
+async def _still_allowed(who: Principal, run_id: str, db_url: str) -> None:
     """Whether the member and the sign-in that started the run are still active. While Clerk cannot
     say, the run waits, spending nothing, until its hour is over."""
+
+    async def look() -> None:  # with a connection that is closed again before the yes is looked at
+        async with connect(db_url) as conn:
+            await conn.set_autocommit(True)
+            await _check_starter(conn, run_id, who)
+
     while True:
-        with suppress(CannotSay):
-            async with connect(db_url) as conn:
-                await conn.set_autocommit(True)  # so that leaving it waits for nothing
-                who = await _check_starter(conn, run_id)
-            if is_active(who):
-                return
+        try:
+            return await check_access(who, look)
+        except HTTPException as refused:
+            if refused.status_code != 503:
+                raise NotAllowed from None
         await asyncio.sleep(ASK_AGAIN_S)
 
 
-async def _check_starter(conn: Conn, run_id: str) -> Principal:
-    """One try, which ends soon. NotAllowed for a no, and CannotSay when Clerk is out."""
-    who = await _starter(conn, run_id)
-    try:
-        await check_access(who, lambda: _starter(conn, run_id))
-    except HTTPException as refused:
-        raise (CannotSay if refused.status_code == 503 else NotAllowed) from None
-    return who
-
-
-async def _starter(conn: Conn, run_id: str) -> Principal:
-    """Who started the run, if they are still a member."""
-    rows = await conn.execute(
-        f"select m.issuer, m.subject, r.session_id from {_OWNED} where r.id = %s", [run_id]
+async def _check_starter(conn: Conn, run_id: str, who: Principal) -> None:
+    """403 unless they are still a member, and the run is theirs and of this same session."""
+    found = await conn.execute(
+        f"select from {_OWNED} "
+        "where r.id = %s and m.issuer = %s and m.subject = %s and r.session_id = %s",
+        [run_id, who.issuer, who.subject, who.session],
     )
-    row = await rows.fetchone()
-    if row is None or row[2] is None:
-        raise NotAllowed
-    return Principal(*row)
+    if not found.rowcount:
+        raise HTTPException(403, "You are not a member")
 
 
 async def _follow_steps(
-    run_id: str, request: RunRequest, saver: AsyncPostgresSaver, db_url: str
+    who: Principal, run_id: str, request: RunRequest, saver: AsyncPostgresSaver, db_url: str
 ) -> None:
     graph = Steps(run_id, request, db_url).graph(saver)
     config: RunnableConfig = {
@@ -260,10 +289,12 @@ async def _follow_steps(
                 durability="sync",
             )
         saved = await graph.aget_state(config)
-    await _save(run_id, request, State(**saved.values), db_url)
+    await _save(who, run_id, request, State(**saved.values), db_url)
 
 
-async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> None:
+async def _save(
+    who: Principal, run_id: str, request: RunRequest, state: State, db_url: str
+) -> None:
     if state.get("stopped"):
         async with connect(db_url) as conn:
             await _finish_stopped(conn, run_id)
@@ -279,30 +310,35 @@ async def _save(run_id: str, request: RunRequest, state: State, db_url: str) -> 
         found = stories.FoundStories([], [p.id for p in products])
     while True:
         await check_allowed()  # waits here while Clerk cannot say, with no row locked
-        with suppress(CannotSay):
-            async with connect(db_url) as conn:
-                report = Report.model_validate(
-                    {
-                        "id": run_id,
-                        "recorded": False,
-                        "created_at": state.get("decided_at"),
-                        "project": request.project,
-                        "products": products,
-                        "sizes": sizes_for(request.category, request.project),
-                        "decision": state.get("decision"),
-                        "explanation": state.get("explanation"),
-                        "stories": found.stories,
-                        "stories_failed": found.failed,
-                        "research_cost_usd": await ai.spent(conn, run_id),
-                    }
-                )
-                await conn.execute(
-                    "insert into reports (id, run_id, report) values (%s, %s, %s)",
-                    [run_id, run_id, Jsonb(report.model_dump(mode="json"))],
-                )
-                await _finish(conn, run_id, "done")  # in the same transaction as the report
-                await _check_starter(conn, run_id)  # last before the commit
-            return
+        async with connect(db_url) as conn:
+            await conn.set_autocommit(True)
+            report = Report.model_validate(
+                {
+                    "id": run_id,
+                    "recorded": False,
+                    "created_at": state.get("decided_at"),
+                    "project": request.project,
+                    "products": products,
+                    "sizes": sizes_for(request.category, request.project),
+                    "decision": state.get("decision"),
+                    "explanation": state.get("explanation"),
+                    "stories": found.stories,
+                    "stories_failed": found.failed,
+                    "research_cost_usd": await ai.spent(conn, run_id),
+                }
+            ).model_dump_json()
+            await conn.set_autocommit(False)  # from here on rows are locked, so Clerk is not asked
+            await conn.execute(
+                "insert into reports (id, run_id, report) values (%s, %s, %s)",
+                [run_id, run_id, report],
+            )
+            await _finish(conn, run_id, "done")  # in the same transaction as the report
+            yes = last_yes(who)
+            with suppress(HTTPException):  # the check above then says why
+                await _check_starter(conn, run_id, who)
+                if yes and last_yes(who) is yes:
+                    return  # which saves it
+            await conn.rollback()
         await asyncio.sleep(ASK_AGAIN_S)
 
 
