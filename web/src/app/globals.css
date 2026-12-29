@@ -600,7 +600,8 @@ button.read {
   min-width: 106px;
 }
 /* On the far side, whether or not the box is there to push them. */
-.top .demo {
+.top .demo,
+.top .brand + .theme {
   margin-left: auto;
 }
 .welcome form {
