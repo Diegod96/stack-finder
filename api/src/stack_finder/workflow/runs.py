@@ -127,11 +127,12 @@ async def start_run(run_id: str, db_url: str, who: Principal) -> None:
 
 
 async def resume_unfinished_runs(db_url: str) -> list[str]:
-    """Every owned run that is still `running`, oldest first. Goes on with those that this process
-    is not working on.
+    """Every owned run that was accepted and is still `running`, oldest first. Goes on with those
+    that this process is not working on.
 
     One that has no session yet may be about to get it, which locks its row. Otherwise it ends here
-    once it is a minute old. Postgres lets only one of the two happen.
+    once it is a minute old. Postgres lets only one of the two happen. It is not in the answer,
+    because our Worker may start the API again for any run that is.
     """
     async with connect(db_url) as conn:
         await conn.set_autocommit(True)
@@ -156,7 +157,8 @@ async def resume_unfinished_runs(db_url: str) -> list[str]:
     for id, may_work in found:
         if may_work and id not in _tasks:
             _work_on(id, db_url)
-    return [id for id, _ in found]
+    # One that was just accepted is still saving its session.
+    return [id for id, may_work in found if may_work or id in _tasks]
 
 
 async def stop_background_runs() -> None:
@@ -170,11 +172,13 @@ async def stop_background_runs() -> None:
 def _work_on(run_id: str, db_url: str, starting: Conn | None = None) -> None:
     task = asyncio.create_task(_run(run_id, db_url, starting), name=f"run {run_id}")
     _tasks[run_id] = task
-    task.add_done_callback(lambda done: _forget(run_id, done))
+    task.add_done_callback(lambda done: _forget(run_id, done, starting))
 
 
-def _forget(run_id: str, done: asyncio.Task[None]) -> None:
+def _forget(run_id: str, done: asyncio.Task[None], starting: Conn | None) -> None:
     _tasks.pop(run_id, None)
+    if starting:
+        starting.pgconn.finish()  # a task that is cancelled before it begins never closes it
     # Otherwise Python logs all that it says.
     if not done.cancelled() and (error := done.exception()):
         log.error("run %s could not be ended: %s", run_id, broke(error))

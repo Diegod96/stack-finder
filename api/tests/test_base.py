@@ -343,7 +343,7 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
             await refused("with a proof", both, A_ID, "cut off")
         await write(own_run, A_ID, "cut off")
         assert await rows() == before
-        assert await workflow.resume_unfinished_runs(old_url) == ["cut off"]
+        assert await workflow.resume_unfinished_runs(old_url) == []
         assert await rows() == before  # it has no session, so nothing goes on with it
         await refused(
             "belongs_to_its_run", "update reports set run_id = 'done' where run_id is null"

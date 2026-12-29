@@ -205,11 +205,13 @@ async def test_a_start_that_is_refused_after_it_was_saved_never_spends(
     await db.commit()
     asked = clerk.asked.copy()
     async with acting_as(None) as cloud:
-        assert (await cloud.get("/api/unfinished-runs")).json() == [found[0]]
+        # Any run in this answer lets our Worker start the API again, so this one never is.
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
         assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("run ")]
+        assert (await db.execute("select from runs where status = 'running'")).rowcount == 1
         await db.execute("update runs set created_at = created_at - interval '1 min'")
         await db.commit()
-        await cloud.get("/api/unfinished-runs")
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
         run = await finished(db, found[0])
         assert (await cloud.get("/api/unfinished-runs")).json() == []
     assert run.status == "failed" and run.cost_usd == 0 and run.report is None
@@ -243,11 +245,10 @@ async def test_a_start_that_took_too_long_is_refused(
     held = Held(monkeypatch, auth, "owner", at=3)  # after it was saved
     async with acting_as(A) as client, acting_as(None) as cloud:
         starting = await started_by(client, held)
-        [id] = (await cloud.get("/api/unfinished-runs")).json()  # not at once
-        await age(db)
-        for listed in await ask_five_times(cloud):
-            assert listed in ([], [id])  # one may be ending it while another looks
         assert (await cloud.get("/api/unfinished-runs")).json() == []
+        id = await still_running(db)  # it is not ended at once
+        await age(db)
+        assert await ask_five_times(cloud) == [[]] * 5
         held.go_on.set()
         answer = await starting
         assert answer.status_code == 503 and id not in answer.text
@@ -275,8 +276,8 @@ async def test_a_start_that_is_being_checked_is_not_ended(
         await age(db)
         held.go_on.set()
         await last.here.wait()
-        [[id], *more] = await ask_five_times(cloud)
-        assert more == [[id]] * 4
+        assert await ask_five_times(cloud) == [[]] * 5  # it is not accepted yet
+        id = await still_running(db)
         assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("run ")]
         if how == "lost connection":
             await db.execute(
@@ -305,6 +306,59 @@ async def test_a_start_that_is_being_checked_is_not_ended(
         assert (await cloud.get("/api/unfinished-runs")).json() == []
     run = await finished(db, id)
     assert run.status == "failed" and run.cost_usd == 0 and world.untouched()
+
+
+async def test_an_accepted_run_is_known_before_its_session_is_saved(
+    db: Conn, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise our Worker could forget a run that it was just told about."""
+    await save_project(db, request().project)
+    real, here, go_on = AsyncConnection.commit, asyncio.Event(), asyncio.Event()
+
+    async def commit(conn: Any) -> None:
+        task = asyncio.current_task()
+        if task and task.get_name().startswith("run ") and not here.is_set():
+            here.set()
+            await go_on.wait()
+        await real(conn)
+
+    monkeypatch.setattr(AsyncConnection, "commit", commit)
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        id = (await client.post("/api/runs", json=body(request()))).json()["id"]
+        async with asyncio.timeout(20):
+            await here.wait()
+        assert id == await still_running(db)
+        assert await ask_five_times(cloud) == [[id]] * 5
+        go_on.set()
+        assert (await finished(db, id)).status == "done"
+        assert world.asked == {"alpha": 1, "beta": 1, "gamma": 1}
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
+
+
+async def test_a_run_that_is_cancelled_before_it_begins_lets_go_of_its_row(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Then its own code never runs, and cannot close the connection that it was given."""
+    await save_project(db, request().project)
+    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    await db.commit()
+    real, opened = AsyncConnection.connect, list[Conn]()  # which also keeps them from Python
+
+    async def connect(*args: Any, **more: Any) -> Conn:
+        opened.append(await real(*args, **more))
+        return opened[-1]
+
+    monkeypatch.setattr(AsyncConnection, "connect", connect)
+    await workflow.start_run(run.id, db_url, A)
+    monkeypatch.setattr(AsyncConnection, "connect", real)
+    await workflow.stop_background_runs()  # nothing was awaited since, so it has not begun
+    assert len(opened) == 1 and opened[0].closed
+
+    await age(db)  # waits for the row, so it hangs if that is still locked
+    assert await workflow.resume_unfinished_runs(db_url) == []
+    ended = await finished(db, run.id)
+    assert ended.status == "failed" and ended.cost_usd == 0 and world.untouched()
+    assert (await db.execute("select from runs where session_id is null")).rowcount == 1
 
 
 async def test_only_one_of_two_can_have_the_row(
@@ -348,7 +402,16 @@ async def ask_five_times(cloud: httpx.AsyncClient) -> list[list[str]]:
         return [answer.json() for answer in await asyncio.gather(*asking)]
 
 
+async def still_running(db: Conn) -> str:
+    """The id of the only run, which has no session that others can see."""
+    query = "select id from runs where status = 'running' and session_id is null"
+    [(id,)] = await (await db.execute(query)).fetchall()
+    await db.commit()
+    return id
+
+
 async def age(db: Conn) -> None:
+    await db.execute("set lock_timeout = '10s'")
     await db.execute("update runs set created_at = created_at - interval '2 min'")
     await db.commit()
 
