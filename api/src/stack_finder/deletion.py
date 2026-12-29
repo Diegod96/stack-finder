@@ -40,8 +40,9 @@ from .suppression import (
 # An AI call that was sent is let finish, so that its cost is known. It takes 180 at most, and the
 # run asks before the next one.
 RUNS_MAY_TAKE_S = 200
-# For any one lock. A request of theirs that began before has its connection for 15 at most.
-A_LOCK_MAY_TAKE_S = 20
+# For any one lock. A request of theirs that began before has its connection for 15 at most, and a
+# paid one that is being sent has their row for 20 (permission.py).
+A_LOCK_MAY_TAKE_S = 30
 
 CHECKPOINTS = ("checkpoints", "checkpoint_writes", "checkpoint_blobs")  # of LangGraph, by run
 # In this order. Once the first has gone, no row in `reports` may still point at the run.
@@ -60,9 +61,15 @@ OF_A_MEMBER = {
     "members": "id = %(id)s",
 }
 
-# What the operator's role needs, and all it needs.
+# What the operator's role needs, and all it needs. `_check_rights` looks for the same.
 GRANTS = """\
-grant select, delete on {owned} to {role};
+do $grants$ declare t text; begin
+    foreach t in array '{{{owned}}}'::text[] loop
+        if to_regclass(t) is not null then  -- the first run makes some of them
+            execute format('grant select, delete on %I to %s', t, {role_text});
+        end if;
+    end loop;
+end $grants$;
 grant update (disabled_at) on members to {role};
 grant select, insert, update on deletions to {role};
 grant select, insert, update, delete on purged_charges to {role};
@@ -116,6 +123,7 @@ async def delete(url: str, who: Member) -> Said:
     with _alone():
         ledger = read_ledger().model_copy(deep=True)
         async with _connected(url) as conn:
+            await _check_rights(conn)
             person = sha256(f"{who.issuer}\n{who.subject}".encode()).hexdigest()
             known = next((d for d in ledger.deletions if d.owner_id == who.owner_id), None)
             await _check_same(conn, ledger, may_miss=known)
@@ -138,6 +146,8 @@ async def delete(url: str, who: Member) -> Said:
                 return {"did": "nothing, it was done before", "head": ledger.head()}
             await _fence(conn, [known], ledger)
             fenced = time.monotonic()
+            known.fenced = True
+            _write(ledger)
             gone = await _finish(conn, known, ledger)
     return {
         "did": "deleted",
@@ -151,35 +161,27 @@ async def delete(url: str, who: Member) -> Said:
 
 async def replay(url: str, head: str) -> Said:
     """For a restored backup, after `migrate` and before anything else uses it. `head` is what the
-    last command said, so that an older copy of the ledger is not taken for the last one."""
+    last command said, so that an older copy of the ledger is not taken for the last one. It never
+    finishes a deletion: what they spent after the backup is only known where that began. So the
+    head stays the same, and what was cut off can be repeated with it."""
     began = time.monotonic()
     with _alone():
         ledger = read_ledger().model_copy(deep=True)
         if ledger.head() != head:
             raise Refused("This ledger is not the one that the last command left")
+        if any(d.finished_at is None for d in ledger.deletions):
+            raise Refused("A deletion is not finished. Repeat `delete` where it began, then this")
         async with _connected(url) as conn:
+            here = await _identity(conn)
+            await _check_rights(conn)
             if {*await _saved(conn)} - {_key(d) for d in ledger.deletions}:
                 raise Refused("The database knows of a deletion that is not in the ledger")
-            for known in ledger.deletions:
-                again = await conn.execute(
-                    "select from members where id <> %s and person_of(issuer, subject) = %s",
-                    [known.owner_id, known.person],
-                )
-                if again.rowcount:
-                    raise Refused("Someone who was deleted is a member here under another id")
             await _fence(conn, ledger.deletions)
-            saved = await _saved(conn)
             gone = Counter[str]()
-            done = [d for d in ledger.deletions if d.finished_at]
-            behind = [d for d in done if not saved[_key(d)]]
-            for known in done:  # also one that says it is finished here, as that costs nothing
+            for known in ledger.deletions:  # also one that is finished here, as that costs nothing
                 gone += await _purge(conn, known.owner_id)
-            if behind or done == ledger.deletions:
-                await _take_over(conn, done, ledger.charges)
-            for known in ledger.deletions:  # the last one at most
-                if known.finished_at is None:
-                    gone += await _finish(conn, known, ledger)
-            if (here := await _identity(conn)) not in ledger.databases:
+            await _take_over(conn, ledger)
+            if here not in ledger.databases:
                 ledger.databases.append(here)
                 _write(ledger)  # only now may anything else use this database
     return {
@@ -198,19 +200,42 @@ async def replay(url: str, head: str) -> Said:
 async def _fence(conn: Conn, deletions: list[Deletion], ledger: Ledger | None = None) -> None:
     """From here on nobody lets them in. The ledger is saved with the row still open, so a cut in
     between leaves everyone out instead of only seeming done."""
+    ids, persons = [d.owner_id for d in deletions], [d.person for d in deletions]
     async with conn.transaction():
-        for known in deletions:
-            await conn.execute(
-                "update members set disabled_at = now() where id = %s and disabled_at is null",
-                [known.owner_id],
-            )
-            await conn.execute(
-                "insert into deletions (owner_id, person, started_at) values (%s, %s, %s) "
-                "on conflict (owner_id) do nothing",
-                [known.owner_id, known.person, known.started_at],
-            )
+        # Waits for whoever is changing them right now, also when they are out already: that may be
+        # to let them in again. And for a paid request of theirs that is being sent.
+        await conn.execute(
+            "select from members where id = any(%s) order by id for no key update", [ids]
+        )
+        await _check_people(conn, ids, persons)
+        await conn.execute(
+            "update members set disabled_at = coalesce(disabled_at, now()) where id = any(%s)",
+            [ids],
+        )
+        await conn.execute(
+            "insert into deletions (owner_id, person, started_at) "
+            "select * from unnest(%s::uuid[], %s::text[], %s::timestamptz[]) "
+            "on conflict (owner_id) do nothing",
+            [ids, persons, [d.started_at for d in deletions]],
+        )
         if ledger:
             _write(ledger)
+
+
+async def _check_people(conn: Conn, ids: list[UUID], persons: list[str]) -> None:
+    """Whoever has the id must be that person, and that person must not have another id."""
+    wrong = await conn.execute(
+        """
+        with gone as (select * from unnest(%s::uuid[], %s::text[]) g (id, person)),
+            here as (select id, person_of(issuer, subject) as person from members)
+        select from here join gone using (id) where here.person <> gone.person
+        union all
+        select from here join gone using (person) where here.id <> gone.id
+        """,
+        [ids, persons],
+    )
+    if wrong.rowcount:
+        raise Refused("Someone here has the id of who was deleted, or is them under another id")
 
 
 async def _finish(conn: Conn, known: Deletion, ledger: Ledger) -> Counter[str]:
@@ -295,22 +320,22 @@ async def _delete(conn: Conn, table: str, which: str, id: object) -> Counter[str
     return Counter({table: done.rowcount})
 
 
-async def _take_over(conn: Conn, done: list[Deletion], charges: list[Charge]) -> None:
-    """The ledger's totals also have what was spent after the backup was made. Only once, because a
-    deletion that goes on from here adds to them."""
+async def _take_over(conn: Conn, ledger: Ledger) -> None:
+    """Its totals also have what was spent after the backup was made."""
     async with conn.transaction():
         await conn.execute("delete from purged_charges")
-        for charge in charges:
+        for charge in ledger.charges:
             await conn.execute(
                 "insert into purged_charges values (%(day)s, %(model)s, %(settled_calls)s, "
                 "%(settled_usd)s, %(unresolved_calls)s, %(unresolved_usd)s)",
                 charge.model_dump(),
             )
-        for known in done:
-            await conn.execute(
-                "update deletions set finished_at = %s where owner_id = %s",
-                [known.finished_at, known.owner_id],
-            )
+        await conn.execute(
+            "update deletions d set finished_at = l.finished_at "
+            "from unnest(%s::uuid[], %s::timestamptz[]) l (owner_id, finished_at) "
+            "where d.owner_id = l.owner_id",
+            [[d.owner_id for d in ledger.deletions], [d.finished_at for d in ledger.deletions]],
+        )
 
 
 # --- What there is ------------------------------------------------------------
@@ -325,10 +350,10 @@ async def _check_same(conn: Conn, ledger: Ledger, may_miss: Deletion | None) -> 
     if {*saved} - {*listed}:
         raise Refused("The database knows of a deletion that is not in the ledger")
     for key, known in listed.items():
-        if key not in saved and (known is not may_miss or known.finished_at):
-            raise Refused("The ledger knows of a deletion that is not in the database")
-        if known.finished_at and not saved[key]:
+        if known.finished_at and not saved.get(key):
             raise Refused("A deletion was not finished in this database. It needs `replay`")
+        if key not in saved and (known is not may_miss or known.fenced):
+            raise Refused("A deletion began in a newer copy of this database, and must end there")
 
 
 type _Key = tuple[UUID, str]
@@ -342,6 +367,26 @@ async def _saved(conn: Conn) -> dict[_Key, bool]:
     """Those in the database, and whether each is finished."""
     rows = await conn.execute("select owner_id, person, finished_at is not null from deletions")
     return {(owner_id, person): done for owner_id, person, done in await rows.fetchall()}
+
+
+async def _check_rights(conn: Conn) -> None:
+    """All of them, before anything is changed. A table that is not there yet needs none."""
+    every = [
+        (table, right) for table in (*OF_A_RUN, *OF_A_MEMBER) for right in ("select", "delete")
+    ]
+    every += [("deletions", right) for right in ("select", "insert", "update")]
+    every += [("purged_charges", right) for right in ("select", "insert", "update", "delete")]
+    rows = await conn.execute(
+        """
+        select t || ' (' || r || ')' from unnest(%s::text[], %s::text[]) e (t, r)
+        where not has_table_privilege(to_regclass(t), r)
+        union all
+        select 'members (update)' where not has_column_privilege('members', 'disabled_at', 'update')
+        """,
+        [[table for table, _ in every], [right for _, right in every]],
+    )
+    if missing := [name for (name,) in await rows.fetchall()]:
+        raise Refused(f"This role needs what `grants` says. It has no {', '.join(missing)}")
 
 
 async def _identity(conn: Conn) -> str:
@@ -456,7 +501,9 @@ def run(args: argparse.Namespace) -> int:
     """One line of JSON. 0 done, 1 refused with nothing changed, 2 a code is needed, 3 repeat it."""
     if args.deletion_command == "grants":
         role = sql.Identifier(args.role).as_string()
-        print(GRANTS.format(owned=", ".join([*OF_A_RUN, *OF_A_MEMBER]), role=role), end="")
+        owned = ",".join([*OF_A_RUN, *OF_A_MEMBER])
+        text = sql.Literal(role).as_string()
+        print(GRANTS.format(owned=owned, role=role, role_text=text), end="")
         return 0
     code, said = 1, dict[str, Any]()
     try:

@@ -48,6 +48,11 @@ _IS_OPEN = f"""(
 )"""
 
 
+# Of the row `m` in `members`. A marker counts by itself, whatever `disabled_at` says.
+IS_MEMBER = (
+    "(m.disabled_at is null and not exists (select from deletions gone where gone.owner_id = m.id))"
+)
+
 log = logging.getLogger(__name__)
 
 
@@ -60,6 +65,9 @@ class Deletion(_Strict):
     person: str
     """The sha256 of who they are, so they are known again under another id."""
     started_at: datetime
+    fenced: bool = False
+    """Whether the database is known to have saved its row. If that row is not there, it is an older
+    copy, and not one in which this deletion was cut off as it began."""
     finished_at: datetime | None = None
 
 

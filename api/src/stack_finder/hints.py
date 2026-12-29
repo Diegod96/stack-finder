@@ -39,6 +39,7 @@ class _Tab:
     # The last answer, as whether anything fits decides if there is a hint about the budget.
     edit: DecideRequest | None = None
     outcome: str | None = None
+    decided: float = 0
 
 
 # ponytail: in memory, like the count in auth.py, so it holds for one process, which is all there is
@@ -74,11 +75,21 @@ def newest(who: Principal, request: DecideRequest) -> int:
     return tab.generation
 
 
-def forget_old() -> None:
-    """Of a tab that stopped asking, such as one that was closed or whose person was deleted."""
-    now = time.monotonic()
-    for key in [key for key, tab in _tabs.items() if now - tab.used >= A_TAB_IS_KEPT_S]:
+def forget(who: Principal) -> None:
+    """Of someone who is no member. What is still being worked out for them is then old."""
+    for key in [key for key in _tabs if key[0] == (who.issuer, who.subject)]:
         del _tabs[key]
+
+
+def forget_old() -> None:
+    """Of a tab that stopped asking, such as one that was closed. An edit goes that long after it
+    was answered, as a call that is refused must not keep it here."""
+    now = time.monotonic()
+    for key, tab in [*_tabs.items()]:
+        if now - tab.used >= A_TAB_IS_KEPT_S:
+            del _tabs[key]
+        elif now - tab.decided >= A_TAB_IS_KEPT_S:
+            tab.edit = tab.outcome = None
     for person in [person for person, times in _batches.items() if now - times[-1] >= 60]:
         del _batches[person]
 
@@ -101,7 +112,7 @@ def remember(who: Principal, request: DecideRequest, generation: int, decision: 
     """Unless a newer call came. Then this one is not what its hints will be about."""
     tab = _tab_of(who, request)
     if tab and tab.generation == generation:
-        tab.edit, tab.outcome = request, decision.outcome
+        tab.edit, tab.outcome, tab.decided = request, decision.outcome, time.monotonic()
 
 
 def outcome(who: Principal, request: DecideRequest) -> str | None:

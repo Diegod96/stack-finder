@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from fastapi import Depends, HTTPException, Request
 
 from .db import Conn, connect, database_url
-from .suppression import when_open
+from .suppression import IS_MEMBER, when_open
 
 YES_LASTS_S = 10
 CLERK_MAY_TAKE_S = 3
@@ -374,8 +374,8 @@ async def owner(conn: Conn, who: Principal) -> UUID:
     """The one way in for a person. 503 when this database may not be used."""
     found = await when_open(
         conn,
-        "select id from members "
-        "where issuer = %(issuer)s and subject = %(subject)s and disabled_at is null",
+        "select m.id from members m "
+        f"where m.issuer = %(issuer)s and m.subject = %(subject)s and {IS_MEMBER}",
         issuer=who.issuer,
         subject=who.subject,
     )

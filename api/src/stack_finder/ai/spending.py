@@ -34,7 +34,7 @@ async def spent(conn: Conn, scope: str) -> Decimal:
 async def set_aside(conn: Conn, scope: str, purpose: str, model: str, estimate_usd: Decimal) -> int:
     """Reserve a high estimate and return the call's id, or raise SpendLimitReached.
 
-    Make the call right after this, with nothing in between that can wait.
+    Make the call right after this, with `ask_before_sending` on its client.
     """
     await check_allowed()  # so that nothing is reserved while this waits
     async with _turns.setdefault(conn, asyncio.Lock()):
@@ -68,12 +68,17 @@ async def set_aside(conn: Conn, scope: str, purpose: str, model: str, estimate_u
             await conn.commit()  # if another task opened the transaction, ours was only part of it
     try:
         await check_allowed()  # again, as our turn can take long to come
-    except BaseException:  # the call is not made, so it costs nothing
-        async with _turns.setdefault(conn, asyncio.Lock()):
-            await conn.execute("delete from ai_calls where id = %s", [call[0]])
-            await conn.commit()
+    except BaseException:
+        await give_back(conn, call[0])
         raise
     return call[0]
+
+
+async def give_back(conn: Conn, call_id: int) -> None:
+    """Only for a call of which nothing was sent, so it costs nothing."""
+    async with _turns.setdefault(conn, asyncio.Lock()):
+        await conn.execute("delete from ai_calls where id = %s", [call_id])
+        await conn.commit()
 
 
 async def record_cost(conn: Conn, call_id: int, actual_usd: Decimal) -> None:

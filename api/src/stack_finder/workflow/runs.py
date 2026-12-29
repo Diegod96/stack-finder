@@ -3,7 +3,8 @@
 import asyncio
 import logging
 import os
-from contextlib import ExitStack
+from collections.abc import AsyncIterator
+from contextlib import ExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -22,7 +23,7 @@ from ..logs import broke
 from ..permission import NotAllowed, check_allowed, only_while
 from ..shapes import Report, Run, RunEvent, RunRequest
 from ..sizes import sizes_for
-from ..suppression import check_open, when_open
+from ..suppression import IS_MEMBER, check_open, when_open
 from .steps import ENDED, STOPPED, CannotRun, State, Steps, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
@@ -34,7 +35,7 @@ LONGEST_RUN = timedelta(hours=1)  # so a stuck run cannot keep a rented containe
 ASK_AGAIN_S = 5  # when Clerk cannot say whether the sign-in is still good
 
 # Runs with no owner, or whose owner is no longer a member, are left alone: no work, no spending.
-_OWNED = "runs r join members m on m.id = r.owner_id and m.disabled_at is null"
+_OWNED = f"runs r join members m on m.id = r.owner_id and {IS_MEMBER}"
 
 _ENDED_WHY = f"{ENDED}. Sign in and start a new run."
 
@@ -340,14 +341,14 @@ async def _work(run_id: str, db_url: str) -> None:
             async with asyncio.timeout(SHORT_S), connect(db_url) as conn:
                 rows = await conn.execute(
                     "select r.request, r.status, r.created_at, m.issuer, m.subject, r.session_id, "
-                    "m.disabled_at from runs r join members m on m.id = r.owner_id "
+                    f"{IS_MEMBER} from runs r join members m on m.id = r.owner_id "
                     "where r.id = %s for update of r",
                     [run_id],
                 )
                 row = await rows.fetchone()
                 if row is None or row[1] != "running":
                     return
-                if row[6]:  # which is final, also when they are let in again right after
+                if not row[6]:  # which is final, also when they are let in again right after
                     _not_listed.add(run_id)
                     return await _finish(conn, run_id, "failed", _ENDED_WHY)
                 if await _finish_stopped(conn, run_id):
@@ -362,7 +363,10 @@ async def _work(run_id: str, db_url: str) -> None:
         request = RunRequest.model_validate(row[0])
         left = row[2] + LONGEST_RUN - datetime.now(UTC)
         limit = asyncio.timeout(left.total_seconds())
-        only_while(lambda: _still_allowed(who, run_id, db_url))
+        only_while(
+            lambda: _still_allowed(who, run_id, db_url),
+            lambda: _while_sending(who, run_id, db_url),
+        )
         try:
             async with limit:
                 await check_allowed()
@@ -387,6 +391,35 @@ async def _still_allowed(who: Principal, run_id: str, db_url: str) -> None:
         except HTTPException as refused:
             if refused.status_code != 503:
                 raise NotAllowed from None
+        await asyncio.sleep(ASK_AGAIN_S)
+
+
+@asynccontextmanager
+async def _while_sending(who: Principal, run_id: str, db_url: str) -> AsyncIterator[None]:
+    """The same check, with their row in `members` locked first and until this ends. Whoever deletes
+    or disables them needs that row. So either that is saved and this says no, or it waits."""
+    while True:
+        with ExitStack() as held:
+
+            async def look() -> None:
+                held.close()  # of an earlier look, if Clerk had to be asked again
+                conn = await open_conn(db_url)
+                held.callback(conn.pgconn.finish)
+                await conn.execute(
+                    "select from members m join runs r on r.owner_id = m.id where r.id = %s "
+                    "for share of m",
+                    [run_id],
+                )
+                await _check_starter(conn, run_id, who)
+
+            try:
+                await check_access(who, look)
+            except HTTPException as refused:
+                if refused.status_code != 503:
+                    raise NotAllowed from None
+            else:
+                yield
+                return
         await asyncio.sleep(ASK_AGAIN_S)
 
 

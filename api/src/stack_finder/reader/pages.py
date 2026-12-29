@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from ..db import Conn
-from ..permission import NotAllowed, check_allowed
+from ..permission import A_WRITE_MAY_TAKE_S, NotAllowed, ask_before_sending, check_allowed
 from ..shapes import FailureReason, Page, PageRequest
 from .text import plain, split_sections
 
@@ -117,7 +117,10 @@ async def _fetch(http: httpx.AsyncClient, request: PageRequest) -> Page:
             if not key or not failed.try_backup:
                 raise
             try:
-                async with httpx.AsyncClient(timeout=None) as online:
+                async with httpx.AsyncClient(
+                    timeout=httpx.Timeout(None, write=A_WRITE_MAY_TAKE_S),
+                    event_hooks={"request": [ask_before_sending]},
+                ) as online:
                     await check_allowed()  # this one is paid for, and the reader took its time
                     return await _scrape(online, request, backup_key=key)
             except _Failed as second:

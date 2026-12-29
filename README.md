@@ -75,7 +75,7 @@ make clean   # delete this checkout's database, containers and images
 Only at the command line, by an operator, never through the page or the API. The API can go on meanwhile. It has two settings:
 
 - `DELETION_LEDGER`: a private file (mode 600) outside the database that lists every deletion. The API reads it before it shows, resumes or pays for anything, and answers 503 without it. Never put it in the same backup as the database. Always use the newest copy.
-- `DELETION_DATABASE_URL`: a database role for this only. `deletion grants NAME` prints what it needs. It never falls back to `DATABASE_URL`.
+- `DELETION_DATABASE_URL`: a database role for this only. `deletion grants NAME` prints what it needs. It never falls back to `DATABASE_URL`. The first run makes tables of its own, so give the rights again after it. Until then the command says what is missing and changes nothing.
 
 ```
 stack-finder deletion new              # once, for a database that has no members yet
@@ -87,11 +87,14 @@ stack-finder deletion replay < head    # in a restored backup
 `who` is a private file with `{"owner_id": …, "issuer": …, "subject": …, "code": …}`. All three must be one and the same member. They are not taken as arguments, because other programs can see those.
 
 - It keeps them out first, and that stays, whatever happens next. Then it deletes run by run. What was already asked of the AI is let finish, so its cost is known.
+- A paid request of theirs that is just leaving this machine is let go first, which takes 20 seconds at most. Once they are kept out, no new one begins. If the API hangs right there, the command gives up after 30 seconds and nothing has changed.
 - Exit code 3 means that it is not finished: run the same command again. After success it changes nothing.
 - What stays is a row with a random id and a hash, and what their calls cost by day and model, without anyone's id. Rows from before anything had an owner are counted and left alone.
 - Keep the `head` of the last answer. It is how `replay` knows an old copy of the ledger.
 
 **To restore a backup**, restore it to a separate database, run `migrate`, then `replay`, and only then point the API at it. Until `replay` is done, the API, unfinished runs and the daily job all refuse to work there.
+
+`replay` first looks whether it has every right, and whether each id is still the same person. If not, it changes nothing. It also refuses while a deletion is not finished: only the database where that began knows all that was spent. Repeat `delete` there first. If that database is lost, the backup stays closed until someone has worked out the costs by hand. There is no command for that.
 
 What this cannot notice: an old copy of the ledger put back together with an old backup, in the very same database. Both then agree on a time before the deletion. So keep the ledger where only the newest copy exists, and never restore over the database in use.
 

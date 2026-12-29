@@ -9,7 +9,8 @@ import anthropic
 from anthropic.types import CacheControlEphemeralParam, Message, TextBlockParam, Usage
 
 from ..db import Conn
-from .spending import record_cost, set_aside
+from ..permission import A_WRITE_MAY_TAKE_S, NotAllowed, ask_before_sending
+from .spending import give_back, record_cost, set_aside
 
 CHEAP = "claude-haiku-5-5"
 STRONG = "claude-sonnet-5-6"
@@ -45,7 +46,13 @@ class AnthropicKeyNotSet(AIError):
 def _client(key: str) -> anthropic.AsyncAnthropic:
     """No hidden retries, so every call is counted. The key goes only to Anthropic."""
     return anthropic.AsyncAnthropic(
-        api_key=key, base_url="https://api.anthropic.com", max_retries=0, timeout=180
+        api_key=key,
+        base_url="https://api.anthropic.com",
+        max_retries=0,
+        timeout=anthropic.Timeout(180, write=A_WRITE_MAY_TAKE_S),
+        http_client=anthropic.DefaultAsyncHttpxClient(
+            event_hooks={"request": [ask_before_sending]}, follow_redirects=False
+        ),
     )
 
 
@@ -81,6 +88,9 @@ async def ask(
                 },
             )
     except anthropic.APIError as error:
+        if isinstance(error.__cause__, NotAllowed):  # which is only raised before the first byte
+            await give_back(conn, call_id)
+            raise error.__cause__ from None
         # We cannot tell what this cost, so the full estimate stays.
         raise AIError(f"Claude did not answer: {type(error).__name__}") from error
     if (cost := _cost(model, reply.usage)) is not None:

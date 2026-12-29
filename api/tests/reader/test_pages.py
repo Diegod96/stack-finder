@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
@@ -226,9 +227,11 @@ async def test_backup_is_used_only_with_a_key_and_only_it_sees_the_key(
     server.close()
 
 
+@pytest.mark.parametrize("last", [False, True])
 async def test_a_no_to_the_backup_keeps_the_pages_that_were_read(
-    db: Conn, reader: Reader, monkeypatch: pytest.MonkeyPatch
+    last: bool, db: Conn, reader: Reader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Also when it is only said once connected, right before the first byte."""
     backup = Reader()
     server = await asyncio.start_server(backup.handle, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
@@ -240,7 +243,18 @@ async def test_a_no_to_the_backup_keeps_the_pages_that_were_read(
     async def no() -> None:
         raise NotAllowed
 
-    only_while(no)
+    async def ok() -> None:
+        pass
+
+    @asynccontextmanager
+    async def no_longer() -> AsyncIterator[None]:
+        raise NotAllowed
+        yield
+
+    if last:
+        only_while(ok, no_longer)
+    else:
+        only_while(no)
     with pytest.raises(NotAllowed):
         await read_pages(db, ask(walled, fine))
     assert not backup.asked

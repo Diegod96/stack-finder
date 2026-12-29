@@ -40,7 +40,7 @@ Build what the plan asks for. No extra layers, settings or features "for later".
 ## Where things live
 - `api/src/stack_finder/shapes.py`: every shape that crosses a folder. Run `make types` after a change so the page's types match.
 - `api/src/stack_finder/gate.py`: what a request must prove before any route sees it. `auth.py`: whether they are a member, and their limits. A route for members does all its work inside `as_member`, with the owner id it gives. One whose answer is ready at once calls `check_member` instead. Add every new route to the calls in `api/tests/test_access.py`, which try each one as nobody, a stranger, a former member and another member.
-- `api/src/stack_finder/permission.py`: call `check_allowed` last before every paid request. `logs.py`: log an error with `broke`, never with its own text.
+- `api/src/stack_finder/permission.py`: call `check_allowed` before every paid request, and give the client that sends it the hook `ask_before_sending`, which asks once more right before the first byte. `logs.py`: log an error with `broke`, never with its own text.
 - `api/src/stack_finder/suppression.py`: whether this database may be used at all, or is a backup with data that was deleted. `when_open` reads it together with whether someone is a member. `deletion.py`: deletes a member and all that is theirs. A new table about a person goes into its `OF_A_RUN` or `OF_A_MEMBER`, and `api/tests/test_deletion.py` fails until it does.
 - `api/tests/people.py`: made-up members with signed tokens, and a stand-in for Clerk. `api/tests/serve.py` runs the real API with them, offline, for tests of several layers.
 - `api/src/stack_finder/migrations/`: tables. Add a new numbered file; never edit one that is on `main`.

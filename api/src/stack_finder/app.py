@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg import DataError
@@ -100,6 +101,14 @@ app.add_middleware(Gate)
 @app.exception_handler(405)
 async def _not_that_way(_: Request, __: RoutingError) -> JSONResponse:
     return JSONResponse({"detail": "Not Found"}, 404)
+
+
+@app.exception_handler(403)
+async def _no_member(request: Request, no: RoutingError) -> Response:
+    """Whatever they asked for, no edit of theirs stays in memory until the next sweep."""
+    if isinstance(who := request.scope.get("stack_finder.who"), Principal):
+        hints.forget(who)
+    return await http_exception_handler(request, no)
 
 
 @app.exception_handler(RequestValidationError)
