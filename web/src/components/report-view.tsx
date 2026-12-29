@@ -366,8 +366,9 @@ export function ReportView(props: {
       <div id="after-plans" tabIndex={-1}><Stories report={report} /></div>
 
       <footer className="sub">
-        Facts from {day(report.created_at)}. Recalculating does not fetch new prices. Changing a need or a size uses no AI and
-        costs nothing.
+        Facts from {day(report.created_at)}. {decision.pick && decision.decided_by !== "person" && "Picked by fixed rules, not by AI. "}
+        Recalculating does not fetch new prices. Changing a need or a size uses no AI and costs nothing. Looking all this up
+        cost {money(report.research_cost_usd)}, which is not part of any tool’s price.
       </footer>
     </article>
   );

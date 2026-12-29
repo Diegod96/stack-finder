@@ -128,11 +128,15 @@ export function NumberBox(props: {
   placeholder?: string;
   describedBy?: string;
   onCommit: (value: number) => void;
+  /** Given by a box that says what is wrong in its own line, so that nothing moves. */
+  onProblem?: (text: string) => void;
 }) {
   const [draft, setDraft] = useState<string>();
   const [problem, setProblem] = useState<{ text: string; at: number | null }>();
   // The message goes away once the value changes, for example after a reset.
   const error = problem?.at === props.value ? problem.text : "";
+  const { onProblem } = props;
+  useEffect(() => onProblem?.(error), [error, onProblem]);
 
   function commit() {
     if (draft === undefined) return;
@@ -161,14 +165,14 @@ export function NumberBox(props: {
           value={draft ?? props.value ?? ""}
           placeholder={props.placeholder}
           aria-invalid={!!error}
-          aria-describedby={[props.describedBy, error && `${props.id}-error`].filter(Boolean).join(" ") || undefined}
+          aria-describedby={[props.describedBy, error && !onProblem && `${props.id}-error`].filter(Boolean).join(" ") || undefined}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => e.key === "Enter" && commit()}
         />
         {props.after && <span>{props.after}</span>}
       </span>
-      {error && (
+      {error && !onProblem && (
         <span id={`${props.id}-error`} role="alert" className="error">
           {error}
         </span>

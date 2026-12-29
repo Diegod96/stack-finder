@@ -19,6 +19,7 @@ import {
   planLabel,
   planName,
   RESULTS,
+  shownQuote,
   SOURCES,
   STATUSES,
   tableMetrics,
@@ -53,6 +54,9 @@ function columnsFor(report: Report, decision: Decision): Column[] {
     { id: "age", title: "Price checked", kind: "age" },
   ];
 }
+
+/** What a column is styled by. */
+const kindOf = (column: Column) => (column.kind === "amount" ? column.metric : column.kind);
 
 function cellFor(column: Column, row: PlanResult, report: Report): Cell {
   const { plan } = findPlan(report.products, row.plan_id);
@@ -199,12 +203,16 @@ export function PlanTable(props: {
     <section className="card" aria-labelledby="plans">
       <div className="pad">
         <h2 id="plans" tabIndex={-1}>Compare all plans</h2>
-        <a href="#after-plans">Skip comparison</a>
+        <a href="#after-plans" className="skip">Skip comparison</a>
         <p className="sub">
           {fits} of {decision.results.length} plans fit.{" "}
           {narrow
             ? "Open a plan to see its facts, then a fact to see the vendor’s own words."
-            : "Select a value for its source. Use arrow keys to move between values."}
+: (
+              <>
+                Select a value for its source.<span className="sr"> Use arrow keys to move between values.</span>
+              </>
+            )}
           {unset && " Budget is not set."}
         </p>
         {warnings.size > 0 && (
@@ -213,9 +221,9 @@ export function PlanTable(props: {
             {[...warnings].map(([label, names]) => <p key={label}>{label}: {names.join(", ")}</p>)}
           </details>
         )}
+        <p className="sub">Every value has a quote from the vendor’s page unless it is marked.</p>
         <div className="table-key">
           <ul className="key">
-            <li><Status status="verified">: quote found on the vendor’s page</Status></li>
             <li><Status status="unknown">: not stated</Status></li>
             <li><Status status="conflict">: the vendor’s pages disagree</Status></li>
             <li><Status status="failed">: the page did not load</Status></li>
@@ -266,7 +274,7 @@ function WideTable(props: Shared & { passed: number; onFirst: () => void }) {
             )}
           </th>
           {columns.map((c) => (
-            <th scope="col" key={c.id}>
+            <th scope="col" key={c.id} className={kindOf(c)}>
               {c.title}
               {c.kind === "need" && <small>{LEVELS[c.need.level]}</small>}
             </th>
@@ -293,7 +301,7 @@ function WideTable(props: Shared & { passed: number; onFirst: () => void }) {
                 {columns.map((column, colIndex) => {
                   const here = shown === column;
                   return (
-                    <td key={column.id}>
+                    <td key={column.id} className={kindOf(column)}>
                       <button
                         type="button"
                         ref={here ? opener : undefined}
@@ -463,12 +471,32 @@ function CellText({ column, row, report }: { column: Column; row: PlanResult; re
   return (
     <>
       <span className={/^(No|Over budget)$/.test(cell.text) ? "no" : "value"}>
-        {bare && cell.status ? <Status status={cell.status} /> : cell.text}
+        {bare && cell.status && cell.status !== "verified" ? (
+          <Status status={cell.status} />
+        ) : column.kind === "amount" ? (
+          // The amount, and below it what happens past it.
+          cell.text.split("; ").map((part) => {
+            const [most, past] = part.split(", then ");
+            return (
+              <span key={part} className="part">
+                {most}
+                {past && <small>then {past}</small>}
+              </span>
+            );
+          })
+        ) : (
+          cell.text
+        )}
       </span>
       {column.kind === "cost" &&
         vendorCurrencies(findPlan(report.products, row.plan_id).plan).map((c) => <small key={c}>Billed in {c}</small>)}
       {old && <span className="warning"><Icon name="clock" />{old}</span>}
-      {cell.status && !bare && <Status status={cell.status} />}
+      {/* Only what is not proven is marked. The rest is still said to a screen reader. */}
+      {cell.status === "verified" ? (
+        <span className="sr">{STATUSES.verified}</span>
+      ) : (
+        cell.status && !bare && <Status status={cell.status} />
+      )}
     </>
   );
 }
@@ -505,7 +533,7 @@ function Proof(props: {
           {cell.quotes.map(({ about, evidence, price }, i) => (
             <figure key={i}>
               <figcaption className="sub">{about}</figcaption>
-              <blockquote>{evidence.quote}</blockquote>
+              <blockquote>{shownQuote(evidence.quote)}</blockquote>
               {price && <p>{price}</p>}
               <p className="sub">
                 {evidence.section && `Under “${evidence.section}”. `}Checked {day(evidence.checked_at)}.{" "}

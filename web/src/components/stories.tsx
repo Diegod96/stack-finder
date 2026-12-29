@@ -8,12 +8,17 @@ export function Stories({ report }: { report: Report }) {
   const quiet = report.products.filter((p) => !told.includes(p));
   const failed = quiet.filter((p) => report.stories_failed?.includes(p.id));
   const none = quiet.filter((p) => !failed.includes(p));
+  const sources = new Set(stories.map((s) => s.source));
+  /** Said once when it is the same for all of them. */
+  const from = sources.size === 1 ? STORY_SOURCES[stories[0].source] : undefined;
   const names = (products: Report["products"]) => products.map((p) => p.name).join(", ");
   if (!told.length && !failed.length) return null;
   return (
     <section className="card pad" aria-labelledby="stories">
       <h2 id="stories">What people say</h2>
-      <p className="sub">Links to other people’s experiences. They never change the pick.</p>
+      <p className="sub">
+        Links to other people’s experiences. They never change the pick.{from && ` All from ${from}.`}
+      </p>
       {told.length > 0 && (
         <details>
           <summary>{stories.length} stories about {told.length} tools</summary>
@@ -31,7 +36,7 @@ export function Stories({ report }: { report: Report }) {
                       <li key={s.url}>
                         <Out href={s.url}>{s.title}</Out>
                         <span className="row sub">
-                          {STORY_SOURCES[s.source]}
+                          {!from && STORY_SOURCES[s.source]}
                           <time dateTime={s.published_at}>{day(s.published_at)}</time>
                           {s.has_referral && (
                             <span className="badge amber" title="The writer may be paid if you sign up">

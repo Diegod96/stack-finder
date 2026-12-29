@@ -42,6 +42,14 @@ export const RESULT_ICONS: Record<PlanResult["status"], IconName> = {
   price_too_old: "clock",
 };
 
+/** Why plans are left out of the chart, said of one plan and of more. */
+const LEFT_OUT: Record<PlanResult["status"], [string, string]> = {
+  fits: ["has no amount to plot", "have no amount to plot"],
+  fails: ["does not fit", "do not fit"],
+  missing_proof: ["lacks proof", "lack proof"],
+  price_too_old: ["has too old a price", "have too old a price"],
+};
+
 function verdict(dot: Dot): string {
   return dot.best ? "Best buy" : `${money(dot.extra)} extra`;
 }
@@ -97,10 +105,9 @@ export function Chart(props: {
   }
   const active = dots.find((d) => d.id === chosen) ?? dots.find((d) => d.id === decision.pick) ?? dots[0];
   const samePoint = dots.filter((d) => d.cost === active.cost && d.gets === active.gets);
-  const counts = (Object.keys(RESULTS) as PlanResult["status"][]).map((status) => {
+  const counts = (Object.keys(LEFT_OUT) as PlanResult["status"][]).map((status) => {
     const count = out.filter(({ row }) => row.status === status).length;
-    const reason = status === "fits" ? "without a plotted amount" : RESULTS[status].toLowerCase();
-    return count ? `${count} ${reason}` : "";
+    return count ? `${count} ${LEFT_OUT[status][count === 1 ? 0 : 1]}` : "";
   }).filter(Boolean);
   return (
     <section className="card pad" aria-labelledby="value">
@@ -109,7 +116,7 @@ export function Chart(props: {
           <h2 id="value">Best buys</h2>
           <p className="sub">
             {dots.length} of {decision.results.length} plans plotted. No other plan on the chart costs less than a
-            best buy and gives as much. Use arrow keys to explore points or the plan list.
+            best buy and gives as much.<span className="sr"> Use arrow keys to explore points or the plan list.</span>
           </p>
         </div>
         {sides.length > 1 && (
@@ -190,7 +197,9 @@ export function Chart(props: {
       )}
       {out.length > 0 && (
         <details className="left-out" id="left-out">
-          <summary>Not on the chart ({out.length}) · {counts.join(", ")}</summary>
+          <summary>
+            {out.length} {out.length === 1 ? "plan is" : "plans are"} not on the chart: {counts.join(", ")}.
+          </summary>
           <ul>
             {out.map(({ row, why, column }) => {
               const { product, plan } = findPlan(products, row.plan_id);
