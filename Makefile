@@ -44,7 +44,7 @@ check-tests: ## Only some: make check-tests TESTS=tests/rules
 check-web:
 	cd web && pnpm types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 check-cloud: ## The Worker alone, with stand-ins for Cloudflare
-	node cloud/test/run.mjs cloud/test/worker.test.mjs
+	node cloud/test/run.mjs cloud/test/worker.test.mjs cloud/test/capacity.test.mjs cloud/test/closed.test.mjs
 # After check-web, because it runs the page that was built there and nothing else may build it then.
 check-layers: check-web ## The page, the Worker and the API together, offline
 	node cloud/test/run.mjs cloud/test/layers.test.mjs

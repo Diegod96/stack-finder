@@ -9,16 +9,19 @@ import time
 from collections import Counter
 from collections.abc import Mapping
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
 
-from stack_finder.app import app
+from stack_finder.app import app, digest_of
 from stack_finder.auth import Principal
+from stack_finder.shapes import StartRequest
 
 ISSUER = "https://clerk.test.invalid"
 ORIGIN = "http://localhost:43210"
@@ -88,13 +91,36 @@ async def _private(response: httpx.Response) -> None:
     assert response.headers["content-type"] == "application/json"
 
 
+async def _checked_first(request: httpx.Request) -> None:
+    """What our Worker adds to a start, when the test does not say: a new key, and a run of the day
+    set aside for exactly this. It asks the API for the last two, and here they are worked out."""
+    if request.url.path not in ("/api/runs", "/api/run-preflight") or request.method != "POST":
+        return
+    request.headers.setdefault("idempotency-key", str(uuid4()))
+    if request.url.path == "/api/runs" and "x-stack-reservation" not in request.headers:
+        try:
+            digest = digest_of(StartRequest.model_validate_json(request.content))
+        except (ValidationError, HTTPException, httpx.RequestNotRead):
+            digest = "0" * 64  # it is refused before anyone looks
+        request.headers["x-stack-reservation"] = f"new:{_owner_of(request).hex}:{digest}"
+
+
+def _owner_of(request: httpx.Request) -> UUID:
+    sent = request.headers.get("x-stack-user-token", "")
+    try:
+        subject = jwt.decode(sent, options={"verify_signature": False})["sub"]
+    except (jwt.PyJWTError, KeyError):
+        subject = ""
+    return {A.subject: A_ID, B.subject: B_ID}.get(subject, C_ID)
+
+
 def acting_as(who: Principal | None = A) -> AsyncClient:
     """Every answer, whatever it is, must be JSON that nothing in between keeps."""
     return AsyncClient(
         transport=ASGITransport(app),
         base_url="http://test",
         headers=headers(who),
-        event_hooks={"response": [_private]},
+        event_hooks={"request": [_checked_first], "response": [_private]},
     )
 
 

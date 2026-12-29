@@ -5,7 +5,7 @@
 // the current person's to each call itself, so it is in no address, cookie or script. It also keeps
 // the page here: links to other sites lead back to it. Type a line to change what is so: `help`.
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
@@ -25,8 +25,11 @@ const HELP = `
                   can be repeated once the API was stopped
   down, up        the API's container is not running, or is. Nothing may start it by itself
   slow, fast      new research never ends, or does
+  lose            the next research that begins is saved, but its answer never reaches the page. Once
   wait 5          the answer to each check of the sign-in comes 5 s late. 0 to 60, and 0 ends it
-  calls           what the page asked for since the last time, and all outside work so far
+  calls           what the page asked for since the last time, and so far: how many starts got how
+                  far, the runs of the day that are used, and all outside work and rows. Only counts.
+                  A and B can each start two, and the first two reports are not among them
   quit            stop, and drop the database
 `;
 const MARKER = { a: "MARKER-OF-A", b: "MARKER-OF-B" }; // in their projects and in nothing else
@@ -71,6 +74,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => q
 
 let who, tokens, front, next;
 let frozen = false;
+let pressed = 0; // starts that came from a browser
 const calls = {};
 const count = (what) => (calls[what] = (calls[what] ?? 0) + 1);
 async function token() {
@@ -91,6 +95,7 @@ const server = createServer(async (incoming, outgoing) => {
     const { method, url } = incoming;
     const sent = await fetch(next + url, { method, headers, body: method === "GET" ? undefined : Buffer.concat(body), redirect: "manual" });
     const [path] = url.split("?");
+    pressed += method === "POST" && path === "/api/runs";
     if (path.startsWith("/api/")) count(`${method} ${path.replace(/(runs|reports)\/.+/, "$1/…")} ${sent.status}`);
     let answer = Buffer.from(await sent.arrayBuffer());
     if (/json/.test(sent.headers.get("content-type"))) answer = String(answer).replace(/"https?:\/\/(?=[^"\s]+")/g, `"${front}/elsewhere/`);
@@ -116,15 +121,25 @@ const { url: apiUrl, settings } = await said();
 const secret = () => randomBytes(24).toString("hex");
 const env = { ...settings, API_TOKEN: secret(), READER_TOKEN: secret() };
 let world;
-async function up() {
+/** A Worker with counters of its own, which nothing here ever sets back. */
+async function fresh() {
   world = offline({ env, apiUrl });
   await world.prepare();
 }
-await up();
+await fresh();
 let late = 0;
+let losing = false;
+let passedOn = 0; // starts that the page's server sent on
+const isStart = ({ method, url }) => method === "POST" && new URL(url).pathname === "/api/runs";
 const worker = await listen({
   async fetch(request) {
+    passedOn += isStart(request);
     const answer = await world.fetch(request);
+    if (losing && isStart(request) && answer.status === 202) {
+      losing = false; // it is saved and accepted, and only we know
+      console.log("The answer to a start was lost.");
+      return Response.json({ detail: "The service failed. Try again." }, { status: 503, headers: { "cache-control": "no-store" } });
+    }
     if (late && new URL(request.url).pathname === "/api/session") await wait(late * 1000);
     return answer;
   },
@@ -148,6 +163,7 @@ function become(name) {
 /** As the page does it, through all layers. */
 async function ask(path, body) {
   const headers = body && { origin: front, "content-type": "application/json" };
+  if (path === "/api/runs") headers["idempotency-key"] = randomUUID();
   const answer = await fetch(front + path, { method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body) });
   if (!answer.ok) throw new Error(`${path.split("?")[0]} answered ${answer.status}`);
   return answer.json();
@@ -184,11 +200,25 @@ const DO = {
     world.api.container.running = false;
     world.api.lose();
   },
-  up,
+  up: () => world.prepare(),
+  lose: () => void (losing = true),
   slow: () => tell("hang beta"),
   fast: () => tell("hang nothing"),
   async calls() {
-    console.log({ ...calls, "times the container started": world.api.starts.length, outside: await tell("calls"), saved: await tell("rows") });
+    const { data, sent, starts } = world.api;
+    console.log({
+      ...calls,
+      starts: {
+        "sent by the page": pressed,
+        "sent on to the Worker": passedOn,
+        "sent on to the API": sent.filter(isStart).length,
+        "runs of the day used": data.get("today")?.count ?? 0,
+        "by each member": Object.values(data.get("capacity").members).join(" and ") || "none",
+      },
+      "times the container started": starts.length,
+      outside: await tell("calls"),
+      saved: await tell("rows"),
+    });
     for (const name in calls) delete calls[name];
   },
   help: () => console.log(HELP),
@@ -198,6 +228,8 @@ const DO = {
 let links;
 try {
   links = { b: await makeReport("b"), a: await makeReport("a") };
+  await fresh(); // so that both can still start as many as on any day
+  pressed = passedOn = 0;
 } catch (error) {
   await quit(`It could not make the first reports: ${error.message}`);
 }

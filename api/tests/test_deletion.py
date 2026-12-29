@@ -36,7 +36,7 @@ from stack_finder.suppression import Deletion, Ledger, read_ledger
 from stack_finder.workflow import runs
 
 from .ai.conftest import message
-from .conftest import make_ledger, own_database, save_project, url_of
+from .conftest import make_ledger, own_database, save_project, save_run, url_of
 from .people import A_ID, B_ID, A, B, C, acting_as, token
 from .test_access import DESCRIPTION, SIZE, Clock, calls, clock, statuses, until
 from .workflow.conftest import COST, OLD_REPORTS, World, body, request, world, yes
@@ -148,7 +148,7 @@ async def start_for(url: str, who: Principal, owner_id: UUID, project_id: str, s
     asks.project.id, asks.project.name = project_id, says
     async with connect(url) as conn:
         await save_project(conn, asks.project, owner_id)
-        run = await workflow.save_run(conn, asks, owner_id=owner_id)
+        run = await save_run(conn, asks, owner_id)
     assert await workflow.start_run(run.id, url, who)
     return run.id
 
@@ -1494,6 +1494,10 @@ async def test_a_backup_is_shut_until_all_deletions_are_replayed(
 ) -> None:
     url, a, b, last = backup
     assert {*names_a(url, a)} == {*OF_A_RUN, *OF_A_MEMBER}  # it all came back
+    with psycopg.connect(url) as conn:
+        found = conn.execute("select start_key::text from runs where id = %s", [a]).fetchone()
+    assert found
+    key = found[0]
     await all_is_shut(url, world, a, b)
     # The daily job too, which would pay for reading prices.
     process = await asyncio.create_subprocess_exec(
@@ -1513,7 +1517,7 @@ async def test_a_backup_is_shut_until_all_deletions_are_replayed(
     code, said = await command(url, "replay", last["head"])
     assert code == 0 and said["deletions"] == 1 and said["head"] == last["head"], said
     assert said["deleted"]["runs"] == 2 and said["deleted"]["reports"] == 1
-    assert names_a(url, a) == ["deletions"]
+    assert names_a(url, a, key) == ["deletions"]
     # What A spent after the backup is in the totals too.
     assert rows(url)["purged_charges"] == rows(db_url)["purged_charges"]
     assert rows(url)["deletions"] == rows(db_url)["deletions"]
@@ -1522,6 +1526,8 @@ async def test_a_backup_is_shut_until_all_deletions_are_replayed(
 
     async with acting_as(A) as client:
         assert {*await statuses(client, calls("p-a", a))} == {403}
+        client.headers["idempotency-key"] = key  # of the run that the backup brought back
+        assert {*await statuses(client, calls("p-a", a)[-2:])} == {403}
     asked = world.asked.total()
     assert await in_as(B, f"/api/reports/{b}") == 200
     assert await unfinished() == (200, ["to-go-on"])  # only B's

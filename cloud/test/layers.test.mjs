@@ -3,7 +3,7 @@
 // (api/tests/serve.py). It needs the built page and Postgres, and fails without them.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
@@ -163,6 +163,11 @@ async function ask(hop, path, { as, method = "GET", body, headers = {} } = {}) {
   const token = as?.includes(".") ? as : as && (await tell(`token ${as}`));
   const sent = { ...proof(), ...(token && person(token)) };
   if (method === "POST") Object.assign(sent, { origin: PAGE, "content-type": "application/json" });
+  // A start has a new key, unless the test says which. To the API itself it must also look checked.
+  if (method === "POST" && path === "/api/runs") {
+    sent["idempotency-key"] = randomUUID();
+    if (hop === "api") sent["x-stack-reservation"] = `new:${"0".repeat(32)}:${"0".repeat(64)}`;
+  }
   Object.assign(sent, headers);
   for (const name in sent) if (sent[name] === undefined) delete sent[name];
   const raw = body === undefined || typeof body === "string" || body instanceof ReadableStream;
@@ -196,9 +201,11 @@ async function until(done) {
 }
 /** Everything outside that was used or paid for, and all that is saved. Asking Clerk is free. */
 const work = async () => ({ ...(await tell("calls")), clerk: undefined, ...(await tell("rows")) });
-const finished = (id) =>
+/** What this Worker's own counters say: today's runs of everyone, and of each member. */
+const slots = () => [world.api.data.get("today")?.count ?? 0, ...Object.values(world.api.data.get("capacity").members)];
+const finished = (id, as = "a") =>
   until(async () => {
-    const { json } = await ask("page", `/api/runs/${id}`, { as: "a" });
+    const { json } = await ask("page", `/api/runs/${id}`, { as });
     return json.status !== "running" && json;
   });
 
@@ -466,6 +473,12 @@ test("addresses that are only for us do not exist for a person", async () => {
     assert.equal(world.api.sent.length, sent);
     refused(await ask("api", path, { method, as: "a", headers: method === "GET" ? {} : { origin: PAGE, "content-type": "application/json" }, body: method === "GET" ? undefined : "{}" }), 404);
   }
+  // The Worker asks this for a person, so the API answers it with both proofs. From outside it is not there.
+  for (const hop of ["page", "worker"]) {
+    const sent = world.api.sent.length;
+    refused(await post(hop, "/api/run-preflight", start_, { as: "a", headers: { "idempotency-key": randomUUID() } }), 404);
+    assert.equal(world.api.sent.length, sent);
+  }
   for (const path of ["/api/health", "/api/unfinished-runs"]) {
     assert.equal((await ask("api", path)).status, 200); // as the Worker asks
     refused(await ask("api", path, { headers: { authorization: `Bearer ${env.API_TOKEN}` } }), 401);
@@ -675,19 +688,22 @@ async function alone(work) {
   } catch (error) {
     const tidy = async () => {
       if (await tell("held")) await tell("fail commit");
-      for (const line of ["hang nothing", "member a yes", "stop", "start"]) await tell(line); // which cuts off what hangs
+      for (const line of ["hang nothing", "member a yes", "later", "stop", "start"]) await tell(line); // which cuts off what hangs
       await until(async () => (await unfinished()).length === 0);
     };
     await within(30, "tidying up", tidy()).catch(() => {}); // what went wrong first is what counts
     throw error;
   }
 }
-/** The API answers a start, but the Worker never hears it. */
-function loseAnswers() {
+/** The API answers one start, but the Worker never hears it. Or the API never gets it. */
+function loseOne(what = "answer") {
   const { API: real } = world;
   world.API = async function (request, place) {
+    const isStart = new URL(request.url).pathname === "/api/runs";
+    if (isStart) world.API = real;
+    if (isStart && what === "call") throw new Error("the call was lost");
     const response = await real.call(this, request, place);
-    if (request.method === "POST") throw new Error("the answer was lost");
+    if (isStart) throw new Error("the answer was lost");
     return response;
   };
 }
@@ -731,6 +747,12 @@ test("a start that was saved and then refused is never a reason to start the API
       assert.equal(looking().owed, undefined);
       assert.ok(looking().asked);
       if (stopped === "before the first look") stopContainer();
+      // For a minute nobody can tell whether it will begin after all. That is no reason to keep it either.
+      const pending = await ask("api", "/api/unfinished-runs");
+      assert.deepEqual([pending.status, pending.json], [503, { detail: "A run may be about to start. Ask again." }]);
+      assert.equal(await look(), true);
+      assert.deepEqual([looking()?.failures, looking()?.owed], [stopped === "after every look" ? 1 : undefined, undefined]);
+      await tell("later");
       let looks = 0;
       while (await look()) {
         assert.ok((looks += 1) < 5);
@@ -757,7 +779,7 @@ for (const reply of ["heard", "lost"])
       alone(async () => {
         const before = await work();
         const was = await found();
-        if (reply === "lost") loseAnswers();
+        if (reply === "lost") loseOne();
         await tell("hang beta"); // so a run that begins is still going when we look
         await tell("hold commit");
         const starting = post("page", "/api/runs", start_, { as: "a" });
@@ -869,7 +891,7 @@ test("a run that did begin starts the API again after it stopped, and is not pai
       const before = await work();
       const was = await found();
       await tell("hang beta");
-      if (reply === "lost") loseAnswers();
+      if (reply === "lost") loseOne();
       const started = await post("page", "/api/runs", start_, { as: "a" });
       assert.equal(started.status, reply === "202" ? 202 : 503);
       assert.equal(Boolean(looking().owed), reply === "202");
@@ -881,6 +903,108 @@ test("a run that did begin starts the API again after it stopped, and is not pai
       await goesOnOnce(listed[0], before, was);
     });
 });
+
+// --- One key is one run
+
+const again = (key, { as = "a", hop = "page", body = start_, headers } = {}) =>
+  post(hop, "/api/runs", body, { as, headers: { "idempotency-key": key, ...headers } });
+/** No answer to a start may look like a refusal from before it was sent, or the page would call it unspent. */
+function unclear(answer) {
+  refused(answer, 503);
+  assert.equal(answer.headers["x-no-capacity"], undefined);
+}
+
+test("one key is one run and one of the day's two, at once, again and when the day is used up", () =>
+  alone(async () => {
+    const before = await work();
+    const [one, two] = [randomUUID(), randomUUID()];
+    const all = await Promise.all([one, one, one, one].map((key) => again(key)));
+    // The others find it, or cannot tell yet. Only one of them began it.
+    const begun = all.filter(({ status }) => status === 202);
+    assert.equal(begun.length, 1);
+    const run = begun[0].json.id;
+    for (const answer of all) if (answer !== begun[0]) answer.status === 200 ? assert.equal(answer.json.id, run) : unclear(answer);
+    assert.equal((await finished(run)).status, "done");
+    const after = await work();
+    assert.deepEqual([after.runs, after.facts, after.explain], [before.runs + 1, before.facts + 3, before.explain + 1]);
+    assert.deepEqual(slots(), [1, 1]);
+
+    // For something else it is refused, and that says nothing about the first.
+    refused(await again(one, { body: { ...start_, product_ids: ["alpha"] } }), 409);
+    // Nor is it anything of B's: the same key is a start of B's own.
+    const made = (await post("page", "/api/projects", { kind: "description", text: "Another Postgres app" }, { as: "b" })).json;
+    const other = await again(one, { as: "b", body: { ...start_, project_id: made.id } });
+    assert.ok(other.status === 202 && other.json.id !== run);
+    assert.equal((await finished(other.json.id, "b")).status, "done");
+    assert.deepEqual(slots(), [2, 1, 1]);
+
+    const second = await again(two);
+    assert.equal(second.status, 202);
+    await finished(second.json.id);
+    const full = await work();
+    refused(await again(randomUUID()), 429);
+    for (const key of [one, one]) {
+      const { status, json } = await again(key);
+      assert.deepEqual([status, json.id, json.status], [200, run, "done"]);
+    }
+    assert.deepEqual([await work(), slots()], [full, [3, 2, 1]]);
+  }));
+
+test("a start whose answer was lost after it was saved is found again, and is paid for once", () =>
+  alone(async () => {
+    const before = await work();
+    const key = randomUUID();
+    loseOne();
+    unclear(await again(key));
+    const { status, json } = await again(key);
+    assert.equal(status, 200);
+    assert.equal((await finished(json.id)).status, "done");
+    assert.equal((await again(key)).json.id, json.id);
+    const after = await work();
+    assert.deepEqual([after.runs, after.facts, after.explain, slots()], [before.runs + 1, before.facts + 3, before.explain + 1, [1, 1]]);
+  }));
+
+test("a start that never arrived stays unclear, and never becomes a run later", () =>
+  alone(async () => {
+    const before = await work();
+    const key = randomUUID();
+    loseOne("call");
+    unclear(await again(key));
+    for (let tries = 0; tries < 2; tries++) unclear(await again(key));
+    assert.deepEqual([await work(), slots()], [before, [1, 1]]);
+    const other = await again(randomUUID()); // which the person asked for as a new one
+    assert.equal(other.status, 202);
+    await finished(other.json.id);
+    assert.deepEqual([(await work()).runs, slots()], [before.runs + 1, [2, 2]]);
+  }));
+
+test("nobody outside can say that a start was checked, or send one without one good key", () =>
+  alone(async () => {
+    const before = await work();
+    const key = randomUUID();
+    const owner = "0".repeat(31) + "a"; // A's own, as api/tests/people.py makes it
+    for (const hop of ["page", "worker"]) {
+      const sent = world.api.sent.length;
+      for (const bad of [undefined, "", key.toUpperCase(), key.replaceAll("-", ""), `${key}, ${key}`, "0f8fad5b-d9cb-169f-a165-70867728950e"])
+        refused(await again(bad, { hop }), 400);
+      assert.equal(world.api.sent.length, sent);
+    }
+    // The first is A's own start. What a browser adds to it is dropped, and so is not believed.
+    const headers = { "x-stack-reservation": `prior:${owner}:${"0".repeat(64)}`, "x-stack-owner": "user_b" };
+    const { status, json } = await again(key, { headers });
+    assert.equal(status, 202);
+    const sent = world.api.sent.filter(({ url }) => url.endsWith("/api/runs"));
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].headers.get("x-stack-reservation"), new RegExp(`^new:${owner}:(?!0{64})[0-9a-f]{64}$`));
+    assert.equal(sent[0].headers.get("x-stack-owner"), null);
+    await finished(json.id);
+    // And with the Worker's proof too, one that says it is new changes nothing about an old one.
+    headers["x-stack-reservation"] = `new:${owner}:${"0".repeat(64)}`;
+    assert.deepEqual([(await again(key, { hop: "worker", headers })).json.id, slots()], [json.id, [1, 1]]);
+    // The API itself does not believe the Worker about anyone else, or about another request.
+    refused(await again(randomUUID(), { hop: "api", headers }), 400);
+    assert.equal((await work()).runs, before.runs + 1);
+  }));
 
 test("a sleeping or closed service stays that way, whoever asks", async () => {
   const before = await work();
@@ -951,6 +1075,8 @@ test("the operator deletes A while two tabs show a report and an edit, and B not
     const b = (await post("page", "/api/runs", { ...start_, project_id: made.id }, { as: "b" })).json.id;
     const readB = async () => (await ask("page", `/api/runs/${b}`, { as: "b" })).json;
     const ofB = await until(async () => ((found) => found.status === "done" && found)(await readB()));
+    const key = randomUUID();
+    await finished((await again(key)).json.id);
     const [one, two] = [await open(id), await open(id)];
     await one.api.decide(id, { ...report.decision.inputs, size: report.sizes.at(-1) });
     two.flow.reset();
@@ -978,11 +1104,26 @@ test("the operator deletes A while two tabs show a report and an edit, and B not
     assert.equal(await tell("member a yes"), "refused");
     assert.equal((await tell("delete a")).did, "nothing, it was done before");
 
+    // Nor may A start anything, also not with the key of the run that is gone. That takes no run of the day.
+    const used = slots();
+    for (const start of [key, randomUUID()]) refused(await again(start), 403);
+    assert.deepEqual(slots(), used);
+    // Only this test calls what makes the Worker forget A. The total of the day stays.
+    const object = await world.api.object();
+    const kept = () => [...world.api.data.keys()].filter((name) => name.startsWith("capacity:start:")).length;
+    const starts = kept();
+    for (let times = 0; times < 2; times++) await object.forget("0".repeat(31) + "a");
+    assert.deepEqual([kept(), slots()], [starts - 1, [2, 1]]);
+    refused(await again(key), 403);
+
     refused(await ask("page", `/api/runs/${id}`, { as: "b" }), 404); // as for a link to nothing
     assert.deepEqual(await readB(), ofB);
     assert.equal((await post("page", "/api/decide", { report_id: b, size: start_.size }, { as: "b" })).status, 200);
     assert.deepEqual((await ask("api", "/api/unfinished-runs")).json, []);
     assert.deepEqual(await work(), after);
+    const newer = await again(key, { as: "b", body: { ...start_, project_id: made.id } });
+    assert.equal(newer.status, 202);
+    assert.equal((await finished(newer.json.id, "b")).status, "done");
     jar.token = await tell("token b");
     const page = await open(b);
     assert.ok(page.why() === "open" && page.flow.get().step === "report" && !page.sees());

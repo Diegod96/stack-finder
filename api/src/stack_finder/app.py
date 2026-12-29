@@ -3,9 +3,12 @@
 import asyncio
 import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from hashlib import sha256
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -191,6 +194,42 @@ async def create_project(who: SignedIn, source: ProjectSource) -> Project:
     return project
 
 
+# One for each start that a person means, made by the page.
+START_KEY = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+RESERVATION = re.compile(r"(new|prior):([0-9a-f]{32}):([0-9a-f]{64})")
+
+
+def _start_key(request: Request) -> str:
+    keys = request.headers.getlist("idempotency-key")
+    if len(keys) != 1 or not START_KEY.fullmatch(keys[0]):
+        raise HTTPException(400, "This start has no valid key")
+    return keys[0]
+
+
+def _reservation(request: Request) -> tuple[bool, str, str]:
+    """Whether our Worker set one of the day's runs aside for it just now, for whom and for what."""
+    given = request.headers.getlist("x-stack-reservation")
+    found = RESERVATION.fullmatch(given[0]) if len(given) == 1 else None
+    if found is None:
+        raise HTTPException(400, "This start was not checked first")
+    how, owner, digest = found.groups()
+    return how == "new", owner, digest
+
+
+StartKey = Annotated[str, Depends(_start_key)]
+Reservation = Annotated[tuple[bool, str, str], Depends(_reservation)]
+
+
+@app.post("/api/run-preflight", include_in_schema=False)
+async def check_start(who: SignedIn, key: StartKey, request: StartRequest) -> dict[str, str | bool]:
+    """For cloud/, before it sets a run aside: whose start this is, what it asks for, and whether it
+    began a run already. It saves nothing. No address outside leads here."""
+    async with as_member(who, fresh=True) as (conn, owner_id):
+        _, digest = await _wanted(conn, request, owner_id)
+        existing = await workflow.find_start(conn, owner_id, key, digest)
+    return {"owner": owner_id.hex, "digest": digest, "existing": existing is not None}
+
+
 @app.post(
     "/api/runs",
     status_code=202,
@@ -200,22 +239,51 @@ async def create_project(who: SignedIn, source: ProjectSource) -> Project:
         200: {"model": Run, "description": "The run began, but may not go on after a restart"},
     },
 )
-async def create_run(who: SignedIn, request: StartRequest, response: Response) -> Run:
+async def create_run(
+    who: SignedIn,
+    key: StartKey,
+    reservation: Reservation,
+    request: StartRequest,
+    response: Response,
+) -> Run:
     """Start a recommendation. Poll GET /api/runs/{id} for progress."""
+    is_new, *for_whom_and_what = reservation
     async with as_member(who, fresh=True, writes=True) as (conn, owner_id):
-        project = await _project(conn, request.project_id, owner_id)
-        project.needs = _edited(project.needs, request.needs)
-        run = RunRequest(
-            project=project,
-            category=request.category,
-            size=_size(request.size, request.category),
-            product_ids=request.product_ids,
-        )
-        saved = await workflow.save_run(conn, run, owner_id=owner_id)
+        run, digest = await _wanted(conn, request, owner_id)
+        if for_whom_and_what != [owner_id.hex, digest]:
+            raise HTTPException(400, "This start was not checked first")
+        new = saved = None
+        if is_new:
+            new = saved = await workflow.save_run(
+                conn, run, owner_id=owner_id, key=key, digest=digest
+            )
+        if saved is None and (id := await workflow.find_start(conn, owner_id, key, digest)):
+            saved = await workflow.get_run(conn, id, owner_id)
+        if saved is None:  # its first try may still be on its way, or was lost
+            raise HTTPException(503, "This may have started already. Try again later.")
     # Until this it cannot do any work. It checks them again, last before the answer.
-    if not await workflow.start_run(saved.id, database_url(), who):
+    if new is None or not await workflow.start_run(new.id, database_url(), who):
         response.status_code = 200
     return saved
+
+
+async def _wanted(conn: Conn, request: StartRequest, owner_id: UUID) -> tuple[RunRequest, str]:
+    """The run that this asks for, and what stands for it: the same for the same request."""
+    project = await _project(conn, request.project_id, owner_id)
+    project.needs = _edited(project.needs, request.needs)
+    run = RunRequest(
+        project=project,
+        category=request.category,
+        size=_size(request.size, request.category),
+        product_ids=request.product_ids,
+    )
+    return run, digest_of(request)
+
+
+def digest_of(request: StartRequest) -> str:
+    """Of the amounts, only those that this kind of tool uses count."""
+    same = request.model_copy(update={"size": _size(request.size, request.category)})
+    return sha256(same.model_dump_json().encode()).hexdigest()
 
 
 @app.get("/api/unfinished-runs", include_in_schema=False, dependencies=[Depends(internal)])

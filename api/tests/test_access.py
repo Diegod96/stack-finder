@@ -99,6 +99,7 @@ def calls(project_id: str = "p1", run_id: str = "r") -> list[Call]:
         ("POST", "/api/decide", {"report_id": run_id} | HINTS),
         ("POST", "/api/decide", {"report_id": "sample"} | HINTS),
         ("POST", "/api/projects", DESCRIPTION),
+        ("POST", "/api/run-preflight", body(request()) | {"project_id": project_id}),
         ("POST", "/api/runs", body(request()) | {"project_id": project_id}),
     ]
 
@@ -174,7 +175,7 @@ async def test_who_gets_in(db: Conn, db_url: str, world: World, clerk: Clerk) ->
         client.headers = headers(B)
         theirs = await statuses(client, mine)
         fixed = [200 if "p1" not in str(c) and run.id not in str(c) else 404 for c in mine]
-        assert theirs == fixed and fixed.count(404) == 6
+        assert theirs == fixed and fixed.count(404) == 7
         client.headers = headers(A)
         assert await statuses(client, mine) == [202 if c[1] == "/api/runs" else 200 for c in mine]
 
@@ -245,7 +246,7 @@ async def test_what_each_request_asks_the_database(
         asked.clear()
         assert (await cloud.get("/api/unfinished-runs")).json() == []
         # Whether this database may be used comes first.
-        assert len(asked) == 3 and "for update of r skip locked" in asked[2]
+        assert len(asked) == 4 and "for update of r skip locked" in asked[2]
 
 
 async def test_the_question_every_thirty_seconds_does_not_read_all_runs(
@@ -262,9 +263,9 @@ async def test_the_question_every_thirty_seconds_does_not_read_all_runs(
     await db.commit()
     asked.clear()
     assert await workflow.resume_unfinished_runs(db_url) == []
-    plan = await (await db.execute(f"explain {asked[2]}".encode(), [[], "why"])).fetchall()
-    text = str(plan)
-    assert text.count("runs_running") == 2 and "Seq Scan on runs" not in text, text
+    for query, given in ((asked[2], [[], None, "why"]), (asked[3], [[]])):
+        text = str(await (await db.execute(f"explain {query}".encode(), given)).fetchall())
+        assert text.count("runs_running") == 1 and "Seq Scan on runs" not in text, text
 
 
 # --- Tokens -------------------------------------------------------------------

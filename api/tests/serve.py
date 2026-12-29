@@ -20,6 +20,7 @@ made here and never leaves this process. After that it answers each line it is s
     hold commit         the next start waits while its session is being saved. `held` says whether
                         one does, and `let commit` or `fail commit` ends it
     forget              how much everyone asked in the last minute
+    later               every run was saved a minute earlier than it was
     hang beta           its facts never come. `hang nothing` ends that for later questions
     stop                as when its container stops. `start` starts it again, on the same port
 
@@ -100,6 +101,9 @@ def answer(line: str, origin: str, url: str, clerk: Clerk, world: World) -> obje
             return f"{text}.{base64.urlsafe_b64encode(signature).decode().rstrip('=')}"
         case ["forget"]:
             auth._recent.clear()  # pyright: ignore[reportPrivateUsage]
+        case ["later"]:
+            with psycopg.connect(url) as conn:
+                conn.execute("update runs set created_at = created_at - interval '1 min'")
         case ["hang", name]:
             world.hang_on = {name} - {"nothing"}
         case _:

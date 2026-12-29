@@ -7,6 +7,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
@@ -278,7 +279,8 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
                 await (
                     await conn.execute(
                         "select to_jsonb(t) "
-                        "- '{owner_id,project_id,session_id,accepted_at}'::text[] "
+                        "- '{owner_id,project_id,session_id,accepted_at,start_key,start_digest}'"
+                        "::text[] "
                         f"from {name} t order by 1".encode()
                     )
                 ).fetchall()
@@ -294,6 +296,7 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
             "0007_running.sql",
             "0008_accepted.sql",
             "0009_deletions.sql",
+            "0010_starts.sql",
         ]
         assert await migrate(old_url) == []
         assert await rows() == before
@@ -346,7 +349,8 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
             await refused("with a proof", both, A_ID, "cut off")
         await write(own_run, A_ID, "cut off")
         assert await rows() == before
-        assert await workflow.resume_unfinished_runs(old_url) == []
+        with pytest.raises(HTTPException, match="503"):  # it is too new to be sure
+            await workflow.resume_unfinished_runs(old_url)
         assert await rows() == before  # it has no session, so nothing goes on with it
         await refused(
             "belongs_to_its_run", "update reports set run_id = 'done' where run_id is null"

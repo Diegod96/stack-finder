@@ -154,10 +154,19 @@ async def save_project(conn: Conn, project: Project, owner_id: UUID = A_ID) -> N
     await conn.commit()
 
 
+async def save_run(conn: Conn, request: RunRequest, owner_id: UUID = A_ID) -> Run:
+    """With a start key that nothing else has."""
+    run = await workflow.save_run(
+        conn, request, owner_id=owner_id, key=str(uuid4()), digest="0" * 64
+    )
+    assert run
+    return run
+
+
 async def start(conn: Conn, request: RunRequest, *, db_url: str) -> Run:
     """A's project, and a run for it."""
     await save_project(conn, request.project)
-    run = await workflow.save_run(conn, request, owner_id=A_ID)
+    run = await save_run(conn, request)
     await conn.commit()
     await workflow.start_run(run.id, db_url, A)
     return run

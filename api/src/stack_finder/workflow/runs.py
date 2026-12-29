@@ -58,8 +58,12 @@ _turns = asyncio.Semaphore(RUNS_AT_ONCE)  # the others wait, and are checked whe
 _again = asyncio.Lock()  # one at a time, so what cannot be saved never has more than one turn
 
 
-async def save_run(conn: Conn, request: RunRequest, *, owner_id: UUID) -> Run:
-    """Add a run and its spending limit. The caller commits, and only then calls `start_run`.
+async def save_run(
+    conn: Conn, request: RunRequest, *, owner_id: UUID, key: str, digest: str
+) -> Run | None:
+    """Add a run and its spending limit. The caller commits, and only then calls `start_run`. None
+    when they have a run with this start key, also when that is only being saved right now: Postgres
+    waits for it. `find_start` then says which.
 
     It has no session yet, and without one a run does no work and ends as failed. So one that is
     saved and then refused, or cut off before `start_run` is done, can never spend, whatever
@@ -69,11 +73,15 @@ async def save_run(conn: Conn, request: RunRequest, *, owner_id: UUID) -> Run:
     """
     limit_usd = Decimal(os.environ.get("STACK_FINDER_RUN_LIMIT_USD") or DEFAULT_RUN_LIMIT_USD)
     run_id = uuid4().hex
-    await conn.execute(
-        "insert into runs (id, request, status, owner_id, project_id) "
-        "values (%s, %s, 'running', %s, %s)",
-        [run_id, Jsonb(request.model_dump(mode="json")), owner_id, request.project.id],
+    asks = Jsonb(request.model_dump(mode="json"))
+    saved = await conn.execute(
+        "insert into runs (id, request, status, owner_id, project_id, start_key, start_digest) "
+        "values (%s, %s, 'running', %s, %s, %s, %s) "
+        "on conflict on constraint one_run_for_each_start do nothing",
+        [run_id, asks, owner_id, request.project.id, key, digest],
     )
+    if not saved.rowcount:
+        return None
     await ai.set_limit(conn, run_id, limit_usd)
     return Run(
         id=run_id,
@@ -85,17 +93,32 @@ async def save_run(conn: Conn, request: RunRequest, *, owner_id: UUID) -> Run:
     )
 
 
-async def get_run(conn: Conn, run_id: str, owner_id: UUID) -> Run | None:
-    """The current Run (events, spend, and report when done). None if unknown or not theirs."""
+async def find_start(conn: Conn, owner_id: UUID, key: str, digest: str) -> str | None:
+    """The run that this start of theirs began, whatever became of it. 409 when the key was used to
+    ask for something else."""
     found = await conn.execute(
-        "select r.status, r.error, l.limit_usd from runs r "
+        "select id, start_digest from runs where owner_id = %s and start_key = %s", [owner_id, key]
+    )
+    row = await found.fetchone()
+    if row and row[1] != digest:
+        raise HTTPException(409, "This start was already used for something else. Start again.")
+    return row[0] if row else None
+
+
+async def get_run(conn: Conn, run_id: str, owner_id: UUID) -> Run | None:
+    """The current Run (events, spend, and report when done). None if unknown or not theirs. One
+    that never will be accepted ends here too, as nothing else may ever look at it."""
+    found = await conn.execute(
+        "select r.status, r.error, l.limit_usd, r.accepted_at is null from runs r "
         "join spend_limits l on l.scope = r.id where r.id = %s and r.owner_id = %s",
         [run_id, owner_id],
     )
     row = await found.fetchone()
     if row is None:
         return None
-    status, error, limit_usd = row
+    status, error, limit_usd, is_unsure = row
+    if status == "running" and is_unsure and await _end_lost(conn, run_id):
+        status, error = "failed", _ENDED_WHY
     events = await conn.execute(
         "select event from run_events where run_id = %s order by seq", [run_id]
     )
@@ -160,8 +183,9 @@ async def start_run(run_id: str, db_url: str, who: Principal) -> bool:
 
 async def resume_unfinished_runs(db_url: str) -> list[str]:
     """Every owned run that is still `running` and has its `accepted_at` saved, oldest first. Goes
-    on with those that this process is not working on. 503 when there is none, but this process has
-    one that may get there: that is no reason to start the API again, nor to forget about it.
+    on with those that this process is not working on. 503 when there is none, but one may still get
+    there, or something is still at work here for whoever is no longer a member: that is no reason
+    to start the API again, nor to forget about it.
 
     One that is not known to be accepted may be about to be, which locks its row, or this process
     works on it. Otherwise it ends here once it is a minute old, also when it has a session: then
@@ -182,31 +206,43 @@ async def resume_unfinished_runs(db_url: str) -> list[str]:
     for id in accepted:
         if id not in _tasks:
             _work_on(id, db_url, ExitStack())
-    if not accepted and any(id in _tasks for id, _ in found):
+    if not accepted and any(id in _tasks or not sure for id, sure in found):
         raise HTTPException(503, "A run may be about to start. Ask again.")
     return accepted
 
 
 async def _unfinished(conn: Conn) -> list[tuple[str, bool]]:
-    """Each with whether it was accepted. Ends those that never will be."""
+    """Each with whether it was accepted and may go on. Ends those that never will be."""
+    await _end_lost(conn)
     rows = await conn.execute(
+        f"""
+        select r.id, r.accepted_at is not null and m.id is not null
+        from runs r left join members m on m.id = r.owner_id and {IS_MEMBER}
+        where r.status = 'running' and (m.id is not null or r.id = any(%s))
+        order by r.created_at
+        """,
+        [[*_tasks]],
+    )
+    return await rows.fetchall()
+
+
+async def _end_lost(conn: Conn, run_id: str | None = None) -> bool:
+    """Ends those that are not accepted after a minute and that nothing works on, or only this one.
+    One whose row is locked may be about to be accepted, so it is left alone."""
+    ended = await conn.execute(
         f"""
         with late as (
             select r.id from {_OWNED}
             where r.status = 'running' and r.accepted_at is null and r.id <> all(%s)
-                and r.created_at <= now() - interval '1 min'
+                and r.created_at <= now() - interval '1 min' and r.id = coalesce(%s, r.id)
             for update of r skip locked
-        ), ended as (
-            update runs set status = 'failed', error = %s, finished_at = now()
-            where id in (select id from late) returning id
         )
-        select r.id, r.accepted_at is not null from {_OWNED}
-        where r.status = 'running' and r.id not in (select id from ended)
-        order by r.created_at
+        update runs set status = 'failed', error = %s, finished_at = now()
+        where id in (select id from late)
         """,
-        [[*_tasks], _ENDED_WHY],
+        [[*_tasks], run_id, _ENDED_WHY],
     )
-    return await rows.fetchall()
+    return bool(ended.rowcount)
 
 
 async def stop_background_runs() -> None:

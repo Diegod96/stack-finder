@@ -53,8 +53,16 @@ async def test_a_run_through_a_real_server() -> None:
                 sent = {"kind": "description", "text": "A Postgres app"}
                 project = (await http.post("/api/projects", json=sent, headers=a)).json()
                 start = body(request()) | {"project_id": project["id"]}
-                assert (await http.post("/api/runs", json=start, headers=b)).status_code == 404
-                run = (await http.post("/api/runs", json=start, headers=a)).json()
+                key = {"idempotency-key": "0f8fad5b-d9cb-469f-a165-70867728950e"}
+                check = "/api/run-preflight"
+                assert (await http.post(check, json=start, headers=b | key)).status_code == 404
+                said = (await http.post(check, json=start, headers=a | key)).json()
+                assert said["existing"] is False
+                key["x-stack-reservation"] = f"new:{said['owner']}:{said['digest']}"
+                assert (
+                    await http.post("/api/runs", json=start, headers=b | key)
+                ).status_code == 404
+                run = (await http.post("/api/runs", json=start, headers=a | key)).json()
                 where = f"/api/runs/{run['id']}"
                 while run["status"] == "running":
                     await asyncio.sleep(0.05)

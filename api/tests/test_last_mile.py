@@ -32,7 +32,7 @@ from stack_finder.shapes import Project, ProjectSource, Run, Source
 from stack_finder.workflow import runs, steps
 
 from .ai.conftest import Claude, ai, message
-from .conftest import save_project, start
+from .conftest import save_project, save_run, start
 from .people import A_ID, B_ID, A, B, Clerk, acting_as, token
 from .prices.conftest import nested
 from .reader.test_pages import Reader, scraped
@@ -55,6 +55,11 @@ __all__ = ["ai", "clock", "local", "world"]  # fixtures
 @pytest.fixture(autouse=True)
 def database(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", db_url)
+
+
+# There is nothing to go on with, but one is not decided. That is no reason to start the API again,
+# nor to forget about it.
+WAITING = {"detail": "A run may be about to start. Ask again."}
 
 
 async def remove_a(db: Conn) -> None:
@@ -220,7 +225,7 @@ async def test_a_start_that_is_refused_after_it_was_saved_never_spends(
     asked = clerk.asked.copy()
     async with acting_as(None) as cloud:
         # Any run in this answer lets our Worker start the API again, so this one never is.
-        assert (await cloud.get("/api/unfinished-runs")).json() == []
+        assert (await cloud.get("/api/unfinished-runs")).json() == WAITING
         assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("run ")]
         assert (await db.execute("select from runs where status = 'running'")).rowcount == 1
         await db.execute("update runs set created_at = created_at - interval '1 min'")
@@ -259,7 +264,7 @@ async def test_a_start_that_took_too_long_is_refused(
     held = Held(monkeypatch, auth, "owner", at=3)  # after it was saved
     async with acting_as(A) as client, acting_as(None) as cloud:
         starting = await started_by(client, held)
-        assert (await cloud.get("/api/unfinished-runs")).json() == []
+        assert (await cloud.get("/api/unfinished-runs")).json() == WAITING
         id = await still_running(db)  # it is not ended at once
         await age(db)
         assert await ask_five_times(cloud) == [[]] * 5
@@ -290,7 +295,7 @@ async def test_a_start_that_is_being_checked_is_not_ended(
         await age(db)
         held.go_on.set()
         await last.here.wait()
-        assert await ask_five_times(cloud) == [[]] * 5  # it is not accepted yet
+        assert await ask_five_times(cloud) == [WAITING] * 5  # it is not accepted yet
         id = await still_running(db)
         assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("run ")]
         if how == "lost connection":
@@ -424,7 +429,8 @@ async def test_an_accepted_run_whose_session_cannot_be_saved_never_works(
         # Nothing holds the row, and nothing is a reason to start the API again.
         await db.execute("select from runs for update nowait")
         await db.commit()
-        assert (await cloud.get("/api/unfinished-runs")).json() == []
+        said = (await cloud.get("/api/unfinished-runs")).json()
+        assert said == (WAITING if fails == "all that it saves" else [])
         if fails == "all that it saves":
             assert failed == 2 and await still_running(db) == id
             await age(db)
@@ -442,7 +448,7 @@ async def test_a_run_that_is_cancelled_before_it_begins_lets_go_of_its_row(
 ) -> None:
     """Then its own code never runs, and cannot close the connection that it was given."""
     await save_project(db, request().project)
-    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    run = await save_run(db, request())
     await db.commit()
     real, opened = AsyncConnection.connect, list[Conn]()  # which also keeps them from Python
 
@@ -588,7 +594,7 @@ async def test_a_start_that_is_stuck_before_its_commit_is_refused(
     where: str, db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await save_project(db, request().project)
-    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    run = await save_run(db, request())
     await db.commit()
     calls = list[asyncio.StreamWriter]()
     silent = await asyncio.start_server(lambda _, writer: calls.append(writer), "127.0.0.1", 0)
@@ -648,7 +654,9 @@ async def test_a_start_that_was_saved_without_anyone_knowing_never_works(
     await until_all_is_given_back(db)
     monkeypatch.setattr(AsyncConnection, "commit", real)
 
-    assert await workflow.resume_unfinished_runs(db_url) == [] and not at_work()  # not yet clear
+    with pytest.raises(HTTPException, match="503"):  # not yet clear
+        await workflow.resume_unfinished_runs(db_url)
+    assert not at_work()
     await age(db)
     assert await workflow.resume_unfinished_runs(db_url) == [] and not at_work()
     assert (await finished(db, id)).status == "failed" and world.untouched()
@@ -834,7 +842,7 @@ async def test_a_no_that_cannot_be_saved_leaves_the_turns_to_others_and_is_not_f
     theirs = request(product_ids=["beta"])
     theirs.project.id = "p2"
     await save_project(db, theirs.project, B_ID)
-    other = await workflow.save_run(db, theirs, owner_id=B_ID)
+    other = await save_run(db, theirs, B_ID)
     await db.commit()
     if when == "in a step":
         await until(lambda: world.pages_read == runs.RUNS_AT_ONCE)
@@ -892,7 +900,7 @@ async def test_postgres_that_never_answers_a_new_connection_is_503(
     monkeypatch.setattr(db_module, "SHORT_S", 2)  # the least that psycopg takes
     assert auth.A_TURN_LASTS_S > runs.SHORT_S > 2
     await save_project(db, request().project)
-    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    run = await save_run(db, request())
     await db.commit()
     calls = list[asyncio.StreamWriter]()
     silent = await asyncio.start_server(lambda _, writer: calls.append(writer), "127.0.0.1", 0)
@@ -957,7 +965,7 @@ async def test_a_start_that_is_cut_off_gives_up_its_connection_and_its_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await save_project(db, request().project)
-    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    run = await save_run(db, request())
     await db.commit()
     turns, most = auth._turns, auth.CALLS_AT_ONCE  # pyright: ignore[reportPrivateUsage]
     real, opened, here = AsyncConnection.connect, list[Conn](), asyncio.Event()
@@ -1015,7 +1023,7 @@ async def test_the_most_connections_there_can_be(
     """After a restart, with every run at its busiest, and all starts stuck in their COMMIT."""
     world.products = [product(f"p{n}", 10 + n) for n in range(1 + runs.TOOLS_AT_ONCE)]
     await save_project(db, request().project)
-    left = [await workflow.save_run(db, request(), owner_id=A_ID) for _ in range(9)]
+    left = [await save_run(db, request()) for _ in range(9)]
     await db.execute("update runs set session_id = 'sess_a', accepted_at = now()")
     await db.commit()
     await hold_first_commits(db)
@@ -1084,7 +1092,7 @@ async def test_only_one_of_two_can_have_the_row(
 ) -> None:
     """The same race inside Postgres, where the second waits for the first."""
     await save_project(db, request().project)
-    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    run = await save_run(db, request())
     await db.commit()
     await db.execute("update runs set status = 'failed' where id = %s", [run.id])
     starting = asyncio.create_task(workflow.start_run(run.id, db_url, A))
@@ -1094,7 +1102,7 @@ async def test_only_one_of_two_can_have_the_row(
     with pytest.raises(HTTPException, match="503"):
         await starting
     # Nor may one be started twice, or for another session.
-    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    run = await save_run(db, request())
     await db.commit()
     await workflow.start_run(run.id, db_url, A)
     assert (await finished(db, run.id)).status == "done"
@@ -1187,7 +1195,7 @@ async def test_a_run_whose_member_is_removed_while_clerk_is_asked(
 ) -> None:
     """The check itself, as this one may be the last before a paid request."""
     await save_project(db, request().project)
-    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    run = await save_run(db, request())
     await db.execute("update runs set session_id = %s", [A.session])
     await db.commit()
     still_allowed = runs._still_allowed  # pyright: ignore[reportPrivateUsage]
@@ -1208,7 +1216,7 @@ async def test_it_must_still_be_the_same_person(
 ) -> None:
     """Being a member with an active session is not enough. It is about this one."""
     await save_project(db, request().project)
-    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    run = await save_run(db, request())
     await db.execute("update runs set session_id = %s", [A.session])
     await db.commit()
     still_allowed = runs._still_allowed  # pyright: ignore[reportPrivateUsage]
@@ -1440,7 +1448,7 @@ async def test_nothing_is_bought_when_the_sign_in_ends_during_the_last_look(
     """Through the real code that reserves the money and asks Claude."""
     monkeypatch.setattr(runs, "ASK_AGAIN_S", 0.01)
     await save_project(db, request().project)
-    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    run = await save_run(db, request())
     await db.execute("update runs set session_id = %s", [A.session])
     await db.commit()
     real_look, real_connect = runs._check_starter, runs.connect  # pyright: ignore[reportPrivateUsage]
