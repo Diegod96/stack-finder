@@ -13,6 +13,7 @@ import {
   priceAgeNotice,
   priceWords,
   result,
+  shownQuote,
   vendorCurrencies,
 } from "@/facts";
 import { ABOUT } from "@/categories";
@@ -33,15 +34,15 @@ export function Answer(props: {
   const [openedAt] = useState(() => Date.now());
   const ageNotice = priceAgeNotice(report, decision, openedAt);
   const basis = decision === report.decision
-    ? `Snapshot from ${day(report.created_at)}`
+    ? `Prices from ${day(report.created_at)}`
     : report.recorded ? `Recalculated as of ${day(report.created_at)}` : "Recalculated from saved prices";
   const context = (
     <>
-      <span className="sub">{ABOUT[category].title}, {size.label.toLowerCase()} · {basis}</span>
+      <span className="sub">{ABOUT[category].title} for a {size.label.toLowerCase()}. {basis}.</span>
       {ageNotice && <span className="aged">{ageNotice}</span>}
-      <a href="#plans">Compare all plans</a>
     </>
   );
+  const compare = <a href="#plans">Compare all plans</a>;
   const cost = (id: string) => costCell(result(decision, id), findPlan(products, id).plan).text;
 
   const openNeeds = decision.open_needs ?? [];
@@ -50,14 +51,6 @@ export function Answer(props: {
     (Object.values(size.usage).some(({ low, high }) => low !== high)
       ? "No amount we are unsure of changes it within its likely range."
       : `Every amount is set exactly${openNeeds.length ? "" : ", so nothing is left to test"}.`);
-  const research = (
-    <div>
-      <dt><Icon name="coin" />Research cost</dt>
-      <dd>
-        <strong>{money(report.research_cost_usd)}</strong> to look all this up. Not part of the tool’s price.
-      </dd>
-    </div>
-  );
   const change = (
     <div>
       <dt><Icon name="swap" />What would change it</dt>
@@ -84,6 +77,7 @@ export function Answer(props: {
           </p>
           <h2 id="answer" className="hero-title">Which do you prefer?</h2>
           <p className="hero-why">{decision.summary}</p>
+          <div className="row actions">{compare}</div>
           <div className="row">
             {decision.tied.map((id) => (
               <button type="button" key={id} onClick={() => props.onPrefer(id)}>
@@ -93,7 +87,7 @@ export function Answer(props: {
             ))}
           </div>
         </div>
-        <dl className="hero-notes two">{change}{research}</dl>
+        <dl className="hero-notes">{change}</dl>
       </section>
     );
   }
@@ -110,6 +104,7 @@ export function Answer(props: {
           </p>
           <h2 id="answer" className="hero-title">No {ABOUT[category].noun} is proven to fit</h2>
           <p className="hero-why">{decision.summary}</p>
+          <div className="row actions">{compare}</div>
           <div className="tip">
             <Icon name="bulb" />
             <p>
@@ -135,7 +130,7 @@ export function Answer(props: {
             </p>
           </div>
         </div>
-        <dl className="hero-notes two">{change}{research}</dl>
+        <dl className="hero-notes">{change}</dl>
       </section>
     );
   }
@@ -148,12 +143,7 @@ export function Answer(props: {
   return (
     <section className="card hero" aria-labelledby="answer">
       <div className="hero-body">
-        <p className="row">
-          {context}
-          <button type="button" className="link" onClick={(e) => props.onProof(plan.id, "cost", e.currentTarget)}>
-            See the price quotes
-          </button>
-        </p>
+        <p className="row">{context}</p>
         <div className="hero-pick">
           <h2 id="answer" className="hero-title">
             <Logo product={product} large />
@@ -175,38 +165,44 @@ export function Answer(props: {
           <Out href={product.url}>Visit {product.name}</Out>
         </p>
         <p className="hero-why">{decision.summary}</p>
-        {words?.why && (
-          <details className="sub">
-            <summary>How the AI explained this result</summary>
-            <p>{words.why}</p>
-          </details>
-        )}
-        {proofs.length > 0 && (
-          <details className="sub">
-            <summary>Supporting quotes ({proofs.length})</summary>
-            {proofs.map(({ evidence }, index) => (
-              <p key={index}>“{evidence.quote}” <Out href={evidence.url}>Source, {day(evidence.checked_at)}</Out></p>
-            ))}
-          </details>
-        )}
-        <p className="sub">
-          {decision.decided_by === "person" ? "You chose this plan from a tie." : "Code picked the plan from saved facts."}
-        </p>
-        {decision.decided_by === "person" && (
-          <button type="button" className="small" onClick={() => props.onPrefer(null)}>
-            Choose again
+        <div className="row actions">
+          {compare}
+          <button type="button" className="link" onClick={(e) => props.onProof(plan.id, "cost", e.currentTarget)}>
+            See the price quotes
           </button>
+        </div>
+        {(words?.why || proofs.length > 0) && (
+          <div className="openers">
+            {words?.why && (
+              <details className="sub">
+                <summary>How the AI explained this result</summary>
+                <p>{words.why}</p>
+              </details>
+            )}
+            {proofs.length > 0 && (
+              <details className="sub">
+                <summary>Supporting quotes ({proofs.length})</summary>
+                {proofs.map(({ evidence }, index) => (
+                  <p key={index}>“{shownQuote(evidence.quote)}” <Out href={evidence.url}>Source, {day(evidence.checked_at)}</Out></p>
+                ))}
+              </details>
+            )}
+          </div>
+        )}
+        {decision.decided_by === "person" && (
+          <>
+            <p className="sub">You chose this plan from a tie.</p>
+            <button type="button" className="small" onClick={() => props.onPrefer(null)}>
+              Choose again
+            </button>
+          </>
         )}
         {words?.setup_tip && (
           <div className="tip">
             <Icon name="bulb" />
             <p>
-              <strong>Setup tip:</strong>{" "}
-              {words.setup_tip_url ? (
-                <Out href={words.setup_tip_url}>{words.setup_tip}</Out>
-              ) : (
-                words.setup_tip
-              )}
+              <strong>Setup tip:</strong> {words.setup_tip}{" "}
+              {words.setup_tip_url && <Out href={words.setup_tip_url}>Source</Out>}
             </p>
           </div>
         )}
@@ -228,7 +224,6 @@ export function Answer(props: {
           </dd>
         </div>
         {change}
-        {research}
       </dl>
     </section>
   );

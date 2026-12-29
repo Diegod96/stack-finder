@@ -98,6 +98,28 @@ export function refusal(error: unknown): Response {
   return Response.json({ detail: message }, { status, headers });
 }
 
+/** The same refusal as a small page, for a person who opened the site. Nothing in it is about them,
+ *  and it has no script and loads nothing. */
+export function refusalPage(error: unknown): Response {
+  const said = refusal(error);
+  const headers = new Headers(said.headers);
+  headers.set("content-type", "text/html; charset=utf-8");
+  headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'");
+  const [heading, text] =
+    said.status === 401
+      ? ["Sign in to use Stack Finder", "<p>This is a private tool.</p>"]
+      : ["Stack Finder is not available right now", ""];
+  return new Response(
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stack Finder</title><style>:root{color-scheme:light dark;font:14px/1.5 system-ui,sans-serif}
+body{display:grid;place-content:center;min-height:90vh;margin:0;padding:16px;text-align:center;background:#fafafa;color:#141416}
+h1{margin:8px 0;font-size:24px;line-height:1.25}p{margin:0}
+@media (prefers-color-scheme:dark){body{background:#18181b;color:#f4f4f5}}</style>
+<main><p><strong>Stack Finder</strong></p><h1>${heading}</h1>${text}</main></html>`,
+    { status: said.status, headers },
+  );
+}
+
 // Read each time. Anything missing or odd closes the whole site.
 function readSettings(): Settings {
   const env = process.env;
