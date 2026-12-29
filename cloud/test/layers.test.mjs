@@ -353,7 +353,7 @@ async function browser(use) {
     await use({ jar, clock, open, pass });
   } finally {
     globalThis.fetch = real;
-    for (const line of ["session a active", "member a yes", "clerk up"]) await tell(line);
+    for (const line of ["session a active", "member a yes", "clerk up", "forget"]) await tell(line);
   }
 }
 
@@ -835,8 +835,10 @@ test("the page's own code starts research once, reads it once for each Resume, a
     await session.open();
     assert.deepEqual([page.why(), arrived, world.api.starts.length], ["capacity", was + 1, 1]);
 
-    await another();
-    await tell("hang nothing");
+    // Our own look starts it again, not Resume.
+    for (const line of ["stop", "hang nothing", "start"]) await tell(line);
+    await look();
+    assert.equal(world.api.starts.length, 2);
     await session.open();
     await until(() => flow.get().step === "report");
     assert.deepEqual([page.why(), page.sees(), (await work()).runs], ["open", true, before.runs + 1]);
