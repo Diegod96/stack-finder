@@ -22,11 +22,21 @@ export function remainingOf(run: Run): number | undefined {
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
-/** Whether this answer is from before the one that is shown. A run that ended never goes on. */
-export function isOlder(answer: Run, shown: Run): boolean {
-  if (answer.status === "running" && shown.status !== "running") return true;
-  const [now, before] = [revisionOf(answer), revisionOf(shown)];
-  return now !== undefined && before !== undefined && now < before;
+/** What is kept of the run that was followed last, so that no answer, press or Resume forgets it. */
+export type Known = {
+  runId: string;
+  /** When it must have ended. Only ever gets earlier. */
+  due: number;
+  /** The highest one that was read, or -1. Only ever goes up. */
+  revision: number;
+};
+
+/** Whether this answer can be from before what was read already. One without a revision can be, once
+ *  there was one with it. A run that ended never goes on, so its end is news to all that is before it. */
+export function isOlder(answer: Run, hasEnded: boolean, known: Known): boolean {
+  const revision = revisionOf(answer);
+  if (answer.status === "running") return hasEnded || (revision ?? -1) < known.revision;
+  return hasEnded && revision !== undefined && revision < known.revision;
 }
 
 /** It may say more, such as the step or the status. Nothing here looks at that. */
@@ -36,19 +46,25 @@ export type Notice = { run: string; revision: number };
 export type Watch = (runId: string, tell: (said: "up" | "down" | Notice) => void, signal: AbortSignal) => Promise<void>;
 
 /** Listens until `signal` ends, `stop` is called, or it was not connected for too long. */
-export function listen(watch: Watch | undefined, runId: string, signal: AbortSignal, now: () => number) {
+export function listen(
+  watch: Watch | undefined,
+  { runId, revision }: Known,
+  signal: AbortSignal,
+  sleep: (ms: number, signal: AbortSignal) => Promise<void>,
+) {
   const end = new AbortController();
   const over = AbortSignal.any([signal, end.signal]);
   let isUp = false;
-  let downFrom = now();
-  let ahead = -1; // the newest revision that is known of
+  let connected = new AbortController();
+  let ahead = revision; // the newest that is known of
   let missed = false; // whether anything can have changed since the last read began
   let wake = new AbortController();
 
   function tell(said: "up" | "down" | Notice) {
     if (over.aborted) return;
     if (typeof said === "string") {
-      if (isUp && said === "down") downFrom = now();
+      if (said === "up") connected.abort();
+      else if (isUp) connect();
       isUp = said === "up";
       missed = true;
     } else {
@@ -61,13 +77,21 @@ export function listen(watch: Watch | undefined, runId: string, signal: AbortSig
     tell("down");
     end.abort();
   }
-  void (async () => watch?.(runId, tell, over))().then(ended, ended);
+  /** Its own limit, as a read can be without an answer for longer. */
+  function connect() {
+    connected = new AbortController();
+    const { signal: isDone } = connected;
+    void sleep(CONNECT_MS, AbortSignal.any([over, isDone])).then(() => isDone.aborted || over.aborted || ended());
+  }
+  if (watch) {
+    connect();
+    void (async () => watch(runId, tell, over))().then(ended, ended);
+  }
 
   return {
     /** Before each read. */
     reading() {
       missed = false;
-      if (!isUp && now() - downFrom >= CONNECT_MS) end.abort();
     },
     /** Whether the source would tell of anything newer than this. If not, only asking tells. */
     covers(run: Run): boolean {

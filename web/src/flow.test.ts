@@ -167,7 +167,7 @@ test("a lost connection slows down, keeps the news and goes on", async () => {
   await flow.resume("r1");
   at(flow, "report");
   assert.equal(kept, 0.02);
-  assert.deepEqual(pauses, [1000, 2000, 4000]);
+  assert.deepEqual(pauses, [1000, 1000, 2000]); // after an answer, then after each failure
 });
 
 test("a run that is gone, or done without a report, ends plainly", async () => {
@@ -1000,7 +1000,7 @@ test("without a time that makes sense a run is followed for an hour, whatever is
     const { flow, reads, time } = following((at) => (at < HOUR - 10_000 ? lost() : told({ remaining_ms })));
     void flow.resume("r1");
     await time.until(HOUR - 20_000);
-    assert.deepEqual(reads.slice(0, 5), [0, 2000, 6000, 14_000, 22_000]); // slower each time, to 8 seconds
+    assert.deepEqual(reads.slice(0, 5), [0, 1000, 3000, 7000, 15_000]); // slower each time, to 8 seconds
     void flow.resume("r1"); // by hand: at once, and from then as before
     await time.until(HOUR - 1);
     assert.ok(reads.includes(HOUR - 20_000) && !at(flow, "running").error);
@@ -1015,8 +1015,8 @@ test("while the server is out of reach a press reads at once, and only when noth
   const answers = [told({ revision: 1 }, { cost_usd: 0.02 }), lost(), lost(), slow.promise];
   const { flow, reads, time, starts } = following(() => answers.shift()!);
   void flow.resume("r1");
-  await time.until(3500);
-  assert.deepEqual(reads, [0, 1000, 3000]);
+  await time.until(2500);
+  assert.deepEqual(reads, [0, 1000, 2000]);
   const offline = () => {
     const now = at(flow, "running");
     assert.deepEqual([now.offline, now.run?.cost_usd], [true, 0.02]); // what was known stays
@@ -1025,23 +1025,66 @@ test("while the server is out of reach a press reads at once, and only when noth
   offline();
   for (let press = 0; press < 5; press++) void flow.resume("r1");
   await time.until(20_000);
-  assert.deepEqual(reads, [0, 1000, 3000, 3500]);
+  assert.deepEqual(reads, [0, 1000, 2000, 2500]);
   offline(); // still, as there is no answer yet
   slow.resolve(run({ status: "done", report }));
   await time.until(MANY);
   assert.deepEqual([flow.get().step, reads.length, starts.length, time.naps.size], ["report", 4, 0, 0]);
+  // It is slower each time, up to 8 seconds, and an answer ends that.
+  const all = [run(), ...Array.from({ length: 5 }, lost), run(), lost(), run(), run({ status: "done", report })];
+  const again = following(() => all.shift()!);
+  void again.flow.resume("r1");
+  await again.time.until(MANY);
+  assert.deepEqual(again.reads.map((at, n, all) => at - (all[n - 1] ?? 0)), [0, 1000, 1000, 2000, 4000, 8000, 8000, 1000, 1000, 1000]);
   // Also before anything was read of it.
   assert.match(shown({ step: "running", runId: "r1", offline: true }), /Resume this run.*Check again<\/button>/);
 });
 
 test("an answer from before the one that is shown takes nothing back, and no ended run goes on", async () => {
-  const answers = [told({ revision: 4 }, { cost_usd: 0.04 }), told({ revision: 3 }, { cost_usd: 0.03 }), told({ revision: -5 }, { cost_usd: 0.05 })];
-  const { flow, time } = following(() => answers.shift() ?? told({ revision: 5 }, { status: "failed" }));
-  const costs: (number | undefined)[] = [];
-  flow.subscribe(() => costs.push(at(flow, "running").run?.cost_usd));
+  // Nobody can tell that an answer without a good number is newer, and it does not reset what is known.
+  for (const revision of [undefined, null, -5, 4.5, NaN, "9"]) {
+    let next = told({ revision: 1 }, { cost_usd: 0.01 });
+    const { flow, reads, time } = following(() => next);
+    const cost = async (extra: Extra, cost_usd: number) => {
+      next = told(extra, { cost_usd });
+      const count = reads.length;
+      await time.until(time.now() + 1000);
+      assert.equal(reads.length, count + 1);
+      return at(flow, "running").run?.cost_usd;
+    };
+    void flow.resume("r1");
+    await settle();
+    assert.equal(await cost({ revision }, 0.02), 0.01);
+    assert.equal(await cost({ revision: 4 }, 0.04), 0.04);
+    assert.equal(await cost({ revision }, 0.05), 0.04);
+    assert.equal(await cost({ revision: 3 }, 0.03), 0.04);
+    next = told({ revision: 3 }, { cost_usd: 0.03 });
+    await flow.readAgain(new AbortController().signal); // Resume
+    await settle();
+    assert.equal(at(flow, "running").run?.cost_usd, 0.04);
+    void flow.resume("r1"); // a press
+    assert.equal(await cost({ revision }, 0.05), 0.04);
+    flow.reset(); // Back, and then to the same run: nothing is on the page to keep, and the old is not shown
+    next = told({ revision: 3 }, { cost_usd: 0.03 });
+    void flow.resume("r1");
+    await settle();
+    assert.equal(at(flow, "running").run, undefined);
+    assert.equal(await cost({ revision: 4 }, 0.04), 0.04);
+    next = told({ revision }, { status: "failed", cost_usd: 0.06 }); // an end is always newer than what goes on
+    await time.until(time.now() + MANY);
+    assert.deepEqual([at(flow, "running").run?.cost_usd, time.naps.size], [0.06, 0]);
+    next = told({ revision: 3 }, { status: "failed", cost_usd: 0.03 }); // but not than a later end
+    await flow.readAgain(new AbortController().signal);
+    await settle();
+    assert.equal(at(flow, "running").run?.cost_usd, 0.06);
+  }
+
+  // Also when its number makes no sense: nothing comes after an end, so waiting would be for nothing.
+  const odd = [told({ revision: 4 }), told({ revision: 3 }, { status: "failed" })];
+  const { flow, reads, time } = following(() => odd.shift()!);
   void flow.resume("r1");
   await time.until(MANY);
-  assert.deepEqual(costs, [undefined, 0.04, 0.04, 0.05, 0]); // an odd number says nothing about the order
+  assert.deepEqual([at(flow, "running").run?.status, reads], ["failed", [0, 1000]]);
 
   for (const end of [maybeCharged(), run({ status: "stopped_at_limit" }), run({ status: "done", report })])
     for (const extra of [{}, { revision: 1 }]) {
@@ -1181,6 +1224,27 @@ test("a source that fails in any way leaves the page asking each second, and is 
     flow.reset();
     await settle();
   }
+  // Its limit of 10 seconds is its own: a read that hangs does not hold the source, or the other way round.
+  for (const isLost of [false, true]) {
+    const { watch, links, open } = source();
+    const { flow, reads, time } = following(() => new Promise<Run>(() => {}), watch);
+    void flow.resume("r1");
+    await time.until(3000);
+    if (isLost) {
+      links[0].tell("up");
+      await time.until(20_000);
+      links[0].tell("down");
+    }
+    const from = isLost ? 20_000 : 0;
+    await time.until(from + 9999);
+    assert.equal(open(), 1);
+    await time.until(from + 10_000);
+    assert.deepEqual([open(), reads, time.naps.size], [0, [0], 0]);
+    links[0].tell("up"); // too late
+    await time.until(MANY);
+    assert.deepEqual([reads, time.naps.size], [[0], 0]);
+    flow.reset();
+  }
   // An API that does not number its answers yet cannot be compared with any news.
   const { watch, links } = source();
   const { flow, reads, time } = following(() => run(), watch);
@@ -1214,8 +1278,87 @@ test("the end of a run is found also when its last word is lost, and lets the so
   await time.until(1000);
   news(2);
   await time.until(MANY);
-  assert.deepEqual(reads, [0, 1000, 3000, 7000, 14_500]);
+  assert.deepEqual(reads, [0, 1000, 2000, 4000, 8000, 14_500]);
   assert.match(at(flow, "running").error!, /should have ended/);
+});
+
+test("whatever comes at the very moment a run must have ended, it is read once more and all is let go", async () => {
+  const left = (ms: number) => told({ revision: 1, remaining_ms: ms });
+  type Made = ReturnType<typeof following> & ReturnType<typeof source>;
+  const cases: [string, (at: number) => Run | Error | Promise<Run>, number[], (made: Made) => void][] = [
+    ["a second is over", () => left(3000), [0, 1000, 2000, 3000], () => {}],
+    ["news", () => left(3000), [0, 1000, 3000], ({ news }) => (news(2), news(3))],
+    ["it is up again", () => left(3000), [0, 1000, 3000], ({ links: [link] }) => (link.tell("down"), link.tell("up"))],
+    ["it ends", () => left(3000), [0, 1000, 3000], ({ links: [link] }) => link.fail()],
+    ["a longer wait is over", (at) => (at ? lost() : left(4000)), [0, 1000, 2000, 4000], () => {}],
+    ["a wait would be over later", (at) => (at ? lost() : left(5000)), [0, 1000, 2000, 4000, 5000], () => {}],
+    // The read before it has no answer until its own time is up.
+    ["a read ends", (at) => (at === 1000 ? hang.promise : left(3000)), [0, 1000, 3000], () => hang.reject(lost())],
+    ["a press", (at) => (at ? lost() : left(4000)), [0, 1000, 2000, 4000, 4000], ({ flow }) => void flow.resume("r1")],
+  ];
+  let hang: PromiseWithResolvers<Run>;
+  for (const [why, answer, expected, then] of cases)
+    for (const isFirst of [true, false]) { // before the page's own timer of that moment, or after it
+      hang = Promise.withResolvers();
+      const news = source();
+      const made = { ...following(answer, news.watch), ...news };
+      const { flow, reads, time, links, open, starts } = made;
+      const due = expected.at(-1)!;
+      const plan = () => void time.sleep(due - time.now(), new AbortController().signal).then(() => then(made));
+      if (isFirst) plan();
+      void flow.resume("r1");
+      if (["news", "it is up again", "it ends"].includes(why)) links[0].tell("up");
+      await time.until(due - 1);
+      if (!isFirst) plan();
+      await time.until(MANY);
+      // A press before the last read is that read. After it, it is one more.
+      const all = why === "a press" && isFirst ? expected.slice(0, -1) : expected;
+      assert.deepEqual([reads, time.naps.size, open(), starts.length], [all, 0, 0, 0], `${why}, ${isFirst}`);
+      assert.match(at(flow, "running").error!, /should have ended/, why);
+    }
+  // Presses while the last read is on its way add none.
+  const { flow, reads, time } = following((at) => (at === 3000 ? new Promise<Run>(() => {}) : at ? lost() : left(3000)));
+  void flow.resume("r1");
+  await time.until(3000);
+  for (let press = 0; press < 3; press++) void flow.resume("r1");
+  await time.until(MANY);
+  assert.deepEqual([reads, time.naps.size], [[0, 1000, 2000, 3000], 0]);
+});
+
+test("Resume listens first, loses no news, and lets the source go when the run cannot be read", async () => {
+  const { watch, links, news, open } = source();
+  let next: () => Run | Promise<Run> = () => told({ revision: 1 });
+  const { flow, reads, time } = following(() => next(), watch);
+  void flow.resume("r1");
+  await settle();
+  const slow = Promise.withResolvers<Run>();
+  next = () => slow.promise;
+  const again = flow.readAgain(new AbortController().signal);
+  assert.deepEqual([links.length, open(), reads.length], [2, 1, 2]);
+  links[1].tell("up");
+  slow.resolve(told({ revision: 1 }));
+  await again;
+  next = () => told({ revision: 1 });
+  await time.until(1000);
+  assert.deepEqual(reads, [0, 0, 1000]); // it came up after that read began, so it is read once more
+  await time.until(10_000);
+  assert.equal(reads.length, 3);
+  news(1); // known already
+  await time.until(10_500);
+  assert.equal(reads.length, 3);
+  for (const error of [lost(), problem(401, "no"), problem(404, "gone")]) {
+    next = () => { throw error; };
+    await flow.readAgain(new AbortController().signal).catch((why) => assert.equal(why, error));
+    assert.equal(open(), 0);
+  }
+  assert.equal(time.naps.size, 0);
+  // Nothing is to be heard of a run that ended.
+  next = () => run({ status: "failed" });
+  void flow.resume("r1");
+  await settle();
+  const count = links.length;
+  await flow.readAgain(new AbortController().signal);
+  assert.deepEqual([links.length, open(), time.naps.size], [count, 0, 0]);
 });
 
 test("a source is only listened to while the page may show the run", async () => {
@@ -1238,7 +1381,7 @@ test("a source is only listened to while the page may show the run", async () =>
     await quiet(why);
     await page.session.open();
     await settle();
-    assert.deepEqual([page.asked, open()], [["check", "getRun", "watch"], 1], why); // a new one, after the check
+    assert.deepEqual([page.asked, open()], [["check", "watch", "getRun"], 1], why); // a new one, after the check
   }
   // Its access is over, or someone else signs in. What was kept goes too.
   page.clock.now += 31_000;
