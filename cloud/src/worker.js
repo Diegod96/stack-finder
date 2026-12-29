@@ -460,13 +460,11 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       }
     }
 
-    // Is the API that runs one that has proved itself? Never starts anything.
+    // Is the API that runs one that has proved itself? Never starts anything, or keeps it for longer.
     // An API that has just started goes on with its runs at once, so this waits for its proof.
     async isVerified(use) {
-      if (!isOpen(this.env)) return false;
-      await this.settle();
-      if (!this.ctx.container.running) return false;
-      await this.cover(use, { api: FOR_A_WHILE.api }, use === "price" ? NONE : SOON);
+      if (!isOpen(this.env) || !this.ctx.container.running) return false;
+      await this.cover(use, { api: FOR_A_WHILE.api }, NONE);
       return this.isWarm() || (await this.prove()) === true;
     }
 
@@ -539,6 +537,8 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         // None are left, unless one was accepted after we asked.
         else if (!(plan.owed >= began)) delete plan.owed;
       }
+      // No list can also mean that the API has a run it cannot decide on yet. So ask again, while there
+      // is time, but that alone gives no right to start it, or to keep it for longer.
       const goOn = unfinished === undefined || plan.owed || plan.asked + CHECK_EVERY_MS > now;
       if (goOn && plan.failures < MOST_FAILURES) await this.setPlan({ ...plan, at: now + CHECK_EVERY_MS });
       else await storage.delete("looking");

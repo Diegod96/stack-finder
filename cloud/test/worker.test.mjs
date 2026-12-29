@@ -1824,7 +1824,7 @@ test("a call whose API stops at the last moment is not sent", async () => {
 
 test("an API that runs and was never paid for is stopped, not used", async () => {
   for (const ask of [
-    (world) => world.gateway(scrape()).then(({ status }) => assert.equal(status, 403)),
+    (world) => world.gateway(scrape()).then(({ status }) => assert.equal(status, 503)),
     (world) => world.prepare().then(() => assert.equal(world.api.starts.length, 1)),
   ]) {
     const world = offline();
@@ -1884,4 +1884,123 @@ test("what starts late, or never answers, ends when its time does", async () => 
   };
   await world.scheduled();
   assert.deepEqual(world.reader.events, ["start", "stay 10000", "stay 10000", "exec"]);
+});
+
+// --- A run that was saved and then lost, before the API accepted it
+
+// The API's part. Until such a run is a minute old it cannot say what became of it, and says so with a
+// 503. After that a list, or its owner's question about the run, ends it for good.
+function loses(world) {
+  const run = { saved: 0, status: "running" };
+  const decide = () => {
+    if (run.saved && Date.now() - run.saved >= MINUTE) run.status = "failed";
+    return run.status !== "running";
+  };
+  const { API } = world;
+  world.API = async function (request, place) {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api/unfinished-runs" && run.saved) {
+      if (decide()) return Response.json([]);
+      return Response.json({ detail: "A run may be about to start. Ask again." }, { status: 503 });
+    }
+    if (pathname === `/api/runs/${RUN}`) return decide(), Response.json({ id: RUN, status: run.status });
+    return API.call(this, request, place);
+  };
+  world.reply = (request) => {
+    if (world.started.has(request.headers.get("idempotency-key"))) return decide(), Response.json({ id: RUN });
+    run.saved = Date.now();
+    world.started.set(request.headers.get("idempotency-key"), RUN);
+    throw new Error("the answer was lost");
+  };
+  return run;
+}
+const looking = (world) => world.api.data.get("looking");
+
+test("a run that the API cannot decide on yet is asked about again, until it says that none is left", async () => {
+  const world = await quiet();
+  const run = loses(world);
+  await refused(await begin(world, KEY), 503);
+  const { until } = lease(world);
+  await nextLook(world); // 30 s old: 503
+  assert.deepEqual([run.status, looking(world).failures, looking(world).owed], ["running", 1, undefined]);
+  assert.equal(lookAt(world), START + 90_000);
+  await nextLook(world); // a minute old: []
+  assert.deepEqual([run.status, looking(world), lookAt(world)], ["failed", undefined, null]);
+  assert.equal(lease(world).until, until);
+  world.api.container.running = false;
+  await world.api.ring({ late: true });
+  assert.deepEqual([world.api.starts.length, slots(world)], [1, 1]);
+});
+
+const cuts = {
+  "the API stopped": async (world) => {
+    world.api.container.running = false;
+    await nextLook(world);
+  },
+  "its time is no longer allowed": async (world) => {
+    world.periods = () => [];
+    await nextLook(world);
+    assert.deepEqual(events(world.api), ["start", "destroy"]);
+  },
+  "the alarm and the object were lost": async (world) => {
+    world.api.container.running = false;
+    world.api.alarmAt = null;
+    world.api.lose();
+  },
+};
+for (const [why, cut] of Object.entries(cuts)) {
+  test(`when ${why} before that, nothing wakes for the run, and its owner's question settles it later`, async () => {
+    const world = await quiet();
+    const run = loses(world);
+    await refused(await begin(world, KEY), 503);
+    await nextLook(world);
+    await cut(world);
+    at(10);
+    await noCapacity(await world.fetch(call(`/api/runs/${RUN}`)));
+    await noCapacity(await begin(world, KEY));
+    await world.api.ring({ late: true });
+    assert.deepEqual([run.status, world.api.starts.length], ["running", 1], "still not decided");
+
+    // Something of our own starts the API. No look has come yet.
+    world.periods = () => approvals();
+    await world.prepare();
+    const answer = await world.fetch(call(`/api/runs/${RUN}`));
+    assert.deepEqual([answer.status, (await answer.json()).status], [200, "failed"]);
+
+    // The same key finds that run. That is no new start, and no reason to wake the API.
+    const paid = spent(world);
+    for (let i = 0; i < 2; i++) assert.equal((await begin(world, KEY)).status, 200);
+    assert.deepEqual([slots(world), spent(world), looking(world).owed], [1, paid, undefined]);
+    assert.deepEqual(reservations(world), ["new", "prior", "prior"]);
+    world.api.container.running = false;
+    await nextLook(world);
+    assert.deepEqual([world.api.starts.length, lookAt(world)], [2, null]);
+  });
+}
+
+test("an API that never decides is asked only in the time it already had", async () => {
+  const world = await quiet();
+  const { API } = world;
+  world.API = async function (request, place) {
+    if (request.url.endsWith("/unfinished-runs")) return Response.json({ detail: "" }, { status: 503 });
+    return API.call(this, request, place);
+  };
+  world.api.data.set("looking", { build: "build-1", at: START + 5 * MINUTE, asked: START, failures: 0 });
+  at(5);
+  await world.api.ring({ late: true });
+  while (world.api.alarmAt !== null) {
+    mock.timers.setTime(world.api.alarmAt);
+    await world.api.ring();
+  }
+  assert.equal(Date.now(), START + 7 * MINUTE);
+  assert.deepEqual([spent(world), events(world.api), looking(world)], [[8, 0], ["start", "destroy"], undefined]);
+});
+
+test("a start that the API refuses for good is not looked for, and one it could not save is", async () => {
+  for (const [status, look] of [[403, null], [409, null], [503, START + 60_000]]) {
+    const world = await quiet();
+    world.reply = () => Response.json({ detail: "No" }, { status });
+    await refused(await begin(world, KEY), status);
+    assert.deepEqual([lookAt(world), looking(world)?.owed, slots(world)], [look, undefined, 1]);
+  }
 });
