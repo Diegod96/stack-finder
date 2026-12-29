@@ -1082,6 +1082,11 @@ export interface components {
             report: components["schemas"]["Report"] | null;
             /** Error */
             error?: string | null;
+            /**
+             * Reconciliation Estimate Usd
+             * @description Only on a run that ended because a call may have been charged: the estimate of those calls. It is part of cost_usd already, so never add it
+             */
+            reconciliation_estimate_usd?: number | null;
         };
         /** RunEvent */
         RunEvent: {

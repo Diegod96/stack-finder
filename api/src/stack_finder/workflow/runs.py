@@ -38,6 +38,8 @@ ASK_AGAIN_S = 5  # when Clerk cannot say whether the sign-in is still good
 _OWNED = f"runs r join members m on m.id = r.owner_id and {IS_MEMBER}"
 
 _ENDED_WHY = f"{ENDED}. Sign in and start a new run."
+# The page knows this run by these words.
+_MAY_HAVE_PAID = "Research stopped. A charge may have occurred. No retry was sent."
 
 # Only for a run whose session is known to be saved.
 _ACCEPT = """
@@ -130,6 +132,9 @@ async def get_run(conn: Conn, run_id: str, owner_id: UUID) -> Run | None:
         limit_usd=limit_usd,
         report=await get_report(conn, run_id, owner_id) if status == "done" else None,
         error=error,
+        reconciliation_estimate_usd=(
+            await ai.unsure_usd(conn, run_id) if status == "failed" else None
+        ),
     )
 
 
@@ -316,6 +321,8 @@ async def _run(run_id: str, db_url: str, held: Held, start: Start | None) -> Non
     except NotAllowed:
         held.close()
         await _keep_refusing(run_id, db_url)
+    except ai.TakenOver as error:  # it is over, or someone else is at it
+        log.warning("run %s is left alone: %s", run_id, broke(error))
     except Exception as error:
         log.error("run %s failed: %s", run_id, broke(error))
         why = f"Something went wrong ({type(error).__name__}). Start a new run to try again."
@@ -562,7 +569,10 @@ async def _save(
 
 
 async def _finish_stopped(conn: Conn, run_id: str) -> bool:
-    """False when nothing has stopped it."""
+    """False when nothing has stopped it. Only with the run's lock, so none of its calls is live."""
+    if await ai.may_be_paid(conn, run_id):
+        await _finish(conn, run_id, "failed")  # which says so
+        return True
     rows = await conn.execute(
         "select event->>'message' from run_events "
         "where run_id = %s and event->>'message' in (%s, %s)",
@@ -577,11 +587,24 @@ async def _finish_stopped(conn: Conn, run_id: str) -> bool:
 
 
 async def _finish(conn: Conn, run_id: str, status: str, error: str | None = None) -> None:
-    await conn.execute(
+    """The only end of a run that was worked on, all in the caller's transaction. After a call that
+    may have been charged it is `failed`, whatever is asked for. Asked for `done`, it raises, so
+    that the report is not saved."""
+    ended = await conn.execute(
         "update runs set status = %s, error = %s, finished_at = now() "
         "where id = %s and status = 'running'",
         [status, error, run_id],
     )
+    if not ended.rowcount:
+        return
+    unsure = await ai.end_run_calls(conn, run_id)
+    await conn.execute("delete from run_inputs where run_id = %s", [run_id])
+    if unsure:
+        if status == "done":
+            raise RuntimeError("A call of this run may have been charged, so it has no report")
+        await conn.execute(
+            "update runs set status = 'failed', error = %s where id = %s", [_MAY_HAVE_PAID, run_id]
+        )
 
 
 async def _lock(conn: AsyncConnection[dict[str, object]], name: str) -> None:

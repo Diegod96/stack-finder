@@ -4,8 +4,11 @@ A page whose section is the same costs nothing. On a changed page, code looks fo
 then for the same quote with a new price in it. Only what is left goes to the AI.
 """
 
+import asyncio
 import logging
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import NamedTuple
@@ -98,12 +101,45 @@ async def run(conn: Conn, product_ids: list[str] | None = None) -> list[str]:
             continue
         mine = [pages[r.url, r.settings.model_dump_json()] for r in due[x.product.id]]
         try:
-            said += await _check(conn, x, mine, rates)
+            async with _one_check_at_a_time(conn, x.product.id) as waited:
+                good = {p.url: p for p in mine if p.status == "ok"}
+                # What was saved while we waited is newer than our pages: ask nothing about those.
+                if waited and await _read_since(conn, x.product.id, good):
+                    await conn.commit()
+                    said.append(f"{x.product.id}: skipped, another run read newer pages")
+                else:
+                    said += await _check(conn, x, mine, rates)
         except NotAllowed:
             raise
         except Exception as error:
             said.append(await _not_checked(conn, x, error))
     return said
+
+
+@asynccontextmanager
+async def _one_check_at_a_time(conn: Conn, id: str) -> AsyncIterator[bool]:
+    """Of one tool, so that no check asks the AI what another is about to save the answer to. All
+    that a check decides from is read once it has this. Postgres lets go when a holder dies.
+
+    Asking again and again, as a statement that waits would block the index build in LangGraph's
+    setup. ponytail: no deadline of its own, a run that waits has the run's."""
+    name = [f"checking:{id}"]
+    waited = False
+    while True:
+        rows = await conn.execute("select pg_try_advisory_lock(hashtextextended(%s, 0))", name)
+        row = await rows.fetchone()
+        await conn.commit()
+        if row and row[0]:
+            break
+        waited = True
+        await asyncio.sleep(0.1)
+    try:
+        yield waited
+    finally:
+        if not conn.closed:
+            await conn.rollback()
+            await conn.execute("select pg_advisory_unlock(hashtextextended(%s, 0))", name)
+            await conn.commit()
 
 
 async def _not_checked(conn: Conn, listing: Listing, error: Exception) -> str:
@@ -187,13 +223,16 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     }
     try:
         answers = await _ask(conn, x, [i for i in lost if i.plan.id not in missing], good)
+        read_in_full = True
     except NotAllowed:
         raise
     except Exception as error:  # no key, no money left, or no answer: try again tomorrow
         await conn.rollback()
         why = "AI limit reached" if isinstance(error, SpendLimitReached) else kind_of(error)
+        if isinstance(error, ai.MayBePaid | ai.TakenOver):
+            why = "An earlier AI call may have been charged, and it was not sent again"
         said.append(f"{id}: the AI could not read a changed page, kept the last facts. {why}")
-        answers = {}
+        answers, read_in_full = {}, False
     if await _read_since(conn, id, good):
         await conn.commit()
         return [*said, f"{id}: skipped, another run read newer pages"]
@@ -258,6 +297,8 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     for page in pages:
         # Without a new fingerprint, tomorrow's run looks at the page again.
         await _save_check(conn, id, page, None if unanswered else _fingerprint(page, x, after))
+    if read_in_full:  # otherwise what was answered is kept, and not paid for again
+        await ai.close_price_calls(conn, id)  # their answers are in what this saves
     await conn.commit()
     return said
 

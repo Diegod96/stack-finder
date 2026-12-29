@@ -279,8 +279,8 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
                 await (
                     await conn.execute(
                         "select to_jsonb(t) "
-                        "- '{owner_id,project_id,session_id,accepted_at,start_key,start_digest}'"
-                        "::text[] "
+                        "- '{owner_id,project_id,session_id,accepted_at,start_key,start_digest,"
+                        "attempt,digest,state,reply,failed}'::text[] "
                         f"from {name} t order by 1".encode()
                     )
                 ).fetchall()
@@ -297,9 +297,13 @@ async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old
             "0008_accepted.sql",
             "0009_deletions.sql",
             "0010_starts.sql",
+            "0011_paid_attempts.sql",
         ]
         assert await migrate(old_url) == []
         assert await rows() == before
+        # A call of a run that was cut off may have been charged.
+        states = await conn.execute("select state from ai_calls")
+        assert await states.fetchall() == [("unsure",)]
         owners = "select owner_id from projects union all select owner_id from runs"
         assert await (await conn.execute(owners)).fetchall() == [(None,)] * 3
         await conn.execute(
