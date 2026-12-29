@@ -624,6 +624,27 @@ test("a possible charge that is not known is never zero, and other endings stay 
   assert.doesNotMatch(going, /Possible charge/);
 });
 
+test("the first tool's cost is not told when the run may have been charged for that very tool", () => {
+  const event = (seq: number, step: Run["events"][number]["step"], message: string, cost_usd: number) =>
+    ({ seq, at: "2026-12-22T00:00:00Z", step, message, product_id: "tidepool", cost_usd });
+  const html = (run: Run) => shown({ step: "running", runId: "r1", run, offline: false });
+  // Both are said before anything is paid for.
+  const events = [
+    event(1, "first_tool", "Tidepool: reading its pages", 0),
+    event(2, "first_tool", "Tidepool: Too long to read", 0),
+  ];
+  const cut = html(maybeCharged({ events, reconciliation_estimate_usd: 0.03 }));
+  assert.doesNotMatch(cut, /The first tool cost/);
+  assert.match(cut, /Possible charge, estimated<\/span><strong>\$0\.03</);
+  assert.equal(cut.split("<small>$0.00 so far</small>").length, 3); // what each step said stays
+
+  // Once the run went on to the other tools, that cost is known. Other endings tell it as before.
+  const further = [...events, event(3, "first_tool", "Tidepool: checked", 0.02), event(4, "other_tools", "Quarry DB: reading its pages", 0.02)];
+  assert.match(html(maybeCharged({ events: further })), /The first tool cost \$0\.02 to check/);
+  for (const status of ["failed", "stopped_at_limit", "running"] as const)
+    assert.match(html(run({ status, events })), /The first tool cost \$0\.00 to check/, status);
+});
+
 test("only kinds with tools are offered, and a run gets only its own amounts", async () => {
   const one = { low: 1, value: 1, high: 1 };
   const getSizes = async () =>

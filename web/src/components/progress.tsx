@@ -117,7 +117,8 @@ export function ProgressView(props: {
                     <span className="sr">
                       {{ done: ", done", now: ", in progress", waiting: ", not started", stopped: ", stopped here" }[state]}
                     </span>
-                    {step === "first_tool" && first !== null && (
+                    {/* A charge that may have come after its last event would make this too low. */}
+                    {step === "first_tool" && first !== null && !(isUnsure && state === "stopped") && (
                       <small>The first tool cost {money(first)} to check</small>
                     )}
                   </span>
