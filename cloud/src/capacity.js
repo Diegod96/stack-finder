@@ -21,6 +21,7 @@ const CLOCK_SLIP = MINUTE / 2;
 const METERING_LASTS = DAY;
 const KEEP_STARTS = 35 * DAY; // after this only the API still knows a start key or a deleted member
 const KEEP_PERIODS = 400 * DAY;
+const LONGEST = 31 * DAY; // a billing period, so the next one never begins later than this from now
 
 // Money is in units of 0.0000001 dollars, so that every price is a whole number.
 // These are the prices in the plan: $0.009 for a GiB-hour of memory, $0.0012 for a vCPU-minute and
@@ -53,6 +54,8 @@ const GONE = "capacity:gone:"; // one for each deleted member
 //            `used` is what this project used and is not counted here, `others` is what anything else
 //            used or may still use. Neither may change without a later `meteredAt`.
 //            `limits`, `used` and `others` are { gib, vcpu, gb, cost }.
+//            `from` and `to` never change. What is new is remembered also when the call is refused,
+//            but not for a period that begins more than 31 days from now.
 //   start    { owner, key, digest } of a run that the API has allowed. The same key again says
 //            `replayed`, takes nothing and allows nothing: to start a container, ask without `start`.
 export async function reserve(storage, { now, use, until, periods, start }) {
@@ -97,11 +100,13 @@ export async function reserve(storage, { now, use, until, periods, start }) {
 
     for (const [name, lease] of Object.entries(book.leases)) {
       if (!lease.stoppedAt) continue;
-      // It ran on after its time. Each period that it did so in must be known and able to pay for it.
+      // It ran on after its time. Each period that it did so in must be known, and must be able to pay
+      // for it as other work, whoever asks now. Only then does this call count.
       const owing = covering(book.periods, lease.paid, lease.stoppedAt);
       if (!owing) return no("not_paid", name);
       charge(book, name, "other", lease.paid, lease.stoppedAt);
-      needed.push(...owing.filter((period) => !needed.includes(period)));
+      const debt = unfunded(owing, time, "other");
+      if (debt) return debt;
       delete lease.stoppedAt;
     }
     const loose = exposed(book, time);
@@ -247,8 +252,7 @@ function learn(book, periods, time) {
       continue;
     }
     const { from, to } = period;
-    const days = (to - from) / DAY;
-    if (!isCount(from) || !isCount(to) || days < 28 || days > 31) {
+    if (!isCount(from) || !isCount(to) || to - from < 28 * DAY || to - from > LONGEST) {
       problem ??= no("bad_approval", "dates");
       continue;
     }
@@ -258,17 +262,17 @@ function learn(book, periods, time) {
         problem ??= no("period_changed");
         continue;
       }
-      // Only this period and the ones next to it, so that there are never many.
-      const isNear = (one) => overlap(one, time, time + 1) && (one.to === from || one.from === to);
-      if (!overlap(period, time, time + 1) && !book.periods.some(isNear)) continue;
+      // Only this period and its neighbours, so that there are never many.
+      if (!overlap(period, time - LONGEST, time + LONGEST + 1)) continue;
       const spent = { price: { api: 0, reader: 0 }, other: { api: 0, reader: 0 } };
       known = { from, to, spent, revision: -1, meteredAt: -1 };
-      book.periods.push(known);
     }
     const approval = { limits: RESOURCES, price: Object.keys(SIZES), rates: Object.keys(RATES) };
     const refused = update(known, period, "revision", approval);
     const unmetered = update(known, period, "meteredAt", { used: RESOURCES, others: RESOURCES }, time);
     problem ??= refused ?? unmetered;
+    // Dates that came with nothing valid are not remembered, or they could keep out the right ones.
+    if (!book.periods.includes(known) && !(refused && unmetered)) book.periods.push(known);
   }
   if (periods.length > 2 || (periods.length === 2 && periods[0]?.to !== periods[1]?.from)) {
     problem ??= no("bad_approval", "periods");
@@ -327,7 +331,7 @@ function exposed(book, time) {
 // All sums are whole numbers, far below what a number can hold exactly. Compared so that anything
 // that is not a number is refused too.
 function unfunded(periods, time, use) {
-  for (const { to, spent, rates, limits, used, others, price, meteredAt } of periods) {
+  for (const { spent, rates, limits, used, others, price, meteredAt } of periods) {
     if (Object.keys(RATES).some((name) => rates?.[name] !== RATES[name])) return no("bad_approval", "rates");
     if (!(time - meteredAt <= METERING_LASTS)) return no("stale_metering");
     if (use === "price") {
@@ -338,8 +342,8 @@ function unfunded(periods, time, use) {
     for (const resource of RESOURCES) {
       let sum = 0;
       for (const [name, size] of Object.entries(SIZES)) {
-        // Other work must leave alone what the daily job may still need before the period is over.
-        const kept = use === "price" || time >= to ? 0 : Math.max(0, price[name] * MINUTE - spent.price[name]);
+        // Other work must leave alone what the daily job may still need.
+        const kept = use === "price" ? 0 : Math.max(0, price[name] * MINUTE - spent.price[name]);
         sum += (spent.price[name] + spent.other[name] + kept) * size[resource];
       }
       const room = Math.min(MOST[resource], limits[resource] - others[resource]) - used[resource];
