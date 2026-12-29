@@ -530,8 +530,9 @@ button.link:hover:not(:disabled) {
   border-color: var(--warn-line);
   background: var(--warn-bg);
 }
-.change .row {
-  gap: 16px;
+.change .actions {
+  gap: 8px;
+  margin-left: auto;
 }
 main > .change {
   margin-bottom: 16px;

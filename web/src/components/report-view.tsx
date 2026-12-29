@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
-import { decide, getHints, type Decision, type DecisionInputs, type Need, type Report, type Size } from "@/api";
+import { decide, getHints, type Decision, type Need, type Report, type Size } from "@/api";
 import { amount, changeFeedback, day, headline, LEVELS, METRICS, money, planName } from "@/facts";
 import { ABOUT } from "@/categories";
 import { decisionMarkdown } from "@/markdown";
+import { keep, keptKey, readKept, type Choices } from "@/kept";
 import { askWhatIf, type WhatIf } from "@/what-if";
 import { Answer } from "./answer";
 import { Chart } from "./chart";
@@ -15,7 +16,6 @@ import { SavePanel } from "./save";
 import { Stories } from "./stories";
 import { Icon, ProjectLine, useHeading } from "./ui";
 
-type Choices = { inputs: DecisionInputs; sizes: Size[] };
 type Change = { label: string; before: Decision };
 type Edits = {
   first: Choices;
@@ -49,25 +49,11 @@ export function ReportView(props: {
   });
   const [choices, setChoices] = useState(before?.choices ?? first);
   const [confirmed, setConfirmed] = useState(before?.confirmed ?? { choices: first, past: [] });
-  const storageKey = `scenario:${props.owner}:${report.id}:${report.created_at}`;
-  const [saved, setSaved] = useState<Choices | null>(() => {
-    try {
-      const stored = sessionStorage.getItem(storageKey);
-      if (!stored) return null;
-      const copy: Choices = JSON.parse(stored);
-      if (copy.inputs.category !== first.inputs.category || !Array.isArray(copy.inputs.needs)) return null;
-      if (!first.sizes.every((size) => copy.sizes.some((s) => s.name === size.name && s.usage))) return null;
-      return copy;
-    } catch {
-      return null;
-    }
-  });
+  const storageKey = keptKey(props.owner, report);
   const [storageError, setStorageError] = useState(false);
-  function remember(value: Choices | null) {
+  function remember(value: Choices) {
     try {
-      if (value) sessionStorage.setItem(storageKey, JSON.stringify(value));
-      else sessionStorage.removeItem(storageKey);
-      setSaved(value);
+      keep(() => sessionStorage, storageKey, value, first);
       setStorageError(false);
     } catch {
       setStorageError(true);
@@ -160,6 +146,7 @@ export function ReportView(props: {
       setDecision(answer);
       setConfirmed({ choices: next, past: history });
       setState("ready");
+      remember(next);
     } catch {
       if (!stop.signal.aborted) setState("failed");
     }
@@ -227,6 +214,18 @@ export function ReportView(props: {
     setChange(undefined);
     send(first, []);
   }
+
+  // After a reload the kept changes are applied like any other change, so they can be undone.
+  useEffect(() => {
+    if (before) return; // what the page already holds is newer
+    const timer = setTimeout(() => {
+      const kept = readKept(() => sessionStorage, storageKey, first);
+      if (kept) commit("Your changes are back", kept);
+    });
+    return () => clearTimeout(timer);
+    // Once, when the report is first shown.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function showProof(planId: string, column: string, origin: HTMLButtonElement) {
     setOpen({ planId, column, jump: ++jumps.current, origin });
@@ -303,29 +302,27 @@ export function ReportView(props: {
         </div>
         {state === "failed" && (
           <div role="alert" className="change bad">
-            <p>Recalculation failed. Results still show your last confirmed choices.</p>
-            <button type="button" onClick={() => send(choices)}>Try again</button>
-            <button type="button" onClick={() => {
-              setChoices(confirmed.choices);
-              setPast(confirmed.past);
-              setChange(undefined);
-              setState("ready");
-            }}>Revert edits</button>
+            <p>The answer was not updated. It still shows your last choices.</p>
+            <div className="row actions">
+              <button type="button" onClick={() => send(choices)}>Try again</button>
+              <button type="button" onClick={() => {
+                setChoices(confirmed.choices);
+                setPast(confirmed.past);
+                setChange(undefined);
+                setState("ready");
+                remember(confirmed.choices);
+              }}>Undo my change</button>
+            </div>
           </div>
         )}
         <div className="row">
           {past.length > 0 && <button type="button" className="link" onClick={undo}>Undo</button>}
           {(past.length > 0 || choices !== first) && (
-            <button type="button" className="link" onClick={startOver}>Start over</button>
+            <>
+              <button type="button" className="link" onClick={startOver}>Start over</button>
+              <span className="sub">Links open the original run.</span>
+            </>
           )}
-          <span className="sub">Links open the original run. Edits are temporary unless you keep a copy in this tab.</span>
-          <button type="button" className="link" disabled={pending || saved === choices} onClick={() => remember(choices)}>
-            {saved === choices ? "Kept in this tab" : "Keep these inputs in this tab"}
-          </button>
-          {saved && <>
-            {saved !== choices && <button type="button" className="link" onClick={() => commit("Restored inputs", saved)}>Restore kept inputs</button>}
-            <button type="button" className="link" onClick={() => remember(null)}>Forget kept inputs</button>
-          </>}
           {storageError && <span role="alert">Could not update this tab’s saved inputs.</span>}
         </div>
       </div>
