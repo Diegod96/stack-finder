@@ -586,11 +586,33 @@ main > .change {
 .brand svg path:first-child {
   fill: var(--blue);
 }
-.top form {
+.top form,
+.welcome form {
   display: flex;
   flex: 1 1 320px;
   min-width: 0;
   gap: 8px;
+}
+button.read {
+  min-width: 106px;
+}
+/* On the far side, whether or not the box is there to push them. */
+.top .demo {
+  margin-left: auto;
+}
+.welcome form {
+  flex: none;
+}
+.placeholder {
+  min-height: 420px;
+  border-radius: 15px;
+  background: var(--sunk);
+}
+.paused h1 + p {
+  margin-top: 8px;
+}
+.paused button {
+  margin-top: 16px;
 }
 .ask {
   display: flex;
@@ -650,8 +672,6 @@ main > .change {
   display: grid;
   align-content: start;
   gap: 2px;
-  padding-top: 12px;
-  border-top: 2px solid var(--blue);
 }
 .welcome li span {
   color: var(--soft);

@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import * as api from "@/api";
 import { ProgressView } from "@/components/progress";
 import { ReportView } from "@/components/report-view";
 import { SetupView } from "@/components/setup";
-import { Icon, useHeading } from "@/components/ui";
+import { Icon, useHeading, useNarrow } from "@/components/ui";
+import { ABOUT } from "@/categories";
 import { busy, createFlow, dots, edited, sizesFor, toSource, type Flow } from "@/flow";
 import { clearTab, createSession, type View, type Why } from "@/session";
 
@@ -15,6 +16,14 @@ const READING = {
   github: "Reading public project files…",
   site: "Reading site metadata…",
   description: "Reading your description…",
+};
+
+/** The heading and the button, where it is more than a pause. */
+const STOPPED: Partial<Record<Why, string>> = {
+  "signed out": "You are signed out",
+  changed: "The sign-in changed",
+  "not a member": "You don’t have access",
+  capacity: "Stack Finder is busy",
 };
 
 const PAUSED: Record<Why, string> = {
@@ -51,6 +60,21 @@ function toggleTheme() {
     ? root.dataset.theme === "dark"
     : matchMedia("(prefers-color-scheme: dark)").matches;
   root.dataset.theme = dark ? "light" : "dark";
+  try {
+    localStorage.setItem("theme", root.dataset.theme);
+  } catch {
+    // Storage is disabled, so it lasts until the page is loaded again.
+  }
+}
+
+/** For the browser's tab. A project is named only for the demo and for one that is public on GitHub. */
+function titleOf(flow: Flow | null, view: View | null) {
+  const open = view?.state === "open" ? flow : null;
+  if (open?.step === "running" && busy(open)) return "Comparing tools, Stack Finder";
+  if (open?.step !== "report") return "Stack Finder";
+  const { project, decision } = open.report;
+  if (open.runId && project.source.kind !== "github") return "Stack Finder";
+  return `${ABOUT[decision.inputs.category].title} for ${project.name}, Stack Finder`;
 }
 
 export default function Home() {
@@ -184,74 +208,97 @@ export default function Home() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [starting]);
 
+  const title = titleOf(flow, view);
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
+  const narrow = useNarrow();
+  const hint = narrow ? "Link or description" : "GitHub link, live site or a short description";
+
   // The first words wait for a check. Their box stays, so that whoever types can type on.
   const isHidden = view?.state === "checking" && !!view.first && flow?.step === "start" && !flow.error && !previousRun;
   if (!flow || !view || (view.state === "checking" && !isHidden)) {
-    return <main className="frame" role="status">Opening Stack Finder…</main>;
+    // The header as it is coming, with nothing in it. Nothing of anyone is in the page.
+    return (
+      <>
+        <Top>
+          <form>
+            <span className="ask">
+              <Icon name="link" />
+              <input aria-label="GitHub link, live site or a short description" placeholder={hint} disabled />
+            </span>
+            <button type="button" className="read" disabled>Read project</button>
+          </form>
+          <button type="button" disabled>Open the demo</button>
+        </Top>
+        <main className="frame" role="status">
+          <span className="sr">Opening Stack Finder…</span>
+          <div className="placeholder" />
+        </main>
+      </>
+    );
   }
   if (view.state === "paused") return <Paused view={view} onResume={session.open} />;
   const reading = flow.step === "reading" ? flow.what : null;
   const locked = busy(flow);
+  // In the start card on the first step, and in the header on every other one.
+  const form = (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (session.get().state === "open") control.readProject(text); // whatever sent it
+      }}
+    >
+      <label className="sr" htmlFor="project">GitHub link, live site or a short description</label>
+      <span className="ask">
+        <Icon name="link" />
+        <ProjectBox
+          id="project"
+          required
+          autoFocus={flow.step === "start" && text !== ""} // it was hidden while someone typed
+          disabled={locked}
+          aria-describedby={flow.step === "start" ? "project-use" : undefined}
+          maxLength={20000}
+          autoComplete="off"
+          spellCheck={false}
+          text={text}
+          isHidden={isHidden}
+          onText={(next, isComposing) => {
+            control.write(next);
+            // Dots in its place would break what an input method is still making.
+            if (isComposing && session.get().state === "checking") session.hide("typing", true);
+          }}
+          placeholder={hint}
+        />
+        {isHidden ? (
+          <span className="badge" role="status">Checking access</span>
+        ) : (
+          text.trim() && <span className="badge">{KINDS[toSource(text).kind]}</span>
+        )}
+      </span>
+      <button
+        className={flow.step === "start" ? "read primary" : "read"}
+        disabled={locked || isHidden}
+        aria-busy={reading === "project"}
+      >
+        {reading === "project" ? "Reading" : "Read project"}
+      </button>
+    </form>
+  );
   return (
     <>
-      <header className="top">
-        <div className="frame">
-          <p className="brand">
-            <svg viewBox="0 0 32 32" aria-hidden="true">
-              <path d="M16 3 30 10 16 17 2 10Z" />
-              <path d="m2 16 14 7 14-7M2 22l14 7 14-7" />
-            </svg>
-            Stack Finder
-          </p>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (session.get().state === "open") control.readProject(text); // whatever sent it
-            }}
-          >
-            <label className="sr" htmlFor="project">GitHub link, live site or a short description</label>
-            <span className="ask">
-              <Icon name="link" />
-              <ProjectBox
-                id="project"
-                required
-                autoFocus={flow.step === "start" && text !== ""} // it was hidden while someone typed
-                disabled={locked}
-                aria-describedby={flow.step === "start" ? "project-use" : undefined}
-                maxLength={20000}
-                autoComplete="off"
-                spellCheck={false}
-                text={text}
-                isHidden={isHidden}
-                onText={(next, isComposing) => {
-                  control.write(next);
-                  // Dots in its place would break what an input method is still making.
-                  if (isComposing && session.get().state === "checking") session.hide("typing", true);
-                }}
-                placeholder="GitHub link, live site or a short description"
-              />
-              {isHidden ? (
-                <span className="badge" role="status">Checking access</span>
-              ) : (
-                text.trim() && <span className="badge">{KINDS[toSource(text).kind]}</span>
-              )}
-            </span>
-            <button
-              className={flow.step === "start" ? "primary" : undefined}
-              disabled={locked || isHidden}
-              aria-busy={reading === "project"}
-            >
-              {reading === "project" ? "Reading" : "Read project"}
-            </button>
-          </form>
-          <button type="button" onClick={control.openDemo} disabled={locked || isHidden} aria-busy={reading === "demo"}>
-            {reading === "demo" ? "Opening" : "Open the demo"}
-          </button>
-          <button type="button" className="ghost" onClick={toggleTheme} aria-label="Switch between light and dark">
-            <Icon name="theme" />
-          </button>
-        </div>
-      </header>
+      <Top>
+        {flow.step !== "start" && form}
+        <button
+          type="button"
+          className={flow.step === "start" ? "demo" : undefined}
+          onClick={control.openDemo}
+          disabled={locked || isHidden}
+          aria-busy={reading === "demo"}
+        >
+          {reading === "demo" ? "Opening" : "Open the demo"}
+        </button>
+      </Top>
       <main className="frame">
         {previousRun && !locked && route(flow) !== previousRun && (
           <p className="change warn">
@@ -260,13 +307,13 @@ export default function Home() {
         )}
         {flow.step === "start" && flow.error && <p role="alert" className="change bad">{flow.error}</p>}
         {reading && (
-          <p role="status" className="card pad">
+          <p role="status" className="placeholder pad">
             {reading === "demo"
               ? "Opening the demo, a recorded run of a real project"
               : READING[toSource(text).kind]}
           </p>
         )}
-        {flow.step === "start" && <Welcome />}
+        {flow.step === "start" && <Welcome form={form} />}
         {flow.step === "setup" && (
           <SetupView
             key={flow.setup.project.id}
@@ -359,24 +406,49 @@ function ProjectBox({ text, isHidden, onText, ...rest }: Omit<ComponentProps<"in
 function Paused({ view, onResume }: { view: Extract<View, { state: "paused" }>; onResume: () => void }) {
   const heading = useHeading();
   const { why, at } = view;
+  const stopped = STOPPED[why];
+  const button = stopped ? "Check again" : "Resume";
   return (
-    <main className="frame">
-      <section className="card pad">
-        <h1 ref={heading} tabIndex={-1} aria-describedby="paused">
-          {why === "capacity" ? "Viewing paused. Capacity unavailable." : "Viewing paused"}
-        </h1>
-        <p id="paused">
-          {PAUSED[why]}{" "}
-          {at && `Try again after ${new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. `}
-          Resume checks your access first. It never starts research.
-        </p>
-        <button type="button" className="primary" onClick={onResume}>Resume</button>
-      </section>
-    </main>
+    <>
+      <Top />
+      <main className="frame">
+        <section className="card pad paused">
+          <h1 ref={heading} tabIndex={-1} aria-describedby="paused">
+            {stopped ?? "Viewing paused"}
+          </h1>
+          <p id="paused">
+            {PAUSED[why]}{" "}
+            {at && `Try again after ${new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. `}
+            {button} checks your access first. It never starts research.
+          </p>
+          <button type="button" className="primary" onClick={onResume}>{button}</button>
+        </section>
+      </main>
+    </>
   );
 }
 
-function Welcome() {
+function Top({ children }: { children?: ReactNode }) {
+  return (
+    <header className="top">
+      <div className="frame">
+        <p className="brand">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M16 3 30 10 16 17 2 10Z" />
+            <path d="m2 16 14 7 14-7M2 22l14 7 14-7" />
+          </svg>
+          Stack Finder
+        </p>
+        {children}
+        <button type="button" className="ghost theme" onClick={toggleTheme} aria-label="Switch between light and dark">
+          <Icon name="theme" />
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function Welcome({ form }: { form: ReactNode }) {
   return (
     <section className="card welcome">
       <h1>Find the right tool and plan for your project</h1>
@@ -384,6 +456,7 @@ function Welcome() {
         We compare databases, app hosting, servers, login services, payment services, email services and AI
         models, and show the proof for every price and limit.
       </p>
+      {form}
       <ol>
         <li>
           <strong>Describe your project</strong>

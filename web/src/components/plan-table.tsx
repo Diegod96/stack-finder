@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type RefObject } from "react";
 import type { Decision, Metric, Need, PlanResult, Report } from "@/api";
 import {
   amount,
@@ -27,7 +27,7 @@ import {
 } from "@/facts";
 import { ABOUT } from "@/categories";
 import { RESULT_ICONS } from "./chart";
-import { Icon, Logo, Out, Status } from "./ui";
+import { Icon, Logo, Out, Status, useNarrow } from "./ui";
 
 /** One open cell. `jump` is new each time a link elsewhere on the page asks for it. */
 export type OpenCell = { planId: string; column: string; jump: number; origin?: HTMLButtonElement };
@@ -77,16 +77,6 @@ function cellFor(column: Column, row: PlanResult, report: Report): Cell {
 
 /** With no budget set, its column would say "Not set" on every row. */
 const noBudget = (n: Need) => n.test.type === "budget" && n.level === "unknown";
-
-const NARROW = "(max-width: 680px)";
-function watchNarrow(changed: () => void) {
-  const query = matchMedia(NARROW);
-  query.addEventListener("change", changed);
-  return () => query.removeEventListener("change", changed);
-}
-function useNarrow(): boolean {
-  return useSyncExternalStore(watchNarrow, () => matchMedia(NARROW).matches, () => false);
-}
 
 /** The columns past the right edge, and those behind the plan names, which stay in place. One that
  *  only loses its empty side padding is not hidden. */

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { CellStatus, Product, Project } from "@/api";
 import { day, parseNumber, STATUSES, webLink } from "@/facts";
 
@@ -190,6 +190,17 @@ export function ProjectLine({ project }: { project: Project }) {
       )}
     </p>
   );
+}
+
+const NARROW = "(max-width: 680px)";
+function watchNarrow(changed: () => void) {
+  const query = matchMedia(NARROW);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+}
+/** A phone's width, as in globals.css. */
+export function useNarrow(): boolean {
+  return useSyncExternalStore(watchNarrow, () => matchMedia(NARROW).matches, () => false);
 }
 
 /** For the heading of a view, so that a new view starts at the top and is read out. */
