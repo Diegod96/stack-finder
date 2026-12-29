@@ -103,7 +103,7 @@ class Clerk:
 
     def __init__(self) -> None:
         self.status = {who.session: "active" for who in (A, B, C, STRANGER)}
-        self.status["sess_b_2"] = "active"  # B, signed in twice
+        self.status |= {"sess_a_2": "active", "sess_b_2": "active"}  # A and B, signed in twice
         self.asked: Counter[str] = Counter()
         self.broken: httpx.Response | Exception | None = None
         self.answering = asyncio.Event()  # cleared to make it slow

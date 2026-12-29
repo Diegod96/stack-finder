@@ -16,7 +16,7 @@ TEST_WORKERS ?= 4
 
 APP := docker compose -f compose.yaml -f compose.app.yaml
 
-.PHONY: check setup migrate db api web cli types ports up down clean setup-api setup-web check-lint check-types check-tests check-web check-cloud check-layers bench
+.PHONY: check setup migrate db preview api web cli types ports up down clean setup-api setup-web check-lint check-types check-tests check-web check-cloud check-layers bench
 
 # GitHub Actions runs the same parts in two jobs. A new part must also go in .github/workflows/check.yml.
 check: setup ## Set up and run every check. Start here
@@ -48,6 +48,10 @@ check-cloud: ## The Worker alone, with stand-ins for Cloudflare
 # After check-web, because it runs the page that was built there and nothing else may build it then.
 check-layers: check-web ## The page, the Worker and the API together, offline
 	node cloud/test/run.mjs cloud/test/layers.test.mjs
+
+preview: db ## Look at the page by hand with made-up people, offline. Needs `make setup` once
+	cd web && pnpm build
+	node cloud/test/preview.mjs
 
 api: ## Run the API
 	cd api && uv run uvicorn stack_finder.app:app --reload --port $(API_PORT)

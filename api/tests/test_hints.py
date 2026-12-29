@@ -152,6 +152,13 @@ def change(inputs: Json, how: str) -> None:
                 usage[metric] = dict.fromkeys(("value", "low", "high"), usage[metric]["low"])
         case "past the range":
             usage["transfer_gb"] = {"value": 400, "low": 400, "high": 400}
+        case "under the range":
+            usage["transfer_gb"] = {"value": 0.001, "low": 0.001, "high": 0.001}
+        case "budgets that fit":
+            for id in needs:
+                if id.startswith("budget"):
+                    test = {"type": "budget", "max_usd_per_month": 9999}
+                    needs[id] |= said | {"level": "must", "test": test}
         case "settled":
             needs["backups"] |= said | {"level": "nice"}
         case "nothing fits":
@@ -171,6 +178,8 @@ def change(inputs: Json, how: str) -> None:
         "one amount",
         "nothing below",
         "past the range",
+        "under the range",
+        "budgets that fit",
         "settled",
         "chose a plan",
         "nothing fits",
@@ -218,7 +227,7 @@ async def test_a_batch_says_the_same_as_each_question_by_itself(
             hints._tabs.clear()  # pyright: ignore[reportPrivateUsage]
             again = await ask(sent)
             assert sorted(map(str, again["hints"])) == sorted(map(str, wanted))
-            assert len(worked_out) == len(wanted) + (how == "nothing fits")
+            assert len(worked_out) == len(wanted) + (how in ("nothing fits", "budgets that fit"))
 
 
 def test_the_sliders_are_those_of_the_page() -> None:
@@ -316,6 +325,20 @@ async def test_a_newer_edit_stops_a_batch_of_24_halfway(monkeypatch: pytest.Monk
         # And its place is free at once, for the hints of the new edit.
         hinted = await client.post("/api/decide", json=edited | wanted)
         assert hinted.status_code == 200 and len(hinted.json()["hints"]) == 24
+
+
+async def test_no_hint_is_worked_out_while_someone_waits_for_an_answer(
+    worked_out: list[str],
+) -> None:
+    report = dumped(sample_report())
+    sent = primary(report["decision"]["inputs"]) | {"hints": {"sizes": report["sizes"]}}
+    async with acting_as(A) as client:
+        with hints.first():
+            batch = asyncio.create_task(client.post("/api/decide", json=sent))
+            await until(lambda: bool(hints._working))  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.2)
+            assert not worked_out
+        assert (await batch).status_code == 200 and worked_out
 
 
 async def test_what_others_ask_does_not_stop_a_batch(monkeypatch: pytest.MonkeyPatch) -> None:

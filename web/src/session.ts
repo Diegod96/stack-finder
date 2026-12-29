@@ -192,10 +192,9 @@ export function createSession(env: Env) {
       const over = again ? cut.signal : undefined;
       try {
         const found = await work(mark, AbortSignal.any(ends));
-        if (over?.aborted) continue; // it came too late
         // One that was sent once stays unseen until it may be shown. It can hold the only run id.
         await allowed(mine, signal);
-        if (over?.aborted) continue;
+        if (over?.aborted) continue; // it came too late
         return found;
       } catch (error) {
         const { status = 0 } = error as { status?: number };

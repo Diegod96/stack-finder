@@ -6,7 +6,8 @@ It needs DATABASE_URL, for a database of its own that it drops at the end. It fi
 of JSON: its `url`, and the `settings` that the other layers must share. The key pair behind them is
 made here and never leaves this process. After that it answers each line it is sent with one line:
 
-    token a             a new session token for a, b, c or stranger, good for a minute
+    token a             a new session token for a, b, c or stranger, good for a minute.
+                        a2 is a, signed in again
     session a revoked   what Clerk says from now on. `active` takes it back
     clerk down          or `clerk up`
     member a no         or `member a yes`
@@ -48,7 +49,8 @@ from .conftest import add_people, go_offline, own_database, url_of
 from .people import KEY, STRANGER, A, B, C, Clerk, settings, token
 from .workflow.conftest import World
 
-PEOPLE = {"a": A, "b": B, "c": C, "stranger": STRANGER}
+A_AGAIN = Principal(A.issuer, A.subject, f"{A.session}_2")
+PEOPLE = {"a": A, "a2": A_AGAIN, "b": B, "c": C, "stranger": STRANGER}
 
 
 def answer(line: str, origin: str, url: str, clerk: Clerk, world: World) -> object:

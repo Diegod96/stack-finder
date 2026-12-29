@@ -564,6 +564,12 @@ test("after sleep it is hidden at the first look at the clock, before any call",
     await settle();
     assert.deepEqual(page.asked, []);
   }
+  // A clock that was set back, but not to before the last touch.
+  const back = await withReport();
+  await back.pass(31_000);
+  back.clock.now -= 10_000;
+  back.session.tick();
+  assert.equal(back.why(), "unchecked");
   // Also when a key is the first thing that happens.
   const page = await withReport();
   page.clock.now += 6 * MINUTE;
@@ -729,6 +735,22 @@ test("an answer that comes after the sign-in changed is never shown", async () =
   late.resolve(report);
   await settle();
   assert.deepEqual([page.why(), page.control.get()], ["open", { step: "start" }]);
+});
+
+test("what was asked for one person is not sent or answered for the next, also when nobody cuts it off", async () => {
+  const page = await withReport();
+  const late = Promise.withResolvers<string>();
+  const sent = page.session.guard(() => late.promise, { again: false });
+  await settle();
+  page.session.hide("hidden");
+  const waiting = page.session.guard(async () => assert.fail("it was sent"), { again: true });
+  page.session.heard({ mark: "b" });
+  page.says.push(page.good("b"));
+  const both = Promise.all([sent, waiting].map((call) => assert.rejects(call, { name: "AbortError" })));
+  await page.session.open();
+  assert.equal(page.why(), "open");
+  late.resolve("A's");
+  await both;
 });
 
 test("a read is cut off by hiding and asked again after Resume. A late answer counts for nothing", async () => {
