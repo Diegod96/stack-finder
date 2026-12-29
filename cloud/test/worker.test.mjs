@@ -1,12 +1,14 @@
 // node --test cloud/test/worker.test.mjs
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { register } from "node:module";
 import { request as httpRequest } from "node:http";
 import { beforeEach, mock, test } from "node:test";
-import { DurableObject, listen, offline, settings, token, WorkerEntrypoint } from "./harness.mjs";
+import { create } from "../src/worker.js";
+import { approvals, DurableObject, listen, offline, settings, token, WorkerEntrypoint } from "./harness.mjs";
 
 const RUN = "0f8fad5bd9cb469fa16570867728950e";
+const KEY = "3b241101-e2bb-4255-8caf-4136c566a962";
 const GETS = [
   "/api/session",
   "/api/sizes",
@@ -36,6 +38,7 @@ function call(path, { method = "GET", headers = {}, body, ...rest } = {}) {
   if (method === "POST") {
     Object.assign(all, { origin: settings.APP_ORIGIN, "content-type": "application/json" });
     body ??= "{}";
+    if (path === "/api/runs") all["idempotency-key"] = crypto.randomUUID();
   }
   for (const [name, value] of Object.entries({ ...all, ...headers })) {
     if (value === undefined) delete all[name];
@@ -68,6 +71,17 @@ async function warm(options) {
   await world.prepare();
   return world;
 }
+const MINUTE = 60_000;
+const lease = (world, name = "api") => world.api.data.get("capacity")?.leases[name];
+// When the next look at the runs is due. The one alarm must be for that, or for a container that must
+// stop, whichever is first.
+function lookAt(world) {
+  const at = world.api.data.get("looking")?.at ?? null;
+  const stops = ["api", "reader"].map((name) => lease(world, name)).filter((one) => one?.open);
+  const times = [...(at === null ? [] : [at]), ...stops.map(({ until }) => until - MINUTE)];
+  assert.equal(world.api.alarmAt, times.length ? Math.min(...times) : null);
+  return at;
+}
 const atWork = (place) => place.sent.map((r) => new URL(r.url).pathname).filter((p) => !p.endsWith("/health"));
 
 // --- What gets in, and what goes on to the API
@@ -80,25 +94,40 @@ for (const [method, paths] of [["GET", GETS], ["POST", POSTS]]) {
         cookie: "__session=canary",
         "x-stack-owner": "canary",
         "x-forwarded-for": "canary",
+        "x-stack-reservation": `new:${"c".repeat(32)}:${"c".repeat(64)}`,
         "accept-encoding": "canary",
       };
       const body = method === "POST" ? '{ "a": "é" }' : undefined;
       const person = token();
       const response = await world.fetch(
-        call(path, { method, body, headers: { ...dirty, "x-stack-user-token": person } }),
+        call(path, { method, body, headers: { ...dirty, "x-stack-user-token": person, "idempotency-key": KEY } }),
       );
       assert.equal(response.status, path === "/api/runs" ? 202 : 200);
       assert.equal(response.headers.get("cache-control"), "no-store");
-      const [health, sent] = world.api.sent;
+      const [health, ...others] = world.api.sent;
+      const sent = others.at(-1);
+      const starts = path === "/api/runs";
+      assert.equal(others.length, starts ? 2 : 1);
+      const key = starts && { "idempotency-key": KEY };
       assert.deepEqual(Object.fromEntries(health.headers), { authorization: "Bearer from-worker" });
       assert.equal(sent.method, method);
       assert.equal(sent.url, `http://api${path}`);
-      assert.deepEqual(Object.fromEntries(sent.headers), {
+      const expected = {
         authorization: "Bearer from-worker",
         "x-stack-user-token": person,
         ...(method === "POST" && { origin: settings.APP_ORIGIN, "content-type": "application/json" }),
-      });
+        ...key,
+      };
+      const digest = createHash("sha256").update(body ?? "").digest("hex");
+      const reservation = starts && { "x-stack-reservation": `new:${world.owner}:${digest}` };
+      assert.deepEqual(Object.fromEntries(sent.headers), { ...expected, ...reservation });
       assert.equal(await sent.text(), body ?? "");
+      if (starts) {
+        const [asked] = others;
+        assert.deepEqual([asked.method, asked.url], ["POST", "http://api/api/run-preflight"]);
+        assert.deepEqual(Object.fromEntries(asked.headers), expected);
+        assert.equal(await asked.text(), body);
+      }
       assert.equal(world.api.starts.length, 1);
       assert.equal(world.reader.starts.length, 0);
     });
@@ -116,6 +145,7 @@ test("every other method and address is 404 and wakes nothing", async () => {
       "/api/",
       "/api/health",
       "/api/unfinished-runs",
+      "/api/run-preflight",
       "/api/prices",
       "/api/runs/",
       `/api/runs/${RUN}/`,
@@ -135,6 +165,9 @@ test("every other method and address is 404 and wakes nothing", async () => {
     ].map((path) => ["GET", path]),
     ["constructor", "/api/sizes"],
     ["POST", "/api/health"],
+    ["POST", "/api/run-preflight"],
+    ["POST", "/api/run-preflight/"],
+    ["POST", "/api/runs/run-preflight"],
     ["POST", "/api/session"],
   ];
   for (const [method, path] of wrong) {
@@ -323,6 +356,8 @@ test("the object checks a call again, so an older Worker cannot wake it", async 
   const ours = { authorization: "Bearer from-worker" };
   await refused(await direct.fetch(call("/api/sizes", { headers: { ...ours, "x-stack-user-token": "" } })), 401);
   await refused(await direct.fetch(call("/api/unfinished-runs", { headers: ours })), 404);
+  await refused(await direct.fetch(post("/api/run-preflight", { headers: ours })), 404);
+  await refused(await direct.fetch(post("/api/runs", { headers: { ...ours, "idempotency-key": undefined } })), 400);
   await refused(await direct.fetch(post("/api/runs", { headers: { ...ours, origin: "null" } })), 403);
   asleep(world);
 });
@@ -459,7 +494,9 @@ for (const [name, make] of Object.entries(shut)) {
       await world.scheduled();
       await assert.rejects(world.prepare());
       await assert.rejects(world.env.API.getByName("one").updatePrices());
-      assert.equal(await world.env.API.getByName("one").isVerified(), false);
+      for (const use of ["price", "other"]) {
+        assert.deepEqual(await world.env.API.getByName("one").lend(use), { status: 403 });
+      }
       assert.equal((await world.gateway(scrape())).status, 403);
       assert.equal((await world.env.READER.getByName("one").fetch(scrape())).status, 403);
       assert.equal(await world.api.ring(), true); // the old alarm
@@ -552,23 +589,30 @@ test("a call during a start is refused, and one whose API stops while it is coun
   assert.equal(world.api.data.has("today"), false);
   assert.deepEqual(atWork(world.api), []);
 
-  const { put } = world.api.storage;
+  const { put } = world.api.storage.kv;
   const alarmAt = world.api.alarmAt;
   mock.timers.setTime(START + 1000);
-  world.api.storage.put = async (key, value) => {
-    await put(key, value);
+  world.api.storage.kv.put = (key, value) => {
+    put(key, value);
     if (key === "today") world.api.container.running = false;
   };
   await noCapacity(await world.fetch(post("/api/runs")));
-  assert.deepEqual([atWork(world.api), world.api.starts.length, world.api.alarmAt], [[], 1, alarmAt]);
+  assert.deepEqual(atWork(world.api), ["/api/run-preflight"]);
+  assert.deepEqual([world.api.starts.length, world.api.alarmAt], [1, alarmAt]);
 });
 
 test("a warm API's refusals wake no reader and plan nothing", async () => {
   const world = await warm();
   world.reply = rules;
+  const { preflight } = world;
+  world.preflight = async function (request) {
+    const answer = await rules(request.clone());
+    return answer.ok ? preflight.call(this, request) : answer;
+  };
   mock.timers.setTime(START + 30_000);
   await world.api.ring(); // the look that follows our own start
   const events = structuredClone(world.api.events);
+  const { until } = lease(world);
   for (const one of ASKS) {
     for (const sub of [PEOPLE.stranger, PEOPLE.disabled]) await refused(await ask(world, sub, one), 403);
     const foreign = JSON.stringify(one).match(new RegExp(`p1|${RUN}`));
@@ -577,12 +621,13 @@ test("a warm API's refusals wake no reader and plan nothing", async () => {
     else assert.equal(response.status, 200);
   }
   assert.deepEqual(world.api.events, events);
-  assert.equal(world.api.alarmAt, null);
+  assert.equal(lookAt(world), null);
   assert.equal(world.api.data.has("looking"), false);
+  assert.deepEqual([lease(world).until, world.api.data.has("today")], [until, false]);
   asleep({ api: world.reader, reader: world.reader });
 
   assert.equal((await ask(world, PEOPLE.A, ["POST", "/api/runs", { project_id: "p1" }])).status, 202);
-  assert.equal(world.api.alarmAt, START + 60_000);
+  assert.equal(lookAt(world), START + 60_000);
 });
 
 // What a person can get instead of a 202 or a 4xx, without having been let in.
@@ -601,11 +646,11 @@ async function quiet() {
   const world = await warm();
   mock.timers.setTime(START + 30_000);
   await world.api.ring();
-  assert.equal(world.api.alarmAt, null);
+  assert.equal(lookAt(world), null);
   return world;
 }
 const nextLook = async (world) => {
-  mock.timers.setTime(world.api.alarmAt);
+  mock.timers.setTime(lookAt(world));
   await world.api.ring();
 };
 
@@ -617,7 +662,7 @@ for (const [why, reply] of Object.entries(unclear)) {
       const world = await quiet();
       world.reply = reply;
       await start(world);
-      assert.equal(world.api.alarmAt, START + 60_000);
+      assert.equal(lookAt(world), START + 60_000);
       world.api.container.running = false;
       if (lost) world.api.lose();
       const before = structuredClone(world.api.events);
@@ -683,11 +728,11 @@ for (const [why, reply] of Object.entries(unclear)) {
     mock.timers.tick(10_000);
     await start(world);
     assert.deepEqual(world.api.data.get("looking"), { ...known, asked: known.asked + 10_000 });
-    assert.equal(world.api.alarmAt, known.at, "the look is not put off");
+    assert.equal(lookAt(world), known.at, "the look is not put off");
 
     // None are left. The look for the unclear one goes on, but no longer starts the API.
     await nextLook(world);
-    assert.equal(world.api.alarmAt, known.at + 30_000);
+    assert.equal(lookAt(world), known.at + 30_000);
     world.api.container.running = false;
     await nextLook(world);
     assert.equal(world.api.starts.length, 1);
@@ -826,6 +871,7 @@ test("an old API that cannot be stopped gets no work", async () => {
 test("only 20 runs start in a day, and the count outlives the object", async () => {
   const world = offline();
   for (let i = 0; i < 20; i++) {
+    world.owner = String(i >> 1).padStart(32, "0"); // two for each member
     world.api.lose();
     await refused(await world.fetch(post("/api/runs")), 503); // not counted
     await world.prepare();
@@ -833,9 +879,17 @@ test("only 20 runs start in a day, and the count outlives the object", async () 
   }
   mock.timers.setTime(START + 30_000);
   await world.api.ring();
+  world.owner = "f".repeat(32);
   await refused(await world.fetch(post("/api/runs")), 429);
-  assert.equal(world.api.alarmAt, null, "a refused run plans nothing");
+  assert.equal(lookAt(world), null, "a refused run plans nothing");
+  // The container's time ends first. A new day has new runs, but none may wake it.
+  while (world.api.alarmAt !== null) {
+    mock.timers.setTime(world.api.alarmAt);
+    await world.api.ring();
+  }
   mock.timers.setTime(Date.parse("2026-12-29T00:00:00Z"));
+  await noCapacity(await world.fetch(post("/api/runs")));
+  await world.prepare();
   assert.equal((await world.fetch(post("/api/runs"))).status, 202);
 });
 
@@ -859,7 +913,7 @@ test("a run is watched until it ends, also when the object and the container wer
   world.unfinished = [];
   mock.timers.setTime(START + 90_000);
   await world.api.ring();
-  assert.equal(world.api.alarmAt, null);
+  assert.equal(lookAt(world), null);
 });
 
 test("an alarm that is late, repeated or from another release wakes nothing", async () => {
@@ -887,7 +941,7 @@ test("an old alarm does not use a newer plan early, also on a new object", async
   const world = await quiet();
   mock.timers.tick(1000);
   await world.fetch(post("/api/runs"));
-  const { alarmAt } = world.api;
+  const alarmAt = lookAt(world);
   world.api.container.running = false;
   const before = structuredClone(world.api.events);
   for (const wait of [0, 29_999]) {
@@ -946,7 +1000,7 @@ test("while the API cannot say, no right to start it is given or taken away", as
     await nextLook(world); // the list is empty now
     assert.equal(world.api.starts.length, owed ? 2 : 1);
     if (owed) await nextLook(world);
-    assert.equal(world.api.alarmAt, null); // and that was all
+    assert.equal(lookAt(world), null); // and that was all
   }
 });
 
@@ -1006,8 +1060,8 @@ test("the alarm gives up after 20 failures in a row", async () => {
     return API.call(this, request, place);
   };
   let rings = 0;
-  while (world.api.alarmAt !== null && rings < 50) {
-    mock.timers.setTime(world.api.alarmAt);
+  while (lookAt(world) !== null && rings < 50) {
+    mock.timers.setTime(lookAt(world));
     world.api.lose();
     await world.api.ring();
     rings += 1;
@@ -1106,4 +1160,728 @@ test("errors never say an address, a token or a setting, to the caller or the lo
   const broken = offline({ env: { CLERK_JWT_KEY: "canary" } });
   await refused(await broken.fetch(call("/api/sizes")), 503);
   asleep(broken);
+});
+
+// --- One start for one key
+
+const runs = (world) => world.api.sent.filter((r) => r.url === "http://api/api/runs");
+const reservations = (world) => runs(world).map((r) => r.headers.get("x-stack-reservation").split(":")[0]);
+const begin = (world, key, body = "{}") => world.fetch(post("/api/runs", { body, headers: { "idempotency-key": key } }));
+const slots = (world) => world.api.data.get("today")?.count ?? 0;
+
+// The API's part: it saves a run under its key, and only when the Worker says that it is new.
+function saves(world) {
+  world.reply = (request) => {
+    const key = request.headers.get("idempotency-key");
+    if (world.started.has(key)) return Response.json({ id: RUN });
+    if (!request.headers.get("x-stack-reservation").startsWith("new:")) {
+      return Response.json({ detail: "Not known yet" }, { status: 503 });
+    }
+    world.started.set(key, RUN);
+    return Response.json({ id: RUN }, { status: 202 });
+  };
+  return world;
+}
+
+test("a start without one good key is 400 at both hops, and nothing else is asked", async () => {
+  const world = offline();
+  for (const key of [
+    undefined,
+    "",
+    KEY.toUpperCase(),
+    KEY.replaceAll("-", ""),
+    KEY.slice(1),
+    `${KEY}0`,
+    `{${KEY}}`,
+    `${KEY}, ${KEY}`,
+    `${KEY},`,
+    KEY.replace("-4", "-1"),
+    KEY.replace("-4", "-7"),
+    KEY.replace("-8", "-c"),
+    "00000000-0000-0000-0000-000000000000",
+    "user_a",
+  ]) {
+    await refused(await begin(world, key), 400);
+    const ours = { authorization: "Bearer from-worker", "idempotency-key": key };
+    await refused(await world.env.API.getByName("one").fetch(post("/api/runs", { headers: ours })), 400);
+  }
+  const twice = post("/api/runs", { headers: { "idempotency-key": KEY } });
+  twice.headers.append("idempotency-key", KEY);
+  await refused(await world.fetch(twice), 400);
+  asleep(world);
+});
+
+test("a refusal before the start keeps its status and words, and takes and starts nothing", async () => {
+  for (const status of [401, 403, 404, 409, 422, 429, 503]) {
+    for (const detail of ["No such project", [{ input: "canary" }]]) {
+      const world = await quiet();
+      world.preflight = () =>
+        Response.json({ detail, owner: "canary" }, { status, headers: { "x-canary": "1", "x-no-capacity": "1" } });
+      const response = await begin(world, KEY);
+      assert.doesNotMatch(JSON.stringify([...response.headers]) + (await response.clone().text()), /canary|x-no-cap/);
+      if (typeof detail === "string") assert.equal((await response.clone().json()).detail, detail);
+      await refused(response, status);
+      assert.deepEqual([runs(world), slots(world), lookAt(world)], [[], 0, null]);
+    }
+  }
+});
+
+test("without a whole and exact word on whose start it is, none is made", async () => {
+  const good = { owner: "a".repeat(32), digest: "b".repeat(64), existing: false };
+  const json = (body, init) => () => Response.json(body, init);
+  for (const preflight of [
+    json({ ...good, owner: undefined }),
+    json({ ...good, owner: "A".repeat(32) }),
+    json({ ...good, owner: "a".repeat(31) }),
+    json({ ...good, owner: ["a".repeat(32)] }),
+    json({ ...good, owner: `${"a".repeat(32)}\n` }),
+    json({ ...good, digest: "b".repeat(63) }),
+    json({ ...good, digest: ["b".repeat(64)] }),
+    json({ ...good, existing: "false" }),
+    json({ ...good, existing: 0 }),
+    json({ ...good, existing: null }),
+    json({ ...good, canary: 1 }),
+    json([good]),
+    json(null),
+    json("canary"),
+    json(good, { status: 201 }),
+    json(good, { status: 202 }),
+    json(good, { status: 500 }),
+    () => new Response(JSON.stringify(good), { headers: { "content-type": "text/plain" } }),
+    () => new Response("canary{", { headers: { "content-type": "application/json" } }),
+    () => new Response(null, { status: 307, headers: { location: "http://canary.test" } }),
+  ]) {
+    const world = await quiet();
+    world.preflight = preflight;
+    const response = await begin(world, KEY);
+    assert.doesNotMatch(await response.clone().text(), /canary/);
+    assert.equal(response.headers.get("x-no-capacity"), null);
+    await refused(response, 502);
+    assert.deepEqual([runs(world), slots(world), lookAt(world)], [[], 0, null]);
+  }
+  const world = await quiet();
+  world.preflight = () => {
+    throw new Error("the connection broke");
+  };
+  await refused(await begin(world, KEY), 503);
+  assert.deepEqual([runs(world), slots(world)], [[], 0]);
+});
+
+test("a start whose answer was lost is found again, also the next day, and never paid for twice", async () => {
+  const world = saves(await quiet());
+  const { reply } = world;
+  world.reply = (request) => {
+    reply(request);
+    throw new Error("the answer was lost");
+  };
+  const lost = await begin(world, KEY);
+  assert.equal(lost.headers.get("x-no-capacity"), null);
+  await refused(lost, 503);
+  world.reply = reply;
+  for (const time of [START + 40_000, Date.parse("2026-12-29T00:00:01Z")]) {
+    if (time > START + 40_000) await rest(world);
+    mock.timers.setTime(time);
+    world.api.lose();
+    await world.prepare();
+    const spent = structuredClone(world.api.data.get("capacity").periods.map((period) => period.spent));
+    const again = await begin(world, KEY);
+    assert.deepEqual([again.status, (await again.json()).id], [200, RUN]);
+    assert.deepEqual(world.api.data.get("capacity").periods.map((period) => period.spent), spent);
+    assert.equal(world.api.data.get("looking").owed, undefined, "200 gives no right to wake the API");
+  }
+  assert.deepEqual(reservations(world), ["new", "prior", "prior"]);
+  assert.deepEqual([world.started.size, slots(world)], [1, 1]);
+});
+
+test("a start that may have been lost before it was saved stays unclear, and begins nothing new", async () => {
+  const world = saves(await quiet());
+  const { reply } = world;
+  world.reply = () => {
+    throw new Error("the connection broke");
+  };
+  await refused(await begin(world, KEY), 503);
+  world.reply = reply;
+  for (const lose of [false, true]) {
+    if (lose) world.api.lose(), await world.prepare();
+    const again = await begin(world, KEY);
+    assert.equal(again.headers.get("x-no-capacity"), null);
+    await refused(again, 503);
+  }
+  assert.deepEqual([reservations(world), world.started.size, slots(world)], [["new", "prior", "prior"], 0, 1]);
+
+  // The same key for something else. The API knows no such run, but the slot does.
+  await refused(await begin(world, KEY, '{"a":1}'), 409);
+  assert.equal(runs(world).length, 3);
+  // A new intent is a new start.
+  assert.equal((await begin(world, crypto.randomUUID())).status, 202);
+  assert.deepEqual([world.started.size, slots(world)], [1, 2]);
+});
+
+// It stops while its time is asked for, after every other check.
+function stopsLate(world, nth = 1) {
+  const { transactionSync } = world.api.storage;
+  world.api.storage.transactionSync = (work) => {
+    if (--nth === 0) world.api.container.running = false;
+    return transactionSync(work);
+  };
+}
+
+test("an old start that finds no time or no API is unclear, not a lack of capacity", async () => {
+  const breaks = {
+    "the API stops": (world) => (world.api.container.running = false),
+    "the API stops at the last moment": (world) => stopsLate(world, 2),
+    "its time is no longer allowed": (world) => (world.periods = () => []),
+  };
+  for (const [why, spoil] of Object.entries(breaks)) {
+    const world = saves(await quiet());
+    await begin(world, KEY);
+    world.started.clear();
+    const { preflight } = world;
+    world.preflight = async function (request) {
+      const answer = await preflight.call(this, request);
+      spoil(world);
+      return answer;
+    };
+    const again = await begin(world, KEY);
+    assert.equal(again.headers.get("x-no-capacity"), null, why);
+    await refused(again, 503);
+    assert.equal(runs(world).length, 1, why);
+    // A new one that was not sent on is sure.
+    if (why === "the API stops") {
+      world.api.container.running = true;
+      await noCapacity(await begin(world, crypto.randomUUID()));
+      assert.equal(runs(world).length, 1);
+    }
+  }
+});
+
+test("a 202 for a start that only may find a run gives no right to wake the API", async () => {
+  const world = await quiet();
+  world.started.set(KEY, RUN);
+  assert.equal((await begin(world, KEY)).status, 202); // which the API should not say
+  assert.deepEqual([reservations(world), slots(world)], [["prior"], 0]);
+  assert.equal(world.api.data.get("looking").owed, undefined);
+});
+
+test("clicks that come together make one start, and 2 for a member and 20 for all are exact", async () => {
+  const world = saves(await quiet());
+  const same = await Promise.all(Array.from({ length: 5 }, () => begin(world, KEY)));
+  assert.equal(same.filter(({ status }) => status === 202).length, 1);
+  assert.deepEqual(same.map(({ status }) => status).filter((status) => ![200, 202, 503].includes(status)), []);
+  assert.deepEqual([reservations(world).filter((one) => one === "new").length, slots(world)], [1, 1]);
+
+  const mine = await Promise.all(Array.from({ length: 5 }, () => begin(world, crypto.randomUUID())));
+  assert.deepEqual(mine.map(({ status }) => status).sort(), [202, 429, 429, 429, 429]);
+  let member = 0;
+  const { preflight } = world;
+  world.preflight = async (request) => {
+    const answer = await (await preflight.call(world, request)).json();
+    return Response.json({ ...answer, owner: String((member += 1)).padStart(32, "0") });
+  };
+  const all = await Promise.all(Array.from({ length: 25 }, () => begin(world, crypto.randomUUID())));
+  assert.deepEqual([all.filter(({ status }) => status === 202).length, slots(world)], [18, 20]);
+  assert.equal(all.filter(({ status }) => status === 429).length, 7);
+});
+
+test("a deleted member starts nothing, and no address leads to forgetting one", async () => {
+  const world = saves(await quiet());
+  assert.equal((await begin(world, KEY)).status, 202);
+  const api = await world.api.object();
+  for (const wrong of ["user_a", KEY, "", undefined, "A".repeat(32)]) await assert.rejects(api.forget(wrong));
+  await api.forget(world.owner);
+  world.api.lose();
+  await world.prepare();
+  world.started.clear();
+  for (const key of [KEY, crypto.randomUUID()]) await refused(await begin(world, key), 403);
+  assert.deepEqual([runs(world).length, slots(world)], [1, 1]);
+  assert.doesNotMatch(JSON.stringify([...world.api.data]), new RegExp(`${world.owner}|${KEY}`));
+  for (const path of ["/api/forget", "/forget", `/api/members/${world.owner}`]) {
+    for (const method of ["GET", "POST", "DELETE"]) {
+      await refused(await world.fetch(call(path, { method, body: undefined })), 404);
+    }
+  }
+});
+
+// --- The time that is paid for
+
+const at = (minutes) => mock.timers.setTime(START + minutes * MINUTE);
+const spent = (world) => {
+  const all = world.api.data.get("capacity")?.periods.map((period) => period.spent) ?? [];
+  const sum = (name) => all.reduce((n, { price, other }) => n + price[name] + other[name], 0) / MINUTE;
+  return [sum("api"), sum("reader")];
+};
+const bigger = (change) => () => approvals({ revision: 2, ...change });
+const NOTHING_LEFT = { used: { gib: 0, vcpu: 1800, gb: 0, cost: 0 }, meteredAt: START };
+const events = (place) => place.events.filter((event) => !event.startsWith("stay"));
+/** Lets everything that is planned happen, with the containers asleep once no run is left. */
+async function rest(world) {
+  while (lookAt(world) !== null) await nextLook(world);
+  world.api.container.running = world.reader.container.running = false;
+  for (const place of [world.reader, world.api]) {
+    while (place.alarmAt !== null) {
+      mock.timers.setTime(Math.max(Date.now(), place.alarmAt));
+      await place.ring();
+    }
+  }
+}
+
+test("without an approval, a fresh metering or room, no path starts, probes or plans anything", async () => {
+  const none = {
+    "nothing approved": () => [],
+    "no limits": bigger({ limits: { gib: 0, vcpu: 0, gb: 0, cost: 0 } }),
+    "no price share or room": bigger({ price: { api: 0, reader: 0 }, ...NOTHING_LEFT }),
+    "old metering": bigger({ meteredAt: START - 25 * 60 * MINUTE }),
+    "a missing counter": bigger({ used: { gib: 0, vcpu: 0, gb: 0 } }),
+    "a wrong price": bigger({ rates: { gib: 1, vcpu: 1, gb: 1 } }),
+    "a gap": () => approvals().slice(1),
+  };
+  for (const [why, periods] of Object.entries(none)) {
+    const world = offline();
+    world.periods = periods;
+    world.api.data.set("looking", { ...OWED });
+    world.api.alarmAt = START - 1;
+    await assert.rejects(world.prepare(), why);
+    await assert.rejects(world.scheduled(), why);
+    await noCapacity(await world.fetch(call("/api/sizes")));
+    assert.equal((await world.gateway(scrape())).status, 403);
+    await world.api.ring();
+    for (const place of [world.api, world.reader]) {
+      assert.deepEqual([place.events, place.sent, place.execs, place.inspections], [[], [], [], 0], why);
+    }
+    assert.deepEqual(spent(world), spent(world).map(() => 0), why);
+    assert.equal(world.api.data.get("looking").failures, 1); // the run is not forgotten
+  }
+});
+
+test("without a list of approvals, as in index.js, an open gate still starts nothing", async () => {
+  const world = offline();
+  const { Api } = create(DurableObject, WorkerEntrypoint, { open: true });
+  world.api.Class = Api;
+  await assert.rejects(world.prepare());
+  await assert.rejects(world.scheduled());
+  assert.deepEqual([world.api.events, world.api.sent, world.api.alarmAt], [[], [], null]);
+  const lines = said.mock.calls.map((c) => c.arguments[0]);
+  assert.deepEqual(lines, ["no time for other work: no_approval", "no time for price work: no_approval"]);
+});
+
+test("the price job has 16 and 15 minutes, both set aside before it starts, and each ends on time", async () => {
+  const limits = mock.method(AbortSignal, "timeout");
+  const world = offline();
+  const { API } = world;
+  world.API = async function (request, place) {
+    assert.deepEqual(spent(world), [16, 15]); // already at the first question
+    return API.call(this, request, place);
+  };
+  (await world.api.object()).ctx.container.exec = async (command, { env, signal }) => {
+    assert.ok(signal);
+    assert.equal(env.FIRECRAWL_LOCAL_URL, "http://reader.internal/prices");
+    assert.equal((await world.gateway(price())).status, 200);
+    return { exitCode: Promise.resolve(0) };
+  };
+  await world.scheduled();
+  const most = Math.max(...limits.mock.calls.map((c) => c.arguments[0]));
+  limits.mock.restore();
+  assert.equal(most, 14 * MINUTE);
+  assert.deepEqual([lease(world).until, lease(world, "reader").until], [START + 16 * MINUTE, START + 15 * MINUTE]);
+  assert.equal(world.reader.alarmAt, START + 14 * MINUTE);
+  assert.deepEqual([(await world.gateway(price())).status, spent(world)], [403, [16, 15]], "the job is over");
+
+  // Both hang on. The looks end, and then each is stopped a minute before its time is over.
+  while (lookAt(world) !== null) await nextLook(world);
+  at(14);
+  await world.reader.ring();
+  assert.deepEqual([world.reader.container.running, events(world.reader).at(-1)], [false, "destroy"]);
+  await world.api.ring();
+  assert.equal(world.api.container.running, true);
+  at(15);
+  await world.api.ring();
+  assert.deepEqual([world.api.container.running, world.api.alarmAt, world.reader.alarmAt], [false, null, null]);
+  assert.deepEqual([lease(world).open, lease(world, "reader").open], [false, false]);
+  assert.deepEqual(spent(world), [16, 15]);
+});
+const price = () => new Request("http://reader.internal/prices/v2/scrape", scrape());
+
+test("cron, our own starts and calls that come together share one start and one stretch of time", async () => {
+  const world = offline();
+  await Promise.all([world.scheduled(), world.prepare(), world.scheduled(), world.prepare()]);
+  assert.equal(world.api.starts.length, 1);
+  assert.equal(world.api.execs.length, 1, "one price job");
+  assert.deepEqual(spent(world), [16, 15]);
+  await Promise.all(Array.from({ length: 9 }, () => world.fetch(call("/api/sizes"))));
+  assert.deepEqual(spent(world), [16, 15]);
+});
+
+test("a look that is refused does not take away the time of a price job that starts", async () => {
+  const share = 31 * 31;
+  const world = offline();
+  world.periods = bigger({ limits: { gib: 3600, vcpu: share, gb: 12_000, cost: 30_000_000 } }); // prices only
+  world.api.data.set("looking", { ...OWED });
+  world.api.alarmAt = START - 1;
+  await Promise.all([world.scheduled(), world.api.ring()]);
+  assert.deepEqual([world.api.starts.length, world.api.execs.length, spent(world)], [1, 1, [16, 15]]);
+});
+
+for (const days of [30, 31]) {
+  test(`${days} days with a price job and a view each, and 4 long runs, cost exactly what was planned`, async () => {
+    const first = Date.UTC(2026, days === 31 ? 11 : 10, 1);
+    const world = offline();
+    const DAY = 24 * 60 * MINUTE;
+    world.periods = () => [
+      ...approvals({ from: first, to: first + days * DAY, price: { api: days * 16, reader: days * 15 } }).slice(0, 1),
+    ];
+    const run = async () => {
+      await world.prepare();
+      return begin(world, crypto.randomUUID());
+    };
+    for (let day = 0; day < days; day++) {
+      mock.timers.setTime(first + day * DAY + 10 * 60 * MINUTE);
+      await world.scheduled();
+      await rest(world);
+      mock.timers.setTime(first + day * DAY + 14 * 60 * MINUTE);
+      await world.prepare(); // somebody looks at a report
+      assert.equal((await world.fetch(call("/api/reports/demo"))).status, 200);
+      await rest(world);
+      if (day % 7 === 0 && day < 28) {
+        mock.timers.setTime(first + day * DAY + 16 * 60 * MINUTE);
+        assert.equal((await run()).status, 202);
+        await rest(world);
+      }
+    }
+    const [api, reader] = spent(world);
+    assert.deepEqual([api, reader], days === 30 ? [972, 698] : [996, 713]);
+    assert.deepEqual([api + 3 * reader, api + reader, 4 * api + 8 * reader], days === 30 ? [3066, 1670, 9472] : [3135, 1709, 9688]);
+
+    // One more would need 1,834 minutes of processor time or, in the short month, 1,795.
+    if (days === 30) return;
+    mock.timers.setTime(first + (days - 1) * DAY + 18 * 60 * MINUTE);
+    const before = [slots(world), runs(world).length, world.reader.starts.length];
+    await noCapacity(await run());
+    assert.deepEqual([slots(world), runs(world).length, world.reader.starts.length], before);
+    assert.equal(lease(world, "reader").open, false);
+    assert.ok(said.mock.calls.some((c) => c.arguments[0] === "no time for other work: over_limit vcpu"));
+    await rest(world);
+    const [last] = spent(world);
+    assert.equal(last, 1004, "only the view that woke it");
+  });
+}
+
+test("a member who goes on looking keeps the API awake, and nobody else does", async () => {
+  for (const [sub, status, ends] of [[PEOPLE.A, 200, false], [PEOPLE.stranger, 403, true]]) {
+    const world = await quiet();
+    world.reply = rules;
+    for (let seconds = 40; seconds < 600; seconds += 10) {
+      mock.timers.setTime(START + seconds * 1000);
+      if (world.api.alarmAt <= Date.now()) await world.api.ring();
+      const response = await ask(world, sub, ["GET", "/api/categories"]);
+      assert.equal(response.status, ends && seconds >= 420 ? 503 : status);
+    }
+    assert.equal(world.api.container.running, !ends);
+    assert.deepEqual(events(world.api), ends ? ["start", "destroy"] : ["start"]);
+    if (ends) assert.deepEqual(spent(world), [8, 0]);
+  }
+});
+
+test("when no more is allowed, what was paid for is used up, and then it stops and stays off", async () => {
+  const world = saves(await quiet());
+  await world.fetch(post("/api/runs"));
+  world.unfinished = [RUN];
+  world.periods = bigger(NOTHING_LEFT);
+  await nextLook(world); // which no longer allows it at all
+  // The run's own time was already over the new limit, so it stops at once.
+  assert.deepEqual([world.api.container.running, lease(world).open], [false, false]);
+  while (lookAt(world) !== null) await nextLook(world);
+  assert.equal(world.api.starts.length, 1, "it is never started again");
+
+  // Here the time that is left is still allowed, but not a minute more.
+  const other = await quiet();
+  other.unfinished = [RUN];
+  other.api.data.set("looking", { ...OWED, at: START + 40_000 });
+  other.api.alarmAt = START + 40_000;
+  const { price: share } = approvals()[0];
+  other.periods = bigger({ limits: { gib: 3600, vcpu: share.api + share.reader + 8, gb: 12_000, cost: 30_000_000 } });
+  while (other.api.container.running) {
+    assert.ok(Date.now() < START + 7 * MINUTE);
+    mock.timers.setTime(other.api.alarmAt);
+    await other.api.ring();
+    if (other.api.container.running) assert.equal(other.api.data.get("looking").failures, 0);
+  }
+  assert.equal(Date.now(), START + 7 * MINUTE);
+  assert.ok(other.api.data.get("looking").owed, "the run is not forgotten");
+  assert.deepEqual([spent(other), events(other.api)], [[8, 0], ["start", "destroy"]]);
+  await nextLook(other);
+  assert.equal(other.api.starts.length, 1);
+  other.periods = bigger({ revision: 3 });
+  await nextLook(other); // and with new room it goes on
+  assert.equal(other.api.starts.length, 2);
+  assert.equal(lease(other, "reader").open, true, "a run that goes on needs both");
+});
+
+test("time that both uses share must be allowed for each when it is used, also on a new object", async () => {
+  for (const lose of [false, true]) {
+    // The price job made the time. Then only its own share is left.
+    const world = offline();
+    let job;
+    (await world.api.object()).ctx.container.exec = () => ({ exitCode: new Promise((done) => (job = done)) });
+    const working = world.scheduled();
+    while (!job) await new Promise(setImmediate);
+    assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
+    assert.equal((await world.gateway(scrape())).status, 200);
+    const share = { api: 31 * 16, reader: 31 * 15 };
+    world.periods = bigger({ limits: { gib: 3600, vcpu: share.api + share.reader - 1, gb: 12_000, cost: 30_000_000 } });
+    if (lose) world.reader.lose();
+    let before = [structuredClone(world.api.data.get("capacity").leases), spent(world), atWork(world.api), world.reader.sent.length];
+    await noCapacity(await world.fetch(call("/api/sizes")));
+    await noCapacity(await begin(world, KEY));
+    assert.equal((await world.gateway(scrape())).status, 503);
+    assert.deepEqual([world.api.data.get("capacity").leases, spent(world), atWork(world.api), world.reader.sent.length], before);
+    assert.equal((await world.gateway(price())).status, 200, "the job itself goes on");
+
+    // The other way round: a run goes on, and the job's own share is taken away.
+    world.periods = bigger({ revision: 3 });
+    assert.equal((await begin(world, KEY)).status, 202);
+    world.periods = bigger({ revision: 4, price: { api: 0, reader: 0 } });
+    before = [structuredClone(world.api.data.get("capacity").leases), spent(world), world.reader.sent.length];
+    assert.equal((await world.gateway(price())).status, 503);
+    assert.deepEqual([world.api.data.get("capacity").leases, spent(world), world.reader.sent.length], before);
+    assert.equal((await world.gateway(scrape())).status, 200);
+    job(0);
+    await working;
+    if (lose) world.api.lose();
+    const execs = world.api.execs.length;
+    await assert.rejects(world.scheduled());
+    assert.deepEqual([world.api.data.get("capacity").leases, spent(world), world.api.execs.length], [...before.slice(0, 2), execs]);
+    assert.equal((await world.gateway(price())).status, 403, "a new object knows of no job");
+  }
+});
+
+test("a container that runs on when the metering gets old is stopped at the next alarm", async () => {
+  const world = await quiet();
+  await world.fetch(post("/api/runs"));
+  world.unfinished = [RUN];
+  world.periods = bigger({ meteredAt: START - 24 * 60 * MINUTE + 50_000 });
+  world.api.data.get("capacity").periods.forEach((period) => (period.meteredAt = 0));
+  await nextLook(world);
+  assert.deepEqual([world.api.container.running, lease(world).open], [false, false]);
+});
+
+test("one that cannot be stopped closes both, is tried again, and is paid for before anything starts", async () => {
+  for (const name of ["API", "READER"]) {
+    at(0);
+    const world = offline();
+    await world.scheduled();
+    (await world.api.object()).pricing = Promise.resolve();
+    assert.equal((await world.gateway(price())).status, 200);
+    while (lookAt(world) !== null) await nextLook(world);
+    world.destroyFails = name;
+    let tries = 0;
+    for (; Date.now() < START + 20 * MINUTE; tries++) {
+      mock.timers.setTime(world.api.alarmAt);
+      if (world.reader.alarmAt !== null && world.reader.alarmAt <= Date.now()) await world.reader.ring();
+      world.api.lose();
+      await world.api.ring();
+      assert.ok(world.api.alarmAt > Date.now() && world.api.alarmAt <= START + 15 * MINUTE + tries * 30_000);
+    }
+    assert.ok(tries >= 10);
+    const place = world[name.toLowerCase()];
+    assert.equal(place.container.running, true);
+    const sent = world.reader.sent.length + world.api.sent.length;
+    await assert.rejects(world.prepare());
+    await assert.rejects(world.scheduled());
+    await noCapacity(await world.fetch(call("/api/sizes")));
+    assert.equal(world.reader.sent.length + world.api.sent.length, sent);
+
+    world.destroyFails = false;
+    if (world.reader.alarmAt !== null) {
+      mock.timers.setTime(world.reader.alarmAt);
+      await world.reader.ring();
+    }
+    mock.timers.setTime(Math.max(Date.now(), world.api.alarmAt));
+    await world.api.ring();
+    assert.deepEqual([lease(world, name.toLowerCase()).open, world.api.alarmAt], [false, null]);
+    const late = (Date.now() - START) / MINUTE;
+    await world.prepare();
+    assert.deepEqual(spent(world), name === "API" ? [late + 8, 15] : [16 + 8, late]);
+  }
+});
+
+test("a crash around setting time aside starts nothing, and the next try goes on", async () => {
+  for (const [why, spoil] of Object.entries({
+    "nothing was stored": (place) => (place.storage.transactionSync = () => { throw new Error("crash"); }),
+    "it was stored but its answer lost": (place) => {
+      const { transactionSync } = place.storage;
+      place.storage.transactionSync = (work) => {
+        transactionSync(work);
+        throw new Error("crash");
+      };
+    },
+    "no alarm was set": (place) => (place.storage.setAlarm = async () => { throw new Error("crash"); }),
+  })) {
+    const world = offline();
+    const saved = { ...world.api.storage };
+    spoil(world.api);
+    await assert.rejects(world.prepare(), why);
+    assert.deepEqual([world.api.events, world.api.sent, world.api.alarmAt], [[], [], null], why);
+    Object.assign(world.api.storage, saved);
+    world.api.lose();
+    // Much later, so that what was set aside is over. No container ran.
+    at(why === "nothing was stored" ? 0 : 30);
+    await world.prepare();
+    assert.equal(world.api.starts.length, 1, why);
+    lookAt(world);
+  }
+});
+
+test("an old alarm, an old stop and a second wake do not touch time that was renewed", async () => {
+  const world = await quiet();
+  assert.equal((await world.gateway(scrape())).status, 200);
+  const old = lease(world, "reader").epoch;
+  await world.fetch(post("/api/runs")); // which sets more aside
+  world.reader.alarmAt = null;
+  assert.equal(await world.env.READER.getByName("one").halt(old - 1), false);
+  assert.equal((await world.gateway(scrape())).status, 200);
+  assert.equal(world.reader.alarmAt, START + 30_000 + 61 * MINUTE);
+  assert.equal(await world.env.READER.getByName("one").halt(old), false);
+  at(8);
+  await world.reader.ring({ late: true });
+  world.reader.lose();
+  await world.reader.ring({ late: true });
+  await world.api.ring({ late: true });
+  assert.deepEqual([world.api.container.running, world.reader.container.running], [true, true]);
+  assert.equal(world.reader.alarmAt, START + 30_000 + 61 * MINUTE);
+
+  // The API sleeps. Nobody needs the reader then, and what comes next uses the time that is left.
+  world.unfinished = [];
+  while (lookAt(world) !== null) await nextLook(world);
+  world.api.container.running = false;
+  await world.api.ring({ late: true });
+  assert.deepEqual([world.reader.container.running, world.api.alarmAt, world.reader.alarmAt], [false, null, null]);
+  const before = spent(world);
+  await world.prepare();
+  assert.equal((await world.gateway(scrape())).status, 200);
+  assert.deepEqual([spent(world), world.api.starts.length, world.reader.starts.length], [before, 2, 2]);
+});
+
+test("a reader stops by its own alarm when the API's object cannot reach it, and only then", async () => {
+  const world = await quiet();
+  await world.gateway(scrape());
+  const { alarmAt } = world.reader;
+  assert.equal(alarmAt, lease(world, "reader").until - MINUTE);
+  await world.reader.ring({ late: true });
+  assert.deepEqual([world.reader.container.running, world.reader.alarmAt], [true, alarmAt]);
+  mock.timers.setTime(alarmAt);
+  world.reader.lose();
+  world.destroyFails = true;
+  await world.reader.ring();
+  assert.equal(world.reader.alarmAt, alarmAt + 30_000, "it goes on trying");
+  world.destroyFails = false;
+  mock.timers.setTime(world.reader.alarmAt);
+  await world.reader.ring();
+  assert.deepEqual([world.reader.container.running, world.reader.alarmAt], [false, null]);
+  await world.reader.ring({ late: true });
+  assert.equal(events(world.reader).filter((event) => event === "destroy").length, 2);
+});
+
+test("a closed gate still stops what runs when its time is over, and starts nothing", async () => {
+  const world = await quiet();
+  await world.fetch(post("/api/runs"));
+  const { Api } = create(DurableObject, WorkerEntrypoint, { open: false, periods: () => approvals() });
+  world.api.Class = Api;
+  world.api.lose();
+  world.unfinished = [RUN];
+  const sent = world.api.sent.length;
+  mock.timers.setTime(world.api.alarmAt);
+  await world.api.ring();
+  assert.deepEqual([world.api.container.running, world.api.sent.length], [true, sent]);
+  while (world.api.alarmAt !== null) {
+    mock.timers.setTime(world.api.alarmAt);
+    await world.api.ring();
+  }
+  assert.deepEqual([world.api.container.running, world.api.sent.length, world.api.starts.length], [false, sent, 1]);
+});
+
+test("a call after the time is over, but before the alarm, stops the API and pays for nothing", async () => {
+  const world = await quiet();
+  at(7.5);
+  await noCapacity(await world.fetch(call("/api/sizes")));
+  assert.deepEqual([world.api.container.running, spent(world), atWork(world.api).length], [false, [8, 0], 1]);
+
+  // One that cannot be stopped gets no more time either.
+  const stuck = await quiet();
+  stuck.destroyFails = true;
+  at(7.5);
+  await assert.rejects(stuck.scheduled());
+  assert.equal(await stuck.env.API.getByName("one").lend("other").then(({ status }) => status), 503);
+  assert.deepEqual([spent(stuck), stuck.api.execs], [[8, 0], []]);
+});
+
+test("a call whose API stops at the last moment is not sent", async () => {
+  const world = await quiet();
+  const sent = world.api.sent.length;
+  stopsLate(world);
+  await noCapacity(await world.fetch(call("/api/sizes")));
+  assert.equal(world.api.sent.length, sent);
+});
+
+test("an API that runs and was never paid for is stopped, not used", async () => {
+  for (const ask of [
+    (world) => world.gateway(scrape()).then(({ status }) => assert.equal(status, 403)),
+    (world) => world.prepare().then(() => assert.equal(world.api.starts.length, 1)),
+  ]) {
+    const world = offline();
+    world.api.container.running = true;
+    world.api.info = { image: world.images.api, labels: { build: "build-1" } };
+    await ask(world);
+    assert.equal(world.api.events[0], "destroy");
+    assert.deepEqual(spent(world), world.api.starts.length ? [8, 0] : [0, 0]);
+  }
+});
+
+test("a price job on an API that runs already moves the alarm, and ends if it is no longer allowed", async () => {
+  const world = await quiet();
+  await world.scheduled();
+  assert.equal(lookAt(world), null); // which checks the alarm
+  assert.equal(world.api.alarmAt, START + 14.5 * MINUTE);
+
+  at(0);
+  const other = offline();
+  const { API } = other;
+  other.API = async function (request, place) {
+    other.periods = bigger({ price: { api: 0, reader: 0 } }); // while it starts
+    return API.call(this, request, place);
+  };
+  await assert.rejects(other.scheduled());
+  assert.deepEqual([other.api.starts.length, other.api.execs], [1, []]);
+});
+
+test("what starts late, or never answers, ends when its time does", async () => {
+  const slow = offline();
+  slow.api.container.interceptOutboundHttp = async () => at(9);
+  await assert.rejects(slow.prepare());
+  assert.deepEqual([slow.api.starts, slow.api.sent], [[], []]);
+
+  at(0);
+  const silent = offline();
+  silent.API = async () => {
+    throw new Error("connection refused");
+  };
+  globalThis.scheduler = { wait: async () => mock.timers.tick(10_000) };
+  await assert.rejects(silent.prepare());
+  assert.equal(Date.now(), START + 7 * MINUTE);
+  assert.equal(silent.api.inspections, 42);
+
+  // A page near the end of the price job. Nothing it needs is allowed to take longer than is left.
+  at(0);
+  globalThis.scheduler = { wait: async () => {} };
+  const world = offline();
+  (await world.api.object()).ctx.container.exec = async () => {
+    at(14 - 1 / 6);
+    const limits = mock.method(AbortSignal, "timeout");
+    assert.equal((await world.gateway(price())).status, 200);
+    const all = limits.mock.calls.map((c) => c.arguments[0]);
+    limits.mock.restore();
+    assert.deepEqual(all, [2000, 10_000, 10_000]);
+    return { exitCode: Promise.resolve(0) };
+  };
+  await world.scheduled();
+  assert.deepEqual(world.reader.events, ["start", "stay 10000", "stay 10000", "exec"]);
 });

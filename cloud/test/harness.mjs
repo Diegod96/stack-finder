@@ -1,7 +1,7 @@
 // Runs the real Worker code in this process, with stand-ins for what Cloudflare provides.
 // No network, account or Docker. This is the only place that opens the gate, and it is not deployed.
 import { createServer } from "node:http";
-import { generateKeyPairSync, sign, timingSafeEqual } from "node:crypto";
+import { createHash, generateKeyPairSync, sign, timingSafeEqual } from "node:crypto";
 import { scheduler as nodeScheduler } from "node:timers/promises";
 import { create } from "../src/worker.js";
 
@@ -66,10 +66,31 @@ class Place {
   constructor(world, name, Class) {
     Object.assign(this, { world, name, Class });
     const place = this;
+    // On Cloudflare both ways of asking see the same things too.
+    const kv = {
+      get: (key) => structuredClone(place.data.get(key)),
+      put: (key, value) => void place.data.set(key, structuredClone(value)),
+      delete: (key) => place.data.delete(key),
+      list: ({ prefix = "" } = {}) =>
+        [...place.data].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1)),
+    };
     this.storage = {
-      get: async (key) => structuredClone(place.data.get(key)),
-      put: async (key, value) => void place.data.set(key, structuredClone(value)),
-      delete: async (key) => place.data.delete(key),
+      kv,
+      // All of it or nothing, and nobody else in between.
+      transactionSync(work) {
+        const before = new Map(place.data);
+        try {
+          return work();
+        } catch (error) {
+          place.data.clear();
+          for (const [key, value] of before) place.data.set(key, value);
+          throw error;
+        }
+      },
+      get: async (key) => kv.get(key),
+      put: async (key, value) => kv.put(key, value),
+      delete: async (key) => kv.delete(key),
+      getAlarm: async () => place.alarmAt,
       setAlarm: async (at) => void (place.alarmAt = at),
       deleteAlarm: async () => void (place.alarmAt = null),
     };
@@ -89,7 +110,7 @@ class Place {
       },
       async destroy() {
         place.events.push("destroy");
-        if (world.destroyFails) throw new Error("could not stop it");
+        if ([true, name].includes(world.destroyFails)) throw new Error("could not stop it");
         this.running = false;
       },
       async setInactivityTimeout(ms) {
@@ -138,9 +159,35 @@ class Place {
       if (this.alarmAt === null || this.alarmAt > Date.now()) return false;
       this.alarmAt = null;
     }
+    const seen = this.data.get("capacity")?.seen;
     await (await this.object()).alarm();
+    // The cross-layer tests move the clock for this one call and then put it back. A clock that does
+    // that is refused, rightly, so there the time of this call is forgotten.
+    const book = this.data.get("capacity");
+    if (this.world.clockGoesBack && book && seen) this.data.set("capacity", { ...book, seen });
     return true;
   }
+}
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+// Made-up approvals, for this month and the next, with room for a month of prices. Not real ones: there
+// are none, and index.js passes none.
+export function approvals(change = {}) {
+  const now = new Date();
+  const start = (months) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + months);
+  return [0, 1].map((month) => ({
+    from: start(month),
+    to: start(month + 1),
+    revision: 1,
+    limits: { gib: 3600, vcpu: 1800, gb: 12_000, cost: 30_000_000 },
+    price: { api: 31 * 16, reader: 31 * 15 },
+    rates: { gib: 1500, vcpu: 12_000, gb: 42 },
+    meteredAt: Math.floor(Date.now() / DAY) * DAY,
+    used: { gib: 0, vcpu: 0, gb: 0, cost: 0 },
+    others: { gib: 0, vcpu: 0, gb: 0, cost: 0 },
+    ...change,
+  }));
 }
 
 // `API` and `READER` answer for the two processes. Give `apiUrl` to use a real local API instead.
@@ -152,6 +199,10 @@ export function offline({ env = {}, open = true, apiUrl } = {}) {
     ownership: 1,
     unfinished: [],
     exitCode: 0,
+    clockGoesBack: Boolean(apiUrl),
+    periods: () => approvals(),
+    owner: "a".repeat(32),
+    started: new Map(), // the runs the API has saved, by their key
     async API(request) {
       const { pathname, search } = new URL(request.url);
       if (apiUrl) {
@@ -166,7 +217,13 @@ export function offline({ env = {}, open = true, apiUrl } = {}) {
         return Response.json({ build: this.build, ownership: this.ownership });
       }
       if (pathname === "/api/unfinished-runs") return Response.json(this.unfinished);
+      if (pathname === "/api/run-preflight") return this.preflight(request);
       return this.reply(request);
+    },
+    async preflight(request) {
+      const digest = createHash("sha256").update(Buffer.from(await request.arrayBuffer())).digest("hex");
+      const existing = this.started.has(request.headers.get("idempotency-key"));
+      return Response.json({ owner: this.owner, digest, existing });
     },
     reply: ({ url }) => Response.json({ ok: true }, { status: url.endsWith("/api/runs") ? 202 : 200 }),
     async READER(request) {
@@ -174,7 +231,7 @@ export function offline({ env = {}, open = true, apiUrl } = {}) {
       return Response.json(pathname === "/health" ? { status: "ok" } : { markdown: "a page" });
     },
   };
-  const made = create(DurableObject, WorkerEntrypoint, { open });
+  const made = create(DurableObject, WorkerEntrypoint, { open, periods: () => world.periods() });
   for (const [name, Class] of [["API", made.Api], ["READER", made.Reader]]) {
     const place = new Place(world, name, Class);
     world[name.toLowerCase()] = place;
@@ -182,13 +239,14 @@ export function offline({ env = {}, open = true, apiUrl } = {}) {
     world.env[name] = {
       getByName(id) {
         if (id !== "one") throw new Error(`no object is called ${id}`);
-        return { fetch: call("fetch"), updatePrices: call("updatePrices"), isVerified: call("isVerified") };
+        const names = ["fetch", "updatePrices", "lend", "halt"];
+        return Object.fromEntries(names.map((name) => [name, call(name)]));
       },
     };
   }
   // Starts the API and has it prove its build. A call to `fetch` never does, so do this first, and
   // again after `api.lose()` or when its container stopped.
-  world.prepare = async () => (await world.api.object()).ready();
+  world.prepare = async () => (await world.api.object()).wake("other", { api: 8 * MINUTE }, 4 * MINUTE);
   world.fetch = (request) => made.handlers.fetch(request, world.env);
   world.scheduled = () => made.handlers.scheduled({}, world.env);
   world.gateway = (request) => new made.ReaderGateway({}, world.env).fetch(request);
