@@ -475,7 +475,8 @@ async def test_a_sign_in_that_ends_during_a_look_at_the_members(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`last` is which look. The first lets them in, and the last is just before the answer."""
-    run = await finished(db, (await start(db, request(), db_url=db_url)).id)
+    report_id = await a_report(db, db_url) if what in ("read", "decide") else "none"
+    await save_project(db, request().project)
     before, did, looks = await written(db), await saved(db), 0
     loaded = 0
 
@@ -511,9 +512,9 @@ async def test_a_sign_in_that_ends_during_a_look_at_the_members(
     if what == "import":
         monkeypatch.setattr("stack_finder.app.as_member", only_the_second(app_module.as_member))
     how_sent, url, sent = {
-        "read": ("GET", f"/api/reports/{run.id}", None),
+        "read": ("GET", f"/api/reports/{report_id}", None),
         "sample": ("GET", "/api/reports/sample", None),
-        "decide": ("POST", "/api/decide", {"report_id": run.id, "size": SIZE}),
+        "decide": ("POST", "/api/decide", {"report_id": report_id, "size": SIZE}),
         "import": ("POST", "/api/projects", DESCRIPTION),
         "start": ("POST", "/api/runs", body(request())),
     }[what]
@@ -529,6 +530,10 @@ async def test_a_sign_in_that_ends_during_a_look_at_the_members(
     without = await db.execute("select from runs where session_id is null")
     assert without.rowcount == (late and what == "start")
     assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("run ")]
+
+
+async def a_report(db: Conn, db_url: str) -> str:
+    return (await finished(db, (await start(db, request(), db_url=db_url)).id)).id
 
 
 def only_the_second(real: Any) -> Any:
@@ -563,7 +568,9 @@ async def test_a_refusal_about_what_is_theirs_is_also_only_for_members(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Access ends while the thing is read that the refusal is about."""
-    run = await finished(db, (await start(db, request(), db_url=db_url)).id)
+    report_id = await a_report(db, db_url) if what == "decide" else "none"
+    await save_project(db, request().project)
+    did = await saved(db)
 
     def slow(real: Callable[..., Awaitable[Any]]) -> Any:
         async def read(*args: Any) -> Any:
@@ -581,7 +588,7 @@ async def test_a_refusal_about_what_is_theirs_is_also_only_for_members(
     monkeypatch.setattr(projects, "read_project", slow(unreadable))
     other = [{"id": "canary", "level": "must", "max_usd_per_month": None}]
     how_sent, url, sent, status = {
-        "decide": ("POST", "decide", {"report_id": run.id, "size": SIZE, "needs": other}, 422),
+        "decide": ("POST", "decide", {"report_id": report_id, "size": SIZE, "needs": other}, 422),
         "start": ("POST", "runs", body(request()) | {"needs": other}, 422),
         "import": ("POST", "projects", DESCRIPTION, 422),
         "sizes": ("GET", "sizes?project_id=canary&category=database", None, 404),
@@ -589,7 +596,7 @@ async def test_a_refusal_about_what_is_theirs_is_also_only_for_members(
     async with acting_as(A) as client:
         answer = await client.request(how_sent, f"/api/{url}", json=sent)
     assert answer.status_code == (status if how == "nothing" else HOW[how]), answer.text
-    assert await saved(db) == [1, 1]
+    assert await saved(db) == did
 
 
 async def test_a_slow_last_look_is_made_again_but_not_for_ever(
