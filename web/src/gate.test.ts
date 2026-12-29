@@ -480,3 +480,34 @@ test("through Next itself, a refused address reaches nobody and a tidied one gai
   assert.match(log, /A request body was too large/);
   assert.doesNotMatch(log, /canary/);
 });
+
+test("a person who opens the site is told in words, with the very same status and headers", async () => {
+  const good = token();
+  const refusals: [string, string, object?][] = [
+    ["no cookie", ""],
+    ["two cookies", `__session=${good}; __session=${good}`],
+    ["a bad signature", `__session=${token({}, {}, pair().privateKey)}`],
+    ["over", `__session=${token({ exp: 1 })}`],
+    ["not set up", `__session=${good}`, { CLERK_JWT_KEY: "" }],
+  ];
+  for (const [why, cookie, broken] of refusals) {
+    Object.assign(process.env, settings, broken);
+    const data = proxy(ask("/", {}, cookie))!;
+    const page = proxy(ask("/?demo=1", { headers: { accept: "text/html,*/*" } }, cookie))!;
+    assert.equal(page.status, data.status, why);
+    const { "content-type": type, "content-security-policy": policy, ...rest } = Object.fromEntries(page.headers);
+    const { "content-type": json, ...same } = Object.fromEntries(data.headers);
+    assert.deepEqual(rest, same, why);
+    assert.deepEqual([type, json, policy], [
+      "text/html; charset=utf-8", "application/json", "default-src 'none'; style-src 'unsafe-inline'",
+    ], why);
+    const html = await page.text();
+    assert.match(html, data.status === 401 ? /<h1>Sign in to use Stack Finder<\/h1><p>This is a private tool\.<\/p>/ : /<h1>Stack Finder is not available right now<\/h1>/, why);
+    assert.doesNotMatch(html, /<script|<link|src=|href=|<button|user_a|sess_a/, why);
+    for (const path of ["/api", "/api/session", "/api/nothing"]) {
+      const called = proxy(ask(path, { headers: { accept: "text/html" } }, cookie))!;
+      assert.equal(called.headers.get("content-type"), "application/json", `${why} ${path}`);
+    }
+  }
+  assert.equal(seen.length, 0);
+});

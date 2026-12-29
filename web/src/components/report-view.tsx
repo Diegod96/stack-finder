@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
 import { decide, getHints, type Decision, type DecisionInputs, type Need, type Report, type Size } from "@/api";
 import { amount, changeFeedback, day, headline, LEVELS, METRICS, money, planName } from "@/facts";
 import { ABOUT } from "@/categories";
@@ -89,6 +89,28 @@ export function ReportView(props: {
   const heading = useHeading();
   const { inputs, sizes } = choices;
 
+  // The control last used stays where it is on the screen while the answer above it changes height.
+  const used = useRef<Element>(null);
+  const held = useRef<{ at: Element; top: number }[]>([]);
+  const use = (event: SyntheticEvent) => void (used.current = event.target as Element);
+  function hold() {
+    // A button can be gone after the change. Then the card that it was in stays where it was.
+    held.current = [used.current, used.current?.closest(".need, .steps > li")].flatMap((at) =>
+      at ? [{ at, top: at.getBoundingClientRect().top }] : [],
+    );
+  }
+  useLayoutEffect(() => {
+    const found = held.current.find(({ at }) => at.isConnected && at.getClientRects().length);
+    if (found) window.scrollBy(0, found.at.getBoundingClientRect().top - found.top);
+  });
+  // Once the person moves on, nothing pulls the page back.
+  useEffect(() => {
+    const drop = () => void (held.current = []);
+    const moves = ["wheel", "touchstart", "pointerdown", "keydown"];
+    moves.forEach((name) => window.addEventListener(name, drop, { capture: true, passive: true }));
+    return () => moves.forEach((name) => window.removeEventListener(name, drop, { capture: true }));
+  }, []);
+
   useEffect(
     () => () => {
       clearTimeout(drag.current?.timer);
@@ -144,6 +166,7 @@ export function ReportView(props: {
   }
 
   function commit(label: string, change: Partial<Choices>, dragKey?: string) {
+    hold();
     const next = { ...choices, ...change };
     const history = dragKey && drag.current?.key === dragKey ? past : [...past, choices];
     setChange({ label, before: decision });
@@ -194,11 +217,13 @@ export function ReportView(props: {
   }
 
   function undo() {
+    hold();
     setChange(undefined);
     send(past[past.length - 1], past.slice(0, -1));
   }
 
   function startOver() {
+    hold();
     setChange(undefined);
     send(first, []);
   }
@@ -215,7 +240,7 @@ export function ReportView(props: {
   const previous = pending && <p className="aged">Last confirmed results. Your edits are not reflected below.</p>;
 
   return (
-    <article className="stack">
+    <article className="stack" onClickCapture={use} onInputCapture={use}>
       <header className="spread intro">
         <div>
           <div className="row">
@@ -271,7 +296,7 @@ export function ReportView(props: {
       </div>
 
       <div className="stack" id="recalculate" tabIndex={-1}>
-        <div role="status" className={state === "working" || (state === "ready" && change) ? "change" : "sr"}>
+        <div role="status" className={state === "working" || (state === "ready" && change) ? "said change" : "said"}>
           {state === "working" ? "Recalculating from saved facts…" : state === "ready" && change && (
             <p><strong>{change.label}.</strong> {changeFeedback(change.before, decision, products)}</p>
           )}
