@@ -34,7 +34,7 @@ curl http://127.0.0.1:30000/api/reports/demo
 
 `make check-layers` builds the page and runs it with the Worker's code, the API and a database of its own, over real HTTP. Made-up members sign in with keys that are made for that one run. Clerk, web pages and AI are stand-ins, so it calls nobody and costs nothing. It needs `make setup` once, and is part of `make check`. `cloud/test/layers.test.mjs` is the test, and `api/tests/serve.py` says how to run that API by hand.
 
-`make preview` runs the same three layers to look at in a browser. It prints an address for a report of A and one of B, and takes lines such as `b`, `out`, `revoke` and `down` to switch person, sign out, end access or stop the API. The browser gets no sign-in and is kept on this machine.
+`make preview` runs the same three layers to look at in a browser. It prints an address for a report of A and one of B, and takes lines such as `b`, `out`, `revoke` and `down` to switch person, sign out, end access or stop the API. `wait 5` delays each check of the sign-in by five seconds. The browser gets no sign-in and is kept on this machine.
 
 ### What an error means
 

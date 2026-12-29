@@ -85,6 +85,21 @@ export function toSource(text: string): ProjectSource {
   return { kind: "description", text: clean };
 }
 
+const DOT = "•";
+/** What stands in the page for words that may not be seen yet. */
+export const dots = (text: string) => DOT.repeat([...text].length);
+
+/** The draft after one edit of its dots, by hand or pasted. `end` is where the caret is after it. */
+// ponytail: dots pasted over a selection count as the old words. Know the selection before it if that matters.
+export function edited(draft: string, value: string, end: number): string {
+  const was = [...draft];
+  const before = [...value.slice(0, end)];
+  const after = was.length - [...value.slice(end)].length;
+  const words = before.findIndex((letter) => letter !== DOT);
+  const kept = Math.min(words < 0 ? before.length : words, after);
+  return [...was.slice(0, kept), ...before.slice(kept), ...was.slice(after)].join("");
+}
+
 function withScheme(link: string): string {
   return /^https?:\/\//i.test(link) ? link : `https://${link}`;
 }
@@ -240,6 +255,9 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       if (flow.step === "start") return draft || earlier || flow.error ? "draft" : "nothing";
       return flow.step === "reading" ? "draft" : "results";
     },
+
+    /** Whether the start page would show something of theirs, if Back led there now. */
+    keeps: () => Boolean(draft || earlier || (flow.step === "running" && busy(flow))),
 
     /** For another person, or nobody. */
     forget() {

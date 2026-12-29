@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { Need, Product, Report, Run, Size, StartRequest } from "./api";
 import { checkSession, decide, getHints, getRun, guardWith, needEdits, startRun } from "./api.ts";
 import type { operations } from "./api-types";
-import { chosen, createFlow, toSource, type Flow, type FlowApi } from "./flow.ts";
+import { busy, chosen, createFlow, dots, edited, toSource, type Flow, type FlowApi } from "./flow.ts";
 import { firstToolCost, stages } from "./progress.ts";
 import { clearTab, createSession, type Checked, type Message } from "./session.ts";
 
@@ -456,7 +456,7 @@ function tab(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = [], others:
     tell: (message) => (told.push(message), others.forEach((other) => other.heard(message))),
     now: () => clock.now,
   });
-  control.subscribe(() => control.shows() === "draft" && session.tick()); // as page.tsx does
+  control.subscribe(session.tick); // as page.tsx does
   /** Time passes as in a page that is painted each second. */
   async function pass(ms: number) {
     for (const end = clock.now + ms; clock.now < end; ) {
@@ -465,13 +465,33 @@ function tab(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = [], others:
       await settle();
     }
   }
+  /** Time passes as in a page that gets no frames: only its timer looks, when page.tsx sets it. */
+  async function doze(ms: number) {
+    for (const end = clock.now + ms; ; ) {
+      const due = session.due();
+      if (due === undefined || clock.now + Math.min(due, 1000) > end) return void (clock.now = end);
+      assert.ok(due > 0, "a timer without a delay");
+      clock.now += Math.min(due, 1000);
+      session.tick();
+      await settle();
+    }
+  }
+  /** Back or Forward, as page.tsx does it. `from` is the address of a run that is on the page. */
+  function go(to: "" | "demo" | "run", from = "") {
+    const current = control.get();
+    if (to || control.keeps()) session.hide("back", true);
+    if (current.step === "running" && busy(current) && session.mark()) control.leave(from);
+    control.reset();
+    if (to === "demo") void control.openDemo();
+    if (to === "run") void control.resume("r1");
+  }
   const why = () => {
     const view = session.get();
     return view.state === "paused" ? view.why : view.state;
   };
   /** The time between two looks at a run is over, for whoever waits for it. */
   const wake = () => (naps.splice(0).forEach((done) => done()), settle());
-  return { clock, says, asked, told, storage, control, session, pass, why, good, naps, wake, sent };
+  return { clock, says, asked, told, storage, control, session, pass, doze, go, why, good, naps, wake, sent };
 }
 /** Ready to start research. */
 async function withSetup(...given: Parameters<typeof tab>) {
@@ -638,6 +658,156 @@ test("an answer or a call that comes first after sleep opens nothing and is not 
   assert.deepEqual([used.why(), used.asked], ["idle", []]);
 });
 
+test("a failure that comes first after sleep is not shown either, and nothing is tried again", async () => {
+  const failures = [new TypeError("offline"), problem(503, "Busy"), problem(502, "No answer"), problem(429, "Too often")];
+  for (const failure of failures)
+    for (const what of ["a look at a run", "a start", "a project"])
+      for (const [lasts, away, why] of [
+        [MINUTE, 29_999, "open"],
+        [MINUTE, 44_999, "open"],
+        [MINUTE, 45_000, "unchecked"],
+        [42_000, 41_999, "open"],
+        [42_000, 42_000, "unchecked"],
+        [MINUTE, 5 * MINUTE, "idle"],
+        [MINUTE, -1, "idle"],
+      ] as const) {
+        const { promise, reject } = Promise.withResolvers<never>();
+        let polls = 0;
+        const page = tab({
+          getRun: async () => (polls++ === 1 ? promise : run()),
+          ...(what === "a start" && { startRun: () => promise }),
+          ...(what === "a project" && { createProject: () => promise }),
+        });
+        page.says.push(page.good("a", lasts));
+        await page.session.open();
+        if (what === "a look at a run") {
+          void page.control.resume("r1");
+          await settle();
+          await page.wake();
+        } else {
+          void page.control.readProject("An app");
+          await settle();
+          if (what === "a start") void page.control.startRun();
+        }
+        await settle();
+        const before = page.control.get();
+        page.asked.length = 0;
+        page.clock.now += away; // nobody looks at the clock before the failure
+        const seen: Flow[] = [];
+        page.control.subscribe(() => page.why() !== "open" && what !== "a project" && seen.push(page.control.get()));
+        reject(failure);
+        await settle();
+        const about = `${what}, ${failure.message}, ${away} of ${lasts} ms`;
+        const checks = away >= 30_000 && why === "open" ? ["check"] : [];
+        assert.deepEqual([page.why(), page.asked, seen], [why, checks, []], about);
+        if (why === "open") {
+          assert.notEqual(page.control.get(), before, about); // it is said as before
+          continue;
+        }
+        if (what !== "a project") assert.equal(page.control.get(), before, about);
+        await page.pass(10_000);
+        assert.deepEqual(page.asked, [], about);
+        await page.session.open();
+        await settle();
+        const calls = what === "a look at a run" ? ["check", "getRun"] : what === "a start" ? ["check", "getSizes"] : ["check"];
+        assert.deepEqual([page.why(), page.asked], ["open", calls], about); // no start or project a second time
+        if (what === "a start") assert.equal(at(page.control, "setup").starting, false);
+      }
+  // After 30 seconds the access is checked first, as for any answer.
+  for (const [said, why, step] of [[undefined, "open", "running"], [problem(412, "Your sign-in changed"), "changed", "start"]] as const) {
+    const { promise, reject } = Promise.withResolvers<never>();
+    let polls = 0;
+    const page = tab({ getRun: async () => (polls++ === 1 ? promise : run()) });
+    void page.control.resume("r1");
+    await page.session.open();
+    await settle();
+    await page.wake();
+    const before = page.control.get();
+    const answer = Promise.withResolvers<Checked>();
+    page.says.push(answer.promise);
+    page.clock.now += 31_000;
+    reject(new TypeError("offline"));
+    await settle();
+    assert.deepEqual([page.why(), page.control.get() === before], ["open", true]);
+    if (said) answer.reject(said);
+    else answer.resolve(page.good());
+    await settle();
+    assert.deepEqual([page.why(), page.control.get().step, page.control.get() === before], [why, step, false]);
+  }
+  // A refusal that says why is still that, however late it comes.
+  for (const [failure, why] of [
+    [problem(412, "Your sign-in changed"), "changed"],
+    [problem(401, "Sign in again"), "signed out"],
+    [problem(403, "You are not a member"), "not a member"],
+    [asleep(), "capacity"],
+  ] as const)
+    for (const away of [1000, 45_000, 5 * MINUTE]) {
+      const page = await withReport({ getSizes: () => Promise.reject(failure) });
+      page.control.write("A's draft");
+      const answer = Promise.withResolvers<Report>();
+      const asking = page.session.guard(() => answer.promise, { onPause: "stop" }).catch(() => {});
+      await settle();
+      page.clock.now += away;
+      answer.reject(failure);
+      await asking;
+      assert.deepEqual([page.why(), page.control.draft()], [why, why === "capacity" ? "A's draft" : ""], `${why} ${away}`);
+    }
+});
+
+test("without frames each deadline is met by its own timer, and none is set on a page with nothing to do", async () => {
+  const page = await withReport();
+  const began = page.clock.now;
+  const checks: number[] = [];
+  page.says.shift = () => (checks.push(page.clock.now - began), page.good());
+  await page.doze(5 * MINUTE - 1);
+  assert.deepEqual([page.why(), checks], ["open", [30_000, 60_000, 90_000, 120_000, 150_000, 180_000, 210_000, 240_000, 270_000]]);
+  await page.doze(1);
+  assert.equal(page.why(), "idle");
+  const touched = await withReport();
+  await touched.doze(12_345);
+  touched.session.touch();
+  await touched.doze(5 * MINUTE - 1);
+  assert.equal(touched.why(), "open");
+  await touched.doze(1);
+  assert.equal(touched.why(), "idle");
+  for (const [lasts, first, ends] of [[MINUTE, 30_000, 45_000], [42_300, 30_000, 42_300], [33_700, 28_700, 33_700], [3400, undefined, 3400]] as const) {
+    const page = tab();
+    page.says.push(page.good("a", lasts), new Promise(() => {}));
+    await page.session.open();
+    page.control.write("A's draft");
+    assert.deepEqual(page.asked, ["check"]);
+    page.asked.length = 0;
+    if (first) {
+      await page.doze(first - 1);
+      assert.deepEqual([page.why(), page.asked], ["open", []]);
+      await page.doze(1);
+    }
+    assert.deepEqual([page.why(), page.asked], ["open", first ? ["check"] : []], `${lasts}`);
+    await page.doze(ends - (first ?? 0) - 1);
+    assert.equal(page.why(), "open", `${lasts}`);
+    await page.doze(1);
+    assert.deepEqual([page.why(), page.asked.length, page.session.due()], ["unchecked", first ? 1 : 0, undefined], `${lasts}`);
+  }
+  // A check without an answer, also the first one and that of first words.
+  for (const words of [false, true]) {
+    const page = tab();
+    assert.equal(page.session.due(), undefined); // opened in the background
+    if (words) {
+      await page.session.open();
+      assert.equal(page.session.due(), undefined); // an empty page
+      page.clock.now += 60 * MINUTE;
+      page.session.touch();
+    }
+    page.says.push(new Promise(() => {}));
+    if (words) page.control.write("New");
+    else void page.session.open();
+    await page.doze(44_999);
+    assert.equal(page.why(), "checking");
+    await page.doze(1);
+    assert.deepEqual([page.why(), page.session.due()], ["unchecked", undefined]);
+  }
+});
+
 test("a renewal does not make up for a last check that ended while it waited", async () => {
   for (const [lasts, away, why] of [
     [MINUTE, 44_999, "open"],
@@ -748,6 +918,58 @@ test("what Back or Forward leads to is not asked for before Resume, also from an
       await settle();
       assert.deepEqual([page.why(), page.asked, page.sent], ["open", ["check", call], []], `${from} to ${to}`);
       at(page.control, "report");
+    }
+});
+
+test("Back to the start page needs Resume when that page kept something, and only then", async () => {
+  for (const from of ["the demo", "a saved run", "a run that goes on"])
+    for (const draft of ["", "A's draft"]) {
+      const page = tab({}, from === "a run that goes on" ? [run()] : []);
+      page.control.write(draft);
+      if (from === "the demo") void page.control.openDemo();
+      else void page.control.resume("r1");
+      await page.session.open();
+      await settle();
+      page.asked.length = 0;
+      const seen: unknown[] = [];
+      page.control.subscribe(() => page.why() === "open" && seen.push(page.control.get().step));
+      page.go("", "?run=r1");
+      await page.wake();
+      const link = from === "a run that goes on" ? "?run=r1" : "";
+      const keeps = !!(draft || link);
+      const left = () => [page.why(), page.control.get().step, page.control.draft(), page.control.earlier()];
+      const about = `${from}, "${draft}"`;
+      assert.deepEqual([left(), page.asked], [[keeps ? "back" : "open", "start", draft, link], []], about);
+      assert.deepEqual(seen, keeps ? [] : ["start"], about); // hidden before any of it was there
+      await page.pass(MINUTE);
+      await page.wake();
+      assert.deepEqual([page.why(), page.asked], [keeps ? "back" : "open", []], about); // also no more looks at that run
+      if (!keeps) continue;
+      await page.session.open();
+      await settle();
+      assert.deepEqual([left(), page.asked, page.sent], [["open", "start", draft, link], ["check"], []], about);
+      // And forward again.
+      page.asked.length = 0;
+      page.go(from === "the demo" ? "demo" : "run");
+      await page.pass(MINUTE);
+      assert.deepEqual([page.why(), page.asked], ["back", []], about);
+      await page.session.open();
+      await settle();
+      assert.deepEqual([page.asked, page.sent], [["check", from === "the demo" ? "getReport" : "getRun"], []], about);
+      at(page.control, "report");
+      // The sign-in ends while it is hidden with all that: the next person gets none of it.
+      page.control.leave(link);
+      page.go("");
+      assert.equal(page.why(), "back", about);
+      page.says.push(problem(412, "Your sign-in changed"), page.good("b"));
+      await page.session.open();
+      assert.deepEqual(left(), ["changed", "start", "", ""], about);
+      // The browser's own list still names that run. Leaving it again makes no link of it.
+      page.go("run");
+      page.go("", "?run=r1");
+      page.asked.length = 0;
+      await page.session.open();
+      assert.deepEqual([left(), page.asked], [["open", "start", "", ""], ["check"]], about);
     }
 });
 
@@ -1282,6 +1504,90 @@ test("the first words on a page that was empty for long are hidden until a real 
     await page.pass(60 * MINUTE);
     assert.deepEqual([page.why(), page.asked], ["open", []]);
   }
+});
+
+test("only for the first words can their box stay, and what is typed on in it is kept or dropped as they are", async () => {
+  async function pending() {
+    const page = tab();
+    await page.session.open();
+    await page.pass(60 * MINUTE);
+    page.session.touch();
+    page.asked.length = 0;
+    const answer = Promise.withResolvers<Checked>();
+    page.says.push(answer.promise);
+    page.control.write("d");
+    assert.deepEqual(page.session.get(), { state: "checking", first: true });
+    return { ...page, answer };
+  }
+  /** One key or paste at the end of the dots. */
+  const add = ({ control }: Awaited<ReturnType<typeof tab>>, more: string) => {
+    const value = dots(control.draft()) + more;
+    control.write(edited(control.draft(), value, value.length));
+  };
+  for (const [said, why, left] of [
+    [undefined, "open", "draft and a paste"],
+    [problem(412, "Your sign-in changed"), "changed", ""],
+    [problem(401, "Sign in again"), "signed out", ""],
+    [new TypeError("offline"), "unchecked", "draft and a paste"],
+    [asleep(), "capacity", "draft and a paste"],
+  ] as const) {
+    const page = await pending();
+    for (const more of [..."raft", " and a paste"]) {
+      add(page, more);
+      await page.doze(500);
+    }
+    assert.deepEqual([page.why(), page.asked], ["checking", ["check"]]); // one, however much is typed
+    if (said) page.answer.reject(said);
+    else page.answer.resolve(page.good());
+    await settle();
+    assert.deepEqual([page.why(), page.control.draft(), page.control.get()], [why, left, { step: "start" }]);
+  }
+  // Cleared by hand while it waits: a yes leaves an empty page, which is quiet, and the next first words wait again.
+  const cleared = await pending();
+  cleared.control.write(edited("d", "", 0));
+  cleared.answer.resolve(cleared.good());
+  await settle();
+  assert.deepEqual([cleared.why(), cleared.control.draft(), cleared.session.due()], ["open", "", undefined]);
+  cleared.asked.length = 0;
+  await cleared.doze(60 * MINUTE);
+  assert.deepEqual([cleared.why(), cleared.asked], ["open", []]);
+  cleared.session.touch();
+  cleared.says.push(new Promise(() => {}));
+  cleared.control.write("n");
+  assert.deepEqual(cleared.session.get(), { state: "checking", first: true });
+  // An input method cannot go on over dots, so that ends in a pause that keeps the words.
+  const typing = await pending();
+  typing.session.hide("typing", true);
+  typing.answer.resolve(typing.good());
+  await settle();
+  assert.deepEqual([typing.why(), typing.control.draft(), typing.asked], ["typing", "d", ["check"]]);
+  await typing.session.open();
+  assert.deepEqual([typing.why(), typing.control.draft()], ["open", "d"]);
+  // Any other check hides all of the page.
+  assert.deepEqual(tab().session.get(), { state: "checking" });
+  void typing.session.hide("hidden");
+  typing.says.push(new Promise(() => {}));
+  void typing.session.open();
+  assert.deepEqual(typing.session.get(), { state: "checking" });
+});
+
+test("an edit of the dots is the same edit of the words", () => {
+  const cut = (text: string, from: number, to?: number) => [...text].slice(from, to).join("");
+  const words = ["a", "é", "👩‍🚀", "\n", "two words", "https://a.example", "", "• one"];
+  let draft = "";
+  for (let n = 1, seed = 1; n < 3000; n++) {
+    const next = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+    const size = [...draft].length;
+    const from = next(size + 1);
+    const to = Math.min(size, from + (n % 3 ? 0 : next(4))); // a key, a selection that is replaced, or cut
+    const added = words[next(from === to ? words.length : words.length - 1)]; // over a selection, see `edited`
+    const value = cut(dots(draft), 0, from) + added + cut(dots(draft), to);
+    const expected = cut(draft, 0, from) + added + cut(draft, to);
+    draft = edited(draft, value, from + added.length);
+    assert.equal(draft, expected);
+    if (size > 60) draft = "";
+  }
+  assert.equal(dots("a👍b"), "•••");
 });
 
 test("five minutes with tokens of a minute, each replaced after 45 seconds, take ten checks after the first", async () => {

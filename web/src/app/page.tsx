@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import * as api from "@/api";
 import { ProgressView } from "@/components/progress";
 import { ReportView } from "@/components/report-view";
 import { SetupView } from "@/components/setup";
 import { Icon, useHeading } from "@/components/ui";
-import { busy, createFlow, sizesFor, toSource, type Flow } from "@/flow";
+import { busy, createFlow, dots, edited, sizesFor, toSource, type Flow } from "@/flow";
 import { clearTab, createSession, type View, type Why } from "@/session";
 
 const KINDS = { github: "GitHub link", site: "Live site", description: "Description" };
@@ -22,6 +22,7 @@ const PAUSED: Record<Why, string> = {
   back: "This page was opened from your history.",
   idle: "Nothing was pressed or scrolled for five minutes.",
   unchecked: "Your access could not be checked.",
+  typing: "Your access was not checked for a while, and text from this kind of keyboard cannot be hidden while you type it. Your text is kept.",
   capacity: "",
   "signed out": "You are signed out. Everything from that sign-in was cleared from this tab.",
   "not a member": "This sign-in has no access. Everything from it was cleared from this tab.",
@@ -89,9 +90,10 @@ export default function Home() {
         return;
       }
       const target = currentRoute();
-      // First of all, also from an empty page, so that nothing below is asked for before Resume.
-      if (event && target) flushSync(() => session.hide("back", true));
-      if (current.step === "running" && busy(current)) control.leave(route(current));
+      // First of all, also from an empty page, so that nothing below is seen or asked for before Resume.
+      if (event && (target || control.keeps())) flushSync(() => session.hide("back", true));
+      // After a sign-out the address can still name a run of the last person. That leaves no link.
+      if (current.step === "running" && busy(current) && session.mark()) control.leave(route(current));
       else if (control.earlier() === target) control.leave("");
       control.reset();
       const id = new URLSearchParams(location.search).get("run");
@@ -123,18 +125,25 @@ export default function Home() {
     const heard = (event: MessageEvent) => session.heard(event.data);
     const byHand = ["pointerdown", "keydown", "wheel", "touchstart"];
     // A computer that wakes up paints what it had. Looking at the clock before each frame is the only
-    // way to be first, but frames can stop, so it is also done each second.
+    // way to be first, but frames can stop. So a timer does it too, at the moment it is due. That one
+    // can stand still in a sleep, so it never waits for more than a second.
     let frame = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     function look() {
       session.tick();
       frame = session.isWatched() ? requestAnimationFrame(look) : 0;
     }
-    const now = () => (frame ? session.tick() : look());
-    const timer = setInterval(now, 1000);
+    function now() {
+      if (frame) session.tick();
+      else look();
+      clearTimeout(timer);
+      const due = session.due();
+      if (due !== undefined) timer = setTimeout(now, Math.max(1, Math.min(due, 1000)));
+    }
     // At once, so that the first words on a page that was empty for long are not painted unchecked,
-    // and the frames are looked at from the first one that shows something.
-    const drafts = control.subscribe(() => control.shows() === "draft" && now());
-    const views = session.subscribe(() => session.isWatched() && now());
+    // and the clock is looked at for as long as there is something to hide.
+    const changes = control.subscribe(now);
+    const views = session.subscribe(now);
     document.addEventListener("visibilitychange", seen);
     window.addEventListener("pagehide", hide);
     tabs?.addEventListener("message", heard);
@@ -143,9 +152,9 @@ export default function Home() {
     seen();
     return () => {
       session.hide("hidden");
-      clearInterval(timer);
-      drafts();
+      changes();
       views();
+      clearTimeout(timer);
       cancelAnimationFrame(frame);
       document.removeEventListener("visibilitychange", seen);
       window.removeEventListener("pagehide", hide);
@@ -175,7 +184,9 @@ export default function Home() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [starting]);
 
-  if (!flow || !view || view.state === "checking") {
+  // The first words wait for a check. Their box stays, so that whoever types can type on.
+  const isHidden = view?.state === "checking" && !!view.first && flow?.step === "start" && !flow.error && !previousRun;
+  if (!flow || !view || (view.state === "checking" && !isHidden)) {
     return <main className="frame" role="status">Opening Stack Finder…</main>;
   }
   if (view.state === "paused") return <Paused view={view} onResume={session.open} />;
@@ -201,7 +212,7 @@ export default function Home() {
             <label className="sr" htmlFor="project">GitHub link, live site or a short description</label>
             <span className="ask">
               <Icon name="link" />
-              <input
+              <ProjectBox
                 id="project"
                 required
                 autoFocus={flow.step === "start" && text !== ""} // it was hidden while someone typed
@@ -210,21 +221,30 @@ export default function Home() {
                 maxLength={20000}
                 autoComplete="off"
                 spellCheck={false}
-                value={text}
-                onChange={(e) => control.write(e.target.value)}
+                text={text}
+                isHidden={isHidden}
+                onText={(next, isComposing) => {
+                  control.write(next);
+                  // Dots in its place would break what an input method is still making.
+                  if (isComposing && session.get().state === "checking") session.hide("typing", true);
+                }}
                 placeholder="GitHub link, live site or a short description"
               />
-              {text.trim() && <span className="badge">{KINDS[toSource(text).kind]}</span>}
+              {isHidden ? (
+                <span className="badge" role="status">Checking access</span>
+              ) : (
+                text.trim() && <span className="badge">{KINDS[toSource(text).kind]}</span>
+              )}
             </span>
             <button
               className={flow.step === "start" ? "primary" : undefined}
-              disabled={locked}
+              disabled={locked || isHidden}
               aria-busy={reading === "project"}
             >
               {reading === "project" ? "Reading" : "Read project"}
             </button>
           </form>
-          <button type="button" onClick={control.openDemo} disabled={locked} aria-busy={reading === "demo"}>
+          <button type="button" onClick={control.openDemo} disabled={locked || isHidden} aria-busy={reading === "demo"}>
             {reading === "demo" ? "Opening" : "Open the demo"}
           </button>
           <button type="button" className="ghost" onClick={toggleTheme} aria-label="Switch between light and dark">
@@ -280,6 +300,45 @@ export default function Home() {
         )}
       </main>
     </>
+  );
+}
+
+/** Holds only a dot for each letter while `isHidden`. It stays the same box, so typing goes on in it. */
+function ProjectBox({ text, isHidden, onText, ...rest }: Omit<ComponentProps<"input">, "value" | "onChange"> & {
+  text: string;
+  isHidden: boolean;
+  onText: (text: string, isComposing: boolean) => void;
+}) {
+  const box = useRef<HTMLInputElement>(null);
+  const selected = useRef([0, 0]); // in letters, as a dot can be shorter than its letter
+  const wasHidden = useRef(false);
+
+  function keepSelection({ value, selectionStart, selectionEnd }: HTMLInputElement) {
+    selected.current = [selectionStart, selectionEnd].map((at) => [...value.slice(0, at ?? undefined)].length);
+  }
+
+  // The browser moves the caret to the end when dots take the place of words, or words that of dots.
+  useLayoutEffect(() => {
+    if ((isHidden || wasHidden.current) && document.activeElement === box.current) {
+      const [start, end] = selected.current.map((at) => (isHidden ? at : [...text].slice(0, at).join("").length));
+      box.current?.setSelectionRange(start, end);
+    }
+    wasHidden.current = isHidden;
+  }, [isHidden, text]);
+
+  return (
+    <input
+      {...rest}
+      ref={box}
+      value={isHidden ? dots(text) : text}
+      onSelect={(e) => isHidden && keepSelection(e.currentTarget)}
+      onChange={({ currentTarget: input, nativeEvent }) => {
+        keepSelection(input);
+        const { value, selectionEnd } = input;
+        const next = isHidden ? edited(text, value, selectionEnd ?? value.length) : value;
+        onText(next, (nativeEvent as InputEvent).isComposing);
+      }}
+    />
   );
 }
 

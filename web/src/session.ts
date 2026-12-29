@@ -15,13 +15,15 @@ export type Why =
   | "back" // Back, Forward or a restored tab leads to something private
   | "idle"
   | "unchecked"
+  | "typing" // with an input method, before the check said yes
   | "capacity"
   | "signed out"
   | "not a member"
   | "changed";
 
 export type View =
-  | { state: "checking" }
+  /** `first`: only of the first words on a page that was empty. Their box can stay, without the words. */
+  | { state: "checking"; first?: true }
   | { state: "open" }
   /** `at` is when to try again, if known. */
   | { state: "paused"; why: Why; at?: number };
@@ -58,13 +60,15 @@ export function clearTab(storage: Storage, mark?: string) {
   }
 }
 
+type Lease = { began: number; ends: number };
+
 const CUT_OFF = "Viewing was paused before that was done.";
 const LOST: Record<number, Why> = { 401: "signed out", 403: "not a member", 412: "changed" };
 
 export function createSession(env: Env) {
   let view: View = { state: "checking" };
   let mark: string | undefined;
-  let lease: { began: number; ends: number } | undefined;
+  let lease: Lease | undefined;
   let mayAsk = false; // open, or checked and only waiting for `owned`
   let generation = 0; // one for each sign-in that this page was about
   let touched = env.now();
@@ -81,12 +85,11 @@ export function createSession(env: Env) {
     listeners.forEach((l) => l());
   }
 
-  const age = () => (lease ? env.now() - lease.began : Infinity);
   // A clock that was set back would make it last for longer.
   const isLate = (from: number) => env.now() < from || env.now() - from >= LASTS_MS;
   const isOver = () => !lease || isLate(lease.began) || env.now() >= lease.ends;
-  const isEnding = () => age() >= SPARE_MS && env.now() >= lease!.ends - SPARE_MS;
-  const isFresh = () => !isOver() && age() < RENEW_MS && !isEnding();
+  const renewsAt = ({ began, ends }: Lease) => Math.min(began + RENEW_MS, Math.max(began + SPARE_MS, ends - SPARE_MS));
+  const isFresh = () => !isOver() && env.now() < renewsAt(lease!);
 
   function pause(why: Why, at?: number) {
     if (view.state === "paused") return; // the first reason stays
@@ -175,7 +178,7 @@ export function createSession(env: Env) {
   async function uncover() {
     const { signal } = cut;
     waitsFrom = env.now();
-    set({ state: "checking" });
+    set({ state: "checking", first: true });
     await renew();
     if (signal.aborted) return;
     if (isOver()) pause("unchecked");
@@ -230,21 +233,24 @@ export function createSession(env: Env) {
       await allowed(mine, signal);
       if (onPause !== "again" && before.aborted) throw Object.assign(new Error(CUT_OFF), { unsent: true });
       const over = cut.signal;
-      const ends = [end.signal, ...(signal ? [signal] : []), ...(onPause === "finish" ? [] : [over])];
-      try {
-        const found = await work(mark, AbortSignal.any(ends));
+      /** An answer and a failure alike can be the first to run after a sleep. */
+      const settled = async () => {
         tick();
         if (onPause === "finish") await allowed(mine, signal);
         else if (!over.aborted && !isFresh()) await renew();
         stillWanted(mine, signal);
+      };
+      const ends = [end.signal, ...(signal ? [signal] : []), ...(onPause === "finish" ? [] : [over])];
+      try {
+        const found = await work(mark, AbortSignal.any(ends));
+        await settled();
         if (onPause === "finish" || !over.aborted) return found;
       } catch (error) {
         stillWanted(mine, signal);
         // A refusal of any call tells as much as one of a check.
         const { status = 0, capacity } = error as { status?: number; capacity?: boolean };
         if (LOST[status] || capacity) failed(error);
-        if (onPause === "finish") await allowed(mine, signal);
-        stillWanted(mine, signal);
+        await settled();
         if (onPause === "finish" || !over.aborted) throw error;
       }
       if (onPause === "stop") throw new Error(CUT_OFF);
@@ -266,8 +272,15 @@ export function createSession(env: Env) {
     hide(why: Why, isTheirs = env.shows() !== "nothing") {
       if (isTheirs) pause(why);
     },
-    /** Before each frame, each second and when a draft changes. */
+    /** Before each frame, when `due` says so and when anything on the page changes. */
     tick,
+    /** In how many ms `tick` has something to do. Never on a page that is paused or empty. */
+    due(): number | undefined {
+      if (view.state === "checking" && waitsFrom !== undefined) return waitsFrom + LASTS_MS - env.now();
+      if (view.state !== "open" || !lease || env.shows() === "nothing") return undefined;
+      const next = renewing ? Infinity : renewsAt(lease);
+      return Math.min(touched + IDLE_MS, lease.began + LASTS_MS, lease.ends, next) - env.now();
+    },
     isWatched: () => view.state === "open" && env.shows() !== "nothing",
     /** A press, a key or a scroll by hand. Not a timer, an answer or a script. */
     touch() {

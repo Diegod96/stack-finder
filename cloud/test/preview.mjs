@@ -22,6 +22,7 @@ const HELP = `
   remove, member  A is no longer a member, or is again
   down, up        the API's container is not running, or is. Nothing may start it by itself
   slow, fast      new research never ends, or does
+  wait 5          the answer to each check of the sign-in comes 5 s late. 0 to 60, and 0 ends it
   calls           what the page asked for since the last time, and all outside work so far
   quit            stop, and drop the database
 `;
@@ -117,7 +118,14 @@ async function up() {
   await world.prepare();
 }
 await up();
-const worker = await listen({ fetch: (request) => world.fetch(request) });
+let late = 0;
+const worker = await listen({
+  async fetch(request) {
+    const answer = await world.fetch(request);
+    if (late && new URL(request.url).pathname === "/api/session") await wait(late * 1000);
+    return answer;
+  },
+});
 const spare = createServer().listen(0, "127.0.0.1");
 await once(spare, "listening");
 const { port } = spare.address();
@@ -195,7 +203,11 @@ ${HELP}`);
 for await (const line of createInterface({ input: process.stdin })) {
   const what = line.trim();
   if (!what) continue;
-  if (!DO[what]) console.log(`There is no "${what}". Try help.`);
+  const seconds = Number(/^wait (\d{1,2})$/.exec(what)?.[1] ?? NaN);
+  if (seconds <= 60) {
+    late = seconds;
+    console.log(`ok: ${what}`);
+  } else if (!DO[what]) console.log(`There is no "${what}". Try help.`);
   else if (!who && ["expire", "revoke", "allow"].includes(what)) console.log("Nobody is signed in.");
   else {
     await DO[what]();
