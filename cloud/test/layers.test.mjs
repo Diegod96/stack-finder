@@ -543,122 +543,149 @@ async function another() {
   world = start();
   await world.prepare();
 }
+const unfinished = async () => (await ask("api", "/api/unfinished-runs")).json;
+/** One case, with a Worker of its own. When it fails it leaves no run, held start or missing member to the next. */
+async function alone(work) {
+  await another();
+  try {
+    await work();
+    assert.deepEqual(await unfinished(), []);
+  } catch (error) {
+    const tidy = async () => {
+      if (await tell("held")) await tell("fail commit");
+      for (const line of ["hang nothing", "member a yes", "stop", "start"]) await tell(line); // which cuts off what hangs
+      await until(async () => (await unfinished()).length === 0);
+    };
+    await within(30, "tidying up", tidy()).catch(() => {}); // what went wrong first is what counts
+    throw error;
+  }
+}
+/** The API answers a start, but the Worker never hears it. */
+function loseAnswers() {
+  const { API: real } = world;
+  world.API = async function (request, place) {
+    const response = await real.call(this, request, place);
+    if (request.method === "POST") throw new Error("the answer was lost");
+    return response;
+  };
+}
+const found = async () => [await tell("found alpha"), await tell("found gamma")];
+/** The container of a run that waits for beta is lost. The next look, and nobody's visit, starts it again, once. */
+async function goesOnOnce(run, before, was) {
+  await until(async () => (await found()).every((now, n) => now > was[n]));
+  await tell("stop");
+  stopContainer();
+  await tell("hang nothing");
+  for (const as of ["a", "b", "stranger"]) refused(await ask("page", `/api/runs/${run}`, { as }), 503);
+  refused(await ask("page", `/api/runs/${run}`), 401);
+  assert.equal(world.api.starts.length, 1);
+  await tell("start");
+  const facts = (await work()).facts;
+  assert.equal(facts, before.facts + 3);
+  await look();
+  assert.equal(world.api.starts.length, 2);
+  const paths = world.api.sent.map((request) => new URL(request.url).pathname);
+  assert.deepEqual(paths.slice(-2), ["/api/health", "/api/unfinished-runs"]);
+
+  const done = await finished(run); // only then can looks find nothing left
+  assert.equal(done.status, "done");
+  const { facts: all, explain, runs, reports } = await work();
+  // Only the question that was cut off is asked again.
+  assert.deepEqual([all, explain, runs, reports], [facts + 1, before.explain + 1, before.runs + 1, before.reports + 1]);
+  refused(await ask("page", `/api/runs/${run}`, { as: "b" }), 404);
+  for (let looks = 0; await look(); looks++) assert.ok(looks < 5);
+  assert.equal(looking(), undefined); // so it may sleep
+  assert.equal(world.api.starts.length, 2);
+}
 
 test("a start that was saved and then refused is never a reason to start the API again", async () => {
-  for (const stopped of ["after every look", "before the first look"]) {
-    await another();
-    const { runs, ...before } = await work();
-    await tell("refuse start");
-    refused(await post("page", "/api/runs", start_, { as: "a" }), 503);
-    const { runs: now, ...rest } = await work();
-    assert.deepEqual([now, rest], [runs + 1, before]); // it is saved, but did nothing
-    assert.equal(looking().owed, undefined);
-    assert.ok(looking().asked);
-    if (stopped === "before the first look") stopContainer();
-    let looks = 0;
-    while (await look()) {
-      assert.ok((looks += 1) < 5);
-      assert.equal(looking()?.owed, undefined);
-    }
-    assert.equal(asked() > 0, stopped === "after every look");
-    stopContainer();
-    await world.api.ring({ late: true });
-    assert.equal(world.api.starts.length, 1); // only ours, in `another`
-    assert.deepEqual((await ask("api", "/api/unfinished-runs")).json, []);
-    assert.deepEqual({ ...(await work()), runs }, { ...before, runs });
-  }
-});
-
-test("a start gives no right to start the API again until it is saved, also when its answer is lost", async () => {
-  for (const reply of ["heard", "lost"])
-    for (const ends of ["fail", "refuse", "let"]) {
-      await another();
+  for (const stopped of ["after every look", "before the first look"])
+    await alone(async () => {
       const { runs, ...before } = await work();
-      if (reply === "lost") {
-        const { API: real } = world;
-        world.API = async function (request, place) {
-          const response = await real.call(this, request, place);
-          if (request.method === "POST") throw new Error("the answer was lost");
-          return response;
-        };
-      }
-      await tell("hold commit");
-      const starting = post("page", "/api/runs", start_, { as: "a" });
-      await until(() => tell("held"));
-      await look(); // meanwhile
-      assert.deepEqual([asked(), looking().failures, looking().owed], [1, 1, undefined]);
-      if (ends === "refuse") await tell("member a no"); // while it is being saved
-      await tell(`${ends === "fail" ? "fail" : "let"} commit`);
-      const { status } = await starting;
-      await tell("member a yes");
-      const accepted = ends === "let" && reply === "heard";
-      assert.equal(status, accepted ? 202 : ends === "refuse" && reply === "heard" ? 403 : 503);
-      assert.equal(Boolean(looking().owed), accepted);
-
-      if (ends === "let" && reply === "lost") {
-        await look();
-        assert.ok(looking().owed); // it was in the list, so it is saved
-      }
-      stopContainer();
-      let looks = 0;
-      while (await look()) assert.ok((looks += 1) < 6);
-      assert.equal(world.api.starts.length, ends === "let" ? 2 : 1);
-      assert.equal(looking(), undefined);
+      await tell("refuse start");
+      refused(await post("page", "/api/runs", start_, { as: "a" }), 503);
       const { runs: now, ...rest } = await work();
-      assert.equal(now, runs + 1);
-      if (ends !== "let") assert.deepEqual(rest, before);
-      else await until(async () => (await work()).reports === before.reports + 1);
-    }
+      assert.deepEqual([now, rest], [runs + 1, before]); // it is saved, but did nothing
+      assert.equal(looking().owed, undefined);
+      assert.ok(looking().asked);
+      if (stopped === "before the first look") stopContainer();
+      let looks = 0;
+      while (await look()) {
+        assert.ok((looks += 1) < 5);
+        assert.equal(looking()?.owed, undefined);
+      }
+      assert.equal(asked() > 0, stopped === "after every look");
+      stopContainer();
+      await world.api.ring({ late: true });
+      assert.equal(world.api.starts.length, 1); // only ours, in `another`
+      assert.deepEqual(await unfinished(), []);
+      assert.deepEqual({ ...(await work()), runs }, { ...before, runs });
+    });
 });
+
+// What A is told when the start ends in each way, and when that answer gets lost.
+const ENDS = {
+  fail: [503, "The run could not be started. Try again."],
+  refuse: [403, undefined],
+  let: [202, undefined],
+};
+for (const reply of ["heard", "lost"])
+  for (const [ends, [status, detail]] of Object.entries(ENDS))
+    test(`a start gives no right to start the API again until it is saved: ${ends}, and its answer is ${reply}`, () =>
+      alone(async () => {
+        const before = await work();
+        const was = await found();
+        if (reply === "lost") loseAnswers();
+        await tell("hang beta"); // so a run that begins is still going when we look
+        await tell("hold commit");
+        const starting = post("page", "/api/runs", start_, { as: "a" });
+        starting.catch(() => {}); // if this fails before it is awaited
+        await until(() => tell("held"));
+        await look(); // meanwhile
+        assert.deepEqual([asked(), looking().failures, looking().owed], [1, 1, undefined]);
+        const pending = await ask("api", "/api/unfinished-runs"); // this is what it was told, not a 500
+        assert.deepEqual([pending.status, pending.json], [503, { detail: "A run may be about to start. Ask again." }]);
+        if (ends === "refuse") await tell("member a no"); // while it is being saved
+        await tell(`${ends === "fail" ? "fail" : "let"} commit`);
+        const answer = await starting;
+        await tell("member a yes");
+        assert.equal(answer.status, reply === "lost" ? 503 : status);
+        if (detail) assert.equal(answer.json.detail === detail, reply === "heard"); // else it is the Worker's
+        assert.equal(Boolean(looking().owed), ends === "let" && reply === "heard");
+
+        const listed = await unfinished();
+        if (ends === "let") {
+          assert.equal(listed.length, 1);
+          if (reply === "heard") assert.equal(listed[0], answer.json.id);
+          await look();
+          assert.ok(looking().owed); // also when its answer was lost, as it is in the list
+          return goesOnOnce(listed[0], before, was);
+        }
+        assert.deepEqual(listed, []);
+        stopContainer();
+        await look();
+        assert.deepEqual([looking(), world.api.alarmAt, world.api.starts.length], [undefined, null, 1]);
+        assert.deepEqual(await work(), { ...before, runs: before.runs + 1 }); // it is saved, but did nothing
+        await tell("hang nothing");
+      }));
 
 test("a run that did begin starts the API again after it stopped, and is not paid for twice", async () => {
-  for (const reply of ["202", "lost"]) {
-    await another();
-    const before = await work();
-    const found = [await tell("found alpha"), await tell("found gamma")];
-    await tell("hang beta");
-    if (reply === "lost") {
-      const { API: real } = world;
-      world.API = async function (request, place) {
-        const response = await real.call(this, request, place);
-        if (request.method === "POST") throw new Error("the answer was lost");
-        return response;
-      };
-    }
-    const started = await post("page", "/api/runs", start_, { as: "a" });
-    assert.equal(started.status, reply === "202" ? 202 : 503);
-    assert.equal(Boolean(looking().owed), reply === "202");
-    await look();
-    assert.ok(looking().owed); // now it was seen to be working
-    const [run] = (await ask("api", "/api/unfinished-runs")).json;
-    if (reply === "202") assert.equal(run, started.json.id);
-    await until(async () => (await tell("found alpha")) > found[0] && (await tell("found gamma")) > found[1]);
-
-    await tell("stop");
-    stopContainer();
-    await tell("hang nothing");
-    // Nobody's visit starts it.
-    for (const as of ["a", "b", "stranger"]) refused(await ask("page", `/api/runs/${run}`, { as }), 503);
-    refused(await ask("page", `/api/runs/${run}`), 401);
-    assert.equal(world.api.starts.length, 1);
-    await tell("start");
-    const facts = (await work()).facts;
-    assert.equal(facts, before.facts + 3);
-    await look();
-    assert.equal(world.api.starts.length, 2);
-    const paths = world.api.sent.map((request) => new URL(request.url).pathname);
-    assert.deepEqual(paths.slice(-2), ["/api/health", "/api/unfinished-runs"]);
-
-    const done = await finished(run);
-    assert.equal(done.status, "done");
-    const { facts: all, explain, runs, reports } = await work();
-    // Only the question that was cut off is asked again.
-    assert.deepEqual([all, explain, runs, reports], [facts + 1, before.explain + 1, before.runs + 1, before.reports + 1]);
-    refused(await ask("page", `/api/runs/${run}`, { as: "b" }), 404);
-    for (let looks = 0; await look(); looks++) assert.ok(looks < 5);
-    assert.equal(looking(), undefined); // so it may sleep
-    assert.equal(world.api.starts.length, 2);
-  }
+  for (const reply of ["202", "lost"])
+    await alone(async () => {
+      const before = await work();
+      const was = await found();
+      await tell("hang beta");
+      if (reply === "lost") loseAnswers();
+      const started = await post("page", "/api/runs", start_, { as: "a" });
+      assert.equal(started.status, reply === "202" ? 202 : 503);
+      assert.equal(Boolean(looking().owed), reply === "202");
+      await look();
+      assert.ok(looking().owed); // now it was seen to be working
+      const listed = await unfinished();
+      assert.equal(listed.length, 1);
+      if (reply === "202") assert.equal(listed[0], started.json.id);
+      await goesOnOnce(listed[0], before, was);
+    });
 });
 
 test("a sleeping or closed service stays that way, whoever asks", async () => {
