@@ -6,12 +6,17 @@ const MOST_QUERY = 8192; // bytes, without the "?"
 const MOST_BODY = 131_072; // bytes
 const MOST_TOKEN = 4096;
 
-// The whole list. /api/health and /api/unfinished-runs are only for this Worker's own calls.
+// The whole list. /api/health, /api/unfinished-runs and /api/run-preflight are only for this Worker's
+// own calls.
 const ROUTES = {
   __proto__: null,
   GET: /^\/api\/(session|sizes|categories|products|(runs|reports)\/[A-Za-z0-9_-]{1,128})$/,
   POST: /^\/api\/(projects|runs|decide)$/,
 };
+
+// What the page makes with crypto.randomUUID(), once for each start that a person means. Two that came
+// together arrive as one text with a comma, which this refuses too.
+const START_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export class Refusal extends Error {
   constructor(status, detail, headers) {
@@ -83,6 +88,11 @@ export async function admit(request, env, token) {
     if (request.headers.get("origin") !== env.APP_ORIGIN) throw new Refusal(403, "Not allowed from here");
     const type = request.headers.get("content-type") ?? "";
     if (!/^application\/json(;\s*charset=utf-8)?$/i.test(type)) throw new Refusal(415, "Send plain JSON");
+    if (pathname === "/api/runs") {
+      const key = request.headers.get("idempotency-key") ?? "";
+      if (!START_KEY.test(key)) throw new Refusal(400, "This start has no valid key");
+      headers["idempotency-key"] = key;
+    }
     body = await readJson(request);
     headers.origin = env.APP_ORIGIN;
     headers["content-type"] = "application/json";
