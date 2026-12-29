@@ -3,7 +3,7 @@
 import type { Product, RunEvent } from "@/api";
 import { money } from "@/facts";
 import { chosen, type Flow } from "@/flow";
-import { firstToolCost, stages } from "@/progress";
+import { firstToolCost, MAYBE_CHARGED, possibleCharge, stages } from "@/progress";
 import { Icon, Logo, useHeading } from "./ui";
 
 export function ProgressView(props: {
@@ -56,7 +56,10 @@ export function ProgressView(props: {
   const status = run.status;
   const last = events.at(-1);
   const first = firstToolCost(events);
-  const tools = setup ? chosen(setup) : [];
+  const charge = possibleCharge(run);
+  const isUnsure = charge !== undefined;
+  // What was last said of each tool can sound as if it still goes on. After this ending it is only history.
+  const tools = setup && !isUnsure ? chosen(setup) : [];
   const about = setup ? ` for ${setup.project.name}` : "";
   const title = {
     running: `Comparing tools${about}`,
@@ -88,7 +91,7 @@ export function ProgressView(props: {
       )}
       {status === "failed" && (
         <div role="alert" className="change bad">
-          <p>{run.error ?? "Something went wrong."}</p>
+          <p>{isUnsure ? MAYBE_CHARGED : run.error ?? "Something went wrong."}</p>
         </div>
       )}
       {offline && (
@@ -96,7 +99,7 @@ export function ProgressView(props: {
           <p>We lost touch with the server. The run may still be going, so we keep checking.</p>
         </div>
       )}
-      {status === "running" ? resume : recovery}
+      {status === "running" ? resume : !isUnsure && recovery}
 
       <div className="columns">
         <section className="card pad" aria-labelledby="steps">
@@ -131,12 +134,25 @@ export function ProgressView(props: {
               <i style={{ width: `${run.limit_usd ? Math.min(100, (run.cost_usd / run.limit_usd) * 100) : 0}%` }} />
             </span>
             <p className="sub">This is what the research costs us. It is not part of any tool’s price.</p>
+            {isUnsure && (
+              <>
+                <div className="spread">
+                  <span>Possible charge, estimated</span>
+                  <strong>{charge === null ? "Unknown" : money(charge)}</strong>
+                </div>
+                <p className="sub">
+                  Estimated when the run stopped, not an invoice. The research cost may already include it.
+                </p>
+              </>
+            )}
           </div>
         </section>
 
         <section className="card pad" aria-labelledby="news">
           <h2 id="news">{tools.length ? "Tools" : "What happened"}</h2>
-          <p role="status" className="sub">{last?.message ?? (status === "running" ? "Waiting for the first update." : "No steps were recorded.")}</p>
+          {!(isUnsure && last) && (
+            <p role="status" className="sub">{last?.message ?? (status === "running" ? "Waiting for the first update." : "No steps were recorded.")}</p>
+          )}
           {tools.length ? <Tools tools={tools} events={events} /> : <Log events={events} />}
           {tools.length > 0 && events.length > 0 && (
             <details>

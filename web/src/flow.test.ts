@@ -11,7 +11,9 @@ import type { operations } from "./api-types";
 import { ABOUT } from "./categories/index.ts";
 import * as flowModule from "./flow.ts";
 import { busy, chosen, createFlow, dots, edited, startToRepeat, toSource, type Flow, type FlowApi, type Setup } from "./flow.ts";
-import { firstToolCost, stages } from "./progress.ts";
+import * as facts from "./facts.ts";
+import * as progress from "./progress.ts";
+import { firstToolCost, MAYBE_CHARGED, stages } from "./progress.ts";
 import { clearTab, createSession, type Checked, type Message } from "./session.ts";
 
 const report: Report = JSON.parse(
@@ -326,9 +328,9 @@ test("a refusal ends a new start, but never the doubt about an earlier one", asy
   }
 });
 
-/** The real setup view, without a browser. The parts it is made of stay unopened. */
-const SetupView = (() => {
-  const file = readFileSync(new URL("./components/setup.tsx", import.meta.url), "utf8");
+/** A real view, without a browser. The parts it is made of stay unopened. */
+function viewOf<T>(name: string): T {
+  const file = readFileSync(new URL(`./components/${name}.tsx`, import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(file, {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
@@ -336,14 +338,18 @@ const SetupView = (() => {
   const parts: Record<string, unknown> = {
     "@/flow": flowModule,
     "@/categories": { ABOUT },
+    "@/facts": facts,
+    "@/progress": progress,
     "./inputs": { Amounts: part, Needs: part },
     "./ui": { Choice: part, Icon: part, Logo: part, ProjectLine: part, useHeading: () => null },
   };
   const real = createRequire(import.meta.url);
-  const exports: { SetupView?: (props: object) => ReactNode } = {};
+  const exports = {};
   new Function("require", "exports", outputText)((name: string) => parts[name] ?? real(name), exports);
-  return exports.SetupView!;
-})();
+  return exports as T;
+}
+const { SetupView } = viewOf<{ SetupView: (props: object) => ReactNode }>("setup");
+const { ProgressView } = viewOf<{ ProgressView: (props: object) => ReactNode }>("progress");
 
 type Props = { children?: ReactNode; className?: string; [name: string]: unknown };
 /** What is on the page now: its start button, and how the amounts are changed. */
@@ -536,6 +542,86 @@ test("steps follow the events, and the first tool's cost waits until it is known
   const later = [...start, event(2, "first_tool", 0.01), event(3, "other_tools", 0.03)];
   assert.equal(firstToolCost(later), 0.01);
   assert.deepEqual(stages(later, "stopped_at_limit").map((s) => s.state), ["done", "stopped", "waiting", "waiting", "waiting"]);
+});
+
+/** A run that ended when a paid request may or may not have gone out, as the API will say it. */
+const maybeCharged = (change: object = { reconciliation_estimate_usd: 0.03 }) => run({
+  status: "failed",
+  error: MAYBE_CHARGED,
+  cost_usd: 0.12,
+  events: [{ seq: 1, at: "2026-12-22T00:00:00Z", step: "first_tool", message: "Tidepool: reading its pages", product_id: "tidepool", cost_usd: 0.12 }],
+  ...change,
+});
+const shown = (flow: Flow) => renderToStaticMarkup(createElement(() => ProgressView({ flow })));
+
+test("a run that may have been charged ends for good, whichever way it is reached", async () => {
+  let reads = 0;
+  let starts = 0;
+  const counted = (...polls: (Run | Error)[]) => world({
+    startRun: async () => (starts++, run()),
+    getRun: async () => {
+      reads++;
+      const next = polls.shift() ?? problem(404, "asked again");
+      if (next instanceof Error) throw next;
+      return next;
+    },
+  }).flow;
+
+  const pressed = counted(run(), lost(), maybeCharged()); // with the connection lost on the way
+  await pressed.readProject("words");
+  await pressed.startRun();
+  assert.deepEqual([starts, reads], [1, 3]);
+  const linked = counted(maybeCharged(), maybeCharged());
+  await linked.resume("r1");
+  await linked.readAgain(new AbortController().signal); // after the page was hidden
+  await settle();
+  assert.deepEqual([starts, reads], [1, 5]); // each time one read and no more
+  for (const flow of [pressed, linked]) {
+    const now = at(flow, "running");
+    assert.equal(busy(now), false); // so another project can be read, which starts like any other
+    const html = shown(now);
+    assert.equal(html.split("Research stopped. A charge may have occurred. No retry was sent.").length, 2);
+    assert.match(html, /role="alert"[^>]*><p>Research stopped\./);
+    assert.doesNotMatch(html, /<button|<a |role="status"|Not checked yet|in progress/);
+    assert.match(html, /\$0\.12 of \$0\.50/); // without the estimate
+    assert.match(html, /Possible charge, estimated<\/span><strong>\$0\.03</);
+    assert.match(html, /What happened.*Tidepool: reading its pages/);
+  }
+
+  // An answer that was asked for before, and comes after it, changes nothing.
+  const late: ((run: Run) => void)[] = [];
+  const { flow } = world({ getRun: () => new Promise((done) => late.push(done)) });
+  const both = [flow.resume("r1"), flow.resume("r1")];
+  late[1](maybeCharged());
+  await settle();
+  const ended = flow.get();
+  late[0](run());
+  await Promise.all(both);
+  assert.equal(flow.get(), ended);
+  assert.equal(late.length, 2);
+  flow.forget(); // signed out
+  assert.deepEqual(flow.get(), { step: "start" });
+});
+
+test("a possible charge that is not known is never zero, and other endings stay as they were", () => {
+  const html = (run: Run) => shown({ step: "running", runId: "r1", run, offline: false });
+  const amount = (value?: unknown) =>
+    html(maybeCharged({ reconciliation_estimate_usd: value })).match(/estimated<\/span><strong>([^<]*)/)?.[1];
+  assert.deepEqual([0, 0.0004, 0.03, 1.5].map(amount), ["$0.00", "under $0.01", "$0.03", "$1.50"]);
+  assert.deepEqual([undefined, null, -1, NaN, Infinity, "0.03"].map(amount), Array(6).fill("Unknown"));
+  // The amount alone is enough, in case the words ever differ.
+  assert.doesNotMatch(html(maybeCharged({ error: null, reconciliation_estimate_usd: 0 })), /<button/);
+
+  for (const change of [{ reconciliation_estimate_usd: null }, { reconciliation_estimate_usd: -1 }, {}]) {
+    const failed = html(run({ status: "failed", error: "No tools.", ...change }));
+    assert.match(failed, /<p>No tools\.<\/p>.*Start again<\/button>/);
+    assert.doesNotMatch(failed, /Possible charge/);
+  }
+  const amounts = { reconciliation_estimate_usd: 0.03 };
+  assert.match(html({ ...run({ status: "stopped_at_limit" }), ...amounts }), /Start again<\/button>/);
+  const going = html({ ...run(), ...amounts });
+  assert.match(going, /Resume this run/);
+  assert.doesNotMatch(going, /Possible charge/);
 });
 
 test("only kinds with tools are offered, and a run gets only its own amounts", async () => {

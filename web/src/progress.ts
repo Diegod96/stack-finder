@@ -30,3 +30,16 @@ export function firstToolCost(events: RunEvent[]): number | null {
   if (!own.length || (own.length === events.length && own.length < 2)) return null;
   return Math.max(...own.map((e) => e.cost_usd ?? 0));
 }
+
+/** What a run says when nobody can tell whether a paid request went out. The API says it word for word. */
+export const MAYBE_CHARGED = "Research stopped. A charge may have occurred. No retry was sent.";
+
+/** For a run that ended that way, what the request could have cost at most as it stopped: an estimate,
+ *  not a bill, and null when it is not known. Undefined for any other run. */
+export function possibleCharge(run: Run): number | null | undefined {
+  const { reconciliation_estimate_usd: usd } = run as Run & { reconciliation_estimate_usd?: unknown };
+  const known = typeof usd === "number" && Number.isFinite(usd) && usd >= 0;
+  // Either sign is enough, as the way on from any other failure could pay a second time.
+  if (run.status !== "failed" || (!known && run.error !== MAYBE_CHARGED)) return undefined;
+  return known ? usd : null;
+}
