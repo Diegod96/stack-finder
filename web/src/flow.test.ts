@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Need, Product, Report, Run, Size, StartRequest } from "./api";
-import { decide, needEdits } from "./api.ts";
+import { decide, needEdits, startRun } from "./api.ts";
+import type { operations } from "./api-types";
 import { chosen, createFlow, toSource, type Flow, type FlowApi } from "./flow.ts";
 import { firstToolCost, stages } from "./progress.ts";
 
@@ -360,4 +361,21 @@ test("an empty catalog makes no size request or run", async () => {
   assert.match(at(flow, "start").error!, /no tools available/);
   assert.equal(requested, false);
   assert.equal(sent.length, 0);
+});
+
+test("a start is the same run whether the API says 200 or 202", async () => {
+  type Starts = operations["create_run_api_runs_post"]["responses"];
+  const real = globalThis.fetch;
+  try {
+    for (const status of [200, 202] satisfies (keyof Starts)[]) {
+      const began: Starts[typeof status]["content"]["application/json"] = run();
+      globalThis.fetch = async () => Response.json(began, { status });
+      const { flow } = world({ startRun }, [problem(404, "Missing")]);
+      await flow.readProject("words");
+      await flow.startRun();
+      assert.equal(at(flow, "running").runId, "r1");
+    }
+  } finally {
+    globalThis.fetch = real;
+  }
 });

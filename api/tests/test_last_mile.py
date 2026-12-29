@@ -22,17 +22,18 @@ from psycopg import AsyncConnection
 from stack_finder import ai as ai_folder
 from stack_finder import app as app_module
 from stack_finder import auth, prices, projects, reader, workflow
+from stack_finder import db as db_module
 from stack_finder.ai import claude, facts
 from stack_finder.auth import Principal
 from stack_finder.db import Conn
 from stack_finder.permission import NotAllowed, only_while
 from stack_finder.reader import pages
 from stack_finder.shapes import Project, ProjectSource, Run, Source
-from stack_finder.workflow import runs
+from stack_finder.workflow import runs, steps
 
 from .ai.conftest import Claude, ai, message
 from .conftest import save_project, start
-from .people import A_ID, B_ID, A, Clerk, acting_as, token
+from .people import A_ID, B_ID, A, B, Clerk, acting_as, token
 from .prices.conftest import nested
 from .reader.test_pages import Reader, scraped
 from .reader.test_pages import reader as local
@@ -321,10 +322,11 @@ async def test_a_start_that_is_being_checked_is_not_ended(
     assert run.status == "failed" and run.cost_usd == 0 and world.untouched()
 
 
-async def test_an_accepted_run_is_known_before_its_session_is_saved(
-    db: Conn, world: World, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("ends", ["saved", "failed", "nobody waits for it, but saved"])
+async def test_a_start_is_no_reason_to_wake_the_api_until_it_is_saved(
+    ends: str, db: Conn, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Otherwise our Worker could forget a run that it was just told about."""
+    """Our Worker asks while the session is being saved. 503 changes nothing of what it knew."""
     await save_project(db, request().project)
     real, here, go_on = AsyncConnection.commit, asyncio.Event(), asyncio.Event()
 
@@ -333,26 +335,67 @@ async def test_an_accepted_run_is_known_before_its_session_is_saved(
         if task and task.get_name().startswith("run ") and not here.is_set():
             here.set()
             await go_on.wait()
+            if ends == "failed":
+                raise psycopg.OperationalError("canary")
         await real(conn)
 
     monkeypatch.setattr(AsyncConnection, "commit", commit)
     async with acting_as(A) as client, acting_as(None) as cloud:
-        id = (await client.post("/api/runs", json=body(request()))).json()["id"]
+        starting = asyncio.create_task(client.post("/api/runs", json=body(request())))
         async with asyncio.timeout(20):
             await here.wait()
-        assert id == await still_running(db)
-        assert await ask_five_times(cloud) == [[id]] * 5
+        id = await still_running(db)
+        asking = (cloud.get("/api/unfinished-runs") for _ in range(5))
+        for answer in await asyncio.gather(*asking):
+            assert answer.status_code == 503  # and for this reason, not as Postgres is slow
+            assert answer.json() == {"detail": "A run may be about to start. Ask again."}
+        assert not starting.done() and world.untouched()
+        if ends.startswith("nobody"):
+            starting.cancel()
+            await asyncio.gather(starting, return_exceptions=True)
+        world.slow_pages = {"alpha": asyncio.Event()}
         go_on.set()
+        if ends == "failed":
+            answer = await starting
+            assert answer.status_code == 503 and id not in answer.text
+            assert (await cloud.get("/api/unfinished-runs")).json() == []
+            assert (await finished(db, id)).status == "failed" and world.untouched()
+            return
+        if ends == "saved":
+            answer = await starting
+            assert answer.status_code == 202 and answer.json()["id"] == id
+            # What the 202 says is already in Postgres.
+            accepted = "select from runs where session_id = 'sess_a' and accepted_at is not null"
+            assert (await db.execute(accepted)).rowcount == 1
+            await db.commit()
+        await until(lambda: world.pages_read)
+        assert await ask_five_times(cloud) == [[id]] * 5
+        world.slow_pages["alpha"].set()
         assert (await finished(db, id)).status == "done"
         assert world.asked == {"alpha": 1, "beta": 1, "gamma": 1}
         assert (await cloud.get("/api/unfinished-runs")).json() == []
+
+
+async def test_a_start_that_is_being_saved_does_not_hide_an_accepted_run(
+    db: Conn, db_url: str, world: World
+) -> None:
+    world.hang_on = {"alpha"}
+    known = await start(db, request(), db_url=db_url)
+    await hold_first_commits(db)
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        starting = asyncio.create_task(client.post("/api/runs", json=body(request())))
+        await until_blocked(db)
+        assert await ask_five_times(cloud) == [[known.id]] * 5
+        await let_them_commit(db)
+        assert (await starting).status_code == 202
+        assert await ask_five_times(cloud) == [[known.id, (await starting).json()["id"]]] * 5
 
 
 @pytest.mark.parametrize("fails", ["saving its session", "all that it saves"])
 async def test_an_accepted_run_whose_session_cannot_be_saved_never_works(
     fails: str, db: Conn, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The person already has their 202."""
+    """And the person is told so. 202 would let our Worker start the API again for it."""
     await save_project(db, request().project)
     real, failed, free = AsyncConnection.commit, 0, set[int]()
 
@@ -372,8 +415,10 @@ async def test_an_accepted_run_whose_session_cannot_be_saved_never_works(
     monkeypatch.setattr(AsyncConnection, "commit", commit)
     async with acting_as(A) as client, acting_as(None) as cloud:
         answer = await client.post("/api/runs", json=body(request()))
-        assert answer.status_code == 202
+        assert answer.status_code == 503
         await until(lambda: not [t for t in asyncio.all_tasks() if t.get_name()[:4] == "run "])
+        [(id,)] = await (await db.execute("select id from runs")).fetchall()
+        assert id not in answer.text
         assert free == {auth.CALLS_AT_ONCE - 1}  # what says that it failed is in the same turn
         monkeypatch.setattr(AsyncConnection, "commit", real)
         # Nothing holds the row, and nothing is a reason to start the API again.
@@ -381,11 +426,11 @@ async def test_an_accepted_run_whose_session_cannot_be_saved_never_works(
         await db.commit()
         assert (await cloud.get("/api/unfinished-runs")).json() == []
         if fails == "all that it saves":
-            assert failed == 2 and await still_running(db) == answer.json()["id"]
+            assert failed == 2 and await still_running(db) == id
             await age(db)
             assert (await cloud.get("/api/unfinished-runs")).json() == []
     # Not `finished`, as there is nothing left to wait for.
-    run = await workflow.get_run(db, answer.json()["id"], A_ID)
+    run = await workflow.get_run(db, id, A_ID)
     assert run and run.status == "failed" and run.error and "canary" not in run.error
     assert run.report is None and run.cost_usd == 0 and world.untouched()
     assert (await db.execute("select from runs where session_id is null")).rowcount == 1
@@ -405,10 +450,20 @@ async def test_a_run_that_is_cancelled_before_it_begins_lets_go_of_its_row(
         opened.append(await real(*args, **more))
         return opened[-1]
 
+    make = asyncio.create_task
+
+    def create_task(work: Any, *, name: str | None = None, **more: Any) -> Any:
+        task = make(work, name=name, **more)
+        if name == f"run {run.id}":
+            task.cancel()
+        return task
+
     monkeypatch.setattr(AsyncConnection, "connect", connect)
-    await workflow.start_run(run.id, db_url, A)
+    monkeypatch.setattr(asyncio, "create_task", create_task)
+    with pytest.raises(HTTPException, match="503"):
+        await workflow.start_run(run.id, db_url, A)
+    monkeypatch.setattr(asyncio, "create_task", make)
     monkeypatch.setattr(AsyncConnection, "connect", real)
-    await workflow.stop_background_runs()  # nothing was awaited since, so it has not begun
     assert len(opened) == 1 and opened[0].closed
 
     await age(db)  # waits for the row, so it hangs if that is still locked
@@ -466,6 +521,7 @@ def hurried(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(auth, "A_TURN_LASTS_S", 0.5)
     monkeypatch.setattr(runs, "A_TURN_LASTS_S", 0.5)
     monkeypatch.setattr(runs, "SHORT_S", 0.5)
+    monkeypatch.setattr(steps, "SHORT_S", 0.5)
 
 
 # In each of these the blocker holds until the end, and never lets go so that the others can go on.
@@ -506,14 +562,20 @@ async def test_starts_that_are_stuck_in_their_commit_make_place_for_others(
     await hold_first_commits(db)
     async with acting_as(A) as client, acting_as(None) as cloud:
         sent = body(request())
-        starts = [client.post("/api/runs", json=sent) for _ in range(auth.CALLS_AT_ONCE)]
-        answers = await asyncio.gather(*starts)
-        assert {answer.status_code for answer in answers} == {202}
+        starts = [
+            asyncio.create_task(client.post("/api/runs", json=sent))
+            for _ in range(auth.CALLS_AT_ONCE)
+        ]
+        await until(lambda: len(at_work()) == auth.CALLS_AT_ONCE)
         began = time.monotonic()
         assert (await client.get("/api/categories")).status_code == 200
         assert time.monotonic() - began < 2
-        for answer in answers:
-            assert (await finished(db, answer.json()["id"])).status == "failed"
+        assert {answer.status_code for answer in await asyncio.gather(*starts)} == {503}
+        ids = await (await db.execute("select id from runs")).fetchall()
+        await db.commit()
+        assert len(ids) == auth.CALLS_AT_ONCE
+        for (id,) in ids:
+            assert (await finished(db, id)).status == "failed"
         await until_all_is_given_back(db)
         await age(db)
         assert (await cloud.get("/api/unfinished-runs")).json() == []
@@ -573,11 +635,12 @@ async def test_a_start_that_was_saved_without_anyone_knowing_never_works(
 
     monkeypatch.setattr(AsyncConnection, "commit", commit)
     async with acting_as(A) as client:
-        id = (await client.post("/api/runs", json=body(request()))).json()["id"]
-    await committed.wait()
-    await db.execute("select from runs for update")
-    if then == "cut off":
-        await workflow.stop_background_runs()
+        starting = asyncio.create_task(client.post("/api/runs", json=body(request())))
+        await committed.wait()
+        [(id,)] = await (await db.execute("select id from runs for update")).fetchall()
+        if then == "cut off":
+            await workflow.stop_background_runs()
+        assert (await starting).status_code == 503
     await until(lambda: not at_work())
     uncertain = "select from runs where status = 'running' and session_id = 'sess_a'"
     assert (await db.execute(uncertain)).rowcount == 1
@@ -591,8 +654,9 @@ async def test_a_start_that_was_saved_without_anyone_knowing_never_works(
     assert (await finished(db, id)).status == "failed" and world.untouched()
 
 
+@pytest.mark.parametrize("then", ["saved by the next look", "never saved"])
 async def test_a_start_whose_acceptance_is_not_saved_goes_on_here_and_nowhere_else(
-    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+    then: str, db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await save_project(db, request().project)
     world.slow_pages = {"alpha": asyncio.Event()}
@@ -604,20 +668,255 @@ async def test_a_start_whose_acceptance_is_not_saved_goes_on_here_and_nowhere_el
         return await real(conn, query, *args, **more)
 
     monkeypatch.setattr(AsyncConnection, "execute", execute)
-    async with acting_as(A) as client:
-        first, second = [
-            (await client.post("/api/runs", json=body(request()))).json()["id"] for _ in range(2)
-        ]
-    await until(lambda: world.pages_read == 2)
-    await age(db)
-    assert await workflow.resume_unfinished_runs(db_url) == [first, second]
-    await workflow.stop_background_runs()
-    assert await workflow.resume_unfinished_runs(db_url) == []
-    assert (await finished(db, second)).status == "failed" and not world.asked
-    async with acting_as(A) as client:
-        id = (await client.post("/api/runs", json=body(request()))).json()["id"]
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        answers = [await client.post("/api/runs", json=body(request())) for _ in range(2)]
+        assert [a.status_code for a in answers] == [200, 200]  # only 202 may wake the API
+        assert all(Run.model_validate(a.json()).status == "running" for a in answers)
+        first, second = [a.json()["id"] for a in answers]
+        await until(lambda: world.pages_read == 2)
+        await age(db)
+        assert (await cloud.get("/api/unfinished-runs")).status_code == 500
+        assert len(at_work()) == 2  # and they go on
+        monkeypatch.setattr(AsyncConnection, "execute", real)
+        if then == "never saved":
+            await workflow.stop_background_runs()
+            assert (await cloud.get("/api/unfinished-runs")).json() == []
+            assert (await finished(db, second)).status == "failed" and not world.asked
+            return
+        assert (await cloud.get("/api/unfinished-runs")).json() == [first, second]
+        assert (await db.execute("select from runs where accepted_at is null")).rowcount == 0
+        await db.commit()
+        await workflow.stop_background_runs()
+        assert (await cloud.get("/api/unfinished-runs")).json() == [first, second]
+        world.slow_pages["alpha"].set()
+        for id in (first, second):
+            assert (await finished(db, id)).status == "done"
+    assert world.explained == 2
+
+
+@pytest.mark.parametrize("during", ["its session", "its acceptance", "a failed acceptance"])
+@pytest.mark.parametrize(
+    ("how", "status"),
+    [
+        ("nothing", 202),
+        ("token", 401),
+        ("removed", 403),
+        ("revoked", 401),
+        ("outage", 503),
+        ("revoked, asked by another tab", 401),
+    ],
+)
+async def test_who_loses_access_while_a_start_is_being_saved_gets_nothing(
+    how: str,
+    status: int,
+    during: str,
+    db: Conn,
+    world: World,
+    clerk: Clerk,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Also not a run that goes on after they were told to start again."""
+    await save_project(db, request().project)
+    real, here, go_on, saves = AsyncConnection.commit, asyncio.Event(), asyncio.Event(), 0
+
+    async def commit(conn: Any) -> None:
+        nonlocal saves
+        await real(conn)
+        task = asyncio.current_task()
+        if task and task.get_name().startswith("run ") and not here.is_set():
+            saves += 1
+            if saves == (1 if during == "its session" else 2):
+                here.set()
+                await go_on.wait()
+                if during == "a failed acceptance":
+                    raise psycopg.OperationalError("canary")
+
+    monkeypatch.setattr(AsyncConnection, "commit", commit)
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        starting = asyncio.create_task(client.post("/api/runs", json=body(request())))
+        await asyncio.wait_for(here.wait(), 20)
+        assert (await cloud.get("/api/unfinished-runs")).status_code == 503
+        if how == "token":
+            clock.now += 120
+        elif how != "nothing":
+            await sign_in_ends(how, clerk, clock, db)
+        go_on.set()
+        answer = await starting
+        [(id,)] = await (await db.execute("select id from runs")).fetchall()
+        await db.commit()
+        if how == "nothing":
+            assert answer.status_code == (200 if during == "a failed acceptance" else 202)
+            assert (await finished(db, id)).status == "done" and world.explained == 1
+            return
+        assert answer.status_code == status and id not in answer.text
+        # It was over before they heard that. Then all is well again.
+        assert (await db.execute("select from runs where status = 'failed'")).rowcount == 1
+        clerk.broken, clerk.status["sess_a"] = None, "active"
+        await db.execute("update members set disabled_at = null")
+        await db.commit()
+        await until(lambda: not at_work())
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
+    assert world.untouched() and (await db.execute("select from ai_calls")).rowcount == 0
+
+
+@pytest.mark.usefixtures("hurried")
+async def test_a_refused_start_that_cannot_be_ended_never_works_here(
+    db: Conn, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runs, "ASK_AGAIN_S", 0.05)
+    await save_project(db, request().project)
+    await hold_refusals(db)
+    real = runs._accept  # pyright: ignore[reportPrivateUsage]
+
+    async def accept(run_id: str, conn: Conn) -> bool:
+        saved = await real(run_id, conn)
+        await remove_a(db)
+        return saved
+
+    monkeypatch.setattr(runs, "_accept", accept)
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        assert (await client.post("/api/runs", json=body(request()))).status_code == 403
+        await db.execute("update members set disabled_at = null")
+        await db.commit()
+        for _ in range(3):  # it is saved as accepted, and still no reason to wake the API
+            assert (await cloud.get("/api/unfinished-runs")).status_code == 503
+            await asyncio.sleep(0.2)
+        accepted = "select id from runs where accepted_at is not null and status = 'running'"
+        [(id,)] = await (await db.execute(accepted)).fetchall()
+        assert (await client.get("/api/categories")).status_code == 200
+        await let_them_commit(db)
+        assert (await finished(db, id)).status == "failed"
+        await until(lambda: not at_work())
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
+    assert world.untouched()
+
+
+async def hold_refusals(db: Conn) -> None:
+    """In Postgres itself. Saving that a run failed waits until `let_them_commit`."""
+    await db.execute(
+        "create function hold() returns trigger language plpgsql as "
+        "$$ begin perform pg_advisory_xact_lock_shared(42); return null; end $$"
+    )
+    for name, when in (
+        ("runs", "new.status = 'failed'"),
+        ("run_events", "new.event ->> 'message' like '%sign-in%'"),
+    ):
+        await db.execute(
+            f"create constraint trigger hold after insert or update on {name} "
+            f"deferrable initially deferred for each row when ({when}) "
+            "execute function hold()".encode()
+        )
+    await db.execute("select pg_advisory_lock(42)")
+    await db.commit()
+
+
+@pytest.mark.usefixtures("hurried")
+@pytest.mark.parametrize("when", ["after its turn", "in a step"])
+async def test_a_no_that_cannot_be_saved_leaves_the_turns_to_others_and_is_not_forgotten(
+    when: str,
+    db: Conn,
+    db_url: str,
+    world: World,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runs, "ASK_AGAIN_S", 0.05)
+    turns = runs._turns  # pyright: ignore[reportPrivateUsage]
+    world.slow_pages = {"alpha": asyncio.Event()}
+    if when == "after its turn":
+        for _ in range(runs.RUNS_AT_ONCE):
+            await turns.acquire()
+    ids = [
+        (await start(db, request(product_ids=["alpha"]), db_url=db_url)).id
+        for _ in range(runs.RUNS_AT_ONCE)
+    ]
+    theirs = request(product_ids=["beta"])
+    theirs.project.id = "p2"
+    await save_project(db, theirs.project, B_ID)
+    other = await workflow.save_run(db, theirs, owner_id=B_ID)
+    await db.commit()
+    if when == "in a step":
+        await until(lambda: world.pages_read == runs.RUNS_AT_ONCE)
+        assert turns.locked()
+    # Of some it was not saved that they were accepted, and the next look would do so.
+    await db.execute("update runs set accepted_at = null where id = any(%s)", [ids[:3]])
+    runs._to_accept.update(ids[:3])  # pyright: ignore[reportPrivateUsage]
+    await hold_refusals(db)
+    await remove_a(db)
+    clock.now += 10
+    began = time.monotonic()
+    if when == "after its turn":
+        for _ in range(runs.RUNS_AT_ONCE):
+            turns.release()
+    else:
+        world.slow_pages["alpha"].set()
+    assert await workflow.start_run(other.id, db_url, B)
+    async with asyncio.timeout(20):
+        query = "select from runs where id = %s and status = 'done'"
+        while True:
+            done = (await db.execute(query, [other.id])).rowcount
+            await db.commit()
+            if done:
+                break
+            await asyncio.sleep(0.02)
+    assert time.monotonic() - began < 4  # not after an hour
+    await until(lambda: turns._value >= runs.RUNS_AT_ONCE - 1)
+    # They are let in again while none of it is saved.
+    await db.execute("update members set disabled_at = null")
+    await db.commit()
     world.slow_pages["alpha"].set()
-    assert (await finished(db, id)).status == "done"
+    clock.now += 10
+    for _ in range(3):
+        with pytest.raises(HTTPException, match="503"):  # they are no reason to wake the API
+            await workflow.resume_unfinished_runs(db_url)
+        assert len(at_work()) == len(ids)  # the same tasks, which only try to save it
+        assert turns._value >= runs.RUNS_AT_ONCE - 1
+        await asyncio.sleep(0.2)
+    # Or they could go on after a restart.
+    assert (await db.execute("select from runs where accepted_at is null")).rowcount == 3
+    await let_them_commit(db)
+    for id in ids:
+        run = await finished(db, id)
+        assert run.status == "failed" and run.error and "sign-in" in run.error
+    await until(lambda: not at_work())
+    assert await workflow.resume_unfinished_runs(db_url) == []
+    assert not world.asked["alpha"] or when == "in a step"
+    assert (await db.execute("select from ai_calls where scope = any(%s)", [ids])).rowcount == 0
+
+
+async def test_postgres_that_never_answers_a_new_connection_is_503(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Here psycopg gives up first, as it does with the real deadlines."""
+    monkeypatch.setattr(db_module, "SHORT_S", 2)  # the least that psycopg takes
+    assert auth.A_TURN_LASTS_S > runs.SHORT_S > 2
+    await save_project(db, request().project)
+    run = await workflow.save_run(db, request(), owner_id=A_ID)
+    await db.commit()
+    calls = list[asyncio.StreamWriter]()
+    silent = await asyncio.start_server(lambda _, writer: calls.append(writer), "127.0.0.1", 0)
+    url = f"postgresql://nobody@127.0.0.1:{silent.sockets[0].getsockname()[1]}/none"
+    monkeypatch.setenv("DATABASE_URL", url)
+    began = time.monotonic()
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        start_, *answers = await asyncio.gather(
+            workflow.start_run(run.id, url, A),
+            client.get("/api/categories"),
+            client.get("/api/products"),
+            client.post("/api/runs", json=body(request())),
+            cloud.get("/api/unfinished-runs"),
+            return_exceptions=True,
+        )
+    assert 1.9 < time.monotonic() - began < 4 and len(calls) == 5
+    assert isinstance(start_, HTTPException) and start_.status_code == 503
+    assert [a.status_code for a in answers if isinstance(a, httpx.Response)] == [503] * 4
+    for writer in calls:
+        writer.close()
+    silent.close()
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    await until_all_is_given_back(db)
+    assert not at_work() and world.untouched()
 
 
 async def test_a_run_that_python_cannot_begin_holds_nothing(
@@ -673,9 +972,11 @@ async def test_a_start_that_is_cut_off_gives_up_its_connection_and_its_turn(
     monkeypatch.setattr(AsyncConnection, "connect", connect)
     if when == "saving":
         await hold_first_commits(db)
-        await workflow.start_run(run.id, db_url, A)
+        starting = asyncio.create_task(workflow.start_run(run.id, db_url, A))
         await until_blocked(db)
         await workflow.stop_background_runs()
+        with pytest.raises(HTTPException, match="503"):
+            await starting
         await let_them_commit(db)
     else:
         others = most if when in ("waiting", "just let in") else 0
@@ -763,15 +1064,15 @@ async def test_the_most_connections_there_can_be(
             asyncio.create_task(client.post("/api/runs", json=body(request()))) for _ in range(40)
         ]
         await until_there_are(for_runs + auth.CALLS_AT_ONCE)
-        while not all(start.done() for start in starts):
+        while sum(start.done() for start in starts) < 24:
             await look_again()
             assert (await cloud.get("/api/unfinished-runs")).status_code == 200
             assert (await cloud.get("/api/health")).status_code == 200
         assert max(seen) <= for_runs + auth.CALLS_AT_ONCE + 1  # one that Postgres is still ending
-        answers = [start.result() for start in starts]
-        assert Counter(a.status_code for a in answers) == {202: auth.CALLS_AT_ONCE, 503: 24}
         go_on.set()
         await let_them_commit(db)
+        answers = await asyncio.gather(*starts)
+        assert Counter(a.status_code for a in answers) == {202: auth.CALLS_AT_ONCE, 503: 24}
         accepted = [a.json()["id"] for a in answers if a.status_code == 202]
         for id in [*(run.id for run in left), *accepted]:
             assert (await finished(db, id)).status == "done"

@@ -35,6 +35,7 @@ def clerk(monkeypatch: pytest.MonkeyPatch) -> Iterator[Clerk]:
     calls, works = asyncio.Semaphore(auth.CALLS_AT_ONCE), asyncio.Semaphore(runs.RUNS_AT_ONCE)
     monkeypatch.setattr(auth, "_turns", calls)
     monkeypatch.setattr(runs, "_turns", works)
+    monkeypatch.setattr(runs, "_again", asyncio.Lock())
     yield clerk
     assert (calls._value, works._value) == (auth.CALLS_AT_ONCE, runs.RUNS_AT_ONCE)
 

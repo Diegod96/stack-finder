@@ -3,6 +3,7 @@
 What passes between steps is plain JSON, so an older saved run can still be read.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from operator import or_
@@ -14,7 +15,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Send
 
 from .. import ai, prices, reader, rules
-from ..db import Conn, connect
+from ..db import SHORT_S, Conn, connect
 from ..logs import broke
 from ..permission import NotAllowed, check_allowed
 from ..shapes import (
@@ -90,7 +91,15 @@ class Steps:
     async def _stop(self, conn: Conn, step: RunStep, error: SpendLimitReached) -> State:
         """No more paid calls. What other tools have already paid for is still finished."""
         self._stopped = True
-        await self._say(conn, step, ENDED if isinstance(error, NotAllowed) else STOPPED)
+        if not isinstance(error, NotAllowed):
+            await self._say(conn, step, STOPPED)
+            return {"stopped": True}
+        try:
+            async with asyncio.timeout(SHORT_S):
+                await self._say(conn, step, ENDED)
+                await conn.commit()
+        except Exception:
+            raise error from None  # it is still a no, and must not wait here with a turn
         return {"stopped": True}
 
     async def _say(

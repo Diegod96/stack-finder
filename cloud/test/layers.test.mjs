@@ -569,6 +569,48 @@ test("a start that was saved and then refused is never a reason to start the API
   }
 });
 
+test("a start gives no right to start the API again until it is saved, also when its answer is lost", async () => {
+  for (const reply of ["heard", "lost"])
+    for (const ends of ["fail", "refuse", "let"]) {
+      await another();
+      const { runs, ...before } = await work();
+      if (reply === "lost") {
+        const { API: real } = world;
+        world.API = async function (request, place) {
+          const response = await real.call(this, request, place);
+          if (request.method === "POST") throw new Error("the answer was lost");
+          return response;
+        };
+      }
+      await tell("hold commit");
+      const starting = post("page", "/api/runs", start_, { as: "a" });
+      await until(() => tell("held"));
+      await look(); // meanwhile
+      assert.deepEqual([asked(), looking().failures, looking().owed], [1, 1, undefined]);
+      if (ends === "refuse") await tell("member a no"); // while it is being saved
+      await tell(`${ends === "fail" ? "fail" : "let"} commit`);
+      const { status } = await starting;
+      await tell("member a yes");
+      const accepted = ends === "let" && reply === "heard";
+      assert.equal(status, accepted ? 202 : ends === "refuse" && reply === "heard" ? 403 : 503);
+      assert.equal(Boolean(looking().owed), accepted);
+
+      if (ends === "let" && reply === "lost") {
+        await look();
+        assert.ok(looking().owed); // it was in the list, so it is saved
+      }
+      stopContainer();
+      let looks = 0;
+      while (await look()) assert.ok((looks += 1) < 6);
+      assert.equal(world.api.starts.length, ends === "let" ? 2 : 1);
+      assert.equal(looking(), undefined);
+      const { runs: now, ...rest } = await work();
+      assert.equal(now, runs + 1);
+      if (ends !== "let") assert.deepEqual(rest, before);
+      else await until(async () => (await work()).reports === before.reports + 1);
+    }
+});
+
 test("a run that did begin starts the API again after it stopped, and is not paid for twice", async () => {
   for (const reply of ["202", "lost"]) {
     await another();

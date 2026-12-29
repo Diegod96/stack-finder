@@ -1350,7 +1350,16 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description The run began, but may not go on after a restart */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description The run began, and goes on after a restart */
             202: {
                 headers: {
                     [name: string]: unknown;

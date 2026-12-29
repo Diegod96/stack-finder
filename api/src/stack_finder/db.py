@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from importlib.resources import files
 
 import psycopg
+from psycopg.errors import ConnectionTimeout
 
 Conn = psycopg.AsyncConnection
 # For connecting, or for one short thing that nobody else should have to wait for. Cancelling what
@@ -21,7 +22,11 @@ def database_url() -> str:
 
 
 async def open_conn(url: str) -> Conn:
-    return await psycopg.AsyncConnection.connect(url, connect_timeout=SHORT_S)
+    """A TimeoutError when it takes too long, like everything else that has a deadline."""
+    try:
+        return await psycopg.AsyncConnection.connect(url, connect_timeout=SHORT_S)
+    except ConnectionTimeout:
+        raise TimeoutError("Postgres did not answer") from None
 
 
 @asynccontextmanager

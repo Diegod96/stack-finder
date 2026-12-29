@@ -191,7 +191,8 @@ export function create(DurableObject, WorkerEntrypoint, { open }) {
           ({ status } = response);
           return await onlyJson(response);
         } finally {
-          // 202: a run began. 4xx: none did. Anything else is unclear, so look, but wake nothing.
+          // 202: a run was accepted, and that is saved. 4xx: none was. Anything else is unclear, or
+          // could not go on after a restart, so look, but wake nothing.
           const refused = status >= 400 && status < 500;
           if (starts && !refused) await this.lookLater({ owed: status === 202 });
         }

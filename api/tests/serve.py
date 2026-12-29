@@ -15,6 +15,8 @@ made here and never leaves this process. After that it answers each line it is s
     found beta          how often a run has saved that it is done with this product
     sign HEAD.CLAIMS    the same two parts with our signature, whatever they say
     refuse start        the next run is saved, and then Clerk cannot say whether it may start
+    hold commit         the next start waits while its session is being saved. `held` says whether
+                        one does, and `let commit` or `fail commit` ends it
     forget              how much everyone asked in the last minute
     hang beta           its facts never come. `hang nothing` ends that for later questions
     stop                as when its container stops. `start` starts it again, on the same port
@@ -103,15 +105,25 @@ async def serve(origin: str, url: str, patch: pytest.MonkeyPatch) -> None:
     world.replace(patch)
     start_run = workflow.start_run
 
-    async def refuse(run_id: str, db_url: str, who: Principal) -> None:
+    async def refuse(run_id: str, db_url: str, who: Principal) -> bool:
         """The real one, at the moment when Clerk stops answering and its last yes is too old."""
         patch.setattr(workflow, "start_run", start_run)
         auth._yes.clear()  # pyright: ignore[reportPrivateUsage]
         clerk.broken = httpx.Response(500)
         try:
-            await start_run(run_id, db_url, who)
+            return await start_run(run_id, db_url, who)
         finally:
             clerk.broken = None
+
+    real_commit, saving = psycopg.AsyncConnection.commit, list[asyncio.Future[None]]()
+
+    async def commit(conn: psycopg.AsyncConnection) -> None:
+        task = asyncio.current_task()
+        if task and task.get_name().startswith("run "):
+            patch.setattr(psycopg.AsyncConnection, "commit", real_commit)
+            saving.append(asyncio.get_running_loop().create_future())
+            await saving[-1]
+        await real_commit(conn)
 
     async def begin(port: int) -> tuple[uvicorn.Server, asyncio.Task[None], int]:
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
@@ -132,6 +144,14 @@ async def serve(origin: str, url: str, patch: pytest.MonkeyPatch) -> None:
         match line.split():
             case ["refuse", "start"]:
                 patch.setattr(workflow, "start_run", refuse)
+            case ["hold", "commit"]:
+                patch.setattr(psycopg.AsyncConnection, "commit", commit)
+            case ["held"]:
+                said = bool(saving)
+            case ["let", "commit"]:
+                saving.pop().set_result(None)
+            case ["fail", "commit"]:
+                saving.pop().set_exception(psycopg.OperationalError("made up"))
             case ["stop"]:
                 server.should_exit = True
                 await running

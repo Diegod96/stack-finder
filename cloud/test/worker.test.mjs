@@ -584,6 +584,7 @@ const unclear = {
   "the API fails before it knows the member": () => Response.json({ detail: "" }, { status: 503 }),
   "the API crashes": () => new Response("crashed", { status: 500 }),
   "the API says something else": () => Response.json({}),
+  "the run works but may not go on after a restart": () => Response.json({ id: RUN, status: "running" }, { status: 200 }),
   "no answer comes": () => {
     throw new Error("the connection broke");
   },
@@ -912,6 +913,35 @@ test("a look at an old API that still runs sends it nothing and leaves it alone"
   const before = structuredClone(world.api.events);
   await nextLook(world);
   assert.deepEqual([world.api.events, world.api.sent], [before, []]);
+});
+
+test("while the API cannot say, no right to start it is given or taken away", async () => {
+  const cannot = [
+    () => Response.json({ detail: "A run may be about to start. Ask again." }, { status: 503 }),
+    () => Response.json({ detail: "" }, { status: 500 }),
+    () => {
+      throw new Error("the connection broke");
+    },
+  ];
+  for (const [owed, reply] of [false, true].flatMap((owed) => cannot.map((reply) => [owed, reply]))) {
+    const world = await warm();
+    if (owed) await world.fetch(post("/api/runs"));
+    const before = world.api.data.get("looking").owed;
+    assert.equal(before !== undefined, owed);
+    const { API } = world;
+    world.API = async function (request, place) {
+      if (request.url.endsWith("/unfinished-runs")) return reply();
+      return API.call(this, request, place);
+    };
+    await nextLook(world);
+    assert.deepEqual([world.api.data.get("looking").owed, world.api.data.get("looking").failures], [before, 1]);
+    world.API = API;
+    world.api.container.running = false;
+    await nextLook(world); // the list is empty now
+    assert.equal(world.api.starts.length, owed ? 2 : 1);
+    if (owed) await nextLook(world);
+    assert.equal(world.api.alarmAt, null); // and that was all
+  }
 });
 
 test("a wrong list does not take recovery away from an accepted run", async () => {

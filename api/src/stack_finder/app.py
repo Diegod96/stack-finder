@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg import DataError
@@ -164,8 +164,16 @@ async def create_project(who: SignedIn, source: ProjectSource) -> Project:
     return project
 
 
-@app.post("/api/runs", status_code=202)
-async def create_run(who: SignedIn, request: StartRequest) -> Run:
+@app.post(
+    "/api/runs",
+    status_code=202,
+    responses={
+        202: {"description": "The run began, and goes on after a restart"},
+        # So this gives cloud/ no right to start the API again.
+        200: {"model": Run, "description": "The run began, but may not go on after a restart"},
+    },
+)
+async def create_run(who: SignedIn, request: StartRequest, response: Response) -> Run:
     """Start a recommendation. Poll GET /api/runs/{id} for progress."""
     async with as_member(who, fresh=True, writes=True) as (conn, owner_id):
         project = await _project(conn, request.project_id, owner_id)
@@ -178,7 +186,8 @@ async def create_run(who: SignedIn, request: StartRequest) -> Run:
         )
         saved = await workflow.save_run(conn, run, owner_id=owner_id)
     # Until this it cannot do any work. It checks them again, last before the answer.
-    await workflow.start_run(saved.id, database_url(), who)
+    if not await workflow.start_run(saved.id, database_url(), who):
+        response.status_code = 200
     return saved
 
 
