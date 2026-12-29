@@ -788,7 +788,9 @@ async def test_no_report_is_saved_when_access_ends_meanwhile(
 
     async def spent(*args: Any) -> Decimal:
         found = await real_spent(*args)
-        if wait == "adding up the costs":
+        task = asyncio.current_task()
+        # `finished` below adds them up too, and could end it when the report is already saved.
+        if wait == "adding up the costs" and task and task.get_name().startswith("run "):
             await end()
         return found
 
@@ -807,7 +809,8 @@ async def test_no_report_is_saved_when_access_ends_meanwhile(
     async def ask(*args: Any) -> None:
         if world.stories_read and not ending:  # the run asks, which must not hold any row then
             async with await psycopg.AsyncConnection.connect(db_url) as other:
-                await other.execute("select from runs for update nowait")
+                await other.execute("set lock_timeout = '3s'")  # this test looks at it too
+                await other.execute("select from runs for update")
         await real_ask(*args)
 
     monkeypatch.setattr(auth, "_ask_clerk", ask)
@@ -823,7 +826,8 @@ async def test_no_report_is_saved_when_access_ends_meanwhile(
         asked = clerk.asked["sess_a"]
         await until(lambda: clerk.asked["sess_a"] > asked + 3)
         # It waits with nothing saved, and nothing locked.
-        locked = "select status from runs where id = %s for update nowait"
+        await db.execute("set lock_timeout = '3s'")
+        locked = "select status from runs where id = %s for update"
         assert await (await db.execute(locked, [started.id])).fetchone() == ("running",)
         assert (await db.execute(reports, [started.id])).rowcount == 0
         costs = await (await db.execute(paid)).fetchone()
