@@ -2330,28 +2330,39 @@ async function closed(world) {
   assert.deepEqual(state(), before);
 }
 
+/** Chrome crashed, until the test puts `exec` back. */
+function crash(world) {
+  const { container } = world.reader;
+  const { exec } = container;
+  container.exec = async () => ({ output: async () => ({ exitCode: 1 }) });
+  return () => (container.exec = exec);
+}
+/** The reader's object gets no answer from the API's object to these. */
+function unheard(world, names) {
+  const { API } = world.env;
+  const lost = async () => {
+    throw new Error("lost");
+  };
+  const all = { ...API.getByName("one"), ...Object.fromEntries(names.map((name) => [name, lost])) };
+  world.env.API = { getByName: () => all };
+  return () => (world.env.API = API);
+}
+const destroys = (place) => place.events.filter((event) => event === "destroy").length;
+
 test("a reader that must stop early and cannot closes the API too, until it is certainly gone", async () => {
-  for (const isTold of [true, false]) {
+  for (const hasAlarm of [true, false]) {
+    at(0);
     const world = await quiet();
     assert.equal((await world.gateway(scrape())).status, 200);
     world.destroyFails = "READER";
-    const { exec } = world.reader.container;
-    world.reader.container.exec = async () => ({ output: async () => ({ exitCode: 1 }) }); // Chrome crashed
-    const { API } = world.env;
-    // When the API's object cannot be told, the reader itself stays shut, and says it again.
-    const { stuck, ...others } = API.getByName("one");
-    if (!isTold) world.env.API = { getByName: () => ({ ...others, stuck: async () => { throw new Error("lost"); } }) };
+    const repair = crash(world);
+    const { setAlarm } = world.reader.storage;
+    if (!hasAlarm) world.reader.storage.setAlarm = async () => { throw new Error("the write failed"); };
+    const old = world.reader.alarmAt;
     await assert.rejects(world.gateway(scrape()));
-    assert.equal(world.reader.alarmAt, Date.now() + 30_000);
-    assert.equal(world.api.data.has("stopping"), isTold);
-    if (!isTold) {
-      assert.equal((await world.gateway(scrape())).status, 503);
-      world.env.API = API;
-      mock.timers.setTime(world.reader.alarmAt);
-      await world.reader.ring();
-    }
+    assert.equal(world.reader.alarmAt, hasAlarm ? Date.now() + 30_000 : old);
     for (let tries = 0; tries < 3; tries++) {
-      assert.deepEqual(world.api.data.get("stopping").names, ["reader"]);
+      assert.deepEqual(world.api.data.get("stopping"), { names: ["reader"], at: Date.now() + 30_000 });
       assert.equal(world.api.alarmAt, Date.now() + 30_000);
       if (tries) world.api.lose();
       if (tries > 1) world.reader.lose();
@@ -2365,9 +2376,119 @@ test("a reader that must stop early and cannot closes the API too, until it is c
     }
     assert.deepEqual([world.reader.container.running, world.reader.data.has("lease")], [false, false]);
     assert.deepEqual([world.api.data.has("stopping"), lease(world, "reader").open, lease(world).open], [false, false, true]);
-    world.reader.container.exec = exec;
+    repair();
+    world.reader.storage.setAlarm = setAlarm;
     assert.equal((await world.gateway(scrape())).status, 200); // for which the API proves itself anew
     assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
+  }
+});
+
+test("a reader is not stopped early unless the API's object knows, which is told again when it worked", async () => {
+  const world = await quiet();
+  assert.equal((await world.gateway(scrape())).status, 200);
+  let repair = crash(world);
+  // It cannot be told, so nothing began: the reader stays as it was, in time that is paid for.
+  const hear = unheard(world, ["stuck"]);
+  const { alarmAt } = world.reader;
+  await assert.rejects(world.gateway(scrape()));
+  assert.deepEqual([destroys(world.reader), world.reader.data.get("lease").over, world.reader.alarmAt], [0, undefined, alarmAt]);
+  assert.equal(world.api.data.has("stopping"), false);
+  assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
+  hear();
+
+  // Now it is. While it stops everything is shut, and right after that the page goes on.
+  const { destroy } = world.reader.container;
+  world.reader.container.destroy = async function () {
+    await noCapacity(await world.fetch(call("/api/sizes")));
+    repair();
+    return destroy.call(this);
+  };
+  assert.equal((await world.gateway(scrape())).status, 200);
+  assert.deepEqual([destroys(world.reader), world.reader.starts.length, world.api.data.has("stopping")], [1, 2, false]);
+  assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
+  world.reader.container.destroy = destroy;
+
+  // That it worked is not heard. The API's object finds out by itself, and what comes late opens nothing.
+  const late = [];
+  const real = world.env.API.getByName("one");
+  const all = { ...real, unstuck: async (...given) => { late.push(given); throw new Error("lost"); } };
+  world.env.API = { getByName: () => all };
+  repair = crash(world);
+  world.reader.container.destroy = async function () {
+    repair();
+    return destroy.call(this);
+  };
+  assert.equal((await world.gateway(scrape())).status, 503);
+  assert.deepEqual([world.reader.container.running, late.length], [false, 1]);
+  await closed(world);
+  await nextLookOnly(world);
+  assert.equal(world.api.data.has("stopping"), false);
+  await real.stuck("reader", crypto.randomUUID());
+  for (const given of [late[0], ["reader", undefined], ["reader"]]) await real.unstuck(...given);
+  await real.stuck("reader");
+  for (const given of [late[0], ["reader", undefined]]) await real.unstuck(...given);
+  assert.deepEqual(world.api.data.get("stopping").names, ["reader"]);
+  await closed(world);
+});
+
+test("a mark without an alarm gets one with the next call, so it does not stay for good", async () => {
+  const world = await quiet();
+  assert.equal((await world.gateway(scrape())).status, 200);
+  const repair = crash(world);
+  const { setAlarm } = world.api.storage;
+  world.api.storage.setAlarm = async () => {
+    throw new Error("the write failed");
+  };
+  await assert.rejects(world.gateway(scrape()));
+  assert.deepEqual([destroys(world.reader), world.api.data.get("stopping").names], [0, ["reader"]]);
+  world.api.storage.setAlarm = setAlarm;
+  await closed(world);
+  assert.equal(world.api.alarmAt, Date.now() + 30_000);
+  repair();
+  await nextLookOnly(world);
+  assert.deepEqual([destroys(world.reader), world.api.data.has("stopping")], [1, false]);
+  assert.equal((await world.gateway(scrape())).status, 200);
+});
+
+test("when the reader's time is over and it can tell nobody that it did not stop, all is shut", async () => {
+  for (const lost of [["stuck"], ["stuck", "alarm"], ["stuck", "alarm", "halt"]]) {
+    at(0);
+    const world = await quiet();
+    assert.equal((await world.gateway(scrape())).status, 200);
+    // A run gives both more time, but the reader hears of that only when it asks for a page itself. The
+    // gateway asked too, and then its page was lost.
+    assert.equal((await begin(world, KEY)).status, 202);
+    assert.ok((await world.env.API.getByName("one").lend("other")).stopBy);
+    const { alarmAt } = world.reader;
+    assert.ok(lease(world, "reader").until > alarmAt + 50 * MINUTE);
+    world.destroyFails = "READER";
+    const hear = unheard(world, ["stuck"]);
+    const { setAlarm } = world.reader.storage;
+    const { READER } = world.env;
+    if (lost.includes("alarm")) world.reader.storage.setAlarm = async () => { throw new Error("the write failed"); };
+    if (lost.includes("halt")) {
+      const halt = async () => { throw new Error("lost"); };
+      world.env.READER = { getByName: () => ({ ...READER.getByName("one"), halt }) };
+    }
+    mock.timers.setTime(alarmAt - 1);
+    assert.equal((await world.fetch(call("/api/sizes"))).status, 200, "until then it may work");
+    mock.timers.setTime(alarmAt);
+    await world.reader.ring().catch(() => {}); // Cloudflare repeats one that fails
+    assert.equal(world.reader.data.get("lease").over, true);
+    assert.equal(world.api.data.has("stopping"), false, "it was not told");
+    world.api.lose();
+    await world.api.object();
+    await closed(world);
+    assert.deepEqual(world.api.data.get("stopping").names, ["reader"]);
+    hear();
+    Object.assign(world.reader.storage, { setAlarm });
+    world.env.READER = READER;
+    await closed(world);
+    world.destroyFails = false;
+    await nextLookOnly(world);
+    assert.deepEqual([world.reader.container.running, world.api.data.has("stopping"), world.api.data.has("lent")], [false, false, false]);
+    assert.equal((await world.gateway(scrape())).status, 200);
+    assert.deepEqual([lease(world, "reader").open, world.api.starts.length], [true, 1]);
   }
 });
 
@@ -2553,27 +2674,162 @@ test("a price job that may not go on is stopped at the next alarm, also when a r
 test("other work that may not go on stops the API at the next alarm, also when prices share its time", async () => {
   const { price: share } = approvals()[0];
   const pricesOnly = { limits: { gib: 3600, vcpu: share.api + share.reader - 1, gb: 12_000, cost: 30_000_000 } };
-  for (const what of ["a run", "a call", "nothing"]) {
+  const cases = {
+    "a run that was found": true,
+    "a run whose list was lost": true,
+    "a run that was asked for until all tries were used up": true,
+    "a list that is not one": true,
+    "a call": true,
+    "a call whose answer was lost": true,
+    "no run is left": false,
+    "a call that was answered": false,
+    "nothing was let in": false,
+  };
+  for (const [what, stops] of Object.entries(cases)) {
+    at(0);
     const world = offline();
-    // A run from before the API slept does not count. Only what was let into this container does.
-    world.api.data.set("looking", { ...OWED, at: START + 10 * MINUTE });
-    mock.timers.setTime(START + 1000);
+    const isLook = /run|list/.test(what);
+    // A run from before the API slept does not count until the API was asked to go on with it.
+    world.api.data.set("looking", { ...OWED, at: isLook ? START + 10_000 : START + 13 * MINUTE });
+    const { API } = world;
+    let resumed = 0;
+    world.API = async function (request, place) {
+      if (!request.url.endsWith("/api/unfinished-runs")) return API.call(this, request, place);
+      resumed += 1; // before it answers, as the real one does
+      if (what === "no run is left") return Response.json([]);
+      if (what === "a run that was found") return Response.json([RUN]);
+      if (what === "a list that is not one") return Response.json([RUN], { status: 202 });
+      throw new Error("the connection broke");
+    };
     const job = await pricesRun(world);
-    let answer;
-    if (what === "a run") world.api.data.set("looking", { ...OWED, owed: Date.now(), at: START + 10 * MINUTE });
+    if (isLook) await nextLookOnly(world);
+    assert.equal(resumed, isLook ? 1 : 0);
+    if (what.includes("used up")) {
+      while (world.api.data.has("looking")) await nextLookOnly(world);
+      assert.equal(resumed, 20);
+    }
+    if (/lost|used up|not one/.test(what) && isLook && world.api.data.has("looking")) {
+      assert.equal(looking(world).owed, OWED.owed, "a lost answer gives no new right");
+    }
     if (what === "a call") {
       world.reply = () => new Promise(() => {});
-      answer = world.fetch(call("/api/sizes"));
+      void world.fetch(call("/api/sizes"));
       await settled();
     }
+    if (what === "a call whose answer was lost") {
+      world.reply = () => { throw new Error("the connection broke"); };
+      await refused(await world.fetch(call("/api/sizes")), 503);
+    }
+    if (what === "a call that was answered") assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
     assert.equal(lease(world).use, "price");
+    assert.equal(world.api.container.running, true);
     world.periods = bigger(pricesOnly);
     await nextLookOnly(world);
-    assert.deepEqual([world.api.container.running, job.signal.aborted], what === "nothing" ? [true, false] : [false, true], what);
+    assert.deepEqual([world.api.container.running, job.signal.aborted], [!stops, stops], what);
+    if (stops) {
+      // It is gone for certain, so the next one starts with nothing, and prices go on in it.
+      const next = await pricesRun(world);
+      await nextLookOnly(world);
+      assert.deepEqual([world.api.container.running, next.signal.aborted], [true, false], what);
+      next.end(0);
+      assert.equal(await next.over, "done");
+    }
     job.end(0);
-    assert.equal(await job.over, what === "nothing" ? "done" : "the price job did not finish");
-    void answer;
+    assert.equal(await job.over, stops ? "the price job did not finish" : "done");
   }
+});
+
+test("a list without runs says nothing about a start that came while it was asked for", async () => {
+  const { price: share } = approvals()[0];
+  const world = offline();
+  world.api.data.set("looking", { ...OWED, at: START + 10_000 });
+  const job = await pricesRun(world);
+  const { API } = world;
+  world.API = async function (request, place) {
+    if (!request.url.endsWith("/api/unfinished-runs")) return API.call(this, request, place);
+    world.reply = () => { throw new Error("the connection broke"); };
+    await refused(await begin(world, KEY), 503);
+    return Response.json([]);
+  };
+  await nextLookOnly(world);
+  // Its run made time as other work, so ask as if only prices had.
+  world.api.data.get("capacity").leases.api.use = "price";
+  world.api.data.get("capacity").leases.reader.use = "price";
+  const limits = { gib: 3600, vcpu: share.api + share.reader - 1, gb: 12_000, cost: 30_000_000 };
+  world.periods = bigger({ limits, used: { gib: 0, vcpu: 0, gb: 0, cost: 0 } });
+  await nextLookOnly(world);
+  assert.deepEqual([world.api.container.running, job.signal.aborted], [false, true]);
+});
+
+test("the price command does not begin once its time is over, and gets what is left just before", async () => {
+  for (const [left, begins] of [[1, 1], [0, 0], [-1, 0]]) {
+    at(0);
+    const world = await quiet();
+    assert.equal((await begin(world, KEY)).status, 202); // so the containers have more time than the job
+    const end = Date.now() + 14 * MINUTE;
+    const { transactionSync } = world.api.storage;
+    // The last answer about the time comes late.
+    world.api.storage.transactionSync = (work) => {
+      const answer = transactionSync(work);
+      if (world.api.data.has("pricing")) mock.timers.setTime(end - left);
+      return answer;
+    };
+    const limits = mock.method(AbortSignal, "timeout");
+    const job = world.scheduled();
+    if (begins) await job;
+    else await assert.rejects(job);
+    const all = limits.mock.calls.map((c) => c.arguments[0]);
+    limits.mock.restore();
+    assert.deepEqual([world.api.execs.length, all.includes(1), all.includes(0)], [begins, Boolean(begins), false]);
+    // It had not begun, so nothing has to stop for it.
+    assert.deepEqual([world.api.data.has("pricing"), world.api.container.running], [false, true]);
+  }
+});
+
+test("what a page of a price job needs first ends with that job too, and does not cost others the reader", async (t) => {
+  const world = await quiet();
+  assert.equal((await begin(world, KEY)).status, 202);
+  const job = await pricesRun(world);
+  const end = Date.now() + 14 * MINUTE;
+  mock.timers.setTime(end - 1000);
+  let limits = mock.method(AbortSignal, "timeout");
+  assert.equal((await world.gateway(price(job.address))).status, 200); // starts the reader
+  const all = limits.mock.calls.map((c) => c.arguments[0]).filter((ms) => ms !== 10_000);
+  limits.mock.restore();
+  assert.deepEqual(all, [1000, 1000, 1000], "its health, Chrome's health and the page");
+
+  // Chrome's health takes too long for the job. Another page shares that check, and asks again itself.
+  const { exec } = world.reader.container;
+  world.reader.container.exec = () => new Promise(() => {});
+  const timers = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    const one = new AbortController();
+    timers.push([ms, () => one.abort(new DOMException("too long", "TimeoutError"))]);
+    return one.signal;
+  });
+  const mine = world.gateway(price(job.address));
+  await settled();
+  const others = world.gateway(scrape());
+  await settled();
+  assert.deepEqual(timers.map(([ms]) => ms), [1000]);
+  world.reader.container.exec = exec;
+  timers[0][1]();
+  assert.equal((await mine).status, 503);
+  assert.equal((await others).status, 200);
+  assert.deepEqual([destroys(world.reader), world.reader.starts.length, world.api.data.has("stopping")], [0, 1, false]);
+
+  // For a page that has the time, the same is a reader that does not work.
+  timers.length = 0;
+  world.reader.container.exec = () => new Promise(() => {});
+  const slow = world.gateway(scrape());
+  await settled();
+  assert.deepEqual(timers.map(([ms]) => ms), [15_000]);
+  world.reader.container.exec = exec;
+  timers[0][1]();
+  assert.equal((await slow).status, 200);
+  assert.deepEqual([destroys(world.reader), world.reader.starts.length], [1, 2]);
+  job.end(0);
+  assert.equal(await job.over, "done");
 });
 
 test("a price job that nobody waits for any more is stopped, not trusted", async () => {
@@ -2642,6 +2898,9 @@ test("only a 200 with a JSON list says which runs are left", async () => {
     () => new Response(text, { status: 404, headers: json }),
     () => new Response(text, { status: 200, headers: { "content-type": "text/html" } }),
     () => new Response(text, { status: 200, headers: { "content-type": "" } }),
+    ...["application/json-patch+json", "application/json-seq", "application/json+x", "text/plain; application/json"].map(
+      (type) => () => new Response(text, { status: 200, headers: { "content-type": type } }),
+    ),
   ]) {
     for (const owed of [undefined, START - 1]) {
       const world = await warm();
@@ -2655,6 +2914,25 @@ test("only a 200 with a JSON list says which runs are left", async () => {
       world.api.container.running = false;
       await nextLook(world);
       assert.equal(world.api.starts.length, owed ? 2 : 1);
+    }
+  }
+});
+
+test("the media type of JSON is exact for the API's other answers too, however it is written", async () => {
+  for (const [type, status] of [
+    ["application/json-seq", 502],
+    ["application/json-patch+json", 502],
+    ["Application/JSON ; charset=utf-8", 202],
+  ]) {
+    for (const what of ["preflight", "reply"]) {
+      const world = await quiet();
+      const real = world[what];
+      world[what] = async function (request) {
+        const said = what === "reply" ? Response.json({ id: RUN }, { status: 202 }) : await real.call(this, request);
+        return new Response(await said.text(), { status: said.status, headers: { "content-type": type } });
+      };
+      assert.equal((await begin(world, KEY)).status, status);
+      assert.equal(Boolean(looking(world)?.owed), status === 202);
     }
   }
 });
