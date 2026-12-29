@@ -370,7 +370,9 @@ async def test_a_run_that_takes_too_long_is_ended(db: Conn, db_url: str, world: 
     async with asyncio.timeout(20):
         await world.hanging.wait()
     await workflow.stop_background_runs()
-    assert await workflow.resume_unfinished_runs(db_url) == [started.id]
+    # Only looks. Going on with it here could read the time before it is changed, and hang on beta.
+    stopped = await workflow.get_run(db, started.id, A_ID)
+    assert stopped and stopped.status == "running"
 
     await db.execute("update runs set created_at = now() - interval '61 minutes'")
     await db.commit()

@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import os
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -338,10 +337,12 @@ async def _save(
             )
             await _finish(conn, run_id, "done")  # in the same transaction as the report
             yes = last_yes(who)
-            with suppress(HTTPException):  # the check above then says why
+            try:
                 await _check_starter(conn, run_id, who)
-                if yes and last_yes(who) is yes:
-                    return  # which saves it
+            except HTTPException:  # a no is final, also when they are let in again right after
+                raise NotAllowed from None
+            if yes and last_yes(who) is yes:
+                return  # which saves it
             await conn.rollback()
         await asyncio.sleep(ASK_AGAIN_S)
 

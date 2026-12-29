@@ -335,6 +335,47 @@ async def test_an_accepted_run_is_known_before_its_session_is_saved(
         assert (await cloud.get("/api/unfinished-runs")).json() == []
 
 
+@pytest.mark.parametrize("fails", ["saving its session", "all that it saves"])
+async def test_an_accepted_run_whose_session_cannot_be_saved_never_works(
+    fails: str, db: Conn, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person already has their 202."""
+    await save_project(db, request().project)
+    real, failed = AsyncConnection.commit, 0
+
+    async def commit(conn: Any) -> None:
+        nonlocal failed
+        task = asyncio.current_task()
+        mine = task and task.get_name().startswith("run ")
+        if mine and (not failed or fails == "all that it saves"):
+            failed += 1
+            if failed > 1:
+                await conn.close()  # it was lost. The first is still good, so the run must close it
+            raise psycopg.OperationalError("canary")
+        await real(conn)
+
+    monkeypatch.setattr(AsyncConnection, "commit", commit)
+    async with acting_as(A) as client, acting_as(None) as cloud:
+        answer = await client.post("/api/runs", json=body(request()))
+        assert answer.status_code == 202
+        await until(lambda: not [t for t in asyncio.all_tasks() if t.get_name()[:4] == "run "])
+        monkeypatch.setattr(AsyncConnection, "commit", real)
+        # Nothing holds the row, and nothing is a reason to start the API again.
+        await db.execute("select from runs for update nowait")
+        await db.commit()
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
+        if fails == "all that it saves":
+            assert failed == 2 and await still_running(db) == answer.json()["id"]
+            await age(db)
+            assert (await cloud.get("/api/unfinished-runs")).json() == []
+    # Not `finished`, as there is nothing left to wait for.
+    run = await workflow.get_run(db, answer.json()["id"], A_ID)
+    assert run and run.status == "failed" and run.error and "canary" not in run.error
+    assert run.report is None and run.cost_usd == 0 and world.untouched()
+    assert (await db.execute("select from runs where session_id is null")).rowcount == 1
+    assert (await db.execute("select from ai_calls")).rowcount == 0
+
+
 async def test_a_run_that_is_cancelled_before_it_begins_lets_go_of_its_row(
     db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -844,6 +885,54 @@ async def test_no_report_is_saved_when_access_ends_meanwhile(
         assert run.report is None and (await db.execute(reports, [started.id])).rowcount == 0
         assert await ai_folder.spent(db, started.id) == run.cost_usd == 4 * COST  # as before
     assert ended
+
+
+@pytest.mark.parametrize("how", ["removed for a moment", "a newer yes"])
+async def test_a_no_at_the_last_look_is_final_and_a_newer_yes_is_not_a_no(
+    how: str, db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The member is back before anything can look again, so only that one look can tell."""
+    monkeypatch.setattr(runs, "ASK_AGAIN_S", 0)
+    real_look, real_finish = runs._check_starter, runs._finish  # pyright: ignore[reportPrivateUsage]
+    saves, renewed, refused = 0, False, list[int]()
+
+    async def finish(conn: Conn, run_id: str, status: str, error: str | None = None) -> None:
+        nonlocal saves
+        await real_finish(conn, run_id, status, error)
+        saves += status == "done"
+        if status == "done" and how == "removed for a moment" and not refused:
+            await remove_a(db)
+
+    async def look(*args: Any) -> None:
+        nonlocal renewed
+        try:
+            await real_look(*args)
+        except HTTPException as no:
+            refused.append(no.status_code)
+            await db.execute("update members set disabled_at = null where id = %s", [A_ID])
+            await db.commit()
+            raise
+        if saves and how == "a newer yes" and not renewed:
+            renewed = True
+            await auth.check_session(A, fresh=True)
+
+    monkeypatch.setattr(runs, "_check_starter", look)
+    monkeypatch.setattr(runs, "_finish", finish)
+    run = await finished(db, (await start(db, request(), db_url=db_url)).id)
+    found = await db.execute("select from reports where run_id = %s", [run.id])
+    if how == "a newer yes":
+        assert run.status == "done" and run.report and found.rowcount == 1
+        assert saves == 2 and not refused
+    else:
+        assert run.status == "failed" and run.error and "sign-in" in run.error
+        assert run.report is None and found.rowcount == 0
+        assert saves == 1 and refused == [403]
+        await db.commit()
+        assert await workflow.resume_unfinished_runs(db_url) == []
+    # Nothing was asked or paid for again.
+    assert world.asked == {"alpha": 1, "beta": 1, "gamma": 1}
+    assert world.explained == world.stories_read == 1
+    assert run.cost_usd == await ai_folder.spent(db, run.id) == 4 * COST
 
 
 async def test_a_yes_ends_with_the_token_it_was_given_for(clerk: Clerk, clock: Clock) -> None:
