@@ -52,7 +52,9 @@ from .workflow.test_run import everything
 
 __all__ = ["world"]  # a fixture
 
-SIZE = sample_report().sizes[0].model_dump(mode="json")
+SIZES = [size.model_dump(mode="json") for size in sample_report().sizes]
+SIZE = SIZES[0]
+HINTS = {"size": SIZE, "tab": "tab-one-0001", "hints": {"sizes": SIZES}}
 DESCRIPTION = {"kind": "description", "text": "A Postgres app"}
 type Call = tuple[str, str, dict[str, Any] | None]
 
@@ -94,6 +96,8 @@ def calls(project_id: str = "p1", run_id: str = "r") -> list[Call]:
         ("GET", "/api/reports/sample", None),
         ("POST", "/api/decide", {"report_id": run_id, "size": SIZE}),
         ("POST", "/api/decide", {"report_id": "sample", "size": SIZE}),
+        ("POST", "/api/decide", {"report_id": run_id} | HINTS),
+        ("POST", "/api/decide", {"report_id": "sample"} | HINTS),
         ("POST", "/api/projects", DESCRIPTION),
         ("POST", "/api/runs", body(request()) | {"project_id": project_id}),
     ]
@@ -170,7 +174,7 @@ async def test_who_gets_in(db: Conn, db_url: str, world: World, clerk: Clerk) ->
         client.headers = headers(B)
         theirs = await statuses(client, mine)
         fixed = [200 if "p1" not in str(c) and run.id not in str(c) else 404 for c in mine]
-        assert theirs == fixed and fixed.count(404) == 5
+        assert theirs == fixed and fixed.count(404) == 6
         client.headers = headers(A)
         assert await statuses(client, mine) == [202 if c[1] == "/api/runs" else 200 for c in mine]
 

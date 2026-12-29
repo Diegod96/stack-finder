@@ -14,8 +14,9 @@ from psycopg import DataError
 from psycopg.types.json import Jsonb
 from starlette.exceptions import HTTPException as RoutingError
 
-from . import prices, projects, rules, workflow
+from . import hints, prices, projects, rules, workflow
 from .auth import (
+    Principal,
     SignedIn,
     as_member,
     check_member,
@@ -33,6 +34,9 @@ from .shapes import (
     DecideRequest,
     Decision,
     DecisionInputs,
+    Hint,
+    HintRequest,
+    Hints,
     Need,
     NeedEdit,
     Product,
@@ -218,19 +222,77 @@ async def get_report(who: SignedIn, report_id: str) -> Report:
 
 
 @app.post("/api/decide")
-async def decide(who: SignedIn, request: DecideRequest) -> Decision:
-    """Recalculate a report with edited needs or size. No AI calls."""
-    if request.report_id in FIXED:
-        await check_member(who)
-        return decided(FIXED[request.report_id](), request)
-    async with as_member(who) as (conn, owner_id):
-        return decided(await _report(conn, request.report_id, owner_id), request)
+async def decide(who: SignedIn, request: DecideRequest) -> Decision | Hints:
+    """Recalculate a report with edited needs or size. No AI calls.
+
+    With `hints` it says what else would change that same answer. Ask for the answer first.
+    """
+    number = hints.newest(who, request)
+    if request.hints:
+        return await _hints(who, request, request.hints, number)
+    with hints.first():
+        if request.report_id in FIXED:
+            await check_member(who)
+            answer = decided(FIXED[request.report_id](), request)
+        else:
+            async with as_member(who) as (conn, owner_id):
+                answer = decided(await _report(conn, request.report_id, owner_id), request)
+    hints.remember(who, request, answer)
+    return answer
+
+
+async def _hints(who: Principal, request: DecideRequest, wanted: HintRequest, number: int) -> Hints:
+    async with hints.batch(who):
+        hints.check_newest(who, request, number)
+        if request.report_id in FIXED:
+            await check_member(who)
+            report = FIXED[request.report_id]()
+        else:
+            async with as_member(who) as (conn, owner_id):
+                report = await _report(conn, request.report_id, owner_id)
+        # No connection from here on, as others may need it while this takes its time.
+        category, needs = report.decision.inputs.category, report.decision.inputs.needs
+        _check_sizes(report)
+        if sorted(s.name for s in wanted.sizes) != sorted(s.name for s in report.sizes):
+            raise HTTPException(422, "Send each size of the report once")
+        sizes = [_size(size, category) for size in wanted.sizes]
+        needs = _edited(needs, request.needs)
+        ends = hints.outcome(who, request)
+        request = request.model_copy(update={"size": _size(request.size, category)})
+
+        async def answer(asks: DecideRequest) -> Decision:
+            await hints.let_others_first()
+            hints.check_newest(who, request, number)
+            return decided(report, asks)
+
+        if ends is None and any(
+            n.level == "must" and isinstance(n.test, BudgetTest) for n in needs
+        ):
+            ends = (await answer(request)).outcome
+        every = hints.variants(report, request, needs, sizes, fits=ends != "no_verified_fit")
+        begin = wanted.page * hints.PER_PAGE
+        end = begin + hints.PER_PAGE
+        if begin and begin >= len(every):
+            raise HTTPException(422, "There is no such page")
+        found: list[Hint] = []
+        for kind, about, asks in every[begin:end]:
+            said = await answer(asks)
+            if kind in ("below", "above"):
+                found.append(Hint(kind=kind, about=about, flip=said.flip))
+            else:
+                found.append(Hint(kind=kind, about=about, decision=said))
+    await check_member(who)  # that took a while
+    return Hints(hints=found, next_page=wanted.page + 1 if end < len(every) else None)
+
+
+def _check_sizes(report: Report) -> None:
+    if not all(size.covers(report.decision.inputs.category) for size in report.sizes):
+        raise HTTPException(422, "This report's sizes are about another kind of tool")
 
 
 def decided(report: Report, request: DecideRequest) -> Decision:
     saved = report.decision.inputs
-    if not all(size.covers(saved.category) for size in report.sizes):
-        raise HTTPException(422, "This report's sizes are about another kind of tool")
+    _check_sizes(report)
     inputs = DecisionInputs(
         category=saved.category,
         needs=_edited(saved.needs, request.needs),

@@ -850,6 +850,15 @@ class StartRequest(Shape):
     product_ids: list[str] | None = Field(default=None, description="None for the whole list")
 
 
+class HintRequest(Shape):
+    """Which hints. What they are about is worked out here, never sent."""
+
+    sizes: list[Size] = Field(
+        min_length=3, max_length=3, description="Each size of the report, with the person's edits"
+    )
+    page: int = Field(default=0, ge=0, le=100)
+
+
 class DecideRequest(Shape):
     """Recalculate from saved facts. No AI calls."""
 
@@ -857,6 +866,36 @@ class DecideRequest(Shape):
     needs: list[NeedEdit] = Field(default=[], description="Only the needs the person changed")
     size: Size
     preferred_plan_id: str | None = Field(default=None, description="The person's answer to a tie")
+    tab: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9-]{8,64}$",
+        description="A random name for one open page. Its newest call stops the hints before it",
+    )
+    hints: HintRequest | None = Field(
+        default=None, description="Answer with Hints about this same edit instead"
+    )
+
+    @model_validator(mode="after")
+    def _hints_are_for_a_tab(self) -> Self:
+        if self.hints and self.tab is None:
+            raise ValueError("hints need a tab")
+        return self
+
+
+class Hint(Shape):
+    """The answer after one more change. The first two are only about a flip on that side."""
+
+    kind: Literal["below", "above", "yes", "no", "size", "no_budget"]
+    about: str = Field(description="The amount, the need or the name of the size. Else empty")
+    flip: Flip | None = None
+    decision: Decision | None = None
+
+
+class Hints(Shape):
+    """What would change an answer, worked out from the same saved facts. No AI calls."""
+
+    hints: list[Hint]
+    next_page: int | None = Field(description="None when these were the last")
 
 
 # --- Between the reader, the AI and the price list ---------------------------

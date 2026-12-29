@@ -103,6 +103,7 @@ test("every listed call goes on with our own credentials and none of the caller'
     assert.deepEqual(Object.fromEntries(response.headers), {
       "cache-control": "no-store",
       "content-type": "application/json",
+      "x-session-mark": response.headers.get("x-session-mark"),
     });
     assert.deepEqual(await response.json(), { ok: 1 });
     assert.equal(seen.length, 1);
@@ -114,6 +115,45 @@ test("every listed call goes on with our own credentials and none of the caller'
     assert.equal(headers["content-type"], method === "POST" ? "application/json" : undefined);
     assert.equal(headers.cookie, undefined);
     assert.doesNotMatch(JSON.stringify(headers), /mine|evil/);
+  }
+});
+
+test("a page can tell that the sign-in changed, but not who anyone is", async () => {
+  const markOf = async (claims: object) => (await call(ask("/api/session", {}, `__session=${token(claims)}`))).headers.get("x-session-mark")!;
+  const mine = await markOf({});
+  assert.match(mine, /^[\w-]{22}$/);
+  assert.equal(await markOf({ iat: 1, exp: 9_999_999_999 }), mine); // a renewed token
+  const others = [await markOf({ sid: "sess_a2" }), await markOf({ sub: "user_b" }), await markOf({ sub: "user_b", sid: "sess_b" })];
+  assert.equal(new Set([mine, ...others]).size, 4);
+  process.env.API_TOKEN = "another"; // so nobody can work it out from ids that they know
+  assert.notEqual(await markOf({}), mine);
+  process.env.API_TOKEN = settings.API_TOKEN;
+
+  // Sent back it can only refuse, before anything is passed on. It is not passed on either.
+  for (const path of ["/api/runs/a", ...POSTS]) {
+    const post = POSTS.includes(path) && { method: "POST", body: "{}" };
+    const withMark = (mark: string, cookie?: string) => () => ask(path, { ...post, headers: { "x-session-mark": mark } }, cookie);
+    seen = [];
+    for (const wrong of [others[0], "", "x", `${mine}, ${mine}`]) await bothRefuse(withMark(wrong), 412);
+    await bothRefuse(withMark(mine, "x=1"), 401);
+    assert.equal((await call(withMark(mine)())).status, 200);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].headers["x-session-mark"], undefined);
+  }
+});
+
+test("without a sign-in the browser is told to drop what this site kept", async () => {
+  for (const response of [proxy(ask("/?run=a", {}, "")), proxy(ask("/api/session", {}, "")), await call(ask("/api/session", {}, ""))])
+    assert.equal(response.headers.get("clear-site-data"), '"storage"');
+  // Not by another refusal, as then someone else's things may be there.
+  const other = await call(ask("/api/session", { headers: { "x-session-mark": "x" } }));
+  assert.deepEqual([other.status, other.headers.get("clear-site-data")], [412, null]);
+});
+
+test("when to try again is passed on, if it is a number of seconds", async () => {
+  for (const [said, passed] of [["30", "30"], ["soon", null], ["Wed, 21 Oct 2026 07:28:00 GMT", null], ["1".repeat(7), null]]) {
+    answer = (r) => r.writeHead(503, { "content-type": "application/json", "retry-after": said! }).end("{}");
+    assert.equal((await call(ask("/api/session"))).headers.get("retry-after"), passed);
   }
 });
 

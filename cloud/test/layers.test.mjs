@@ -258,6 +258,7 @@ test("nobody else gets any of it, at any layer, and no work is done for them", a
     ["GET", `/api/reports/${run}`],
     ["GET", `/api/sizes?project_id=${of}&category=database`],
     ["POST", "/api/decide", { report_id: run, size }],
+    ["POST", "/api/decide", { report_id: run, size, tab: "tab-one-0001", hints: { sizes: report.sizes } }],
     ["POST", "/api/runs", { ...start_, project_id: of }],
   ];
   const own = about(id, project.id);
@@ -295,6 +296,115 @@ test("nobody else gets any of it, at any layer, and no work is done for them", a
   }
   refused(await ask("page", `/?run=${id}`), 401);
   assert.deepEqual(await work(), before);
+});
+
+test("one batch of hints says what the questions say one by one, and is one call", async () => {
+  const before = await work();
+  const edit = { report_id: id, size: report.sizes[0], tab: "tab-one-0001" };
+  assert.equal((await post("page", "/api/decide", edit, { as: "a" })).status, 200);
+  const was = arrived;
+  const { status, json } = await post("page", "/api/decide", { ...edit, hints: { sizes: report.sizes } }, { as: "a" });
+  assert.deepEqual([status, json.next_page, arrived], [200, null, was + 1]);
+  const others = json.hints.filter(({ kind }) => kind === "size");
+  assert.deepEqual(others.map(({ about }) => about), report.sizes.slice(1).map(({ name }) => name));
+  for (const { about, decision } of others) {
+    const size = report.sizes.find(({ name }) => name === about);
+    assert.deepEqual(decision, (await post("page", "/api/decide", { report_id: id, size }, { as: "a" })).json);
+  }
+  assert.deepEqual(await work(), before);
+});
+
+test("the page's own code forgets A as soon as access ends or the sign-in changes", async () => {
+  const jar = { token: await tell("token a") }; // of the one browser that all these tabs are in
+  const clock = { now: Date.now() };
+  const real = globalThis.fetch;
+  const tabs = [];
+  globalThis.fetch = (url, init) =>
+    String(url).startsWith("/") ? real(PAGE + url, { ...init, headers: { ...init.headers, cookie: `__session=${jar.token}`, ...(init.method === "POST" && { origin: PAGE }) } }) : real(url, init);
+  const web = (name) => import(new URL(`../../web/src/${name}.ts`, import.meta.url));
+  const { createSession } = await web("session");
+  const { createFlow } = await web("flow");
+  async function open(run) {
+    const api = await import(new URL(`../../web/src/api.ts?tab=${tabs.length}`, import.meta.url));
+    const flow = createFlow(api);
+    const session = createSession({
+      check: api.checkSession,
+      owned: flow.readAgain,
+      shows: flow.shows,
+      forget: (mark) => mark || flow.forget(),
+      tell: (message) => tabs.forEach((tab) => tab.session === session || tab.session.heard(message)),
+      now: () => clock.now,
+    });
+    api.guardWith(session.guard);
+    tabs.push({ session });
+    if (run) void flow.resume(run);
+    await session.open();
+    if (run) await until(() => flow.get().step === "report" || session.get().state === "paused");
+    const sees = () => JSON.stringify([flow.get(), flow.draft()]).includes(CANARY);
+    return { api, flow, session, sees, why: () => session.get().why ?? session.get().state };
+  }
+  function pass(ms) {
+    clock.now += ms;
+    tabs.forEach(({ session }) => session.tick());
+  }
+  try {
+    const before = await work();
+    for (const [ends, again, why] of [["session a revoked", "session a active", "signed out"], ["member a no", "member a yes", "not a member"]]) {
+      const [one, two] = [await open(id), await open(id)];
+      assert.ok(one.sees() && two.sees());
+      two.session.hide("hidden");
+      await tell(ends);
+      pass(30_000);
+      await until(() => one.session.get().state === "paused");
+      assert.deepEqual([one.why(), one.sees(), two.why(), two.sees()], [why, false, "changed", false]);
+      const was = arrived;
+      pass(3_600_000);
+      assert.equal(arrived, was);
+      await two.session.open(); // it was a Resume of nothing, and it is still over
+      assert.deepEqual([two.why(), two.sees()], [why, false]);
+      await tell(again);
+    }
+
+    // B signs in elsewhere in this browser, and this page has not heard of it.
+    for (const what of ["an edit", "a draft", "Resume"]) {
+      jar.token = await tell("token a");
+      const page = await open(id);
+      if (what === "a draft") {
+        page.flow.reset();
+        page.flow.write(`Another app ${CANARY}`);
+      }
+      jar.token = await tell("token b");
+      const was = arrived;
+      if (what === "an edit") await assert.rejects(page.api.decide(id, report.decision.inputs));
+      else if (what === "a draft") await page.flow.readProject(page.flow.draft());
+      else {
+        page.session.hide("back");
+        await page.session.open();
+      }
+      assert.deepEqual([page.why(), page.sees(), arrived], ["changed", false, was], what);
+      await page.session.open(); // as B
+      assert.deepEqual([page.why(), page.flow.get()], ["open", { step: "start" }]);
+      void page.flow.resume(id); // A's address, in B's history
+      await until(() => page.flow.get().error);
+      assert.ok(!page.sees());
+    }
+    assert.deepEqual(await work(), before); // so no draft of A's was saved for B
+
+    // Nobody pays for a Resume by waking the API, and it says why it shows nothing.
+    jar.token = await tell("token a");
+    const page = await open(id);
+    page.session.hide("idle");
+    const { starts } = world.api;
+    stopContainer();
+    await page.session.open();
+    assert.deepEqual([page.why(), world.api.starts.length, world.api.container.running], ["capacity", starts.length, false]);
+    await another();
+    await page.session.open();
+    assert.ok(page.why() === "open" && page.sees());
+  } finally {
+    globalThis.fetch = real;
+    for (const line of ["session a active", "member a yes"]) await tell(line);
+  }
 });
 
 test("what a browser makes up does not reach the API", async () => {

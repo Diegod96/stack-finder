@@ -139,6 +139,7 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 
 export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
   let flow: Flow = { step: "start" };
+  let draft = "";
   let task = new AbortController();
   let list = new AbortController();
   const listeners = new Set<() => void>();
@@ -215,10 +216,46 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       return () => void listeners.delete(listener);
     },
 
+    /** What is typed in the box, which stays whatever step comes next. */
+    draft: () => draft,
+    write(text: string) {
+      draft = text;
+      listeners.forEach((l) => l());
+    },
+
+    /** What is on the page now that is theirs. */
+    shows(): "nothing" | "draft" | "results" {
+      if (flow.step === "start") return draft ? "draft" : "nothing";
+      return flow.step === "reading" ? "draft" : "results";
+    },
+
+    /** For another person, or nobody. */
+    forget() {
+      draft = "";
+      begin();
+      set({ step: "start" });
+    },
+
     /** Clears the page, without touching a run that is still going on the server. */
     reset() {
       begin();
       set({ step: "start" });
+    },
+
+    /** Reads what is on the page once more, before it is shown again. What is no longer theirs, or
+     *  no longer there, goes. */
+    async readAgain(signal: AbortSignal) {
+      const runId = flow.step === "running" || flow.step === "report" ? flow.runId : undefined;
+      try {
+        if (flow.step === "setup") await api.getSizes(flow.setup.project.id, flow.setup.category, signal);
+        else if (flow.step === "report" && !runId) await api.getReport(flow.report.id, signal);
+        else if (runId && (flow.step === "report" || (flow.step === "running" && flow.run))) await api.getRun(runId, signal);
+      } catch (error) {
+        if (statusOf(error) !== 404) throw error;
+        begin();
+        if (runId) set({ step: "running", runId, offline: false, error: "That run could not be found." });
+        else set({ step: "start", error: "That could not be found any more." });
+      }
     },
 
     async readProject(text: string) {

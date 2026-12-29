@@ -12,7 +12,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from stack_finder import auth, workflow
+from stack_finder import auth, hints, workflow
 from stack_finder.db import Conn, database_url, migrate
 from stack_finder.shapes import Project, Run, RunRequest
 from stack_finder.workflow import runs
@@ -31,6 +31,8 @@ def clerk(monkeypatch: pytest.MonkeyPatch) -> Iterator[Clerk]:
     monkeypatch.setattr(auth, "_http", None)
     for name in ("_yes", "_asking", "_recent"):
         monkeypatch.setattr(auth, name, {})
+    for name in ("_tabs", "_batches"):
+        monkeypatch.setattr(hints, name, {})
     # Each test has its own event loop, and these stay with the first one that waits.
     calls, works = asyncio.Semaphore(auth.CALLS_AT_ONCE), asyncio.Semaphore(runs.RUNS_AT_ONCE)
     monkeypatch.setattr(auth, "_turns", calls)

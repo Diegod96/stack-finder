@@ -1,5 +1,5 @@
-// Questions for /api/decide about what else could happen. The API works out every answer.
-import type { Decision, DecisionInputs, Flip, GrowthStep, Metric, Need, Size } from "./api";
+// What else could happen, as /api/decide says in one batch of hints. The API works out every answer.
+import type { Decision, Flip, GrowthStep, Hints, Metric, Size } from "./api";
 import { ABOUT } from "./categories/index.ts";
 
 export type Zone = {
@@ -24,33 +24,6 @@ export function sameAmounts(a: Size, b: Size): boolean {
   );
 }
 
-/** The same inputs, but only one amount is unsure, and only on one side. The API's `flip` is
- *  then the nearest change on that side. */
-export function oneSide(
-  inputs: DecisionInputs,
-  start: Size,
-  metric: Metric,
-  side: "below" | "above",
-): DecisionInputs | null {
-  const { low, high } = rangeOf(metric, inputs.size, start);
-  const { value } = inputs.size.usage[metric];
-  const range = side === "below" ? { low, high: value } : { low: value, high };
-  if (range.low === range.high) return null;
-  const usage = Object.fromEntries(
-    Object.entries(inputs.size.usage).map(([m, { value: v }]) => [m, { value: v, low: v, high: v }]),
-  ) as Size["usage"];
-  usage[metric] = { value, ...range };
-  return { ...inputs, size: { ...inputs.size, usage } };
-}
-
-/** As if the person had given this answer, which settles the need's question. */
-function withLevel(inputs: DecisionInputs, id: string, level: Need["level"]): DecisionInputs {
-  const needs = inputs.needs.map((n) =>
-    n.id === id ? { ...n, level, source: "person" as const, question: null } : n,
-  );
-  return { ...inputs, needs };
-}
-
 /** Where on a slider from `low` to `high` the current answer holds, in percent. */
 export function holds(zone: Zone, { low, high }: { low: number; high: number } = zone): { left: number; width: number } {
   const { below, above } = zone;
@@ -70,52 +43,28 @@ export type WhatIf = {
   noBudget: Decision | null;
 };
 
+/** `ask` gives one page of the hints about this decision. They are shown only when all are there. */
 export async function askWhatIf(
-  decision: Decision,
+  { inputs }: Decision,
   startSizes: Size[],
-  sizes: Size[],
-  decide: (inputs: DecisionInputs) => Promise<Decision>,
+  ask: (page: number) => Promise<Hints>,
 ): Promise<WhatIf> {
-  const { inputs } = decision;
   const start = startSizes.find((s) => s.name === inputs.size.name) ?? inputs.size;
   const found: WhatIf = { zones: {}, questions: {}, sizes: {}, noBudget: null };
-  const matters = inputs.needs.filter((n) => n.categories.includes(inputs.category));
-  const budgets = matters.filter((n) => n.test.type === "budget" && n.level === "must");
-
-  await Promise.all([
-    ...ABOUT[inputs.category].sliders.map(async (metric) => {
-      const [below, above] = await Promise.all(
-        (["below", "above"] as const).map(async (side) => {
-          const asked = oneSide(inputs, start, metric, side);
-          return asked && (await decide(asked)).flip;
-        }),
-      );
-      found.zones[metric] = { ...rangeOf(metric, inputs.size, start), below, above };
-    }),
-    ...matters
-      .filter((n) => n.question && n.test.type === "feature")
-      .map(async (n) => {
-        const [yes, no] = await Promise.all([
-          decide(withLevel(inputs, n.id, "must")),
-          decide(withLevel(inputs, n.id, "not_needed")),
-        ]);
-        found.questions[n.id] = { yes, no };
-      }),
-    ...sizes
-      .filter((s) => s.name !== inputs.size.name)
-      .map(async (size) => {
-        found.sizes[size.name] = await decide({ ...inputs, size });
-      }),
-    ...(decision.outcome === "no_verified_fit" && budgets.length
-      ? [
-          (async () => {
-            found.noBudget = await decide(
-              budgets.reduce((all, n) => withLevel(all, n.id, "not_needed"), inputs),
-            );
-          })(),
-        ]
-      : []),
-  ]);
+  for (const metric of ABOUT[inputs.category].sliders) {
+    found.zones[metric] = { ...rangeOf(metric, inputs.size, start), below: null, above: null };
+  }
+  for (let page: number | null | undefined = 0; page != null; ) {
+    const { hints, next_page }: Hints = await ask(page);
+    for (const { kind, about, flip, decision } of hints) {
+      if (kind === "below" || kind === "above") found.zones[about as Metric]![kind] = flip ?? null;
+      else if (!decision) continue;
+      else if (kind === "size") found.sizes[about as Size["name"]] = decision;
+      else if (kind === "no_budget") found.noBudget = decision;
+      else found.questions[about] = { ...found.questions[about], [kind]: decision };
+    }
+    page = next_page;
+  }
   return found;
 }
 

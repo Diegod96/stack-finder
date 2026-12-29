@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Need, Product, Report, Run, Size, StartRequest } from "./api";
-import { decide, getRun, needEdits, startRun } from "./api.ts";
+import { checkSession, decide, getHints, getRun, guardWith, needEdits, startRun } from "./api.ts";
 import type { operations } from "./api-types";
 import { chosen, createFlow, toSource, type Flow, type FlowApi } from "./flow.ts";
 import { firstToolCost, stages } from "./progress.ts";
+import { clearTab, createSession, type Checked, type Message } from "./session.ts";
 
 const report: Report = JSON.parse(
   readFileSync(new URL("../../api/src/stack_finder/sample/report.json", import.meta.url), "utf8"),
@@ -117,7 +118,7 @@ test("only the person's own answers are sent, never the needs or their proof", a
     globalThis.fetch = real;
   }
   const request = JSON.parse(body);
-  assert.deepEqual(Object.keys(request).sort(), ["needs", "preferred_plan_id", "report_id", "size"]);
+  assert.deepEqual(Object.keys(request).sort(), ["needs", "preferred_plan_id", "report_id", "size", "tab"]);
   assert.deepEqual(request.size, size);
   assert.ok(request.needs.some((n: { max_usd_per_month: number }) => n.max_usd_per_month === 12));
 });
@@ -393,5 +394,424 @@ test("a start is followed to its report, whether the API says 200 or 202", async
     }
   } finally {
     globalThis.fetch = real;
+  }
+});
+
+// --- Who may still see it. The clock and Clerk's side are made up here; nothing waits for real.
+
+const settle = () => new Promise((done) => setImmediate(done));
+const MINUTE = 60_000;
+type Said = Checked | Error | Promise<Checked>;
+
+/** One open tab. `says` answers each check, and `asked` is all that left the page. */
+function tab(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = [], others: { heard(m: Message): void }[] = []) {
+  const clock = { now: 1_000_000 };
+  const good = (mark = "a", lasts = MINUTE): Checked => ({ mark, lasts });
+  const says: Said[] = [];
+  const asked: string[] = [];
+  const told: Message[] = [];
+  const box = new Map<string, string>();
+  const storage = Object.assign(Object.create({ removeItem: (key: string) => (delete storage[key], box.delete(key)) }), {});
+  const sent: StartRequest[] = [];
+  // Each call of the flow goes through the guard, as each call of api.ts does.
+  const wrap = <A extends unknown[], T>(name: string, call: (...given: A) => Promise<T>, again = true) =>
+    (...given: A) => session.guard(async () => (asked.push(name), call(...given)), { signal: given.at(-1) as AbortSignal, again });
+  const inner: FlowApi = {
+    createProject: async () => structuredClone(report.project),
+    getSizes: async () => structuredClone(report.sizes),
+    getCategories: async () => ["database"],
+    getProducts: async () => report.products,
+    startRun: async (request) => (sent.push(request), run()),
+    getRun: async () => {
+      const next = polls.shift() ?? run({ status: "done", report });
+      if (next instanceof Error) throw next;
+      return next;
+    },
+    getReport: async () => report,
+    ...change,
+  };
+  const naps: (() => void)[] = [];
+  const guarded = Object.fromEntries(
+    Object.entries(inner).map(([name, call]) => [name, wrap(name, call as (...given: unknown[]) => Promise<unknown>, !/^(create|start)/.test(name))]),
+  ) as unknown as FlowApi;
+  const control = createFlow(guarded, (_, signal) => new Promise((done) => (naps.push(done), signal.addEventListener("abort", () => done()))));
+  const session = createSession({
+    check: async () => {
+      asked.push("check");
+      const next = says.shift() ?? good();
+      if (next instanceof Error) throw next;
+      return next;
+    },
+    owned: control.readAgain,
+    shows: control.shows,
+    forget(mark) {
+      clearTab(storage, mark);
+      if (!mark) control.forget();
+    },
+    tell: (message) => (told.push(message), others.forEach((other) => other.heard(message))),
+    now: () => clock.now,
+  });
+  /** Time passes as in a page that is painted each second. */
+  async function pass(ms: number) {
+    for (const end = clock.now + ms; clock.now < end; ) {
+      clock.now += Math.min(1000, end - clock.now);
+      session.tick();
+      await settle();
+    }
+  }
+  const why = () => {
+    const view = session.get();
+    return view.state === "paused" ? view.why : view.state;
+  };
+  return { clock, says, asked, told, storage, control, session, pass, why, good, naps, sent };
+}
+async function withReport(...given: Parameters<typeof tab>) {
+  const page = tab(...given);
+  void page.control.resume("r1");
+  await settle();
+  assert.deepEqual(page.asked, []); // not before it is known who asks
+  await page.session.open();
+  await settle();
+  at(page.control, "report");
+  assert.equal(page.why(), "open");
+  page.asked.length = 0;
+  return page;
+}
+
+test("while a report is on the page its access is checked every 30 seconds, and only then", async () => {
+  const page = await withReport();
+  await page.pass(29_000);
+  assert.deepEqual(page.asked, []);
+  await page.pass(MINUTE);
+  assert.deepEqual(page.asked, ["check", "check"]);
+  assert.equal(page.why(), "open");
+  // An empty page has nothing to hide, so it asks nothing and is never hidden.
+  page.control.reset();
+  page.asked.length = 0;
+  await page.pass(20 * MINUTE);
+  page.session.hide("hidden");
+  assert.deepEqual([page.asked, page.why()], [[], "open"]);
+});
+
+test("a failed check hides everything at once, and nothing is tried again by itself", async () => {
+  for (const [error, why] of [
+    [problem(503, "The service is not running"), "capacity"],
+    [problem(502, "No answer"), "unchecked"],
+    [problem(429, "Too many"), "unchecked"],
+    [new TypeError("offline"), "unchecked"],
+  ] as const) {
+    const page = await withReport();
+    page.says.push(error);
+    await page.pass(30_000);
+    assert.equal(page.why(), why);
+    await page.pass(60 * MINUTE);
+    assert.deepEqual(page.asked, ["check"]);
+    at(page.control, "report"); // kept, unseen, for the same person
+  }
+});
+
+test("without an answer it is hidden 45 seconds after the last good check began", async () => {
+  const page = tab();
+  void page.control.resume("r1");
+  const slow = Promise.withResolvers<Checked>();
+  page.says.push(slow.promise);
+  const opening = page.session.open();
+  page.clock.now += 10_000; // it took this long, which counts
+  slow.resolve(page.good());
+  await opening;
+  await settle();
+  page.says.push(new Promise(() => {}));
+  await page.pass(34_000);
+  assert.equal(page.why(), "open");
+  await page.pass(1000);
+  assert.equal(page.why(), "unchecked");
+});
+
+test("a token that ends earlier hides it earlier, by the server's clock", async () => {
+  const page = tab();
+  void page.control.resume("r1");
+  page.says.push(page.good("a", 12_000), new Promise(() => {}));
+  await page.session.open();
+  await settle();
+  await page.pass(7000); // the browser should have the next token by now
+  assert.equal(page.asked.filter((name) => name === "check").length, 2);
+  await page.pass(4000);
+  assert.equal(page.why(), "open");
+  await page.pass(1000);
+  assert.equal(page.why(), "unchecked");
+
+  // The page's clock is two days off, and the answer says what time it is.
+  const real = globalThis.fetch;
+  const now = Date.parse("2020-01-01T00:00:00Z");
+  globalThis.fetch = async (_, init) => {
+    assert.deepEqual(init?.headers, { "x-session-mark": "a" });
+    const headers = { date: new Date(now).toUTCString(), "x-session-mark": "a" };
+    return Response.json({ expires_at: now / 1000 + 60 }, { headers });
+  };
+  try {
+    assert.deepEqual(await checkSession("a"), { mark: "a", lasts: 59_000 });
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("after sleep it is hidden at the first look at the clock, before any call", async () => {
+  for (const away of [45_000, 8 * 60 * MINUTE, -MINUTE]) {
+    const page = await withReport();
+    page.clock.now += away;
+    page.session.tick();
+    assert.notEqual(page.why(), "open");
+    await settle();
+    assert.deepEqual(page.asked, []);
+  }
+  // Also when a key is the first thing that happens.
+  const page = await withReport();
+  page.clock.now += 6 * MINUTE;
+  page.session.touch();
+  assert.equal(page.why(), "idle");
+});
+
+test("five minutes without a hand hides it, whatever else goes on", async () => {
+  const news = Array.from({ length: 400 }, () => run());
+  const page = tab({}, news);
+  void page.control.resume("r1");
+  await page.session.open();
+  for (let n = 0; n < 299; n++) {
+    await page.pass(1000);
+    page.naps.shift()?.(); // another look at the run, with news each time
+  }
+  assert.equal(page.why(), "open");
+  assert.ok(page.asked.filter((name) => name === "getRun").length > 250);
+  await page.pass(1000);
+  assert.equal(page.why(), "idle");
+  page.asked.length = 0;
+  page.naps.forEach((done) => done());
+  await page.pass(60 * MINUTE);
+  assert.deepEqual(page.asked, []);
+
+  const used = await withReport();
+  for (let n = 0; n < 10; n++) {
+    await used.pass(4 * MINUTE);
+    used.session.touch();
+  }
+  assert.equal(used.why(), "open");
+});
+
+test("a hidden page asks nothing, and Resume checks and reads once before it shows anything", async () => {
+  const page = await withReport();
+  page.session.hide("hidden");
+  assert.equal(page.why(), "hidden");
+  await page.pass(60 * MINUTE);
+  page.session.touch();
+  assert.deepEqual(page.asked, []);
+
+  const seen: string[] = [];
+  page.session.subscribe(() => seen.push(`${page.why()} after ${page.asked}`));
+  await page.session.open();
+  assert.deepEqual(seen, ["checking after ", "open after check,getRun"]);
+  assert.deepEqual(page.sent, []); // no research
+
+  // Hidden again before that was done: the late answers open nothing.
+  page.session.hide("hidden");
+  const slow = Promise.withResolvers<Checked>();
+  page.says.push(slow.promise);
+  const opening = page.session.open();
+  page.session.hide("hidden");
+  slow.resolve(page.good());
+  await opening;
+  assert.equal(page.why(), "hidden");
+});
+
+test("a Resume without capacity says so, with the time if known, and asks once", async () => {
+  const page = await withReport();
+  page.session.hide("idle");
+  page.says.push(Object.assign(problem(503, "Closed"), { at: 5_000_000 }));
+  await page.session.open();
+  assert.deepEqual(page.session.get(), { state: "paused", why: "capacity", at: 5_000_000 });
+  await page.pass(60 * MINUTE);
+  assert.deepEqual(page.asked, ["check"]);
+  // The check can also pass, and the read not.
+  const other = await withReport({}, [run({ status: "done", report }), problem(503, "Closed")]);
+  other.session.hide("hidden");
+  await other.session.open();
+  assert.deepEqual([other.why(), other.asked], ["capacity", ["check", "getRun"]]);
+});
+
+test("a report that is no longer theirs is gone after Resume", async () => {
+  const page = await withReport({}, [run({ status: "done", report }), problem(404, "No such run")]);
+  page.session.hide("hidden");
+  await page.session.open();
+  const { run: left, error } = at(page.control, "running");
+  assert.equal(left, undefined);
+  assert.match(error!, /could not be found/);
+});
+
+test("signed out, no longer a member or another sign-in: nothing of the last one stays", async () => {
+  for (const [said, why] of [
+    [problem(401, "Sign in again"), "signed out"],
+    [problem(403, "You are not a member"), "not a member"],
+    [problem(412, "Your sign-in changed"), "changed"],
+    [{ mark: "b", lasts: MINUTE }, "changed"], // the page's own look, if the server did not
+  ] as const) {
+    for (const when of ["shown", "on Resume"]) {
+      const page = await withReport();
+      Object.assign(page.storage, { "scenario:a:r1:x": "A", "chart:a:r1": "A", "scenario:r1:x": "old", "chart:r1": "old", theme: "dark" });
+      page.control.write("A's draft");
+      page.says.push(said);
+      if (when === "shown") await page.pass(30_000);
+      else {
+        page.session.hide("hidden"); // it was revoked just before Resume
+        await page.session.open();
+      }
+      assert.equal(page.why(), why);
+      assert.deepEqual(page.asked, ["check"]);
+      assert.deepEqual([page.control.get(), page.control.draft()], [{ step: "start" }, ""]);
+      assert.deepEqual({ ...page.storage }, { theme: "dark" });
+      assert.deepEqual(page.told, [{ mark: "a" }, { over: "a" }]);
+      assert.equal(page.session.mark(), undefined);
+      await page.pass(60 * MINUTE);
+      assert.equal(page.asked.length, 1);
+
+      page.says.push(page.good("b"));
+      await page.session.open();
+      assert.deepEqual([page.why(), page.session.mark(), page.control.get()], ["open", "b", { step: "start" }]);
+    }
+  }
+});
+
+test("a refusal of any call ends it, not only of a check", async () => {
+  const page = await withReport({ getReport: async () => Promise.reject(problem(401, "Sign in again")) });
+  void page.control.openDemo();
+  await settle();
+  assert.deepEqual([page.why(), page.control.get()], ["signed out", { step: "start" }]);
+});
+
+test("what a tab kept is only for the same sign-in, also after a reload", async () => {
+  const page = tab();
+  Object.assign(page.storage, { "scenario:a:r1:x": "A", "scenario:b:r1:x": "B", "chart:r1": "old", "chart:a:r1": "A" });
+  await page.session.open();
+  assert.deepEqual({ ...page.storage }, { "scenario:a:r1:x": "A", "chart:a:r1": "A" });
+});
+
+test("the other tabs are told, and forget at once, also when they are hidden", async () => {
+  const second = await withReport();
+  const third = await withReport();
+  const page = await withReport({}, [], [second.session, third.session]);
+  third.session.hide("hidden");
+  second.control.write("A's draft");
+  page.says.push(problem(401, "Sign in again"));
+  await page.pass(30_000);
+  for (const other of [second, third]) {
+    assert.deepEqual([other.why(), other.control.get(), other.control.draft()], ["changed", { step: "start" }, ""]);
+    assert.deepEqual([other.asked, other.told], [[], [{ mark: "a" }]]); // and do not pass it on
+  }
+  // Someone else signs in, in a new tab. Another tab of the same sign-in changes nothing.
+  const mine = await withReport();
+  await tab({}, [], [mine.session]).session.open();
+  assert.equal(mine.why(), "open");
+  const theirs = tab({}, [], [mine.session]);
+  theirs.says.push(theirs.good("b"));
+  await theirs.session.open();
+  assert.deepEqual([mine.why(), mine.control.get()], ["changed", { step: "start" }]);
+  mine.session.heard({ mark: "c" }); // it is about nobody now
+  assert.equal(mine.why(), "changed");
+});
+
+test("an answer that comes after the sign-in changed is never shown", async () => {
+  const late = Promise.withResolvers<Report>();
+  const page = await withReport({ getReport: () => late.promise });
+  void page.control.openDemo();
+  await settle();
+  assert.deepEqual(page.asked, ["getReport"]);
+  page.session.heard({ mark: "b" });
+  page.says.push(page.good("b"));
+  await page.session.open();
+  late.resolve(report);
+  await settle();
+  assert.deepEqual([page.why(), page.control.get()], ["open", { step: "start" }]);
+});
+
+test("a read is cut off by hiding and asked again after Resume. A late answer counts for nothing", async () => {
+  const answers = [Promise.withResolvers<Report>(), Promise.withResolvers<Report>()];
+  let n = 0;
+  const page = tab({ getReport: () => answers[n++].promise });
+  await page.session.open();
+  void page.control.openDemo();
+  await settle();
+  page.session.hide("hidden");
+  answers[0].resolve({ ...report, id: "late" });
+  await settle();
+  assert.deepEqual([at(page.control, "reading").what, n], ["demo", 1]);
+  await page.session.open();
+  await settle();
+  answers[1].resolve(report);
+  await settle();
+  assert.equal(at(page.control, "report").report.id, report.id);
+});
+
+test("a start that was sent before the page was hidden is not lost, sent twice or followed unseen", async () => {
+  const accepted = Promise.withResolvers<Run>();
+  let starts = 0;
+  const page = tab({ startRun: () => (starts++, accepted.promise) });
+  await page.session.open();
+  await page.control.readProject("An app");
+  void page.control.startRun();
+  await settle();
+  page.session.hide("hidden");
+  page.asked.length = 0;
+  accepted.resolve(run());
+  await page.pass(60 * MINUTE);
+  assert.deepEqual([page.asked, at(page.control, "setup").starting], [[], true]);
+  await page.session.open();
+  await settle();
+  assert.equal(at(page.control, "report").runId, "r1");
+  assert.equal(starts, 1);
+
+  // For another person its answer is thrown away.
+  const other = Promise.withResolvers<Run>();
+  const gone = tab({ startRun: () => other.promise });
+  await gone.session.open();
+  await gone.control.readProject("An app");
+  void gone.control.startRun();
+  await settle();
+  gone.session.heard({ mark: "b" });
+  other.resolve(run());
+  gone.says.push(gone.good("b"));
+  await gone.session.open();
+  await settle();
+  assert.deepEqual(gone.control.get(), { step: "start" });
+});
+
+test("every call says which sign-in it is for, and none leaves a hidden page", async () => {
+  const real = globalThis.fetch;
+  const seen: [string, unknown, Record<string, unknown>][] = [];
+  globalThis.fetch = async (url, init) => {
+    const sent = init?.body ? JSON.parse(String(init.body)) : {};
+    seen.push([String(url), (init?.headers as Record<string, string>)["x-session-mark"], sent]);
+    return Response.json({});
+  };
+  const page = tab();
+  await page.session.open();
+  guardWith(page.session.guard);
+  try {
+    const { inputs } = report.decision;
+    await getRun("r1");
+    await decide("r1", inputs);
+    await getHints("r1", inputs, report.sizes, 0);
+    assert.deepEqual(seen.map(([url, mark]) => [url, mark]), [["/api/runs/r1", "a"], ["/api/decide", "a"], ["/api/decide", "a"]]);
+    const [, first, hints] = seen.map(([, , sent]) => sent);
+    assert.deepEqual(hints, { ...first, hints: { sizes: report.sizes, page: 0 } });
+    assert.match(String(first.tab), /^[0-9a-f-]{36}$/);
+    page.control.write("a draft");
+    page.session.hide("hidden");
+    const stop = new AbortController();
+    const waiting = decide("r1", inputs, stop.signal);
+    await settle();
+    assert.equal(seen.length, 3);
+    stop.abort();
+    await assert.rejects(waiting, { name: "AbortError" });
+  } finally {
+    globalThis.fetch = real;
+    guardWith((work, { signal }) => work(undefined, signal ?? new AbortController().signal));
   }
 });

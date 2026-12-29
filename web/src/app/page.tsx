@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import * as api from "@/api";
 import { ProgressView } from "@/components/progress";
 import { ReportView } from "@/components/report-view";
 import { SetupView } from "@/components/setup";
-import { Icon } from "@/components/ui";
+import { Icon, useHeading } from "@/components/ui";
 import { busy, createFlow, sizesFor, toSource, type Flow } from "@/flow";
+import { clearTab, createSession, type View, type Why } from "@/session";
 
 const KINDS = { github: "GitHub link", site: "Live site", description: "Description" };
 const READING = {
@@ -14,6 +16,20 @@ const READING = {
   site: "Reading site metadata…",
   description: "Reading your description…",
 };
+
+const PAUSED: Record<Why, string> = {
+  hidden: "This page was in the background.",
+  back: "This page was opened from your history.",
+  idle: "Nothing was pressed or scrolled for five minutes.",
+  unchecked: "Your access could not be checked.",
+  capacity: "",
+  "signed out": "You are signed out. Everything from that sign-in was cleared from this tab.",
+  "not a member": "This sign-in has no access. Everything from it was cleared from this tab.",
+  changed: "The sign-in changed. Everything from the last one was cleared from this tab.",
+};
+
+// To the other tabs of this browser. Next also loads this file on its server, where there are none.
+const tabs = typeof window === "undefined" ? null : new BroadcastChannel("stack-finder");
 
 function route(flow: Flow) {
   const id = flow.step === "running" || flow.step === "report" ? flow.runId : undefined;
@@ -39,12 +55,34 @@ function toggleTheme() {
 export default function Home() {
   const [control] = useState(() => createFlow(api));
   const flow = useSyncExternalStore<Flow | null>(control.subscribe, control.get, () => null);
-  const [text, setText] = useState("");
+  const text = useSyncExternalStore(control.subscribe, control.draft, () => "");
   const [previousRun, setPreviousRun] = useState("");
+  const [session] = useState(() =>
+    createSession({
+      check: api.checkSession,
+      owned: control.readAgain,
+      shows: control.shows,
+      forget(mark) {
+        try {
+          clearTab(sessionStorage, mark);
+        } catch {
+          // Tab storage is disabled, so there is nothing in it.
+        }
+        if (mark) return;
+        history.replaceState(null, "", location.pathname);
+        control.forget();
+        setPreviousRun("");
+      },
+      tell: (message) => tabs?.postMessage(message),
+      now: Date.now,
+    }),
+  );
+  const view = useSyncExternalStore<View | null>(session.subscribe, session.get, () => null);
 
   // Only saved run IDs and the public demo go into history. Back and Forward never start research.
   useEffect(() => {
-    function restore() {
+    api.guardWith(session.guard); // first of all, as this already asks for the run in the address
+    function restore(event?: PopStateEvent) {
       const current = control.get();
       if (currentRoute() === route(current)) return;
       if (current.step === "setup" && current.starting) {
@@ -58,6 +96,7 @@ export default function Home() {
       const id = new URLSearchParams(location.search).get("run");
       if (id) void control.resume(id);
       else if (target === "?demo=1") void control.openDemo();
+      if (event && target) flushSync(() => session.hide("back")); // so nothing was asked for yet
     }
     restore();
     window.addEventListener("popstate", restore);
@@ -65,7 +104,48 @@ export default function Home() {
       window.removeEventListener("popstate", restore);
       control.reset();
     };
-  }, [control]);
+  }, [control, session]);
+
+  // After the one above, so that it is known whether the address leads to something private.
+  useEffect(() => {
+    // At once, before the browser keeps a picture or a copy of the page.
+    const hide = () => flushSync(() => session.hide("hidden"));
+    let begun = false;
+    function seen() {
+      if (document.hidden) return begun && hide();
+      if (begun) return;
+      begun = true; // not before it is looked at, also when it was opened in the background
+      const [opened] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+      if (opened?.type === "back_forward") session.hide("back"); // a restored tab too
+      if (session.get().state === "checking") void session.open();
+    }
+    const touched = (event: Event) => event.isTrusted && session.touch();
+    const heard = (event: MessageEvent) => session.heard(event.data);
+    const byHand = ["pointerdown", "keydown", "wheel", "touchstart"];
+    // A computer that wakes up paints what it had. Looking at the clock before each frame is the only
+    // way to be first, but frames can stop, so it is also done each second.
+    let frame = 0;
+    function look() {
+      session.tick();
+      frame = session.isWatched() ? requestAnimationFrame(look) : 0;
+    }
+    const timer = setInterval(() => (frame ? session.tick() : look()), 1000);
+    document.addEventListener("visibilitychange", seen);
+    window.addEventListener("pagehide", hide);
+    tabs?.addEventListener("message", heard);
+    byHand.forEach((name) => window.addEventListener(name, touched, { capture: true, passive: true }));
+
+    seen();
+    return () => {
+      session.hide("hidden");
+      clearInterval(timer);
+      cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener("pagehide", hide);
+      tabs?.removeEventListener("message", heard);
+      byHand.forEach((name) => window.removeEventListener(name, touched, { capture: true }));
+    };
+  }, [session]);
 
   useEffect(() => {
     if (!flow || flow !== control.get() || (flow.step === "reading" && flow.what === "demo")) return;
@@ -88,7 +168,10 @@ export default function Home() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [starting]);
 
-  if (!flow) return <main className="frame" role="status">Opening Stack Finder…</main>;
+  if (!flow || !view || view.state === "checking") {
+    return <main className="frame" role="status">Opening Stack Finder…</main>;
+  }
+  if (view.state === "paused") return <Paused view={view} onResume={session.open} />;
   const reading = flow.step === "reading" ? flow.what : null;
   const locked = busy(flow);
   return (
@@ -120,7 +203,7 @@ export default function Home() {
                 autoComplete="off"
                 spellCheck={false}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => control.write(e.target.value)}
                 placeholder="GitHub link, live site or a short description"
               />
               {text.trim() && <span className="badge">{KINDS[toSource(text).kind]}</span>}
@@ -182,12 +265,34 @@ export default function Home() {
           <ReportView
             key={flow.report.id}
             report={flow.report}
+            owner={session.mark() ?? ""}
             sizes={flow.setup && sizesFor(flow.setup)}
             onBack={flow.setup && control.back}
           />
         )}
       </main>
     </>
+  );
+}
+
+/** In place of everything, so that nothing private is left in the page. */
+function Paused({ view, onResume }: { view: Extract<View, { state: "paused" }>; onResume: () => void }) {
+  const heading = useHeading();
+  const { why, at } = view;
+  return (
+    <main className="frame">
+      <section className="card pad">
+        <h1 ref={heading} tabIndex={-1} aria-describedby="paused">
+          {why === "capacity" ? "Viewing paused. Capacity unavailable." : "Viewing paused"}
+        </h1>
+        <p id="paused">
+          {PAUSED[why]}{" "}
+          {at && `Try again after ${new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. `}
+          Resume checks your access first. It never starts research.
+        </p>
+        <button type="button" className="primary" onClick={onResume}>Resume</button>
+      </section>
+    </main>
   );
 }
 

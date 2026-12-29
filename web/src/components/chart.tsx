@@ -48,16 +48,16 @@ function verdict(dot: Dot): string {
 
 export function Chart(props: {
   products: Product[];
-  reportId: string;
+  /** Under which this tab remembers what is plotted. */
+  storageKey: string;
   decision: Decision;
   onProof: (planId: string, column: string, origin: HTMLButtonElement) => void;
 }) {
   const { products, decision } = props;
   const sides = ABOUT[decision.inputs.category].chart;
-  const metricKey = `chart:${props.reportId}`;
   const [side, setSide] = useState<Side>(() => {
     try {
-      return sides.find((s) => s === sessionStorage.getItem(metricKey)) ?? sides[0];
+      return sides.find((s) => s === sessionStorage.getItem(props.storageKey)) ?? sides[0];
     } catch {
       return sides[0];
     }
@@ -122,7 +122,7 @@ export function Chart(props: {
             onChange={(next) => {
               setSide(next);
               try {
-                sessionStorage.setItem(metricKey, next);
+                sessionStorage.setItem(props.storageKey, next);
               } catch {
                 // Chart selection still works when tab storage is disabled.
               }
