@@ -556,7 +556,7 @@ def only_the_second(real: Any) -> Any:
 
 
 @pytest.mark.parametrize("how", ["nothing", *HOW])
-@pytest.mark.parametrize("what", ["decide", "start", "import", "sizes"])
+@pytest.mark.parametrize("what", ["decide", "start", "import", "sizes", "run", "report"])
 async def test_a_refusal_about_what_is_theirs_is_also_only_for_members(
     what: str,
     how: str,
@@ -582,6 +582,7 @@ async def test_a_refusal_about_what_is_theirs_is_also_only_for_members(
 
         return read
 
+    monkeypatch.setattr(workflow, "get_run", slow(workflow.get_run))
     monkeypatch.setattr(workflow, "get_report", slow(workflow.get_report))
     monkeypatch.setattr("stack_finder.app._project", slow(app_module._project))  # pyright: ignore[reportPrivateUsage]
     unreadable = AsyncMock(side_effect=projects.ProjectNotReadable("canary"))
@@ -592,6 +593,8 @@ async def test_a_refusal_about_what_is_theirs_is_also_only_for_members(
         "start": ("POST", "runs", body(request()) | {"needs": other}, 422),
         "import": ("POST", "projects", DESCRIPTION, 422),
         "sizes": ("GET", "sizes?project_id=canary&category=database", None, 404),
+        "run": ("GET", "runs/canary", None, 404),
+        "report": ("GET", "reports/canary", None, 404),
     }[what]
     async with acting_as(A) as client:
         answer = await client.request(how_sent, f"/api/{url}", json=sent)

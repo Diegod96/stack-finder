@@ -925,6 +925,16 @@ async def test_the_121st_request_in_a_minute(clerk: Clerk, clock: Clock) -> None
         assert (await client.get("/api/categories")).status_code == 429
 
 
+def test_people_who_stopped_asking_are_forgotten(clock: Clock) -> None:
+    recent = auth._recent  # pyright: ignore[reportPrivateUsage]
+    auth.count_request(A)
+    clock.now += 30
+    auth.count_request(B)
+    clock.now += 30
+    auth.count_request(C)
+    assert [subject for _, subject in recent] == [B.subject, C.subject]  # A was a minute ago
+
+
 async def test_ten_imports_a_day(db: Conn, monkeypatch: pytest.MonkeyPatch) -> None:
     read = AsyncMock(side_effect=projects.ProjectNotReadable("It is empty"))
     monkeypatch.setattr(projects, "read_project", read)

@@ -349,7 +349,11 @@ _recent: dict[tuple[str, str], deque[float]] = {}
 def count_request(who: Principal) -> None:
     """Every request of a person counts, in all their tabs, before any work is done for it."""
     now = time.monotonic()
-    times = _recent.setdefault((who.issuer, who.subject), deque())
+    person = who.issuer, who.subject
+    if person not in _recent:  # a good moment to forget those who stopped asking
+        for gone in [key for key, times in _recent.items() if now - times[-1] >= 60]:
+            del _recent[gone]
+    times = _recent.setdefault(person, deque())
     while times and now - times[0] >= 60:
         times.popleft()
     if len(times) >= REQUESTS_PER_MINUTE:
