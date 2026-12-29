@@ -89,14 +89,14 @@ const DOT = "•";
 /** What stands in the page for words that may not be seen yet. */
 export const dots = (text: string) => DOT.repeat([...text].length);
 
-/** The draft after one edit of its dots, by hand or pasted. `end` is where the caret is after it. */
-// ponytail: dots pasted over a selection count as the old words. Know the selection before it if that matters.
-export function edited(draft: string, value: string, end: number): string {
+/** The draft after one edit of its dots, by hand or pasted. `from` is the letter where the selection
+ *  began before it, as new text can begin with a dot too, and `end` is where the caret is after it. */
+export function edited(draft: string, value: string, end: number, from: number): string {
   const was = [...draft];
   const before = [...value.slice(0, end)];
   const after = was.length - [...value.slice(end)].length;
   const words = before.findIndex((letter) => letter !== DOT);
-  const kept = Math.min(words < 0 ? before.length : words, after);
+  const kept = Math.min(from, words < 0 ? before.length : words, after);
   return [...was.slice(0, kept), ...before.slice(kept), ...was.slice(after)].join("");
 }
 

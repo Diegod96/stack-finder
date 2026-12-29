@@ -206,7 +206,7 @@ export default function Home() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              control.readProject(text);
+              if (session.get().state === "open") control.readProject(text); // whatever sent it
             }}
           >
             <label className="sr" htmlFor="project">GitHub link, live site or a short description</label>
@@ -303,6 +303,10 @@ export default function Home() {
   );
 }
 
+/** Counted in letters, as a dot can be shorter than its letter. */
+const selection = ({ value, selectionStart, selectionEnd }: HTMLInputElement) =>
+  [selectionStart, selectionEnd].map((at) => [...value.slice(0, at ?? undefined)].length);
+
 /** Holds only a dot for each letter while `isHidden`. It stays the same box, so typing goes on in it. */
 function ProjectBox({ text, isHidden, onText, ...rest }: Omit<ComponentProps<"input">, "value" | "onChange"> & {
   text: string;
@@ -310,12 +314,16 @@ function ProjectBox({ text, isHidden, onText, ...rest }: Omit<ComponentProps<"in
   onText: (text: string, isComposing: boolean) => void;
 }) {
   const box = useRef<HTMLInputElement>(null);
-  const selected = useRef([0, 0]); // in letters, as a dot can be shorter than its letter
+  const selected = useRef([0, 0]);
   const wasHidden = useRef(false);
 
-  function keepSelection({ value, selectionStart, selectionEnd }: HTMLInputElement) {
-    selected.current = [selectionStart, selectionEnd].map((at) => [...value.slice(0, at ?? undefined)].length);
-  }
+  // React has no event of its own for this one. It comes before each edit, also one from a menu.
+  useEffect(() => {
+    const input = box.current;
+    const before = () => input && (selected.current = selection(input));
+    input?.addEventListener("beforeinput", before);
+    return () => input?.removeEventListener("beforeinput", before);
+  }, []);
 
   // The browser moves the caret to the end when dots take the place of words, or words that of dots.
   useLayoutEffect(() => {
@@ -331,11 +339,16 @@ function ProjectBox({ text, isHidden, onText, ...rest }: Omit<ComponentProps<"in
       {...rest}
       ref={box}
       value={isHidden ? dots(text) : text}
-      onSelect={(e) => isHidden && keepSelection(e.currentTarget)}
+      onSelect={(e) => isHidden && (selected.current = selection(e.currentTarget))}
+      // As in a password box: the dots are not the words, so moving them would lose those.
+      onCut={(e) => isHidden && e.preventDefault()}
+      onCopy={(e) => isHidden && e.preventDefault()}
+      onDrop={(e) => isHidden && e.preventDefault()}
       onChange={({ currentTarget: input, nativeEvent }) => {
-        keepSelection(input);
+        const [from] = selected.current;
+        selected.current = selection(input);
         const { value, selectionEnd } = input;
-        const next = isHidden ? edited(text, value, selectionEnd ?? value.length) : value;
+        const next = isHidden ? edited(text, value, selectionEnd ?? value.length, from) : value;
         onText(next, (nativeEvent as InputEvent).isComposing);
       }}
     />

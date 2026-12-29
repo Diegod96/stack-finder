@@ -1522,7 +1522,7 @@ test("only for the first words can their box stay, and what is typed on in it is
   /** One key or paste at the end of the dots. */
   const add = ({ control }: Awaited<ReturnType<typeof tab>>, more: string) => {
     const value = dots(control.draft()) + more;
-    control.write(edited(control.draft(), value, value.length));
+    control.write(edited(control.draft(), value, value.length, [...control.draft()].length));
   };
   for (const [said, why, left] of [
     [undefined, "open", "draft and a paste"],
@@ -1544,7 +1544,7 @@ test("only for the first words can their box stay, and what is typed on in it is
   }
   // Cleared by hand while it waits: a yes leaves an empty page, which is quiet, and the next first words wait again.
   const cleared = await pending();
-  cleared.control.write(edited("d", "", 0));
+  cleared.control.write(edited("d", "", 0, 0));
   cleared.answer.resolve(cleared.good());
   await settle();
   assert.deepEqual([cleared.why(), cleared.control.draft(), cleared.session.due()], ["open", "", undefined]);
@@ -1580,13 +1580,17 @@ test("an edit of the dots is the same edit of the words", () => {
     const size = [...draft].length;
     const from = next(size + 1);
     const to = Math.min(size, from + (n % 3 ? 0 : next(4))); // a key, a selection that is replaced, or cut
-    const added = words[next(from === to ? words.length : words.length - 1)]; // over a selection, see `edited`
+    const added = words[next(words.length)];
     const value = cut(dots(draft), 0, from) + added + cut(dots(draft), to);
     const expected = cut(draft, 0, from) + added + cut(draft, to);
-    draft = edited(draft, value, from + added.length);
+    // Backspace takes the letter before the caret: nothing was selected then.
+    const caret = !added && to === from + 1 && n % 2 ? to : from;
+    draft = edited(draft, value, from + added.length, caret);
     assert.equal(draft, expected);
     if (size > 60) draft = "";
   }
+  assert.equal(edited("ABC", "•cost", 5, 0), "•cost"); // all of it, for a line of a list
+  assert.equal(edited("ABC", "all new", 7, 3), "all new"); // by a script, which selects nothing
   assert.equal(dots("a👍b"), "•••");
 });
 
