@@ -99,8 +99,12 @@ export async function startRun(request: StartRequest, key: string, signal?: Abor
   }, { signal, onPause: "finish" });
 }
 
+const LONGEST_READ_MS = 30_000; // the service may have to start first
+
+/** Fails when no answer comes, as nothing else is asked about a run until then. The time that the page
+ *  is paused does not count, so this is not for the caller to do. */
 export async function getRun(id: string, signal?: AbortSignal): Promise<Run> {
-  return get(`/api/runs/${encodeURIComponent(id)}`, signal);
+  return get(`/api/runs/${encodeURIComponent(id)}`, signal, LONGEST_READ_MS);
 }
 
 // One open page. Its newest edit stops what is still worked out for the ones before.
@@ -136,10 +140,12 @@ export function needEdits(needs: Need[]): NeedEdit[] {
   );
 }
 
-async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
+async function get<T>(url: string, signal?: AbortSignal, longest?: number): Promise<T> {
   return guard(
-    async (mark, signal) =>
-      read<T>(await fetch(url, { signal, cache: "no-store", headers: mark ? { [MARK]: mark } : {} })),
+    async (mark, cut) => {
+      const signal = longest ? AbortSignal.any([cut, AbortSignal.timeout(longest)]) : cut;
+      return read<T>(await fetch(url, { signal, cache: "no-store", headers: mark ? { [MARK]: mark } : {} }));
+    },
     { signal, onPause: "again" },
   );
 }

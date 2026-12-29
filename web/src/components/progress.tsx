@@ -22,9 +22,10 @@ export function ProgressView(props: {
       {" · "}Save this link to check progress without starting another run.
     </p>
   );
+  const check = <button type="button" onClick={props.onRetry}>Check again</button>;
   const recovery = (
     <div className="row">
-      {error && <button type="button" onClick={props.onRetry}>Check again</button>}
+      {error && check}
       {setup ? (
         <button type="button" className="primary" onClick={props.onBack}>Change needs or tools</button>
       ) : (
@@ -49,6 +50,7 @@ export function ProgressView(props: {
         </header>
         {run && <p>Last reported research cost: {money(run.cost_usd)} of {money(run.limit_usd)}.</p>}
         {offline && resume}
+        {offline && <div className="row">{check}</div>}
         {error && recovery}
       </article>
     );
@@ -98,7 +100,8 @@ export function ProgressView(props: {
       )}
       {offline && (
         <div role="status" className="change warn">
-          <p>We lost touch with the server. The run may still be going, so we keep checking.</p>
+          <p>We lost touch with the server. The run may still be going, so we keep checking. Checking again only looks up this run.</p>
+          {check}
         </div>
       )}
       {status === "running" ? resume : !isUnsure && recovery}

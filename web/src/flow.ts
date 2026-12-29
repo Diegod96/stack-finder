@@ -14,6 +14,7 @@ import type {
 } from "./api";
 import { needEdits } from "./api.ts";
 import { ABOUT } from "./categories/index.ts";
+import { isOlder, listen, LONGEST_RUN_MS, remainingOf, type Watch } from "./live.ts";
 
 export type Setup = {
   project: Project;
@@ -73,10 +74,13 @@ export type FlowApi = {
   startRun(request: StartRequest, key: string, signal: AbortSignal): Promise<Pick<Run, "id">>;
   getRun(id: string, signal: AbortSignal): Promise<Run>;
   getReport(id: string, signal: AbortSignal): Promise<Report>;
+  /** Only tests have one. Without it a run is asked about every second. */
+  watch?: Watch;
 };
 
 const POLL_MS = 1000;
 const SLOWEST_POLL_MS = 8000;
+const LONGEST_SILENCE_MS = 10_000; // from a source of news, before a run is read anyway
 
 /** A GitHub link, a site or a description. The API checks links properly. */
 export function toSource(text: string): ProjectSource {
@@ -172,12 +176,17 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
+export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => number = Date.now) {
   let flow: Flow = { step: "start" };
   let draft = "";
   let earlier = "";
   let task = new AbortController();
   let list = new AbortController();
+  /** Whose run is being read right now. */
+  let asking: AbortSignal | undefined;
+  /** When the run that was followed last must have ended. It only ever gets earlier, so no answer, press
+   *  or Resume makes the page follow it for longer. */
+  let due: { runId: string; at: number } | undefined;
   const listeners = new Set<() => void>();
 
   function set(next: Flow) {
@@ -219,33 +228,63 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     if (!signal.aborted) edit({ products });
   }
 
-  /** `news` is what was already read about it, if anything. */
-  async function follow(runId: string, signal: AbortSignal, setup?: Setup, news?: Run) {
+  /** Reads a run until it ends or must have ended, one read at a time. `news` is what was already read
+   *  about it, if anything, and `asked` when that was. */
+  async function follow(runId: string, signal: AbortSignal, setup?: Setup, news?: Run, asked = now()) {
+    if (due?.runId !== runId) due = { runId, at: asked + LONGEST_RUN_MS };
+    const end = due;
+    const link = listen(api.watch, runId, signal, now);
     let pause = POLL_MS;
-    while (!signal.aborted) {
-      try {
-        const run = news ?? (await api.getRun(runId, signal));
-        news = undefined;
-        if (signal.aborted) return;
-        if (run.status === "done" && run.report) {
-          // Read again and still the same: it stays the same object, as the page keeps the edits by that.
-          if (flow.step === "report" && JSON.stringify(flow.report) === JSON.stringify(run.report)) return;
-          return set({ step: "report", report: run.report, runId, setup });
+    try {
+      for (; !signal.aborted; asked = now()) {
+        const isLast = asked >= end.at;
+        let isQuiet = false;
+        try {
+          link.reading();
+          asking = signal;
+          const answer = news ?? (await api.getRun(runId, signal));
+          news = undefined;
+          if (signal.aborted) return;
+          asking = undefined;
+          // Late, or from a copy that lags. It takes nothing back.
+          if (flow.step === "report" && answer.status === "running") return;
+          const run = flow.step === "running" && flow.run && isOlder(answer, flow.run) ? flow.run : answer;
+          if (run.status === "done" && run.report) {
+            // Read again and still the same: it stays the same object, as the page keeps the edits by that.
+            if (flow.step === "report" && JSON.stringify(flow.report) === JSON.stringify(run.report)) return;
+            return set({ step: "report", report: run.report, runId, setup });
+          }
+          const isGoing = run.status === "running";
+          const error = run.status === "done"
+            ? "The run finished, but its report is missing."
+            : isGoing && isLast ? "The run should have ended by now, but we have not heard that it did." : undefined;
+          set({ step: "running", runId, run, setup, offline: false, error });
+          if (!isGoing || isLast) return;
+          end.at = Math.min(end.at, asked + (remainingOf(answer) ?? Infinity));
+          isQuiet = link.covers(answer);
+          pause = POLL_MS;
+        } catch (error) {
+          if (signal.aborted) return;
+          asking = undefined;
+          const run = flow.step === "running" ? flow.run : undefined;
+          const isGone = statusOf(error) === 404;
+          if (isGone || isLast) {
+            const why = isGone ? "That run could not be found." : "The run should have ended by now, but we could not reach the server.";
+            return set({ step: "running", runId, run, setup, offline: false, error: why });
+          }
+          set({ step: "running", runId, run, setup, offline: true });
+          pause = Math.min(pause * 2, SLOWEST_POLL_MS);
         }
-        const error = run.status === "done" ? "The run finished, but its report is missing." : undefined;
-        set({ step: "running", runId, run, setup, offline: false, error });
-        if (run.status !== "running") return;
-        pause = POLL_MS;
-      } catch (error) {
-        if (signal.aborted) return;
-        const run = flow.step === "running" ? flow.run : undefined;
-        if (statusOf(error) === 404) {
-          return set({ step: "running", runId, run, setup, offline: false, error: "That run could not be found." });
+        const left = () => Math.max(0, end.at - now());
+        let more = pause;
+        if (isQuiet) {
+          await sleep(Math.min(LONGEST_SILENCE_MS, left()), link.news());
+          more = Math.min(POLL_MS, Math.max(0, asked + POLL_MS - now())); // however fast the news comes
         }
-        set({ step: "running", runId, run, setup, offline: true });
-        pause = Math.min(pause * 2, SLOWEST_POLL_MS);
+        if (more && !signal.aborted) await sleep(Math.min(more, left()), signal);
       }
-      await sleep(pause, signal);
+    } finally {
+      link.stop();
     }
   }
 
@@ -282,6 +321,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     /** For another person, or nobody. */
     forget() {
       draft = earlier = "";
+      due = undefined;
       begin();
       set({ step: "start" });
     },
@@ -297,10 +337,11 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     async readAgain(signal: AbortSignal) {
       const { runId = undefined, setup } = flow.step === "running" || flow.step === "report" ? flow : {};
       const mine = runId ? begin() : task.signal;
+      const asked = now();
       try {
         if (flow.step === "setup") await api.getSizes(flow.setup.project.id, flow.setup.category, signal);
         else if (flow.step === "report" && !runId) await api.getReport(flow.report.id, signal);
-        else if (runId) void follow(runId, mine, setup, await api.getRun(runId, signal));
+        else if (runId) void follow(runId, mine, setup, await api.getRun(runId, signal), asked);
       } catch (error) {
         if (statusOf(error) !== 404) throw error;
         if (mine.aborted) return;
@@ -404,11 +445,13 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       }
     },
 
-    /** Picks up a run, after the page was reloaded or when the person asks to check again. */
+    /** Picks up a run, after the page was reloaded or when the person asks to check again. That only
+     *  ever reads it, and not when it is being read already. */
     async resume(runId: string) {
       const before = flow.step === "running" && flow.runId === runId ? flow : undefined;
+      if (before?.offline && asking === task.signal) return;
       const signal = begin();
-      set({ step: "running", runId, run: before?.run, setup: before?.setup, offline: false });
+      set({ step: "running", runId, run: before?.run, setup: before?.setup, offline: before?.offline ?? false });
       await follow(runId, signal, before?.setup);
     },
 

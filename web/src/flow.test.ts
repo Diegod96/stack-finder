@@ -9,10 +9,12 @@ import type { Need, Product, Report, Run, Size, StartRequest } from "./api";
 import { checkSession, createProject, decide, getHints, getRun, guardWith, needEdits, startRun } from "./api.ts";
 import type { operations } from "./api-types";
 import { ABOUT } from "./categories/index.ts";
+import * as apiModule from "./api.ts";
 import * as flowModule from "./flow.ts";
 import { busy, chosen, createFlow, dots, edited, startToRepeat, toSource, type Flow, type FlowApi, type Setup } from "./flow.ts";
 import * as facts from "./facts.ts";
 import * as progress from "./progress.ts";
+import type { Notice, Watch } from "./live.ts";
 import { firstToolCost, MAYBE_CHARGED, stages } from "./progress.ts";
 import { clearTab, createSession, type Checked, type Message } from "./session.ts";
 
@@ -806,9 +808,9 @@ function tab(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = [], others:
   const sent: StartRequest[] = [];
   // Each call of the flow goes through the guard, as each call of api.ts does.
   const wrap = <A extends unknown[], T>(name: string, call: (...given: A) => Promise<T>) =>
-    (...given: A) => session.guard(async () => (asked.push(name), call(...given)), {
+    (...given: A) => session.guard(async (_, cut) => (asked.push(name), call(...(given.with(-1, cut) as A))), {
       signal: given.at(-1) as AbortSignal,
-      onPause: name === "startRun" ? "finish" : name === "createProject" ? "stop" : "again",
+      onPause: name === "startRun" ? "finish" : ["createProject", "watch"].includes(name) ? "stop" : "again",
     });
   const inner: FlowApi = {
     createProject: async () => structuredClone(report.project),
@@ -903,6 +905,350 @@ async function withReport(...given: Parameters<typeof tab>) {
   page.asked.length = 0;
   return page;
 }
+
+// --- How a run is followed. Time is made up too, and passes at once.
+
+/** Runs what waits, in its order, up to a moment. */
+function timeline() {
+  let now = 0;
+  const naps = new Set<{ at: number; done: () => void }>();
+  const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
+    const nap = { at: now + ms, done: () => (naps.delete(nap), done()) };
+    naps.add(nap);
+    if (signal.aborted) nap.done();
+    else signal.addEventListener("abort", nap.done, { once: true });
+  });
+  async function until(end: number) {
+    for (;;) {
+      await settle();
+      const [next] = [...naps].sort((a, b) => a.at - b.at);
+      if (!next || next.at > end) return void (now = end);
+      now = Math.max(now, next.at);
+      next.done();
+    }
+  }
+  return { now: () => now, sleep, until, naps };
+}
+type Extra = { revision?: unknown; remaining_ms?: unknown };
+/** One run that is followed. `answer` is what each read gets, and `reads` when each began. */
+function following(answer: (at: number) => Run | Error | Promise<Run>, watch?: Watch) {
+  const time = timeline();
+  const reads: number[] = [];
+  let open = 0;
+  const { startRun, starts } = answering();
+  const api: FlowApi = {
+    createProject: async () => report.project,
+    getSizes: async () => report.sizes,
+    getCategories: async () => ["database"],
+    getProducts: async () => report.products,
+    getReport: async () => report,
+    startRun,
+    getRun: async () => {
+      reads.push(time.now());
+      open += 1;
+      assert.equal(open, 1, "two reads at once");
+      try {
+        const next = await answer(time.now());
+        if (next instanceof Error) throw next;
+        return next;
+      } finally {
+        open -= 1;
+      }
+    },
+    ...(watch && { watch }),
+  };
+  const flow = createFlow(api, time.sleep, time.now);
+  return { flow, reads, time, starts };
+}
+const told = (extra: Extra, change: Partial<Run> = {}): Run => ({ ...run(change), ...extra });
+const MANY = 200_000;
+
+test("a run is read each second until it must have ended, then once more, and by hand after that", async () => {
+  for (const [last, says] of [
+    [told({ remaining_ms: 60_000 }), /should have ended by now, but we have not heard/],
+    [lost(), /should have ended by now, but we could not reach/],
+    [problem(404, "Missing"), /could not be found/],
+  ] as const) {
+    // It had 5 seconds left, and no later answer gives it more.
+    const { flow, reads, time, starts } = following((at) => (at >= 5000 ? last : told({ remaining_ms: at ? 60_000 : 5000 })));
+    void flow.resume("r1");
+    await time.until(MANY);
+    assert.deepEqual(reads, [0, 1000, 2000, 3000, 4000, 5000]);
+    assert.match(at(flow, "running").error!, says);
+    assert.equal(at(flow, "running").run?.status, "running"); // what was last known stays, and it is not called failed
+    assert.match(shown(flow.get()), /Run unavailable.*Checking again only looks up this run.*Check again<\/button>/);
+    for (let press = 1; press <= 3; press++) {
+      void flow.resume("r1");
+      await time.until(MANY * (press + 1));
+      assert.equal(reads.length, 6 + press);
+    }
+    assert.deepEqual([time.naps.size, starts.length], [0, 0]);
+  }
+  // The last read can find how it ended. That is said as ever, and nothing is offered after a possible charge.
+  for (const [end, step] of [[run({ status: "done", report }), "report"], [maybeCharged(), "running"]] as const) {
+    const { flow, reads, time } = following((at) => (at >= 2500 ? end : told({ remaining_ms: 2500 - at })));
+    void flow.resume("r1");
+    await time.until(MANY);
+    assert.deepEqual([reads, flow.get().step], [[0, 1000, 2000, 2500], step]);
+    if (step === "running") assert.doesNotMatch(shown(flow.get()), /<button/);
+  }
+});
+
+test("without a time that makes sense a run is followed for an hour, whatever is pressed or lost on the way", async () => {
+  const HOUR = 60 * MINUTE;
+  for (const remaining_ms of [undefined, null, -1, NaN, Infinity, "5000", HOUR + 1]) {
+    const { flow, reads, time } = following((at) => (at < HOUR - 10_000 ? lost() : told({ remaining_ms })));
+    void flow.resume("r1");
+    await time.until(HOUR - 20_000);
+    assert.deepEqual(reads.slice(0, 5), [0, 2000, 6000, 14_000, 22_000]); // slower each time, to 8 seconds
+    void flow.resume("r1"); // by hand: at once, and from then as before
+    await time.until(HOUR - 1);
+    assert.ok(reads.includes(HOUR - 20_000) && !at(flow, "running").error);
+    await time.until(2 * HOUR);
+    assert.equal(reads.at(-1), HOUR);
+    assert.match(at(flow, "running").error!, /should have ended/);
+  }
+});
+
+test("while the server is out of reach a press reads at once, and only when nothing is being read", async () => {
+  const slow = Promise.withResolvers<Run>();
+  const answers = [told({ revision: 1 }, { cost_usd: 0.02 }), lost(), lost(), slow.promise];
+  const { flow, reads, time, starts } = following(() => answers.shift()!);
+  void flow.resume("r1");
+  await time.until(3500);
+  assert.deepEqual(reads, [0, 1000, 3000]);
+  const offline = () => {
+    const now = at(flow, "running");
+    assert.deepEqual([now.offline, now.run?.cost_usd], [true, 0.02]); // what was known stays
+    assert.match(shown(now), /We lost touch.*Checking again only looks up this run\.<\/p><button type="button">Check again/);
+  };
+  offline();
+  for (let press = 0; press < 5; press++) void flow.resume("r1");
+  await time.until(20_000);
+  assert.deepEqual(reads, [0, 1000, 3000, 3500]);
+  offline(); // still, as there is no answer yet
+  slow.resolve(run({ status: "done", report }));
+  await time.until(MANY);
+  assert.deepEqual([flow.get().step, reads.length, starts.length, time.naps.size], ["report", 4, 0, 0]);
+  // Also before anything was read of it.
+  assert.match(shown({ step: "running", runId: "r1", offline: true }), /Resume this run.*Check again<\/button>/);
+});
+
+test("an answer from before the one that is shown takes nothing back, and no ended run goes on", async () => {
+  const answers = [told({ revision: 4 }, { cost_usd: 0.04 }), told({ revision: 3 }, { cost_usd: 0.03 }), told({ revision: -5 }, { cost_usd: 0.05 })];
+  const { flow, time } = following(() => answers.shift() ?? told({ revision: 5 }, { status: "failed" }));
+  const costs: (number | undefined)[] = [];
+  flow.subscribe(() => costs.push(at(flow, "running").run?.cost_usd));
+  void flow.resume("r1");
+  await time.until(MANY);
+  assert.deepEqual(costs, [undefined, 0.04, 0.04, 0.05, 0]); // an odd number says nothing about the order
+
+  for (const end of [maybeCharged(), run({ status: "stopped_at_limit" }), run({ status: "done", report })])
+    for (const extra of [{}, { revision: 1 }]) {
+      const late = [end, told(extra)];
+      const { flow, reads, time } = following(() => late.shift()!);
+      void flow.resume("r1");
+      await time.until(MANY);
+      const before = JSON.stringify(flow.get());
+      await flow.readAgain(new AbortController().signal); // as Resume does
+      await time.until(2 * MANY);
+      assert.deepEqual([JSON.stringify(flow.get()), reads.length], [before, 2]);
+    }
+});
+
+test("a read without an answer ends, and the time that the page is paused does not count", async () => {
+  const real = [globalThis.fetch, AbortSignal.timeout] as const;
+  const limits: { ms: number; end: AbortController }[] = [];
+  AbortSignal.timeout = (ms) => {
+    const end = new AbortController();
+    limits.push({ ms, end });
+    return end.signal;
+  };
+  globalThis.fetch = (_, init) => new Promise((_, no) => {
+    const signal = init!.signal!;
+    signal.addEventListener("abort", () => no(signal.reason), { once: true });
+  });
+  const go = Promise.withResolvers<void>();
+  guardWith(async (work, { signal }) => (await go.promise, work(undefined, signal!)));
+  try {
+    const time = timeline();
+    const flow = createFlow(apiModule, time.sleep, time.now);
+    void flow.resume("r1");
+    await time.until(MINUTE);
+    assert.equal(limits.length, 0); // paused, so nothing was asked
+    go.resolve();
+    await settle();
+    assert.deepEqual([limits.map((l) => l.ms), at(flow, "running").offline], [[30_000], false]);
+    limits[0].end.abort(new DOMException("No answer", "TimeoutError"));
+    await settle();
+    assert.equal(at(flow, "running").offline, true);
+    await time.until(MINUTE + 2000);
+    assert.equal(limits.length, 2);
+    flow.reset(); // whoever leaves ends the read
+    await time.until(MANY);
+    assert.deepEqual([limits.length, time.naps.size], [2, 0]);
+  } finally {
+    [globalThis.fetch, AbortSignal.timeout] = real;
+    guardWith((work, { signal }) => work(undefined, signal ?? new AbortController().signal));
+  }
+});
+
+/** A made-up source of news for one run. It proves nothing about who may see it: that takes the API. */
+function source() {
+  const links: { tell: Parameters<Watch>[1]; signal: AbortSignal; end: () => void; fail: () => void }[] = [];
+  const watch: Watch = (_, tell, signal) => new Promise((end, no) => links.push({ tell, signal, end, fail: () => no(new Error("quota")) }));
+  const news = (revision: unknown, more: object = {}) => links.at(-1)!.tell({ run: "r1", revision, ...more } as Notice);
+  return { watch, links, news, open: () => links.filter((l) => !l.signal.aborted).length };
+}
+
+test("nothing on the page connects a source of news", () => {
+  assert.ok(!("watch" in apiModule));
+  const page = readFileSync(new URL("./app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /createFlow\(api\)/);
+  assert.doesNotMatch(page, /watch|@\/live/);
+});
+
+test("news of a run only says when to read it, and never more often than each second", async () => {
+  let revision = 1;
+  const { watch, links, news, open } = source();
+  const { flow, reads, time, starts } = following(() => told({ revision }, { cost_usd: revision / 100 }), watch);
+  const since = async (end: number) => {
+    const count = reads.length;
+    await time.until(end);
+    return reads.slice(count);
+  };
+  void flow.resume("r1");
+  assert.equal(links.length, 1); // before the first read
+  await since(500);
+  links[0].tell("up");
+  assert.deepEqual(await since(10_999), [1000]); // what changed before it was up
+  assert.deepEqual(await since(20_999), [11_000]); // 10 seconds of silence
+  assert.deepEqual(await since(25_000), [21_000]);
+
+  for (const old of [0, 1, -1, 1.5, NaN, "9", null, undefined]) news(old);
+  links[0].tell({ run: "another", revision: 99 });
+  assert.deepEqual(await since(26_000), []);
+  revision = 2;
+  news(2, { status: "failed", stage: "explaining", completed: 9 }); // the rest is not looked at
+  news(2);
+  assert.deepEqual(await since(27_000), [26_000]);
+  assert.deepEqual([at(flow, "running").run?.status, at(flow, "running").run?.cost_usd], ["running", 0.02]);
+  for (; revision < 12; news(revision)) revision += 1; // many at once, and some are lost
+  assert.deepEqual(await since(27_500), [27_000]);
+  news(++revision);
+  news(++revision);
+  assert.deepEqual(await since(30_000), [28_000]);
+
+  // The news is ahead of what the API says, so it is asked each second until that has caught up.
+  news(revision + 1);
+  assert.deepEqual(await since(33_500), [30_000, 31_000, 32_000, 33_000]);
+  revision += 1;
+  assert.deepEqual(await since(43_000), [34_000]);
+  // It went down, and is up again.
+  links[0].tell("down");
+  assert.deepEqual(await since(45_500), [43_000, 44_000, 45_000]);
+  links[0].tell("up");
+  assert.deepEqual(await since(55_000), [46_000]);
+  assert.deepEqual([open(), links.length, starts.length], [1, 1, 0]);
+  flow.reset();
+  assert.equal(open(), 0); // nobody listens after that
+  news(999);
+  links[0].tell("up");
+  assert.deepEqual(await since(MANY), []);
+  assert.deepEqual([flow.get(), time.naps.size], [{ step: "start" }, 0]);
+});
+
+test("a source that fails in any way leaves the page asking each second, and is let go", async () => {
+  const second = Array.from({ length: 31 }, (_, n) => n * 1000);
+  const never = source();
+  const down = source();
+  const failed = source();
+  const cases: [string, Watch, () => void, () => number][] = [
+    ["no answer", never.watch, () => {}, never.open],
+    ["it throws at once", () => { throw new Error("no"); }, () => {}, () => 0],
+    ["it says no", async () => { throw new Error("quota"); }, () => {}, () => 0],
+    ["it ends", async () => {}, () => {}, () => 0],
+    ["down for good", down.watch, () => (down.links[0].tell("up"), down.links[0].tell("down")), down.open],
+    ["it fails later", failed.watch, () => (failed.links[0].tell("up"), failed.links[0].fail()), failed.open],
+  ];
+  for (const [why, watch, then, open] of cases) {
+    const { flow, reads, time } = following(() => told({ revision: 1 }), watch);
+    void flow.resume("r1");
+    await settle();
+    then();
+    await time.until(30_000);
+    assert.deepEqual([reads, open()], [second, 0], why);
+    flow.reset();
+    await settle();
+  }
+  // An API that does not number its answers yet cannot be compared with any news.
+  const { watch, links } = source();
+  const { flow, reads, time } = following(() => run(), watch);
+  void flow.resume("r1");
+  links[0].tell("up");
+  await time.until(30_000);
+  assert.deepEqual(reads, second);
+  flow.reset();
+});
+
+test("the end of a run is found also when its last word is lost, and lets the source go", async () => {
+  for (const [end, step] of [[run({ status: "done", report }), "report"], [run({ status: "failed" }), "running"], [maybeCharged(), "running"]] as const)
+    for (const isTold of [true, false]) {
+      const { watch, links, news, open } = source();
+      const { flow, reads, time, starts } = following((at) => ({ ...(at < 5000 ? run() : end), revision: at < 5000 ? 1 : 2 }), watch);
+      void flow.resume("r1");
+      links[0].tell("up");
+      await time.until(5000);
+      if (isTold) news(2, { status: "done" });
+      await time.until(MANY);
+      assert.deepEqual([flow.get().step, reads.at(-1), open()], [step, isTold ? 5000 : 11_000, 0]);
+      news(3);
+      await time.until(2 * MANY);
+      assert.deepEqual([reads.at(-1), time.naps.size, starts.length], [isTold ? 5000 : 11_000, 0, 0]);
+    }
+  // Without a word, it is still read when it must have ended, and an error after news slows down as ever.
+  const { watch, links, news } = source();
+  const { flow, reads, time } = following((at) => (at >= 1000 && at < 9000 ? lost() : told({ revision: 1, remaining_ms: 14_500 - at })), watch);
+  void flow.resume("r1");
+  links[0].tell("up");
+  await time.until(1000);
+  news(2);
+  await time.until(MANY);
+  assert.deepEqual(reads, [0, 1000, 3000, 7000, 14_500]);
+  assert.match(at(flow, "running").error!, /should have ended/);
+});
+
+test("a source is only listened to while the page may show the run", async () => {
+  const { watch, links, news, open } = source();
+  const page = await withSetup({ watch, getRun: async () => told({ revision: 1 }) });
+  void page.control.startRun();
+  await settle();
+  assert.deepEqual(page.asked, ["startRun", "watch", "getRun"]);
+  const quiet = async (why: string) => {
+    page.asked.length = 0;
+    assert.equal(open(), 0, why);
+    links.at(-1)!.tell("up");
+    news(50);
+    await page.wake();
+    await page.pass(20_000);
+    assert.deepEqual(page.asked, [], why);
+  };
+  for (const why of ["hidden", "idle", "unchecked"] as const) {
+    page.session.hide(why);
+    await quiet(why);
+    await page.session.open();
+    await settle();
+    assert.deepEqual([page.asked, open()], [["check", "getRun", "watch"], 1], why); // a new one, after the check
+  }
+  // Its access is over, or someone else signs in. What was kept goes too.
+  page.clock.now += 31_000;
+  page.says.push(new Promise(() => {}));
+  await page.wake(); // a read waits for a check
+  page.session.heard({ mark: "b" });
+  await settle();
+  await quiet("changed");
+  assert.deepEqual([page.why(), page.control.get(), page.sent.length], ["changed", { step: "start" }, 1]);
+});
 
 test("while a report is on the page its access is checked every 30 seconds, and only then", async () => {
   const page = await withReport();
