@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Need, Product, Report, Run, Size, StartRequest } from "./api";
-import { decide, needEdits, startRun } from "./api.ts";
+import { decide, getRun, needEdits, startRun } from "./api.ts";
 import type { operations } from "./api-types";
 import { chosen, createFlow, toSource, type Flow, type FlowApi } from "./flow.ts";
 import { firstToolCost, stages } from "./progress.ts";
@@ -37,7 +37,7 @@ function world(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = []) {
     startRun: async (request) => (sent.push(request), run()),
     getRun: async () => {
       const next = polls.shift();
-      if (!next) throw new Error("asked too often");
+      if (!next) throw problem(404, "asked too often"); // anything else is asked again for ever
       if (next instanceof Error) throw next;
       return next;
     },
@@ -363,17 +363,33 @@ test("an empty catalog makes no size request or run", async () => {
   assert.equal(sent.length, 0);
 });
 
-test("a start is the same run whether the API says 200 or 202", async () => {
+test("a start is followed to its report, whether the API says 200 or 202", async () => {
   type Starts = operations["create_run_api_runs_post"]["responses"];
   const real = globalThis.fetch;
   try {
     for (const status of [200, 202] satisfies (keyof Starts)[]) {
-      const began: Starts[typeof status]["content"]["application/json"] = run();
-      globalThis.fetch = async () => Response.json(began, { status });
-      const { flow } = world({ startRun }, [problem(404, "Missing")]);
+      const began: Starts[typeof status]["content"]["application/json"] = run({ id: "mine" });
+      const polls = [run({ id: "mine", cost_usd: 0.01 }), run({ id: "mine", status: "done", report })];
+      const asked: string[] = [];
+      globalThis.fetch = async (url, init) => {
+        asked.push(`${init?.method ?? "GET"} ${url}`);
+        if (init?.method === "POST") return Response.json(began, { status });
+        const next = polls.shift();
+        return Response.json(next ?? { detail: "asked too often" }, { status: next ? 200 : 404 });
+      };
+      const { flow, steps } = world({ startRun, getRun });
+      const seen: (Run | undefined)[] = [];
+      flow.subscribe(() => {
+        const now = flow.get();
+        if (now.step === "running") seen.push(now.run);
+      });
       await flow.readProject("words");
       await flow.startRun();
-      assert.equal(at(flow, "running").runId, "r1");
+
+      assert.deepEqual(asked, ["POST /api/runs", "GET /api/runs/mine", "GET /api/runs/mine"]);
+      assert.deepEqual(seen.map((r) => [r?.id, r?.cost_usd]), [["mine", 0], ["mine", 0.01]]);
+      assert.deepEqual([...new Set(steps)], ["reading", "setup", "running", "report"]);
+      assert.deepEqual([at(flow, "report").runId, at(flow, "report").report], ["mine", report]);
     }
   } finally {
     globalThis.fetch = real;
