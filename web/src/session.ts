@@ -70,6 +70,7 @@ export function createSession(env: Env) {
   let touched = env.now();
   let renewing: Promise<void> | undefined;
   let opening = false;
+  let waitsFrom: number | undefined; // since when it is `checking`
   let wasEmpty = false; // at the last look, so nobody checked it
   let cut = new AbortController(); // what a pause ends
   let end = new AbortController(); // what only a loss ends
@@ -82,7 +83,8 @@ export function createSession(env: Env) {
 
   const age = () => (lease ? env.now() - lease.began : Infinity);
   // A clock that was set back would make it last for longer.
-  const isOver = () => !lease || age() < 0 || age() >= LASTS_MS || env.now() >= lease.ends;
+  const isLate = (from: number) => env.now() < from || env.now() - from >= LASTS_MS;
+  const isOver = () => !lease || isLate(lease.began) || env.now() >= lease.ends;
   const isEnding = () => age() >= SPARE_MS && env.now() >= lease!.ends - SPARE_MS;
   const isFresh = () => !isOver() && age() < RENEW_MS && !isEnding();
 
@@ -125,6 +127,7 @@ export function createSession(env: Env) {
     const mine = generation;
     const began = env.now();
     const said = await env.check(mark, signal);
+    tick(); // the last one can have ended while this waited, and a new one does not make up for that
     if (signal.aborted || mine !== generation) throw new Error("no longer asked");
     if (!said.mark || !(said.lasts > 0)) throw new Error("it did not say which sign-in, or that is over");
     if (mark && said.mark !== mark) throw Object.assign(new Error(), { status: 412 });
@@ -151,8 +154,8 @@ export function createSession(env: Env) {
   async function open() {
     if (opening || view.state === "open") return;
     opening = true;
+    touched = waitsFrom = env.now();
     set({ state: "checking" });
-    touched = env.now();
     const { signal } = cut;
     signal.addEventListener("abort", () => (opening = false), { once: true });
     try {
@@ -171,6 +174,7 @@ export function createSession(env: Env) {
   /** Nobody checked the page while it was empty. So its first words are hidden until a check says yes. */
   async function uncover() {
     const { signal } = cut;
+    waitsFrom = env.now();
     set({ state: "checking" });
     await renew();
     if (signal.aborted) return;
@@ -178,7 +182,11 @@ export function createSession(env: Env) {
     else set({ state: "open" });
   }
 
+  /** All that a look at the clock can end or begin. After a sleep anything can be the first to run, so
+   *  each call and each answer comes here too, before it goes on. */
   function tick() {
+    // No answer came for as long as a good one would have lasted. Resume can ask again.
+    if (view.state === "checking" && waitsFrom !== undefined && isLate(waitsFrom)) pause("unchecked");
     if (view.state !== "open") return;
     const shown = env.shows();
     const isFirst = wasEmpty && shown === "draft";
@@ -203,6 +211,7 @@ export function createSession(env: Env) {
   async function soon(mine: number, signal?: AbortSignal) {
     for (;;) {
       stillWanted(mine, signal);
+      tick();
       if (mayAsk && isFresh()) return;
       if (mayAsk) await renew();
       else
@@ -224,6 +233,7 @@ export function createSession(env: Env) {
       const ends = [end.signal, ...(signal ? [signal] : []), ...(onPause === "finish" ? [] : [over])];
       try {
         const found = await work(mark, AbortSignal.any(ends));
+        tick();
         if (onPause === "finish") await allowed(mine, signal);
         else if (!over.aborted && !isFresh()) await renew();
         stillWanted(mine, signal);
@@ -252,9 +262,9 @@ export function createSession(env: Env) {
     guard,
     /** When the page is opened, and when the person presses Resume. Nothing else does this. */
     open,
-    /** Hides what is theirs, if there is any. */
-    hide(why: Why) {
-      if (env.shows() !== "nothing") pause(why);
+    /** Hides what is theirs, if there is any, or is about to be. */
+    hide(why: Why, isTheirs = env.shows() !== "nothing") {
+      if (isTheirs) pause(why);
     },
     /** Before each frame, each second and when a draft changes. */
     tick,

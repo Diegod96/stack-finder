@@ -193,6 +193,8 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         news = undefined;
         if (signal.aborted) return;
         if (run.status === "done" && run.report) {
+          // Read again and still the same: it stays the same object, as the page keeps the edits by that.
+          if (flow.step === "report" && JSON.stringify(flow.report) === JSON.stringify(run.report)) return;
           return set({ step: "report", report: run.report, runId, setup });
         }
         const error = run.status === "done" ? "The run finished, but its report is missing." : undefined;
@@ -342,7 +344,9 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         if (signal.aborted) return;
         // Only a clear refusal means nothing started. A lost answer may hide a run that did.
         const status = statusOf(error) ?? 0;
-        const refused = (status >= 400 && status < 500) || (error as { unsent?: boolean }).unsent;
+        // The Worker says that there is no capacity before it sends anything on, and only then.
+        const { unsent, capacity } = error as { unsent?: boolean; capacity?: boolean };
+        const refused = (status >= 400 && status < 500) || unsent || capacity;
         set({
           step: "setup",
           setup,

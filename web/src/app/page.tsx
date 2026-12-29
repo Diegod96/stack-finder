@@ -89,13 +89,14 @@ export default function Home() {
         return;
       }
       const target = currentRoute();
+      // First of all, also from an empty page, so that nothing below is asked for before Resume.
+      if (event && target) flushSync(() => session.hide("back", true));
       if (current.step === "running" && busy(current)) control.leave(route(current));
       else if (control.earlier() === target) control.leave("");
       control.reset();
       const id = new URLSearchParams(location.search).get("run");
       if (id) void control.resume(id);
       else if (target === "?demo=1") void control.openDemo();
-      if (event && target) flushSync(() => session.hide("back")); // so nothing was asked for yet
     }
     restore();
     window.addEventListener("popstate", restore);
@@ -128,9 +129,12 @@ export default function Home() {
       session.tick();
       frame = session.isWatched() ? requestAnimationFrame(look) : 0;
     }
-    const timer = setInterval(() => (frame ? session.tick() : look()), 1000);
-    // At once, so that the first words on a page that was empty for long are not painted unchecked.
-    const drafts = control.subscribe(() => control.shows() === "draft" && session.tick());
+    const now = () => (frame ? session.tick() : look());
+    const timer = setInterval(now, 1000);
+    // At once, so that the first words on a page that was empty for long are not painted unchecked,
+    // and the frames are looked at from the first one that shows something.
+    const drafts = control.subscribe(() => control.shows() === "draft" && now());
+    const views = session.subscribe(() => session.isWatched() && now());
     document.addEventListener("visibilitychange", seen);
     window.addEventListener("pagehide", hide);
     tabs?.addEventListener("message", heard);
@@ -141,6 +145,7 @@ export default function Home() {
       session.hide("hidden");
       clearInterval(timer);
       drafts();
+      views();
       cancelAnimationFrame(frame);
       document.removeEventListener("visibilitychange", seen);
       window.removeEventListener("pagehide", hide);

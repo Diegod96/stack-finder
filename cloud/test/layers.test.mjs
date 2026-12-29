@@ -842,6 +842,25 @@ test("the page's own code starts research once, reads it once for each Resume, a
     await session.open();
     await until(() => flow.get().step === "report");
     assert.deepEqual([page.why(), page.sees(), (await work()).runs], ["open", true, before.runs + 1]);
+
+    // The API says the same report in the same words, so the page keeps it, and the edits with it.
+    const kept = flow.get();
+    session.hide("hidden");
+    await session.open();
+    assert.deepEqual([page.why(), flow.get() === kept], ["open", true]);
+
+    // The Worker sends no start on when nothing runs. So it is sure that none began.
+    flow.back();
+    const { length } = world.api.sent;
+    stopContainer();
+    void flow.startRun();
+    await until(() => session.get().state === "paused");
+    assert.deepEqual([page.why(), world.api.sent.length], ["capacity", length]);
+    await another();
+    await session.open();
+    await until(() => !flow.get().starting);
+    const { step, unsure, error } = flow.get();
+    assert.deepEqual([step, !!unsure, /did not start/.test(error), (await work()).runs], ["setup", false, true, before.runs + 1]);
   })));
 
 test("a run that did begin starts the API again after it stopped, and is not paid for twice", async () => {

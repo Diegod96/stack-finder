@@ -430,7 +430,7 @@ function tab(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = [], others:
     getRun: async () => {
       const next = polls.shift() ?? run({ status: "done", report });
       if (next instanceof Error) throw next;
-      return next;
+      return structuredClone(next); // each answer is read from its own text
     },
     getReport: async () => report,
     ...change,
@@ -593,6 +593,222 @@ test("after sleep it is hidden at the first look at the clock, before any call",
   page.clock.now += 6 * MINUTE;
   page.session.touch();
   assert.equal(page.why(), "idle");
+});
+
+test("an answer or a call that comes first after sleep opens nothing and is not sent", async () => {
+  for (const [lasts, ends] of [[MINUTE, 45_000], [42_000, 42_000]])
+    for (const first of ["the next look at a run", "the answer to one", "an edit", "a start"])
+      for (const away of [ends - 1, ends, 5 * MINUTE, -1]) {
+        const news = Promise.withResolvers<Run>();
+        let polls = 0;
+        const page = tab({ getRun: async () => (polls++ === 1 && first === "the answer to one" ? news.promise : run()) });
+        page.says.push(page.good("a", lasts));
+        await page.session.open();
+        if (first === "an edit" || first === "a start") await page.control.readProject("An app");
+        else void page.control.resume("r1");
+        await settle();
+        if (first === "the answer to one") await page.wake();
+        page.asked.length = 0;
+        page.clock.now += away; // nobody looks at the clock before what comes now
+        if (first === "the next look at a run") void page.wake();
+        if (first === "the answer to one") news.resolve(run());
+        if (first === "an edit") void page.control.loadProducts();
+        if (first === "a start") void page.control.startRun();
+        await settle();
+        const about = `${first}, ${away} of ${ends} ms`;
+        if (away === ends - 1) {
+          assert.equal(page.why(), "open", about);
+          continue;
+        }
+        const why = away === ends ? "unchecked" : "idle";
+        assert.deepEqual([page.why(), page.asked, page.sent], [why, [], []], about);
+        await page.session.open();
+        await settle();
+        assert.deepEqual([page.why(), page.sent], ["open", []], about);
+      }
+  // Five minutes without a hand, while its checks are all in time.
+  const used = tab({}, Array.from({ length: 9 }, () => run()));
+  void used.control.resume("r1");
+  await used.session.open();
+  await used.pass(5 * MINUTE - 1);
+  assert.equal(used.why(), "open");
+  used.asked.length = 0;
+  used.clock.now += 1;
+  await used.wake();
+  assert.deepEqual([used.why(), used.asked], ["idle", []]);
+});
+
+test("a renewal does not make up for a last check that ended while it waited", async () => {
+  for (const [lasts, away, why] of [
+    [MINUTE, 44_999, "open"],
+    [MINUTE, 45_000, "unchecked"],
+    [MINUTE, 60 * MINUTE, "idle"],
+    [MINUTE, 29_999, "unchecked"], // set back to before it began
+    [42_000, 41_999, "open"],
+    [42_000, 42_000, "unchecked"],
+  ] as const) {
+    const page = tab();
+    void page.control.resume("r1");
+    const answer = Promise.withResolvers<Checked>();
+    page.says.push(page.good("a", lasts), answer.promise);
+    await page.session.open();
+    const began = page.clock.now;
+    await page.pass(30_000);
+    page.asked.length = 0;
+    page.clock.now = began + away;
+    answer.resolve(page.good());
+    await settle();
+    assert.deepEqual([page.why(), page.asked], [why, []], `${away} of ${lasts}`);
+  }
+  // It can also be five minutes without a hand by then.
+  for (const [more, why] of [[9999, "open"], [10_000, "idle"]] as const) {
+    const page = await withReport();
+    await page.pass(10_000);
+    page.session.touch();
+    await page.pass(289_000);
+    const answer = Promise.withResolvers<Checked>();
+    page.says.push(answer.promise);
+    await page.pass(1000);
+    assert.equal(page.says.length, 0);
+    page.clock.now += more;
+    answer.resolve(page.good());
+    await settle();
+    assert.equal(page.why(), why);
+  }
+});
+
+test("a check that gets no answer ends in a pause that Resume can end", async () => {
+  for (const what of ["opened", "resumed", "first words", "owned read"]) {
+    const page = tab(what === "owned read" ? { getRun: () => new Promise(() => {}) } : {});
+    const answer = Promise.withResolvers<Checked>();
+    let opening: Promise<void> | undefined;
+    await page.pass(60 * MINUTE); // opened in the background: nothing was asked for yet
+    assert.deepEqual([page.why(), page.asked], ["checking", []]);
+    if (what === "first words" || what === "resumed") await page.session.open();
+    if (what === "resumed") {
+      page.control.write("New");
+      page.session.hide("hidden");
+    }
+    if (what === "first words") {
+      await page.pass(60 * MINUTE);
+      page.session.touch();
+    }
+    if (what === "owned read") void page.control.resume("r1");
+    else page.says.push(answer.promise);
+    page.asked.length = 0;
+    if (what === "first words") page.control.write("New");
+    else opening = page.session.open();
+    await page.pass(44_000);
+    const asked = what === "owned read" ? ["check", "getRun"] : ["check"];
+    assert.deepEqual([page.why(), page.asked.slice(0, 2)], ["checking", asked], what);
+    page.says.push(new TypeError("must not be asked"));
+    page.asked.length = 0;
+    await page.pass(1000);
+    assert.equal(page.why(), "unchecked", what);
+    await page.pass(60 * MINUTE);
+    answer.resolve(page.good()); // far too late
+    await settle();
+    assert.deepEqual([page.why(), page.asked], ["unchecked", []], what);
+    void opening;
+    if (what === "owned read") continue;
+    page.says.length = 0;
+    await page.session.open();
+    assert.deepEqual([page.why(), page.asked, page.control.draft()], ["open", ["check"], what === "opened" ? "" : "New"], what);
+  }
+  // Set back while it waits.
+  const back = tab();
+  back.says.push(new Promise(() => {}));
+  void back.session.open();
+  back.clock.now -= 1;
+  back.session.tick();
+  assert.equal(back.why(), "unchecked");
+});
+
+test("what Back or Forward leads to is not asked for before Resume, also from an empty page", async () => {
+  for (const [from, away] of [["empty", 1000], ["empty", 60 * MINUTE], ["a report", 1000], ["a run", 40_000]] as const)
+    for (const [to, call] of [["demo", "getReport"], ["run", "getRun"]] as const) {
+      const page = tab({}, from === "a run" ? [run()] : []);
+      if (from !== "empty") void page.control.resume("r0");
+      await page.session.open();
+      await settle();
+      if (from === "empty") await page.pass(away);
+      else page.clock.now += away;
+      page.asked.length = 0;
+      // As page.tsx does, in this order.
+      page.session.hide("back", true);
+      if (from === "a run") page.control.leave("?run=r0");
+      page.control.reset();
+      if (to === "demo") void page.control.openDemo();
+      else void page.control.resume("r1");
+      await settle();
+      await page.wake();
+      await page.pass(60 * MINUTE);
+      assert.deepEqual([page.why(), page.asked], ["back", []], `${from} to ${to}`);
+      await page.session.open();
+      await settle();
+      assert.deepEqual([page.why(), page.asked, page.sent], ["open", ["check", call], []], `${from} to ${to}`);
+      at(page.control, "report");
+    }
+});
+
+test("a report that is read again stays the same one, with the edits that are kept by it, unless it changed", async () => {
+  const page = await withReport();
+  const kept = at(page.control, "report");
+  for (let n = 0; n < 3; n++) {
+    page.session.hide("hidden");
+    page.asked.length = 0;
+    await page.session.open();
+    await settle();
+    assert.deepEqual([page.why(), page.asked], ["open", ["check", "getRun"]]);
+    assert.equal(at(page.control, "report"), kept);
+  }
+  // The smallest change makes it another one, and so does another run with the same words.
+  const changed = structuredClone(report);
+  changed.products[0].plans[0].name += ".";
+  for (const how of ["changed", "another run"]) {
+    const other = await withReport({}, [run({ status: "done", report }), run({ status: "done", report: how === "changed" ? changed : report })]);
+    const before = at(other.control, "report").report;
+    if (how === "changed") {
+      other.session.hide("hidden");
+      await other.session.open();
+    } else void other.control.resume("r2");
+    await settle();
+    assert.notEqual(at(other.control, "report").report, before);
+    assert.deepEqual(at(other.control, "report").report, how === "changed" ? changed : report);
+  }
+  // Gone, or for another person.
+  const gone = await withReport({}, [run({ status: "done", report }), problem(404, "Missing")]);
+  gone.session.hide("hidden");
+  await gone.session.open();
+  assert.match(at(gone.control, "running").error!, /could not be found/);
+  page.session.hide("hidden");
+  page.says.push(problem(412, "Your sign-in changed"));
+  await page.session.open();
+  assert.deepEqual(page.control.get(), { step: "start" });
+});
+
+test("only a start that the Worker surely did not send on leaves no doubt", async () => {
+  for (const [said, refused] of [
+    [asleep(), true],
+    [problem(503, "No answer"), false], // the API's own, or a proxy's
+    [problem(502, "No answer"), false],
+    [new TypeError("Failed to fetch"), false],
+  ] as const) {
+    const answers = [said, new TypeError("Failed to fetch"), said];
+    const page = await withSetup({ startRun: async () => Promise.reject(answers.shift()) });
+    const start = async () => {
+      void page.control.startRun();
+      await settle();
+      if (page.why() !== "open") await page.session.open(); // it was paused for want of capacity
+      await settle();
+      const { unsure, error, starting } = at(page.control, "setup");
+      return [!!unsure, !!error, starting];
+    };
+    assert.deepEqual(await start(), [!refused, refused, false]);
+    assert.deepEqual(await start(), [true, false, false]); // a lost one
+    assert.deepEqual(await start(), [true, refused, false]); // says nothing about the one before
+    assert.equal(answers.length, 0);
+  }
 });
 
 test("five minutes without a hand hides it, whatever else goes on", async () => {
@@ -1003,20 +1219,15 @@ test("the first words on a page that was empty for long are hidden until a real 
       assert.deepEqual([page.why(), page.asked.length], [why, 1]);
     }
   }
-  // An answer that itself took too long, no answer at all, and hidden while it waits.
-  for (const how of ["too late", "never", "hidden"]) {
-    const page = await empty();
-    const answer = Promise.withResolvers<Checked>();
-    page.says.push(answer.promise);
-    page.control.write("New");
-    await page.pass(how === "hidden" ? 1000 : 50_000);
-    assert.equal(page.why(), "checking");
-    if (how === "hidden") page.session.hide("hidden");
-    if (how !== "never") answer.resolve(page.good());
-    await page.pass(MINUTE);
-    assert.equal(page.why(), { "too late": "unchecked", never: "checking", hidden: "hidden" }[how]);
-    assert.deepEqual([page.asked, page.control.draft()], [["check"], "New"]);
-  }
+  // Hidden while it waits.
+  const hidden = await empty();
+  const late = Promise.withResolvers<Checked>();
+  hidden.says.push(late.promise);
+  hidden.control.write("New");
+  hidden.session.hide("hidden");
+  late.resolve(hidden.good());
+  await hidden.pass(MINUTE);
+  assert.deepEqual([hidden.why(), hidden.asked, hidden.control.draft()], ["hidden", ["check"], "New"]);
   // Hidden and resumed while it waits: the check that was cut off neither opens the page nor stops Resume.
   const twice = await empty();
   const [first, second] = [Promise.withResolvers<Checked>(), Promise.withResolvers<Checked>()];

@@ -158,7 +158,10 @@ def variants(
     report: Report, request: DecideRequest, needs: list[Need], sizes: list[Size]
 ) -> list[Variant]:
     """All of them, in the same order each time. `needs` are the saved ones with the edits.
-    The one without a budget is last, and counts only when nothing fits."""
+    The one without a budget is last, and counts only when nothing fits. When that is not known from
+    the tab's last answer, that answer is worked out once more to tell. So a page can take one
+    evaluation more than it has hints: 25 for a full one, and one before a last page that would hold
+    nothing else is refused."""
     category, size = report.decision.inputs.category, request.size
     matters = [need for need in needs if category in need.categories]
     found: list[Variant] = []
