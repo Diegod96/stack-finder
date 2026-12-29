@@ -49,7 +49,7 @@ const GONE = "capacity:gone:"; // one for each deleted member
 //   periods  the approvals for the billing periods that the time falls in, one or two:
 //            { from, to, revision, limits, price, meteredAt, used, others, rates }
 //            `limits` is for this account and `price` the share of the daily job, as minutes of
-//            { api, reader }. Neither may change without a higher `revision`.
+//            { api, reader }. They and `rates` may not change without a higher `revision`.
 //            `used` is what this project used and is not counted here, `others` is what anything else
 //            used or may still use. Neither may change without a later `meteredAt`.
 //            `limits`, `used` and `others` are { gib, vcpu, gb, cost }.
@@ -97,9 +97,11 @@ export async function reserve(storage, { now, use, until, periods, start }) {
 
     for (const [name, lease] of Object.entries(book.leases)) {
       if (!lease.stoppedAt) continue;
-      // It ran on after its time. What fell between known periods goes to the current one.
-      const lost = charge(book, name, "other", lease.paid, lease.stoppedAt);
-      needed.find(({ from }) => from <= time).spent.other[name] += lost;
+      // It ran on after its time. Each period that it did so in must be known and able to pay for it.
+      const owing = covering(book.periods, lease.paid, lease.stoppedAt);
+      if (!owing) return no("not_paid", name);
+      charge(book, name, "other", lease.paid, lease.stoppedAt);
+      needed.push(...owing.filter((period) => !needed.includes(period)));
       delete lease.stoppedAt;
     }
     const loose = exposed(book, time);
@@ -127,8 +129,10 @@ export async function reserve(storage, { now, use, until, periods, start }) {
       const paid = Math.max(lease.paid, ends[i]);
       Object.assign(lease, { epoch: lease.epoch + 1, until: ends[i], paid, open: true, use });
     });
-    const over = unfunded(needed, time, use);
-    if (over) return over;
+    // A lease that was open already may be for the other use, and must be good for that one too.
+    const refusal =
+      unfunded(needed, time, use) ?? names.map((name) => barred(book, time, book.leases[name])).find(Boolean);
+    if (refusal) return refusal;
 
     if (start) {
       kv.put("today", { day, count: count + 1 });
@@ -149,9 +153,7 @@ export function check(storage, { now, instance, epoch }) {
     if (lease.epoch !== epoch) return no("old_epoch");
     if (!lease.open) return no("stopped");
     if (time >= lease.until - STOP_BEFORE) return no("expired");
-    const needed = covering(book.periods, time, lease.until);
-    const refusal = exposed(book, time) ?? (needed ? unfunded(needed, time, lease.use) : no("no_approval"));
-    return refusal ?? { ok: true, ...deadline(lease) };
+    return barred(book, time, lease) ?? { ok: true, ...deadline(lease) };
   });
 }
 
@@ -234,54 +236,61 @@ function clean(kv, book, time) {
   }
 }
 
-// Checks the approvals and remembers what is new in them, also when the call is then refused.
+// Remembers what is new in the approvals, also when the call is then refused. Each period, and in it
+// the approval and the metering, stands by itself: what is wrong with one does not hide another.
 function learn(book, periods, time) {
   if (!Array.isArray(periods) || !periods.length) return no("no_approval");
-  if (periods.length > 2) return no("bad_approval", "periods");
-  for (const period of periods) {
-    if (!isObject(period)) return no("bad_approval", "periods");
-    const { from, to, revision, meteredAt, rates } = period;
-    const days = (to - from) / DAY;
-    if (!isCount(from) || !isCount(to) || days < 28 || days > 31) return no("bad_approval", "dates");
-    if (!isCount(revision)) return no("bad_approval", "revision");
-    if (!isCount(meteredAt) || meteredAt > time) return no("bad_approval", "meteredAt");
-    for (const name of ["limits", "used", "others"]) {
-      if (!hasAll(period[name], RESOURCES)) return no("bad_approval", name);
-    }
-    if (!hasAll(period.price, Object.keys(SIZES))) return no("bad_approval", "price");
-    if (!isObject(rates) || Object.keys(RATES).some((name) => rates[name] !== RATES[name])) {
-      return no("bad_approval", "rates");
-    }
-    const other = (known) => known.from !== from || known.to !== to;
-    if (book.periods.some((known) => other(known) && overlap(known, from, to))) return no("period_changed");
-  }
-  if (periods.length === 2 && periods[0].to !== periods[1].from) return no("bad_approval", "periods");
-  if (!periods.some((period) => overlap(period, time, time + 1))) return no("no_approval");
-
   let problem;
   for (const period of periods) {
-    let known = book.periods.find(({ from }) => from === period.from);
+    if (!isObject(period)) {
+      problem ??= no("bad_approval", "periods");
+      continue;
+    }
+    const { from, to } = period;
+    const days = (to - from) / DAY;
+    if (!isCount(from) || !isCount(to) || days < 28 || days > 31) {
+      problem ??= no("bad_approval", "dates");
+      continue;
+    }
+    let known = book.periods.find((one) => one.from === from && one.to === to);
     if (!known) {
+      if (book.periods.some((one) => overlap(one, from, to))) {
+        problem ??= no("period_changed");
+        continue;
+      }
+      // Only this period and the ones next to it, so that there are never many.
+      const isNear = (one) => overlap(one, time, time + 1) && (one.to === from || one.from === to);
+      if (!overlap(period, time, time + 1) && !book.periods.some(isNear)) continue;
       const spent = { price: { api: 0, reader: 0 }, other: { api: 0, reader: 0 } };
-      known = { from: period.from, to: period.to, spent, revision: -1, meteredAt: -1 };
+      known = { from, to, spent, revision: -1, meteredAt: -1 };
       book.periods.push(known);
     }
-    // The approval and the metering each have their own version, and only ever go forward.
-    for (const [version, parts, stale] of [
-      ["revision", { limits: RESOURCES, price: Object.keys(SIZES) }, "stale_approval"],
-      ["meteredAt", { used: RESOURCES, others: RESOURCES }, "stale_metering"],
-    ]) {
-      const news = { [version]: period[version] };
-      for (const [part, names] of Object.entries(parts)) {
-        news[part] = Object.fromEntries(names.map((name) => [name, period[part][name]]));
-      }
-      const isSame = (part) => JSON.stringify(news[part]) === JSON.stringify(known[part]);
-      if (news[version] > known[version]) Object.assign(known, news);
-      else if (news[version] < known[version]) problem ??= no(stale);
-      else if (!Object.keys(parts).every(isSame)) problem ??= no("approval_conflict", version);
-    }
+    const approval = { limits: RESOURCES, price: Object.keys(SIZES), rates: Object.keys(RATES) };
+    const refused = update(known, period, "revision", approval);
+    const unmetered = update(known, period, "meteredAt", { used: RESOURCES, others: RESOURCES }, time);
+    problem ??= refused ?? unmetered;
+  }
+  if (periods.length > 2 || (periods.length === 2 && periods[0]?.to !== periods[1]?.from)) {
+    problem ??= no("bad_approval", "periods");
   }
   return problem;
+}
+
+// Takes over one version of these parts. It only ever goes forward.
+function update(known, period, version, parts, latest = Infinity) {
+  if (!isCount(period[version]) || period[version] > latest) return no("bad_approval", version);
+  const news = { [version]: period[version] };
+  for (const [part, names] of Object.entries(parts)) {
+    if (!hasAll(period[part], names)) return no("bad_approval", part);
+    news[part] = Object.fromEntries(names.map((name) => [name, period[part][name]]));
+  }
+  if (news[version] < known[version]) return no(version === "revision" ? "stale_approval" : "stale_metering");
+  const isOther = (part) => JSON.stringify(news[part]) !== JSON.stringify(known[part]);
+  if (news[version] === known[version] && Object.keys(parts).some(isOther)) {
+    return no("approval_conflict", version);
+  }
+  Object.assign(known, news);
+  return undefined;
 }
 
 // How much of the time between these two moments falls in this period.
@@ -294,15 +303,15 @@ function covering(periods, from, to) {
   return sum === to - from ? found : undefined;
 }
 
-// Adds the time to each period it falls in. Gives back what fell in none.
+// Adds the time to each period it falls in.
 function charge(book, name, use, from, to) {
-  let left = Math.max(0, to - from);
-  for (const period of book.periods) {
-    const inside = overlap(period, from, to);
-    period.spent[use][name] += inside;
-    left -= inside;
-  }
-  return left;
+  for (const period of book.periods) period.spent[use][name] += overlap(period, from, to);
+}
+
+// Why this lease may not be used now, if so. Nothing is granted that this would refuse at once.
+function barred(book, time, lease) {
+  const needed = covering(book.periods, time, lease.until);
+  return exposed(book, time) ?? (needed ? unfunded(needed, time, lease.use) : no("no_approval"));
 }
 
 // While one may still run after its time, or did and that is not paid, neither of them may work.
@@ -318,7 +327,8 @@ function exposed(book, time) {
 // All sums are whole numbers, far below what a number can hold exactly. Compared so that anything
 // that is not a number is refused too.
 function unfunded(periods, time, use) {
-  for (const { spent, limits, used, others, price, meteredAt } of periods) {
+  for (const { to, spent, rates, limits, used, others, price, meteredAt } of periods) {
+    if (Object.keys(RATES).some((name) => rates?.[name] !== RATES[name])) return no("bad_approval", "rates");
     if (!(time - meteredAt <= METERING_LASTS)) return no("stale_metering");
     if (use === "price") {
       for (const name of Object.keys(SIZES)) {
@@ -328,8 +338,8 @@ function unfunded(periods, time, use) {
     for (const resource of RESOURCES) {
       let sum = 0;
       for (const [name, size] of Object.entries(SIZES)) {
-        // Other work must leave alone what the daily job may still need.
-        const kept = use === "price" ? 0 : Math.max(0, price[name] * MINUTE - spent.price[name]);
+        // Other work must leave alone what the daily job may still need before the period is over.
+        const kept = use === "price" || time >= to ? 0 : Math.max(0, price[name] * MINUTE - spent.price[name]);
         sum += (spent.price[name] + spent.other[name] + kept) * size[resource];
       }
       const room = Math.min(MOST[resource], limits[resource] - others[resource]) - used[resource];
