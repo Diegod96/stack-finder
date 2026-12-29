@@ -60,10 +60,12 @@ function token(claims: object = {}, head: object = {}, key: KeyObject = ours.pri
   return `${text}.${sign("RSA-SHA256", Buffer.from(text), key).toString("base64url")}`;
 }
 
+const KEY = "0b0e7a52-6f0f-4c55-9d53-2f6a8f1f7a11"; // for a start, as crypto.randomUUID() makes them
 type Init = RequestInit & { duplex?: "half" };
 function ask(path: string, { headers, ...init }: Init = {}, cookie = `__session=${token()}`) {
   const post: HeadersInit = init.method === "POST" ? { origin: APP, "content-type": "application/json" } : {};
-  return new Request(APP + path, { ...init, headers: { cookie, ...post, ...(headers as object) } });
+  const start = path === "/api/runs" && { "idempotency-key": KEY };
+  return new Request(APP + path, { ...init, headers: { cookie, ...post, ...start, ...(headers as object) } });
 }
 /** What the route answers, with or without proxy.ts in front of it. */
 const call = (request: Request) => route[request.method as "GET"](request);
@@ -275,6 +277,32 @@ test("a write must come from our own page, as plain JSON", async () => {
   assert.equal((await call(post({ "content-type": "application/json; charset=utf-8" })())).status, 200);
 });
 
+test("a start needs one key of the right kind, and no other call passes one on", async () => {
+  const start = (keys: string[]) => () => {
+    const request = ask("/api/runs", { method: "POST", body: "{}" });
+    request.headers.delete("idempotency-key");
+    for (const key of keys) request.headers.append("idempotency-key", key);
+    return request;
+  };
+  for (const keys of [
+    [], [""], [KEY, KEY], [KEY, "x"], [`${KEY},`], [KEY.toUpperCase()], [KEY.replaceAll("-", "")], [`{${KEY}}`], [KEY + "0"],
+    [KEY.slice(1)], [KEY.replace("-4", "-1")], [KEY.replace("-4", "-7")], [KEY.replace("-9d", "-7d")], [KEY.replace("-9d", "-cd")],
+    [KEY.replace("a", "g")], [`urn:uuid:${KEY}`], ["00000000-0000-0000-0000-000000000000"],
+  ])
+    await bothRefuse(start(keys), 400, keys.join());
+  await refused(await call(ask("/api/runs", { method: "POST", body: "{}", headers: { "idempotency-key": "x" } }, "")), 401);
+  assert.equal(seen.length, 0);
+
+  assert.equal((await call(start([KEY])())).status, 200);
+  assert.equal(seen[0].headers["idempotency-key"], KEY);
+  for (const path of ["/api/projects", "/api/decide", "/api/runs/a", "/api/session"]) {
+    seen = [];
+    const post = POSTS.includes(path) && { method: "POST", body: "{}" };
+    const response = await call(ask(path, { ...post, headers: { "idempotency-key": KEY } }));
+    assert.deepEqual([response.status, seen[0].headers["idempotency-key"]], [200, undefined], path);
+  }
+});
+
 test("a body or address is cut off exactly at its limit, whatever it says about its size", async () => {
   const json = (size: number) => JSON.stringify("a".repeat(size - 2));
   const chunked = (text: string, step = 1000) => {
@@ -384,12 +412,12 @@ test("through Next itself, a refused address reaches nobody and a tidied one gai
   });
   const port = Number(/Local: +http:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1]);
 
-  async function raw(target: string, cookie = "", chunks?: string[]) {
+  async function raw(target: string, cookie = "", chunks?: string[], more = "") {
     seen = [];
     const socket = connect(port, "127.0.0.1");
     const post = `origin: ${APP}\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n`;
     socket.write(`${chunks ? "POST" : "GET"} ${target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n`);
-    socket.write(`cookie: ${cookie}\r\n${chunks ? post : ""}\r\n`);
+    socket.write(`cookie: ${cookie}\r\n${chunks ? post : ""}${more}\r\n`);
     for (const chunk of chunks ?? []) socket.write(`${chunk.length.toString(16)}\r\n${chunk}\r\n`);
     if (chunks) socket.write("0\r\n\r\n");
     const [head] = Buffer.concat(await socket.toArray()).toString().split("\r\n\r\n");
@@ -443,6 +471,12 @@ test("through Next itself, a refused address reaches nobody and a tidied one gai
       assert.deepEqual([status, sent.length], fits ? [200, 1] : [413, 0], `${size} by ${step}`);
       if (fits) assert.equal(seen[0].body, body);
     }
+  for (const [keys, status] of [[[], 400], [[KEY, KEY], 400], [[KEY.toUpperCase()], 400], [[KEY], 200]] as const) {
+    const more = keys.map((key) => `idempotency-key: ${key}\r\n`).join("");
+    const { sent, ...said } = await raw("/api/runs", session, ["{}"], more);
+    assert.deepEqual([said.status, sent.length], [status, status === 200 ? 1 : 0], more);
+  }
+  assert.ok(!log.includes(KEY));
   assert.match(log, /A request body was too large/);
   assert.doesNotMatch(log, /canary/);
 });

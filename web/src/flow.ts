@@ -14,6 +14,7 @@ import type {
 } from "./api";
 import { needEdits } from "./api.ts";
 import { ABOUT } from "./categories/index.ts";
+import { isOlder, listen, LONGEST_RUN_MS, remainingOf, revisionOf, type Known, type Watch } from "./live.ts";
 
 export type Setup = {
   project: Project;
@@ -29,7 +30,12 @@ export type Setup = {
   products: { state: "loading" } | { state: "failed"; why: string } | { state: "ready"; list: Product[] };
   /** Left out by the person, for each category. */
   skipped: string[];
+  /** Starts that got no clear answer. Kept only here, so they go when the setup goes, also on a reload. */
+  unanswered?: Start[];
 };
+
+/** One start that the person asked for, as it was sent. */
+export type Start = { key: string; request: StartRequest };
 
 export type Flow =
   | { step: "start"; error?: string }
@@ -65,13 +71,16 @@ export type FlowApi = {
   getSizes(projectId: string, category: Category, signal: AbortSignal): Promise<Size[]>;
   getCategories(signal: AbortSignal): Promise<Category[]>;
   getProducts(category: Category, signal: AbortSignal): Promise<Product[]>;
-  startRun(request: StartRequest, signal: AbortSignal): Promise<Pick<Run, "id">>;
+  startRun(request: StartRequest, key: string, signal: AbortSignal): Promise<Pick<Run, "id">>;
   getRun(id: string, signal: AbortSignal): Promise<Run>;
   getReport(id: string, signal: AbortSignal): Promise<Report>;
+  /** Only tests have one. Without it a run is asked about every second. */
+  watch?: Watch;
 };
 
 const POLL_MS = 1000;
 const SLOWEST_POLL_MS = 8000;
+const LONGEST_SILENCE_MS = 10_000; // from a source of news, before a run is read anyway
 
 /** A GitHub link, a site or a description. The API checks links properly. */
 export function toSource(text: string): ProjectSource {
@@ -142,6 +151,21 @@ function toRequest(setup: Setup): StartRequest {
   };
 }
 
+/** The same for the same inputs, in whatever order they come. */
+const inAnyOrder = (request: StartRequest) =>
+  JSON.stringify(request, (_, value) => {
+    if (Array.isArray(value)) return [...value].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+    return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort()) : value;
+  });
+
+/** The start without a clear answer that these very inputs were sent with. To ask for it again can never
+ *  begin a second run. With any other inputs it is another start, which can. */
+export function startToRepeat(setup: Setup): Start | undefined {
+  if (!setup.unanswered?.length) return undefined;
+  const now = inAnyOrder(toRequest(setup));
+  return setup.unanswered.find((start) => inAnyOrder(start.request) === now);
+}
+
 const words = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong.");
 const statusOf = (error: unknown) => (error as { status?: number }).status;
 
@@ -152,12 +176,15 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
+export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => number = Date.now) {
   let flow: Flow = { step: "start" };
   let draft = "";
   let earlier = "";
   let task = new AbortController();
   let list = new AbortController();
+  /** Whose run is being read right now. */
+  let asking: AbortSignal | undefined;
+  let known: Known | undefined;
   const listeners = new Set<() => void>();
 
   function set(next: Flow) {
@@ -199,33 +226,77 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     if (!signal.aborted) edit({ products });
   }
 
-  /** `news` is what was already read about it, if anything. */
-  async function follow(runId: string, signal: AbortSignal, setup?: Setup, news?: Run) {
-    let pause = POLL_MS;
-    while (!signal.aborted) {
-      try {
-        const run = news ?? (await api.getRun(runId, signal));
-        news = undefined;
-        if (signal.aborted) return;
-        if (run.status === "done" && run.report) {
-          // Read again and still the same: it stays the same object, as the page keeps the edits by that.
-          if (flow.step === "report" && JSON.stringify(flow.report) === JSON.stringify(run.report)) return;
-          return set({ step: "report", report: run.report, runId, setup });
+  const hasEnded = () =>
+    flow.step === "report" || (flow.step === "running" && flow.run !== undefined && flow.run.status !== "running");
+
+  /** Before the first read of a run, so that nothing falls between the two. */
+  function hear(runId: string, signal: AbortSignal) {
+    if (known?.runId !== runId) known = { runId, due: now() + LONGEST_RUN_MS, revision: -1 };
+    const isOver = hasEnded() || now() >= known.due;
+    return { asked: now(), known, link: listen(isOver ? undefined : api.watch, known, signal, sleep) };
+  }
+
+  /** Reads a run until it ends or must have ended, one read at a time. `news` is what was already read
+   *  about it since `heard`, if anything. */
+  async function follow(runId: string, signal: AbortSignal, setup?: Setup, news?: Run, heard = hear(runId, signal)) {
+    const { known, link } = heard;
+    let { asked } = heard;
+    let retry = POLL_MS;
+    try {
+      for (; !signal.aborted; asked = now()) {
+        const isLast = asked >= known.due;
+        let pause = POLL_MS;
+        let isQuiet = false;
+        try {
+          if (!news) link.reading();
+          asking = signal;
+          const answer = news ?? (await api.getRun(runId, signal));
+          news = undefined;
+          if (signal.aborted) return;
+          asking = undefined;
+          let run: Run | undefined = answer;
+          if (isOlder(answer, hasEnded(), known)) {
+            // Late, or from a copy that lags. It takes nothing back.
+            if (flow.step === "report") return;
+            run = flow.step === "running" ? flow.run : undefined;
+          } else known.revision = Math.max(known.revision, revisionOf(answer) ?? -1);
+          if (run?.status === "done" && run.report) {
+            // Read again and still the same: it stays the same object, as the page keeps the edits by that.
+            if (flow.step === "report" && JSON.stringify(flow.report) === JSON.stringify(run.report)) return;
+            return set({ step: "report", report: run.report, runId, setup });
+          }
+          const isGoing = !run || run.status === "running";
+          const error = run?.status === "done"
+            ? "The run finished, but its report is missing."
+            : isGoing && isLast ? "The run should have ended by now, but we have not heard that it did." : undefined;
+          set({ step: "running", runId, run, setup, offline: false, error });
+          if (!isGoing || isLast) return;
+          known.due = Math.min(known.due, asked + (remainingOf(answer) ?? Infinity));
+          isQuiet = link.covers(answer);
+          retry = POLL_MS;
+        } catch (error) {
+          if (signal.aborted) return;
+          asking = undefined;
+          const run = flow.step === "running" ? flow.run : undefined;
+          const isGone = statusOf(error) === 404;
+          if (isGone || isLast) {
+            const why = isGone ? "That run could not be found." : "The run should have ended by now, but we could not reach the server.";
+            return set({ step: "running", runId, run, setup, offline: false, error: why });
+          }
+          set({ step: "running", runId, run, setup, offline: true });
+          pause = retry;
+          retry = Math.min(retry * 2, SLOWEST_POLL_MS);
         }
-        const error = run.status === "done" ? "The run finished, but its report is missing." : undefined;
-        set({ step: "running", runId, run, setup, offline: false, error });
-        if (run.status !== "running") return;
-        pause = POLL_MS;
-      } catch (error) {
-        if (signal.aborted) return;
-        const run = flow.step === "running" ? flow.run : undefined;
-        if (statusOf(error) === 404) {
-          return set({ step: "running", runId, run, setup, offline: false, error: "That run could not be found." });
+        const left = () => Math.max(0, known.due - now());
+        let more = pause;
+        if (isQuiet) {
+          await sleep(Math.min(LONGEST_SILENCE_MS, left()), link.news());
+          more = Math.min(POLL_MS, Math.max(0, asked + POLL_MS - now())); // however fast the news comes
         }
-        set({ step: "running", runId, run, setup, offline: true });
-        pause = Math.min(pause * 2, SLOWEST_POLL_MS);
+        if (more && !signal.aborted) await sleep(Math.min(more, left()), signal);
       }
-      await sleep(pause, signal);
+    } finally {
+      link.stop();
     }
   }
 
@@ -262,6 +333,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     /** For another person, or nobody. */
     forget() {
       draft = earlier = "";
+      known = undefined;
       begin();
       set({ step: "start" });
     },
@@ -277,11 +349,13 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
     async readAgain(signal: AbortSignal) {
       const { runId = undefined, setup } = flow.step === "running" || flow.step === "report" ? flow : {};
       const mine = runId ? begin() : task.signal;
+      const heard = runId ? hear(runId, mine) : undefined;
       try {
         if (flow.step === "setup") await api.getSizes(flow.setup.project.id, flow.setup.category, signal);
         else if (flow.step === "report" && !runId) await api.getReport(flow.report.id, signal);
-        else if (runId) void follow(runId, mine, setup, await api.getRun(runId, signal));
+        else if (runId) void follow(runId, mine, setup, await api.getRun(runId, signal), heard);
       } catch (error) {
+        heard?.link.stop();
         if (statusOf(error) !== 404) throw error;
         if (mine.aborted) return;
         begin();
@@ -346,18 +420,25 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
       return loadProducts();
     },
 
-    async startRun() {
+    /** `shown` is the start that the pressed button said it repeats, or null for a new one. Leaving a
+     *  box can change that in the middle of the press, and then nothing is sent. */
+    async startRun(shown?: Start | null) {
       if (flow.step !== "setup" || flow.starting) return;
       const { setup, unsure } = flow;
       if (!chosen(setup).length) return set({ ...flow, error: "Choose at least one tool to compare." });
+      const repeated = startToRepeat(setup);
+      if (shown !== undefined && shown !== (repeated ?? null)) return;
+      const start = repeated ?? { key: crypto.randomUUID(), request: toRequest(setup) };
+      const others = setup.unanswered?.filter((other) => other !== start);
       const signal = begin();
       set({ step: "setup", setup, starting: true, unsure });
       try {
         // Sent once only. A run spends money, so it is never sent again without being asked.
-        const { id } = await api.startRun(toRequest(setup), signal);
+        const { id } = await api.startRun(start.request, start.key, signal);
         if (signal.aborted) return;
-        set({ step: "running", runId: id, setup, offline: false });
-        await follow(id, signal, setup);
+        const settled = { ...setup, unanswered: others };
+        set({ step: "running", runId: id, setup: settled, offline: false });
+        await follow(id, signal, settled);
       } catch (error) {
         if (signal.aborted) return;
         // Only a clear refusal means nothing started. A lost answer may hide a run that did.
@@ -367,20 +448,23 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         const refused = (status >= 400 && status < 500) || unsent || capacity;
         set({
           step: "setup",
-          setup,
+          setup: repeated || refused ? setup : { ...setup, unanswered: [...(others ?? []), start] },
           starting: false,
           // A refusal now says nothing about an earlier start that got no answer.
           unsure: unsure || !refused,
-          error: refused ? `The run did not start. ${words(error)}` : undefined,
+          // Nor about the run of the start that it was asked for again.
+          error: refused ? `${repeated ? "That try did not go through." : "The run did not start."} ${words(error)}` : undefined,
         });
       }
     },
 
-    /** Picks up a run, after the page was reloaded or when the person asks to check again. */
+    /** Picks up a run, after the page was reloaded or when the person asks to check again. That only
+     *  ever reads it, and not when it is being read already. */
     async resume(runId: string) {
       const before = flow.step === "running" && flow.runId === runId ? flow : undefined;
+      if (before?.offline && asking === task.signal) return;
       const signal = begin();
-      set({ step: "running", runId, run: before?.run, setup: before?.setup, offline: false });
+      set({ step: "running", runId, run: before?.run, setup: before?.setup, offline: before?.offline ?? false });
       await follow(runId, signal, before?.setup);
     },
 
@@ -395,7 +479,8 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait) {
         const all = before.sizes.find((s) => s.name === size.name);
         return { ...size, usage: { ...all?.usage, ...size.usage } };
       });
-      const unsure = flow.step === "running" && (!flow.run || flow.run.status === "running");
+      const isGoing = flow.step === "running" && (!flow.run || flow.run.status === "running");
+      const unsure = isGoing || Boolean(setup.unanswered?.length);
       begin();
       set({ step: "setup", setup, starting: false, unsure });
     },

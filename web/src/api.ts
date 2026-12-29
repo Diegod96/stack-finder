@@ -88,16 +88,23 @@ export async function createProject(source: ProjectSource, signal?: AbortSignal)
 }
 
 /** Only the id. It can be the one trace of a run we pay for, so it is waited for also when the page is
- *  hidden. What the run says is then read with `getRun`, like any other time. */
-export async function startRun(request: StartRequest, signal?: AbortSignal): Promise<Pick<Run, "id">> {
+ *  hidden. What the run says is then read with `getRun`, like any other time. The same `key` with the
+ *  same request is the same start: the API answers with the run that it began, if it did. */
+export async function startRun(request: StartRequest, key: string, signal?: AbortSignal): Promise<Pick<Run, "id">> {
   return guard(async (mark, signal) => {
-    const { id } = await send<Run>("/api/runs", request, mark, signal);
+    const { id } = await send<Run>("/api/runs", request, mark, signal, { "idempotency-key": key });
+    // Something was accepted, but nobody can say what. That is no clear answer.
+    if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id)) throw new Error("The answer names no run");
     return { id };
   }, { signal, onPause: "finish" });
 }
 
+const LONGEST_READ_MS = 30_000; // the service may have to start first
+
+/** Fails when no answer comes, as nothing else is asked about a run until then. The time that the page
+ *  is paused does not count, so this is not for the caller to do. */
 export async function getRun(id: string, signal?: AbortSignal): Promise<Run> {
-  return get(`/api/runs/${encodeURIComponent(id)}`, signal);
+  return get(`/api/runs/${encodeURIComponent(id)}`, signal, LONGEST_READ_MS);
 }
 
 // One open page. Its newest edit stops what is still worked out for the ones before.
@@ -133,10 +140,12 @@ export function needEdits(needs: Need[]): NeedEdit[] {
   );
 }
 
-async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
+async function get<T>(url: string, signal?: AbortSignal, longest?: number): Promise<T> {
   return guard(
-    async (mark, signal) =>
-      read<T>(await fetch(url, { signal, cache: "no-store", headers: mark ? { [MARK]: mark } : {} })),
+    async (mark, cut) => {
+      const signal = longest ? AbortSignal.any([cut, AbortSignal.timeout(longest)]) : cut;
+      return read<T>(await fetch(url, { signal, cache: "no-store", headers: mark ? { [MARK]: mark } : {} }));
+    },
     { signal, onPause: "again" },
   );
 }
@@ -145,11 +154,17 @@ async function post<T>(url: string, body: unknown, signal: AbortSignal | undefin
   return guard((mark, signal) => send<T>(url, body, mark, signal), { signal, onPause });
 }
 
-async function send<T>(url: string, body: unknown, mark: string | undefined, signal: AbortSignal): Promise<T> {
+async function send<T>(
+  url: string,
+  body: unknown,
+  mark: string | undefined,
+  signal: AbortSignal,
+  more?: Record<string, string>,
+): Promise<T> {
   return read<T>(
     await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json", ...(mark && { [MARK]: mark }) },
+      headers: { "content-type": "application/json", ...(mark && { [MARK]: mark }), ...more },
       body: JSON.stringify(body),
       signal,
     }),
