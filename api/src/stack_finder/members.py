@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .db import Conn, connect
 from .logs import broke
+from .shapes import Project, Run, RunEvent
 from .suppression import IS_MEMBER, check_open, person_of
 from .workflow import get_report
 
@@ -128,7 +129,7 @@ async def _claim(conn: Conn, claim: Claim) -> dict[str, object]:
         if not why:
             await _give(conn, claim, "runs", id, ", project_id = request #>> '{project,id}'")
 
-    seen, hidden = 0, Counter[str]()
+    seen, hidden, broken = 0, Counter[str](), set[str]()
     for report_id, run_id in reports:
         if run_id not in runs:
             hidden["report_disputed"] += 1
@@ -142,6 +143,10 @@ async def _claim(conn: Conn, claim: Claim) -> dict[str, object]:
                     hidden["report_disputed"] += 1
             except ValidationError:
                 hidden["report_unreadable"] += 1
+                broken.add(run_id)
+    # Theirs now, but not all of it may be visible. After the reports, as one can be read when its
+    # run cannot.
+    await _mark_unreadable(conn, projects, runs, broken)
     return {
         "visible": {
             "projects": sum(not why for why in projects.values()),
@@ -156,6 +161,51 @@ async def _claim(conn: Conn, claim: Claim) -> dict[str, object]:
     }
 
 
+async def _mark_unreadable(
+    conn: Conn, projects: dict[str, str | None], runs: dict[str, str | None], broken: set[str]
+) -> None:
+    """Says why for each that was given but that the API cannot read back: a project as app.py
+    reads one, a run as `get_run` does. One query for each, as a database may be far away."""
+    rows = await conn.execute(
+        "select id, project from projects where id = any(%s)",
+        [[id for id, why in projects.items() if not why]],
+    )
+    for id, project in await rows.fetchall():
+        try:
+            Project.model_validate(project)
+        except ValidationError:
+            projects[id] = "project_unreadable"
+
+    rows = await conn.execute(
+        "select r.id, r.status, r.error, l.limit_usd, "
+        "(select coalesce(json_agg(event order by seq), '[]') from run_events "
+        "where run_id = r.id), "
+        "(select coalesce(sum(coalesce(actual_usd, estimate_usd)), 0) from ai_calls "
+        "where scope = r.id) "
+        "from runs r left join spend_limits l on l.scope = r.id where r.id = any(%s)",
+        [[id for id, why in runs.items() if not why]],
+    )
+    for id, status, error, limit_usd, events, cost_usd in await rows.fetchall():
+        if limit_usd is None:
+            runs[id] = "run_has_no_spend_limit"
+            continue
+        try:
+            Run(
+                id=id,
+                status=status,
+                events=[RunEvent.model_validate(event) for event in events],
+                cost_usd=cost_usd,
+                limit_usd=limit_usd,
+                report=None,
+                error=error,
+            )
+        except ValidationError:
+            runs[id] = "run_unreadable"
+        else:
+            if status == "done" and id in broken:  # `get_run` reads its report too
+                runs[id] = "run_unreadable"
+
+
 async def _give(conn: Conn, claim: Claim, table: str, id: str, and_set: str) -> None:
     """The proof first, without which the trigger of 0005 refuses the owner."""
     await conn.execute(
@@ -163,10 +213,12 @@ async def _give(conn: Conn, claim: Claim, table: str, id: str, and_set: str) -> 
         "values (%s, %s, %s, %s, %s) on conflict (item, id) do nothing",
         [table, id, claim.owner_id, claim.proof, claim.approved_by],
     )
-    await conn.execute(
+    given = await conn.execute(
         f"update {table} set owner_id = %s{and_set} where id = %s and owner_id is null".encode(),
         [claim.owner_id, id],
     )
+    if given.rowcount != 1:  # someone else was faster
+        raise Refused("This changed while it was being claimed. Do the dry run again")
 
 
 def add_commands(parser: argparse.ArgumentParser) -> None:
