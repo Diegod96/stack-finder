@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -406,6 +407,41 @@ async def test_what_does_not_fit_any_more_right_before_the_first_byte_is_not_sen
         "select from ai_calls where scope = %s and purpose = 'explain'", [scope]
     )
     assert left.rowcount == 0  # it costs nothing
+
+
+@pytest.mark.parametrize("prices", [False, True])
+async def test_a_month_that_ends_while_the_claim_itself_waits_is_not_paid_from(
+    db: Conn,
+    db_url: str,
+    connecting: Callable[..., Connecting],
+    monkeypatch: pytest.MonkeyPatch,
+    prices: bool,
+) -> None:
+    """After it has looked at Postgres's clock, it adds up the month, which can be held up."""
+    scope = await (a_price_day(db, "2026-12-01") if prices else a_run(db))
+    now = datetime.now(UTC)
+    monkeypatch.setattr(spending, "_now", lambda: now)
+    async with connect(db_url) as other:
+
+        async def hold() -> None:
+            await other.execute("lock table purged_charges in access exclusive mode")
+
+        async def held() -> bool:
+            waits = (
+                "select from pg_locks where relation = 'purged_charges'::regclass and not granted"
+            )
+            return (await other.execute(waits)).rowcount > 0
+
+        wire = connecting(hold)
+        calling = asyncio.create_task(call(db, scope))
+        async with asyncio.timeout(20):
+            while not await held():  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+        now += timedelta(days=32)
+        await other.rollback()
+        with pytest.raises(SpendLimitReached, match="new month"):
+            await calling
+    assert wire.sent == [] and await rows(db) == []
 
 
 async def test_a_call_that_never_connects_fails_once_and_keeps_its_estimate(
