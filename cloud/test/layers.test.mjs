@@ -90,6 +90,7 @@ for (const name of ["log", "info", "warn", "error"]) mock.method(console, name, 
 
 let world, env, API, PAGE, python, next, read;
 let arrived = 0; // calls that the page's server passed on
+const reaching = []; // headers, as they reached the Worker
 const start = (more) => offline({ env, apiUrl: API, ...more });
 const tell = async (line) => {
   python.child.stdin.write(`${line}\n`);
@@ -123,7 +124,13 @@ async function begin() {
 
   world = start();
   await within(60, "the Worker's check of the API", world.prepare());
-  worker = await listen({ fetch: (request) => ((arrived += 1), world.fetch(request)) });
+  worker = await listen({
+    fetch: (request) => {
+      arrived += 1;
+      reaching.push(Object.fromEntries(request.headers));
+      return world.fetch(request);
+    },
+  });
   next = run("the page", process.execPath, ["--import", STOPS, "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], folder("web"), {
     NEXT_TELEMETRY_DISABLED: "1",
     API_URL: worker.url,
@@ -327,6 +334,7 @@ async function browser(use) {
 }
 
 test("what a browser makes up does not reach the API", async () => {
+  const before = await work();
   const forged = {
     "x-stack-user-token": "a.b.c",
     "x-stack-owner": "canary",
@@ -339,14 +347,24 @@ test("what a browser makes up does not reach the API", async () => {
     assert.deepEqual(mine.json, report);
     assert.deepEqual(Object.fromEntries(world.api.sent.at(-1).headers), { authorization: `Bearer ${env.API_INTERNAL_TOKEN}` });
     assert.equal(mine.headers["set-cookie"], undefined);
+    if (hop === "page") {
+      // Nothing that a browser made up was passed on to the Worker either.
+      const sent = reaching.at(-1);
+      for (const name of Object.keys(forged)) assert.equal(sent[name], undefined, name);
+      assert.equal(sent.authorization, `Bearer ${env.API_TOKEN}`);
+    }
   }
   for (const hop in HOPS) {
     const decide = (headers, more) => post(hop, "/api/decide", { report_id: "sample", size: start_.size }, { headers, ...more });
+    const [wasArrived, wasSent] = [arrived, world.api.sent.length];
     for (const origin of [undefined, "null", "https://evil.test", `${PAGE}/`]) refused(await decide({ origin }), 403);
+    if (hop === "page") assert.equal(arrived, wasArrived, hop);
+    assert.equal(world.api.sent.length, wasSent, hop);
     for (const type of ["text/plain", "application/x-www-form-urlencoded"]) refused(await decide({ "content-type": type }), 415);
     refused(await decide({ "content-encoding": "gzip" }), 415);
     refused(await post(hop, "/api/decide", "{"), 422);
   }
+  assert.deepEqual(await work(), before);
 });
 
 test("addresses that are only for us do not exist from outside", async () => {
@@ -364,7 +382,9 @@ test("addresses that are only for us do not exist from outside", async () => {
     const sent = world.api.sent.length;
     refused(await ask("worker", path, { method }), 404);
     assert.equal(world.api.sent.length, sent);
-    refused(await ask("api", path, { method, headers: method === "GET" ? {} : { origin: PAGE, "content-type": "application/json" }, body: method === "GET" ? undefined : "{}" }), 404);
+    // The Worker's own calls to these two do reach the API, which is checked below.
+    if (!["/api/health", "/api/unfinished-runs"].includes(path))
+      refused(await ask("api", path, { method, headers: method === "GET" ? {} : { origin: PAGE, "content-type": "application/json" }, body: method === "GET" ? undefined : "{}" }), 404);
   }
   // Only the Worker asks this, before a start. From outside it is not there.
   for (const hop of ["page", "worker"]) {
@@ -770,8 +790,22 @@ test("once the operator deletes the owner, all of it is gone and every layer is 
   const after = await work();
   for (const what in before) assert.equal(after[what], before[what] && before[what] - (deleted[what] ?? 0), what);
 
+  const closed = [
+    ["GET", "/api/categories"],
+    ["GET", "/api/products?category=database"],
+    ["GET", "/api/sizes"],
+    ["GET", `/api/sizes?project_id=${project.id}&category=database`],
+    ["GET", `/api/runs/${id}`],
+    ["GET", `/api/reports/${id}`],
+    ["GET", "/api/reports/demo"],
+    ["GET", "/api/reports/sample"],
+    ["POST", "/api/projects", { kind: "description", text: "Another app" }],
+    ["POST", "/api/decide", { report_id: id, size: start_.size }],
+    ["POST", "/api/decide", { report_id: "sample", size: start_.size }],
+    ["POST", "/api/runs", start_],
+  ];
   for (const hop in HOPS)
-    for (const path of ["/api/categories", `/api/runs/${id}`, `/api/reports/${id}`, "/api/reports/demo"]) refused(await ask(hop, path), 503);
+    for (const [method, path, body] of closed) refused(await ask(hop, path, { method, body }), 503);
   assert.equal((await tell("delete a")).did, "nothing, it was done before");
 
   // Nothing can be started, also not with the key of the run that is gone. That takes no run of the day.
