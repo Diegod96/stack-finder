@@ -1817,6 +1817,22 @@ async function pricesRun(world) {
   return job;
 }
 
+test("research just before the daily job does not take away the job's time for the reader", async () => {
+  mock.timers.setTime(Date.parse("2026-12-28T10:09:05Z"));
+  const world = await warm();
+  assert.equal((await world.gateway(new Request("http://reader.internal/v2/scrape", scrape()))).status, 200);
+  mock.timers.setTime(Date.parse("2026-12-28T10:15:00Z"));
+  const job = await pricesRun(world);
+  // The reader was told of 10:15:05, and both it and the API are woken for that.
+  mock.timers.setTime(Date.parse("2026-12-28T10:15:05Z"));
+  await world.reader.ring();
+  await world.api.ring();
+  for (let i = 0; i < 2; i++) assert.equal((await world.gateway(price(job.address))).status, 200);
+  assert.deepEqual(spent(world)[1], 7 + 15 - 1 - 1 / 12, "no more than the job had set aside");
+  job.end(0);
+  assert.equal(await job.over, "done");
+});
+
 test("cron, our own starts and calls that come together share one start and one stretch of time", async () => {
   const world = offline();
   await Promise.all([world.scheduled(), world.prepare(), world.scheduled(), world.prepare()]);

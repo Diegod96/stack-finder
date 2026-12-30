@@ -562,7 +562,8 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       const isOurs = () => use !== "price" || (this.isPricing() && this.job.id === job);
       try {
         if (!isOurs() || !(await this.isVerified(use))) return { status: 403 };
-        const more = again || use === "price" ? KEEP : FOR_A_WHILE.reader;
+        let more = again ? KEEP : FOR_A_WHILE.reader;
+        if (use === "price") more = this.ownReader(this.job.readerUntil);
         const { leases } = await this.cover(use, { api: KEEP, reader: more });
         if (!isOurs()) return { status: 403 };
         const { stopBy } = leases.reader;
@@ -572,6 +573,13 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         if (error instanceof Refusal) return { status: 503 };
         throw error;
       }
+    }
+
+    // What the price job asks for its reader. The reader can have been stopped at an earlier time that it
+    // was told of, before the job's first page. The job may open it again for what is left of its own
+    // time, which is paid for.
+    ownReader(until) {
+      return this.leases().reader?.open ? KEEP : until - Date.now();
     }
 
     // A member was deleted. For the operator's own tools, which do not exist yet: no address leads
@@ -718,15 +726,16 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     async runPrices() {
       const { container, storage } = this.ctx;
       const end = Date.now() + PRICES_MAY_TAKE_MS; // starting the container counts too
-      await this.wake("price", FOR_PRICES, ALL);
+      let readerUntil;
+      await this.wake("price", FOR_PRICES, ALL, () => (readerUntil = this.leases().reader.until));
       const off = new AbortController();
-      const job = { id: crypto.randomUUID(), end, off, at: Date.now() + CHECK_EVERY_MS };
+      const job = { id: crypto.randomUUID(), end, off, at: Date.now() + CHECK_EVERY_MS, readerUntil };
       storage.kv.put("pricing", true);
       this.job = job;
       let left;
       try {
         await this.arm();
-        await this.cover("price", { api: KEEP, reader: KEEP });
+        await this.cover("price", { api: KEEP, reader: this.ownReader(readerUntil) });
         left = Math.min(end - Date.now(), this.left());
         // A signal that ends at once would come too late: the command would begin before it.
         if (this.job !== job || off.signal.aborted || !(left > 0)) throw noCapacity("There is no time left");
