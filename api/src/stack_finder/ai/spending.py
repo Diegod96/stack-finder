@@ -8,6 +8,7 @@ goes `reserved`, `dispatching` just before it is sent, then `answered`, `closed`
 
 import asyncio
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, NamedTuple
 from weakref import WeakKeyDictionary
@@ -224,6 +225,10 @@ async def _month_spent(conn: Conn, bucket: str) -> Decimal:
     return total[0]
 
 
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
 async def claim(conn: Conn, call_id: int) -> None:
     """Saved right before the first byte is sent. Only one can, and from then on it counts as paid.
 
@@ -234,15 +239,20 @@ async def claim(conn: Conn, call_id: int) -> None:
         await conn.commit()
         try:
             async with conn.transaction():
-                no_room = await _claim(conn, call_id)
+                made_at, no_room = await _claim(conn, call_id)
         finally:
             await conn.commit()
+    # All of that can wait too, so the clock comes last, with nothing between it and the first byte.
+    now = _now()
+    if not no_room and (now.year, now.month) != (made_at.year, made_at.month):
+        await give_back(conn, call_id)
+        no_room = "A new month began before the call was sent"
     if no_room:
         raise _NoRoomNow(no_room)
 
 
-async def _claim(conn: Conn, call_id: int) -> str | None:
-    """Why the call does not fit now, if so."""
+async def _claim(conn: Conn, call_id: int) -> tuple[datetime, str | None]:
+    """When the money was set aside, and why the call does not fit now, if so."""
     found = await conn.execute("select scope from ai_calls where id = %s", [call_id])
     row = await found.fetchone()
     if row is None:
@@ -253,21 +263,22 @@ async def _claim(conn: Conn, call_id: int) -> str | None:
     # The clock is read after the wait for the lock, which can be what took us past midnight.
     found = await conn.execute(
         "update ai_calls set state = 'dispatching' where id = %s and state = 'reserved' "
-        "returning date_trunc('month', created_at, 'UTC') "
+        "returning created_at, date_trunc('month', created_at, 'UTC') "
         "= date_trunc('month', clock_timestamp(), 'UTC')",
         [call_id],
     )
-    this_month = await found.fetchone()
-    if this_month is None:
+    claimed = await found.fetchone()
+    if claimed is None:
         raise TakenOver("Someone else has this call")
+    made_at, this_month = claimed
     why = None
-    if not this_month[0] or await _month_spent(conn, bucket) > month:
+    if not this_month or await _month_spent(conn, bucket) > month:
         why = f"{bucket}: the call does not fit this month's limit any more, and was not sent"
     elif await _says_stopped(conn, scope):
         why = f"{scope}: the run has stopped, and the call was not sent"
     if why:
         await conn.execute("delete from ai_calls where id = %s", [call_id])
-    return why
+    return made_at.astimezone(UTC), why
 
 
 async def settle(
