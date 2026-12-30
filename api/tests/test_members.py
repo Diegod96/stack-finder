@@ -12,7 +12,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from stack_finder import auth, deletion
+from stack_finder import auth, deletion, members
 from stack_finder.auth import Principal
 from stack_finder.db import Conn, migrate
 from stack_finder.deletion import Member
@@ -21,7 +21,8 @@ from stack_finder.suppression import Ledger
 
 from .conftest import add_people
 from .people import A_ID, B_ID, C_ID, A, B, acting_as
-from .test_deletion import rows
+from .test_deletion import command as deletion_command
+from .test_deletion import delete_a, restored, rows
 
 NEW = {"issuer": A.issuer, "subject": "user_new"}
 PROOF = {"owner_id": str(A_ID), "proof": "MARKER-OF-PROOF 1", "approved_by": "MARKER-OF-PERSON"}
@@ -262,6 +263,85 @@ async def test_claim_old_needs_a_member_and_a_proof(old_url: str, said: dict[str
     code, _ = await command(old_url, "claim-old", "--apply", said=said)
     assert code == 1
     assert rows(old_url) == before
+
+
+# --- A backup, and what had no owner ------------------------------------------
+
+
+def one_old(url: str) -> None:
+    """What `claim-old` gives, and what it never can."""
+    with psycopg.connect(url) as conn:
+        conn.execute("""insert into projects (id, project) values ('p1', '{"id": "p1"}')""")
+        save_old(conn, "good", "done", "p1", a_report("good"))
+        conn.execute("insert into reports values ('detached', null, %s)", [a_report("detached")])
+
+
+async def claim_for_a(url: str) -> None:
+    await members.claim_old(url, members.Claim.model_validate_json(json.dumps(PROOF)), apply=True)
+
+
+@pytest.mark.parametrize("when", ["before migrate", "before the claim"])
+async def test_a_backup_from_before_the_owners_were_set_is_not_replayed(
+    old_url: str, ledger: Path, when: str
+) -> None:
+    """What A had is not theirs in it, so deleting A again would leave all of it."""
+    one_old(old_url)
+    if when == "before the claim":
+        await migrate(old_url)
+        add_people(old_url)
+    with restored(old_url) as backup:
+        await migrate(old_url)
+        if when == "before migrate":
+            add_people(old_url)
+        await claim_for_a(old_url)
+        last = await delete_a(old_url)
+        await migrate(backup)
+        before = rows(backup), ledger.read_text()
+        code, said = await deletion_command(backup, "replay", last["head"])
+        assert code == 1 and "from before the owners were set" in said["refused"], said
+        assert (rows(backup), ledger.read_text()) == before
+
+
+@pytest.mark.parametrize("when", ["after the claim", "after the deletion"])
+async def test_a_backup_from_after_the_claim_is_replayed_with_what_has_no_owner(
+    old_url: str, when: str
+) -> None:
+    one_old(old_url)
+    await migrate(old_url)
+    add_people(old_url)
+    await claim_for_a(old_url)
+    last = await delete_a(old_url) if when == "after the deletion" else {}
+    with restored(old_url) as backup:
+        last = last or await delete_a(old_url)  # their claims go with them
+        code, said = await deletion_command(backup, "replay", last["head"])
+        assert code == 0 and said["kept_without_an_owner"]["reports"] == 1, said
+
+
+async def test_the_first_launch_is_not_held_up(old_url: str, ledger: Path) -> None:
+    """A new ledger, and nothing has an owner yet."""
+    one_old(old_url)
+    await migrate(old_url)
+    ledger.unlink()
+    assert (await deletion_command(old_url, "new"))[0] == 0
+    code, added = await command(old_url, "add", said=NEW)
+    assert code == 0
+    proof = PROOF | {"owner_id": added["owner_id"]}
+    for args in (("claim-old",), ("claim-old", "--apply")):
+        code, said = await command(old_url, *args, said=proof)
+        assert code == 0 and said["visible"] == {"projects": 1, "runs": 1, "reports": 1}
+
+
+async def test_an_empty_ledger_replays_what_has_no_owner_and_it_can_still_be_claimed(
+    old_url: str,
+) -> None:
+    one_old(old_url)
+    await migrate(old_url)
+    add_people(old_url)
+    with restored(old_url) as backup:
+        code, said = await deletion_command(backup, "replay", Ledger().head())
+        assert code == 0 and said["kept_without_an_owner"]["runs"] == 1, said
+        code, said = await command(backup, "claim-old", "--apply", said=PROOF)
+        assert code == 0 and said["visible"] == {"projects": 1, "runs": 1, "reports": 1}
 
 
 async def test_claim_old_in_a_database_with_nothing_old(db_url: str, db: Conn) -> None:

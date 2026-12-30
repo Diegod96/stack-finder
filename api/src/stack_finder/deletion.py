@@ -200,10 +200,11 @@ async def delete(url: str, who: Member, so_far: Said | None = None) -> Said:
             gone = await _finish(conn, known, ledger)
             with suppress(FileNotFoundError):
                 os.unlink(lock.name)
+            unowned = await _unowned(conn)
     return {
         "did": "deleted",
         "deleted": gone,
-        "kept_without_an_owner": await _unowned(url),
+        "kept_without_an_owner": unowned,
         **so_far,
         "seconds": round(time.monotonic() - began, 3),
         "head": ledger.head(),
@@ -225,8 +226,11 @@ async def replay(url: str, head: str) -> Said:
         async with _connected(url) as conn:
             here = await _identity(conn)
             await _check_rights(conn)
-            if {*await _saved(conn)} - {_key(d) for d in ledger.deletions}:
+            saved, listed = {*await _saved(conn)}, {_key(d) for d in ledger.deletions}
+            if saved - listed:
                 raise Refused("The database knows of a deletion that is not in the ledger")
+            if listed - saved:
+                await _check_owners_were_set(conn)
             owners = [d.owner_id for d in ledger.deletions]
             if count := await _disputed(conn, owners):
                 raise Disputed(count)
@@ -239,11 +243,12 @@ async def replay(url: str, head: str) -> Said:
             if here not in ledger.databases:
                 ledger.databases.append(here)
                 _write(ledger)  # only now may anything else use this database
+            unowned = await _unowned(conn)
     return {
         "did": "replayed",
         "deletions": len(ledger.deletions),
         "deleted": dict(gone),
-        "kept_without_an_owner": await _unowned(url),
+        "kept_without_an_owner": unowned,
         "seconds": round(time.monotonic() - began, 3),
         "head": ledger.head(),
     }
@@ -493,18 +498,30 @@ async def _count(conn: Conn, owner_id: UUID) -> dict[str, int]:
     return counts
 
 
-async def _unowned(url: str) -> dict[str, int]:
+async def _unowned(conn: Conn) -> dict[str, int]:
     """From before anything had an owner. Whose it is cannot be known, so it is left alone."""
-    async with _connected(url) as conn:
-        counts = dict[str, int]()
-        for table, which in {
-            "projects": "owner_id is null",
-            "runs": "owner_id is null",
-            "reports": "run_id is null or run_id in (select id from runs where owner_id is null)",
-        }.items():
-            found = await conn.execute(f"select from {table} where {which}".encode())
-            counts[table] = found.rowcount
-        return counts
+    counts = dict[str, int]()
+    for table, which in {
+        "projects": "owner_id is null",
+        "runs": "owner_id is null",
+        "reports": "run_id is null or run_id in (select id from runs where owner_id is null)",
+    }.items():
+        found = await conn.execute(f"select from {table} where {which}".encode())
+        counts[table] = found.rowcount
+    return counts
+
+
+async def _check_owners_were_set(conn: Conn) -> None:
+    """For a backup that does not know of a deletion. From before `claim-old`, what they had is not
+    theirs in it, so nothing would delete it. A claim shows that it is from after. Claims go with
+    their member, so a backup that knows all the deletions is not asked."""
+    if (await conn.execute("select from legacy_claims limit 1")).rowcount:
+        return
+    if any((await _unowned(conn)).values()):
+        raise Refused(
+            "This backup is from before the owners were set, so nobody can tell what was deleted. "
+            "A later backup is needed"
+        )
 
 
 @asynccontextmanager

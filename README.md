@@ -124,7 +124,7 @@ If the command was killed and said nothing, it is unknown too. Run it again.
 
 **To restore a backup**, restore it to a separate database, run `migrate`, then `replay`, and only then point the API at it. Until `replay` is done, the API, unfinished runs and the daily job all refuse to work there.
 
-`replay` first looks whether it has every right, and whether each id is still the same person. If not, it changes nothing. It also refuses while a deletion is not finished: only the database where that began knows all that was spent. Repeat `delete` there first. If that database is lost, the backup stays closed until someone has worked out the costs by hand. There is no command for that.
+`replay` first looks whether it has every right, and whether each id is still the same person. If not, it changes nothing. It also refuses a backup from before the owners were set (no `claim-old` in it, and rows without an owner) once the ledger has a deletion that the backup does not know: nobody can tell what in it was deleted, so use a later backup. Make one right after `claim-old --apply`. It also refuses while a deletion is not finished: only the database where that began knows all that was spent. Repeat `delete` there first. If that database is lost, the backup stays closed until someone has worked out the costs by hand. There is no command for that.
 
 A hosted API has its own copy of the ledger, taken from a secret when its container starts. Nothing carries a deletion over to it: after one, it refuses everything until the secret is updated and the container restarted, and the command does not wait for paid requests that the hosted API is sending. Stop the API first.
 
