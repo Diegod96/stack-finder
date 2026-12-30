@@ -60,6 +60,11 @@ export function clearTab(storage: Storage, mark?: string) {
   }
 }
 
+/** The only refusal that says both that nothing can answer and when to ask again is that of a service
+ *  which is being started. */
+export const STARTING = "Stack Finder is starting";
+export const isStarting = (why: Why, at?: number) => why === "capacity" && at !== undefined;
+
 type Lease = { began: number; ends: number };
 
 const CUT_OFF = "Viewing was paused before that was done.";
@@ -268,6 +273,8 @@ export function createSession(env: Env) {
     guard,
     /** When the page is opened, and when the person presses Resume. Nothing else does this. */
     open,
+    /** Before a sign-out that the person asked for: hides and forgets all, also in their other tabs. */
+    leave: () => lose("signed out"),
     /** Hides what is theirs, if there is any, or is about to be. */
     hide(why: Why, isTheirs = env.shows() !== "nothing") {
       if (isTheirs) pause(why);
