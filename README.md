@@ -130,7 +130,7 @@ A hosted API has its own copy of the ledger, taken from a secret when its contai
 
 What this cannot notice: an old copy of the ledger put back together with an old backup, in the very same database. Both then agree on a time before the deletion. So keep the ledger where only the newest copy exists, and never restore over the database in use.
 
-The API's own role must be able to read `pg_control_system()` and `pg_control_checkpoint()`, which Postgres allows every role unless that was taken away. Otherwise all is refused. On Neon every branch and restore also has its own `neon.timeline_id`, which makes it another database here. This was tried on Postgres 17 on this machine, not on Neon: whether the API's role may read all three there must be checked before hosting.
+The API's own role must be able to read `pg_control_system()` and `pg_control_checkpoint()`, which Postgres allows every role unless that was taken away. Otherwise all is refused. On Neon every branch and restore also has its own `neon.timeline_id`, which makes it another database here. The tests cover this on plain Postgres, not on Neon: whether the API's role may read all three there must be checked before hosting.
 
 ## Hosting
 
