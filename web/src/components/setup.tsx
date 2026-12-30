@@ -5,7 +5,7 @@ import type { Category } from "@/api";
 import { ABOUT } from "@/categories";
 import { chosen, startToRepeat, type Setup, type Start } from "@/flow";
 import { Amounts, Needs } from "./inputs";
-import { Choice, Logo, ProjectLine, useHeading } from "./ui";
+import { Choice, Logo, ProjectLine, useHeading, useStarting } from "./ui";
 
 /** What we found in the project, and what to compare. A previous start may still be unconfirmed. */
 export function SetupView(props: {
@@ -21,6 +21,7 @@ export function SetupView(props: {
   const { setup, starting, onEdit } = props;
   const { project, products, category } = setup;
   const heading = useHeading();
+  const wait = useStarting();
 
   const warning = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -84,7 +85,7 @@ export function SetupView(props: {
           <p className="sub">
             From our hand-kept list of {ABOUT[category].noun}s. Untick any you do not want to see.
           </p>
-          {products.state === "loading" && <p className="tools-loading sub" role="status">Loading the list</p>}
+          {products.state === "loading" && <p className="tools-loading sub" role="status">{wait ?? "Loading the list"}</p>}
           {products.state === "failed" && (
             <div className="change bad" role="alert">
               <p>The list did not load. {products.why}</p>
@@ -134,9 +135,10 @@ export function SetupView(props: {
                   ? "This start got no clear answer before, so its run may be going. Trying it again asks for that same run and never starts a second one."
                   : "The earlier run may still be going. Starting another could make us pay twice for research."}
               </p>
-            ) : !props.error && (
+            ) : !props.error && !(starting && wait) && (
               <p className="sub">We pay for research up to a limit per run. Your monthly tool budget is separate.</p>
             )}
+            {starting && wait && <p role="status" className="sub">{wait}</p>}
           </div>
           <button
             // Another button for each start to repeat, and for a new one. A press that also leaves a box can

@@ -1,5 +1,4 @@
 import type { components } from "./api-types";
-import type { Checked, Guard } from "./session";
 
 // Shapes come from api/src/stack_finder/shapes.py. Run `make types` after it changes.
 type Shapes = components["schemas"];
@@ -30,39 +29,44 @@ export type Hints = Shapes["Hints"];
 export type CellStatus = Shapes["NumberFact"]["status"];
 export type FailureReason = NonNullable<Shapes["NumberFact"]["failure"]>;
 
-const MARK = "x-session-mark"; // both as in gate.ts
-const OVER = "x-session-over";
 const NO_CAPACITY = "x-no-capacity"; // as in cloud/src/admit.js
 
 class ApiError extends Error {
   status: number;
-  /** When it can be tried again, if the service said so. */
-  at?: number;
-  /** Whose token has run out, when nothing else was wrong with it. */
-  over?: string;
   /** Nothing runs that could answer, and asking again starts nothing. Any other 503 can pass. */
   capacity: boolean;
+  /** In how many ms to ask again, when nothing runs yet but is being started. Nothing was accepted. */
+  startsIn?: number;
   constructor({ status, headers }: Response, detail: unknown) {
     super(typeof detail === "string" ? detail : `The server answered ${status}`);
     this.status = status;
-    this.over = headers.get(OVER) ?? undefined;
     this.capacity = headers.has(NO_CAPACITY);
     const seconds = headers.get("retry-after");
-    if (seconds) this.at = Date.now() + Number(seconds) * 1000;
+    if (this.capacity && seconds) this.startsIn = Number(seconds) * 1000;
   }
 }
 
-// Every call goes through this. The page puts its session here, which says when it may go.
-let guard: Guard = (work, { signal }) => work(undefined, signal ?? new AbortController().signal);
-export const guardWith = (next: Guard) => void (guard = next);
+const MOST_TRIES = 4;
+export const STARTING = "Stack Finder is starting. This usually takes 10 to 20 seconds.";
 
-/** Whether the person may still see their things. Also the only call that says which sign-in it is. */
-export async function checkSession(mark: string | undefined, signal?: AbortSignal): Promise<Checked> {
-  const response = await fetch("/api/session", { signal, cache: "no-store", headers: mark ? { [MARK]: mark } : {} });
-  const { expires_at } = await read<Shapes["Session"]>(response);
-  // This computer's clock can be wrong, and the date in the answer is up to a second old.
-  const now = Date.parse(response.headers.get("date") ?? "") || Date.now();
-  return { mark: response.headers.get(MARK), lasts: expires_at * 1000 - now - 1000 };
+let waiting = 0;
+const listeners = new Set<() => void>();
+function count(change: 1 | -1) {
+  waiting += change;
+  listeners.forEach((l) => l());
+}
+/** Whether a call waits for the service to start. */
+export const isStarting = () => waiting > 0;
+export function onStarting(listener: () => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+export function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((done) => {
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true });
+  });
 }
 
 export async function getReport(id: string, signal?: AbortSignal): Promise<Report> {
@@ -84,25 +88,22 @@ export async function getProducts(category: Category, signal?: AbortSignal): Pro
 }
 
 export async function createProject(source: ProjectSource, signal?: AbortSignal): Promise<Project> {
-  return post("/api/projects", source, signal, "stop");
+  return post("/api/projects", source, signal);
 }
 
-/** Only the id. It can be the one trace of a run we pay for, so it is waited for also when the page is
- *  hidden. What the run says is then read with `getRun`, like any other time. The same `key` with the
+/** Only the id. What the run says is then read with `getRun`, like any other time. The same `key` with the
  *  same request is the same start: the API answers with the run that it began, if it did. */
 export async function startRun(request: StartRequest, key: string, signal?: AbortSignal): Promise<Pick<Run, "id">> {
-  return guard(async (mark, signal) => {
-    const { id } = await send<Run>("/api/runs", request, mark, signal, { "idempotency-key": key });
-    // Something was accepted, but nobody can say what. That is no clear answer.
-    if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id)) throw new Error("The answer names no run");
-    return { id };
-  }, { signal, onPause: "finish" });
+  const { id } = await post<Run>("/api/runs", request, signal, { "idempotency-key": key });
+  // Something was accepted, but nobody can say what. That is no clear answer.
+  if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id)) throw new Error("The answer names no run");
+  return { id };
 }
 
-const LONGEST_READ_MS = 30_000; // the service may have to start first
+const LONGEST_READ_MS = 30_000;
 
-/** Fails when no answer comes, as nothing else is asked about a run until then. The time that the page
- *  is paused does not count, so this is not for the caller to do. */
+/** Fails when no answer comes, as nothing else is asked about a run until then. The time that the service
+ *  takes to start does not count, so this is not for the caller to do. */
 export async function getRun(id: string, signal?: AbortSignal): Promise<Run> {
   return get(`/api/runs/${encodeURIComponent(id)}`, signal, LONGEST_READ_MS);
 }
@@ -117,7 +118,7 @@ function asked(reportId: string, { needs, size, preferred_plan_id }: DecisionInp
 }
 
 export async function decide(reportId: string, inputs: DecisionInputs, signal?: AbortSignal): Promise<Decision> {
-  return post("/api/decide", asked(reportId, inputs), signal, "again");
+  return post("/api/decide", asked(reportId, inputs), signal);
 }
 
 /** What would change that same answer. `sizes` are all three, with the person's edits. */
@@ -128,7 +129,7 @@ export async function getHints(
   page: number,
   signal?: AbortSignal,
 ): Promise<Hints> {
-  return post("/api/decide", { ...asked(reportId, inputs), hints: { sizes, page } }, signal, "again");
+  return post("/api/decide", { ...asked(reportId, inputs), hints: { sizes, page } }, signal);
 }
 
 /** Only the person's answers. The API has the needs themselves, with their proof. */
@@ -140,35 +141,36 @@ export function needEdits(needs: Need[]): NeedEdit[] {
   );
 }
 
-async function get<T>(url: string, signal?: AbortSignal, longest?: number): Promise<T> {
-  return guard(
-    async (mark, cut) => {
-      const signal = longest ? AbortSignal.any([cut, AbortSignal.timeout(longest)]) : cut;
-      return read<T>(await fetch(url, { signal, cache: "no-store", headers: mark ? { [MARK]: mark } : {} }));
-    },
-    { signal, onPause: "again" },
-  );
+function get<T>(url: string, signal?: AbortSignal, longest?: number): Promise<T> {
+  return call(url, { cache: "no-store" }, signal, longest);
 }
 
-async function post<T>(url: string, body: unknown, signal: AbortSignal | undefined, onPause: "again" | "stop"): Promise<T> {
-  return guard((mark, signal) => send<T>(url, body, mark, signal), { signal, onPause });
+function post<T>(url: string, body: unknown, signal?: AbortSignal, more?: Record<string, string>): Promise<T> {
+  const headers = { "content-type": "application/json", ...more };
+  return call(url, { method: "POST", headers, body: JSON.stringify(body) }, signal);
 }
 
-async function send<T>(
-  url: string,
-  body: unknown,
-  mark: string | undefined,
-  signal: AbortSignal,
-  more?: Record<string, string>,
-): Promise<T> {
-  return read<T>(
-    await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(mark && { [MARK]: mark }), ...more },
-      body: JSON.stringify(body),
-      signal,
-    }),
-  );
+/** While the service is starting, the very same call is sent again when it said to, a few times in a row.
+ *  Never after any other answer, or none, as something may have been accepted then. */
+async function call<T>(url: string, init: RequestInit, signal = new AbortController().signal, longest?: number): Promise<T> {
+  let isCounted = false;
+  try {
+    for (let tries = 0; ; tries += 1) {
+      const ends = longest ? AbortSignal.any([signal, AbortSignal.timeout(longest)]) : signal;
+      try {
+        return await read<T>(await fetch(url, { ...init, signal: ends }));
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.startsIn === undefined || tries === MOST_TRIES) throw error;
+        signal.throwIfAborted();
+        if (!isCounted) count(1);
+        isCounted = true;
+        await wait(error.startsIn, signal);
+        signal.throwIfAborted();
+      }
+    }
+  } finally {
+    if (isCounted) count(-1);
+  }
 }
 
 async function read<T>(response: Response): Promise<T> {

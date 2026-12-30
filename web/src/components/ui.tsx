@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { CellStatus, Product, Project } from "@/api";
+import { isStarting, onStarting, STARTING, type CellStatus, type Product, type Project } from "@/api";
 import { day, parseNumber, STATUSES, webLink } from "@/facts";
 
 const PATHS = {
@@ -232,8 +232,10 @@ function toggleTheme() {
   }
 }
 
-/** The header. `onSignOut` is there only while there is a sign-in to end. */
-export function Top({ children, onSignOut }: { children?: ReactNode; onSignOut?: () => void }) {
+/** What to say in place of what is waited for, while the service is starting. */
+export const useStarting = () => useSyncExternalStore(onStarting, isStarting, () => false) ? STARTING : undefined;
+
+export function Top({ children }: { children?: ReactNode }) {
   return (
     <header className="top">
       <div className="frame">
@@ -245,9 +247,6 @@ export function Top({ children, onSignOut }: { children?: ReactNode; onSignOut?:
           Stack Finder
         </p>
         {children}
-        {onSignOut && (
-          <button type="button" className="ghost leave" onClick={onSignOut}>Sign out</button>
-        )}
         <button type="button" className="ghost theme" onClick={toggleTheme} aria-label="Switch between light and dark">
           <Icon name="theme" />
         </button>

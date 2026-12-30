@@ -602,7 +602,6 @@ button.read {
 }
 /* On the far side, whether or not the box is there to push them. */
 .top .demo,
-.top .brand + .leave,
 .top .brand + .theme {
   margin-left: auto;
 }
@@ -613,15 +612,6 @@ button.read {
   min-height: 420px;
   border-radius: 15px;
   background: var(--sunk);
-}
-.paused h1 + p {
-  margin-top: 8px;
-}
-.paused button {
-  margin-top: 16px;
-}
-.paused button + a {
-  margin-left: 16px;
 }
 .ask {
   display: flex;
@@ -1752,7 +1742,7 @@ pre {
     order: 1;
     flex-basis: 100%;
   }
-  .ask .badge:not([role="status"]) {
+  .ask .badge {
     display: none;
   }
   .brand {
@@ -1835,12 +1825,6 @@ pre {
   select,
   textarea {
     font-size: 16px !important;
-  }
-}
-/* Two buttons and the theme leave no room for the name. It is still read out. */
-@media (max-width: 430px) {
-  .top:has(.leave):has(form, .demo) .brand {
-    font-size: 0;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

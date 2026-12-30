@@ -12,10 +12,9 @@ import type {
   Size,
   StartRequest,
 } from "./api";
-import { needEdits } from "./api.ts";
+import { needEdits, wait } from "./api.ts";
 import { ABOUT } from "./categories/index.ts";
 import { isOlder, listen, LONGEST_RUN_MS, remainingOf, revisionOf, type Known, type Watch } from "./live.ts";
-import { isStarting, type View } from "./session.ts";
 
 export type Setup = {
   project: Project;
@@ -97,21 +96,6 @@ export function toSource(text: string): ProjectSource {
   return { kind: "description", text: clean };
 }
 
-const DOT = "•";
-/** What stands in the page for words that may not be seen yet. */
-export const dots = (text: string) => DOT.repeat([...text].length);
-
-/** The draft after one edit of its dots, by hand or pasted. `from` is the letter where the selection
- *  began before it, as new text can begin with a dot too, and `end` is where the caret is after it. */
-export function edited(draft: string, value: string, end: number, from: number): string {
-  const was = [...draft];
-  const before = [...value.slice(0, end)];
-  const after = was.length - [...value.slice(end)].length;
-  const words = before.findIndex((letter) => letter !== DOT);
-  const kept = Math.min(from, words < 0 ? before.length : words, after);
-  return [...was.slice(0, kept), ...before.slice(kept), ...was.slice(after)].join("");
-}
-
 function withScheme(link: string): string {
   return /^https?:\/\//i.test(link) ? link : `https://${link}`;
 }
@@ -183,39 +167,6 @@ function unread(error: unknown) {
   return said.endsWith(".") ? said : `We couldn’t read that project. ${said}.`;
 }
 
-function wait(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((done) => {
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true });
-  });
-}
-
-const MOST_TRIES = 4;
-
-/** While the service is starting, opens the page again by itself when it said to, a few times in a row.
- *  That is all that "Check again" does, so it never starts research. `look` after each change of the
- *  view, and of whether the page is seen. */
-export function retryStart(session: { get(): View; open(): unknown }, isSeen: () => boolean, now: () => number = Date.now) {
-  let tries = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return {
-    /** Whether it still tries by itself. */
-    trying: () => tries < MOST_TRIES,
-    look() {
-      clearTimeout(timer);
-      const view = session.get();
-      if (view.state === "checking") return; // one try, or a press, is on its way
-      if (view.state !== "paused" || !isStarting(view.why, view.at)) return void (tries = 0);
-      if (tries < MOST_TRIES && isSeen())
-        timer = setTimeout(() => {
-          tries += 1;
-          void session.open();
-        }, Math.max(0, view.at! - now()));
-    },
-    stop: () => clearTimeout(timer),
-  };
-}
-
 export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => number = Date.now) {
   let flow: Flow = { step: "start" };
   let draft = "";
@@ -267,42 +218,33 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
   }
 
   const hasEnded = () =>
-    flow.step === "report" || (flow.step === "running" && flow.run !== undefined && flow.run.status !== "running");
+    flow.step === "running" && flow.run !== undefined && flow.run.status !== "running";
 
-  /** Before the first read of a run, so that nothing falls between the two. */
-  function hear(runId: string, signal: AbortSignal) {
-    if (known?.runId !== runId) known = { runId, due: now() + LONGEST_RUN_MS, revision: -1 };
-    const isOver = hasEnded() || now() >= known.due;
-    return { asked: now(), known, link: listen(isOver ? undefined : api.watch, known, signal, sleep) };
-  }
-
-  /** Reads a run until it ends or must have ended, one read at a time. `news` is what was already read
-   *  about it since `heard`, if anything. */
-  async function follow(runId: string, signal: AbortSignal, setup?: Setup, news?: Run, heard = hear(runId, signal)) {
-    const { known, link } = heard;
-    let { asked } = heard;
+  /** Reads a run until it ends or must have ended, one read at a time. */
+  async function follow(runId: string, signal: AbortSignal, setup?: Setup) {
+    let asked = now();
+    if (known?.runId !== runId) known = { runId, due: asked + LONGEST_RUN_MS, revision: -1 };
+    const mine = known;
+    // Before the first read of the run, so that nothing falls between the two.
+    const link = listen(hasEnded() || asked >= mine.due ? undefined : api.watch, mine, signal, sleep);
     let retry = POLL_MS;
     try {
       for (; !signal.aborted; asked = now()) {
-        const isLast = asked >= known.due;
+        const isLast = asked >= mine.due;
         let pause = POLL_MS;
         let isQuiet = false;
         try {
-          if (!news) link.reading();
+          link.reading();
           asking = signal;
-          const answer = news ?? (await api.getRun(runId, signal));
-          news = undefined;
+          const answer = await api.getRun(runId, signal);
           if (signal.aborted) return;
           asking = undefined;
           let run: Run | undefined = answer;
-          if (isOlder(answer, hasEnded(), known)) {
+          if (isOlder(answer, hasEnded(), mine)) {
             // Late, or from a copy that lags. It takes nothing back.
-            if (flow.step === "report") return;
             run = flow.step === "running" ? flow.run : undefined;
-          } else known.revision = Math.max(known.revision, revisionOf(answer) ?? -1);
+          } else mine.revision = Math.max(mine.revision, revisionOf(answer) ?? -1);
           if (run?.status === "done" && run.report) {
-            // Read again and still the same: it stays the same object, as the page keeps the edits by that.
-            if (flow.step === "report" && JSON.stringify(flow.report) === JSON.stringify(run.report)) return;
             return set({ step: "report", report: run.report, runId, setup });
           }
           const isGoing = !run || run.status === "running";
@@ -311,7 +253,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
             : isGoing && isLast ? "The run should have ended by now, but we have not heard that it did." : undefined;
           set({ step: "running", runId, run, setup, offline: false, error });
           if (!isGoing || isLast) return;
-          known.due = Math.min(known.due, asked + (remainingOf(answer) ?? Infinity));
+          mine.due = Math.min(mine.due, asked + (remainingOf(answer) ?? Infinity));
           isQuiet = link.covers(answer);
           retry = POLL_MS;
         } catch (error) {
@@ -319,15 +261,17 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
           asking = undefined;
           const run = flow.step === "running" ? flow.run : undefined;
           const isGone = statusOf(error) === 404;
-          if (isGone || isLast) {
-            const why = isGone ? "That run could not be found." : "The run should have ended by now, but we could not reach the server.";
+          // Nothing runs that could answer, so asking on would tell nothing. The person can ask again.
+          const isBusy = (error as { capacity?: boolean }).capacity;
+          if (isGone || isLast || isBusy) {
+            const why = isGone ? "That run could not be found." : isBusy ? words(error).replace(/\.?$/, ".") : "The run should have ended by now, but we could not reach the server.";
             return set({ step: "running", runId, run, setup, offline: false, error: why, gone: isGone });
           }
           set({ step: "running", runId, run, setup, offline: true });
           pause = retry;
           retry = Math.min(retry * 2, SLOWEST_POLL_MS);
         }
-        const left = () => Math.max(0, known.due - now());
+        const left = () => Math.max(0, mine.due - now());
         let more = pause;
         if (isQuiet) {
           await sleep(Math.min(LONGEST_SILENCE_MS, left()), link.news());
@@ -361,47 +305,10 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
       listeners.forEach((l) => l());
     },
 
-    /** What is on the page now that is theirs. The error can say what was found in their project. */
-    shows(): "nothing" | "draft" | "results" {
-      if (flow.step === "start") return draft || earlier || flow.error ? "draft" : "nothing";
-      return flow.step === "reading" ? "draft" : "results";
-    },
-
-    /** Whether the start page would show something of theirs, if Back led there now. */
-    keeps: () => Boolean(draft || earlier || (flow.step === "running" && busy(flow))),
-
-    /** For another person, or nobody. */
-    forget() {
-      draft = earlier = "";
-      known = undefined;
-      begin();
-      set({ step: "start" });
-    },
-
     /** Clears the page, without touching a run that is still going on the server. */
     reset() {
       begin();
       set({ step: "start" });
-    },
-
-    /** Reads what is on the page once more, before it is shown again. What is no longer theirs, or
-     *  no longer there, goes. For a run this is its next check, in place of the one that waited. */
-    async readAgain(signal: AbortSignal) {
-      const { runId = undefined, setup } = flow.step === "running" || flow.step === "report" ? flow : {};
-      const mine = runId ? begin() : task.signal;
-      const heard = runId ? hear(runId, mine) : undefined;
-      try {
-        if (flow.step === "setup") await api.getSizes(flow.setup.project.id, flow.setup.category, signal);
-        else if (flow.step === "report" && !runId) await api.getReport(flow.report.id, signal);
-        else if (runId) void follow(runId, mine, setup, await api.getRun(runId, signal), heard);
-      } catch (error) {
-        heard?.link.stop();
-        if (statusOf(error) !== 404) throw error;
-        if (mine.aborted) return;
-        begin();
-        if (runId) set({ step: "running", runId, offline: false, error: "That run could not be found.", gone: true });
-        else set({ step: "start", error: "That could not be found any more." });
-      }
     },
 
     async readProject(text: string) {
@@ -481,7 +388,8 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
       const signal = begin();
       set({ step: "setup", setup, starting: true, unsure });
       try {
-        // Sent once only. A run spends money, so it is never sent again without being asked.
+        // Asked for once only. A run spends money, so it is never sent again without being asked, unless
+        // the service was only starting and surely took nothing. Then api.ts sends the very same one.
         const { id } = await api.startRun(start.request, start.key, signal);
         if (signal.aborted) return;
         const settled = { ...setup, unanswered: others };
@@ -492,8 +400,8 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
         // Only a clear refusal means nothing started. A lost answer may hide a run that did.
         const status = statusOf(error) ?? 0;
         // The Worker says that there is no capacity before it sends anything on, and only then.
-        const { unsent, capacity } = error as { unsent?: boolean; capacity?: boolean };
-        const refused = (status >= 400 && status < 500) || unsent || capacity;
+        const { capacity } = error as { capacity?: boolean };
+        const refused = (status >= 400 && status < 500) || capacity;
         set({
           step: "setup",
           setup: repeated || refused ? setup : { ...setup, unanswered: [...(others ?? []), start] },
