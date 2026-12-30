@@ -29,7 +29,7 @@ from stack_finder.workflow import runs, steps
 from stack_finder.workflow.missing import Missing, with_found
 
 from ..conftest import save_project, start
-from ..people import A_ID, C_ID, STRANGER, A, B, C, acting_as, headers
+from ..people import A_ID, C_ID, A, B, C, only, our_worker, the_page
 from .conftest import (
     COST,
     OLD_REPORTS,
@@ -67,7 +67,7 @@ async def test_a_whole_run_over_http(
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", db_url)
     await save_project(db, request().project)
-    async with acting_as(A) as client:
+    async with the_page() as client:
         created = await client.post("/api/runs", json=body(request()))
         assert created.status_code == 202
         first = created.json()
@@ -104,7 +104,7 @@ async def test_the_memory_a_project_asks_for_is_one_step_away(
     await save_project(db, project)
     for p in world.products:
         p.category = "server"
-    async with acting_as(A) as client:
+    async with the_page() as client:
         asked = {"project_id": "p1", "category": "server"}
         sizes = (await client.get("/api/sizes", params=asked)).json()
         guesses = (await client.get("/api/sizes")).json()
@@ -395,7 +395,7 @@ async def test_asking_what_is_unfinished_goes_on_with_it(
     await workflow.stop_background_runs()  # nothing works on it now, but it is still `running`
     world.hang_on = set()
     monkeypatch.setenv("DATABASE_URL", db_url)
-    async with acting_as(None) as http:
+    async with our_worker() as http:
         assert (await http.get("/api/unfinished-runs")).json() == [started.id]
         assert (await finished(db, started.id)).status == "done"
         assert (await http.get("/api/unfinished-runs")).json() == []
@@ -563,8 +563,8 @@ async def test_nobody_else_gets_anything_even_with_every_id(
         ]
 
     read = AsyncMock(side_effect=AssertionError("a project was read"))
-    before, asked = await everything(db), dict(world.asked)
-    async with acting_as(A) as client:
+    asked = dict(world.asked)
+    async with the_page() as client:
 
         async def ask(calls: list[tuple[str, str, dict[str, Any]]]) -> list[tuple[int, str]]:
             answers = [
@@ -573,27 +573,30 @@ async def test_nobody_else_gets_anything_even_with_every_id(
             assert not any("Canary" in a.text or "beta" in a.text for a in answers)
             return [(a.status_code, a.text) for a in answers]
 
-        client.headers = headers(B)
+        only(db_url, B)
+        before = await everything(db)
         theirs = await ask(calls("p1", run.id))
         assert [status for status, _ in theirs] == [404] * 5
         assert theirs == await ask(calls("nope", "nope"))  # they cannot tell that it exists
+        assert await everything(db) == before and world.asked == asked
 
         monkeypatch.setattr(projects, "read_project", read)
         new = ("POST", "/api/projects", {"kind": "description", "text": "An app"})
         lists = [("GET", f"/api/{name}", {}) for name in ("categories", "products", "sizes")]
-        lists += [("GET", f"/api/{name}", {}) for name in ("session", "reports/sample")]
-        for who, status in ((None, 401), (STRANGER, 403), (C, 403)):
-            client.headers = headers(who)
+        lists.append(("GET", "/api/reports/sample", {}))
+        for active in ((), (A, B)):
+            only(db_url, *active)
+            before = await everything(db)
             answers = await ask([*calls("p1", run.id), new, *lists])
-            assert [status for status, _ in answers] == [status] * 11
-        assert await everything(db) == before and world.asked == asked
+            assert [status for status, _ in answers] == [503] * 10
+            assert await everything(db) == before and world.asked == asked
+        read.assert_not_called()
 
-        client.headers = headers(A)
+        only(db_url, A)
         for how, url, sent in calls("p1", run.id)[:4]:
             assert (await client.request(how, url, json=sent or None)).status_code == 200
-        await db.execute("update members set disabled_at = now() where id = %s", [A_ID])
-        await db.commit()
-        assert {status for status, _ in await ask(calls("p1", run.id))} == {403}
+        only(db_url)
+        assert {status for status, _ in await ask(calls("p1", run.id))} == {503}
 
 
 @pytest.mark.parametrize(("row_id", "report_id", "project_id"), OLD_REPORTS)
@@ -635,7 +638,7 @@ async def test_an_old_report_about_something_else_stays_closed(
         await db.execute("update projects set owner_id = %s", [A_ID])
         await db.execute("update runs set owner_id = %s, project_id = 'p1'", [A_ID])
         await db.commit()
-    async with acting_as(A) as client:
+    async with the_page() as client:
         run = await client.get("/api/runs/r")
         assert run.status_code == 200 and run.json()["report"] is None
         for id in ("r", row_id):
@@ -684,7 +687,7 @@ async def test_an_old_project_that_names_another_never_gets_an_owner(
             await db.execute("update runs set owner_id = %s, project_id = 'p3'", [A_ID])
         async with app.router.lifespan_context(app):
             assert await workflow.resume_unfinished_runs(old_url) == []
-            async with acting_as(A) as client:
+            async with the_page() as client:
                 for path in ("runs/r", "reports/r", "sizes?category=database&project_id=p3"):
                     assert (await client.get(f"/api/{path}")).status_code == 404
                 assert (await client.post("/api/runs", json=body(wanted))).status_code == 404
@@ -757,7 +760,7 @@ async def test_a_budget_that_nobody_gave_needs_an_amount(
     project.needs = [*project.needs, budget]
     await save_project(db, project)
     sent = body(request())
-    async with acting_as(A) as client:
+    async with the_page() as client:
 
         async def start_with(**edit: object) -> Any:
             needs = {"needs": [{"id": "budget", **edit}]}
@@ -813,7 +816,8 @@ async def test_a_budget_that_nobody_gave_needs_an_amount(
 async def test_only_owned_runs_go_on_after_a_restart(
     old_url: str, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One from before there were owners, one of a former member and one of A, all cut off."""
+    """One from before there were owners, one of a former member and one of A, all cut off.
+    The last two have the id of a sign-in, as runs had before."""
     monkeypatch.setenv("DATABASE_URL", old_url)
     saved = Jsonb(request().model_dump(mode="json"))
     async with AsyncPostgresSaver.from_conn_string(old_url) as saver:
@@ -842,7 +846,7 @@ async def test_only_owned_runs_go_on_after_a_restart(
                 "insert into runs "
                 "(id, request, status, owner_id, project_id, session_id, accepted_at) "
                 "values (%s, %s, 'running', %s, %s, %s, now())",
-                [name, Jsonb(theirs.model_dump(mode="json")), id, name, who.session],
+                [name, Jsonb(theirs.model_dump(mode="json")), id, name, f"sess_{name}"],
             )
         await db.execute("insert into spend_limits values ('old', 1), ('a', 1), ('c', 1)")
         await db.commit()
@@ -850,7 +854,7 @@ async def test_only_owned_runs_go_on_after_a_restart(
         before = await (await db.execute(left_alone)).fetchall()
         await db.commit()
 
-        async with app.router.lifespan_context(app), acting_as(None) as cloud:
+        async with app.router.lifespan_context(app), our_worker() as cloud:
             assert (await cloud.get("/api/health")).status_code == 200
             assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("run ")]
             assert world.untouched()  # starting pays for nothing until we ask for it
@@ -918,7 +922,7 @@ async def test_edits_are_added_to_what_was_saved(
         {"id": "budget", "level": "must", "max_usd_per_month": 12},
     ]
     sent: dict[str, Any] = body(request()) | {"needs": edits}
-    async with acting_as(A) as client:
+    async with the_page() as client:
         for wrong in (
             {"project": project.model_dump(mode="json")},
             {"owner_id": str(A_ID)},

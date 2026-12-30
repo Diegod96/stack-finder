@@ -38,7 +38,7 @@ from .missing import Found, Missing, recall, remember, with_found
 FRESH_FOR = timedelta(hours=24)
 # These also tell a restart not to go on. `ai` makes no new call for a run that has said one.
 STOPPED = "Stopped: the spending limit was reached"
-ENDED = "Stopped: the sign-in that started this run has ended"
+ENDED = "Stopped: access to this run has ended"
 # A month's limit of 0 is set on purpose, such as after a backup was restored.
 SWITCHED_OFF = "Stopped: this month's AI budget is switched off on purpose"
 

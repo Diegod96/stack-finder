@@ -21,7 +21,7 @@ import httpx2
 import psycopg
 import pytest
 
-from stack_finder import ai, auth, prices, reader, stories, workflow
+from stack_finder import ai, prices, reader, stories, workflow
 from stack_finder.ai import claude, spending
 from stack_finder.ai.claude import CHEAP, STRONG
 from stack_finder.db import connect
@@ -31,7 +31,7 @@ from stack_finder.workflow import runs, steps
 
 from ..ai.conftest import Transport, message, offline
 from ..conftest import save_project, save_run
-from ..people import A, Clerk, settings
+from ..people import settings
 from ..prices.conftest import PRICES, PRICING, VENDORS, Web
 from .conftest import World, request
 
@@ -184,7 +184,6 @@ async def child(mode: str, url: str, kind: str, cut: str, receipts: Path) -> Non
     for name, value in settings().items():
         patch.setenv(name, value)
     patch.setenv("ANTHROPIC_API_KEY", "made-up")
-    patch.setattr(auth, "transport", Clerk().transport)
     fake = provider(kind, cut, receipts)
     real = claude._client  # pyright: ignore[reportPrivateUsage]
     patch.setattr(claude, "_client", lambda key, last: offline(real(key, last), Transport(fake)))
@@ -222,7 +221,7 @@ async def child(mode: str, url: str, kind: str, cut: str, receipts: Path) -> Non
             asked = request(product_ids=["beta"])
             await save_project(conn, asked.project)
             run = await save_run(conn, asked)
-        await workflow.start_run(run.id, url, A)
+        await workflow.start_run(run.id, url)
     else:
         await workflow.resume_unfinished_runs(url)
     await asyncio.gather(*runs._tasks.values())  # pyright: ignore[reportPrivateUsage]

@@ -14,7 +14,7 @@ from stack_finder.shapes import METRICS, StartRequest
 from stack_finder.workflow import runs
 
 from .conftest import save_project, save_run, start
-from .people import A_ID, B_ID, A, B, Clerk, acting_as
+from .people import A_ID, B_ID, A, B, only, our_worker, the_page
 from .test_access import until, written
 from .test_deletion import until_blocked
 from .workflow.conftest import World, body, finished, request, world
@@ -39,7 +39,7 @@ async def begin(
 ) -> tuple[int, Any]:
     given = {"idempotency-key": key, "x-stack-reservation": how}
     if client is None:
-        async with acting_as(A) as client:
+        async with the_page() as client:
             return await begin(how, key, sent, client)
     answer = await client.post("/api/runs", json=sent or body(request()), headers=given)
     assert "x-no-capacity" not in answer.headers  # only cloud/ can say that
@@ -47,7 +47,7 @@ async def begin(
 
 
 async def check(key: str = KEY, sent: Any = None) -> tuple[int, Any]:
-    async with acting_as(A) as client:
+    async with the_page() as client:
         given = {"idempotency-key": key}
         answer = await client.post(
             "/api/run-preflight", json=sent or body(request()), headers=given
@@ -56,7 +56,7 @@ async def check(key: str = KEY, sent: Any = None) -> tuple[int, Any]:
 
 
 async def unfinished() -> tuple[int, Any]:
-    async with acting_as(None) as cloud:
+    async with our_worker() as cloud:
         answer = await cloud.get("/api/unfinished-runs")
     return answer.status_code, answer.json()
 
@@ -73,13 +73,11 @@ def did(world: World) -> tuple[int, ...]:
 # --- One key, one run ---------------------------------------------------------
 
 
-async def test_the_check_says_who_and_what_and_saves_nothing(
-    db: Conn, world: World, clerk: Clerk
-) -> None:
+async def test_the_check_says_who_and_what_and_saves_nothing(db: Conn, world: World) -> None:
     before = await written(db)
     said = {"owner": A_ID.hex, "digest": DIGEST, "existing": False}
     assert await check() == (200, said)
-    assert await check() == (200, said) and clerk.asked["sess_a"] == 2  # it asks each time
+    assert await check() == (200, said)
     assert await written(db) == before and world.untouched()
     assert (await begin())[0] == 202
     assert await check() == (200, said | {"existing": True})
@@ -101,7 +99,7 @@ async def test_a_retry_finds_the_run_and_pays_for_nothing(db: Conn, world: World
 
 
 async def test_the_same_key_many_times_at_once(db: Conn, world: World) -> None:
-    async with acting_as(A) as client:
+    async with the_page() as client:
         answers = await asyncio.gather(*(begin(client=client) for _ in range(6)))
     assert sorted(status for status, _ in answers) == [200] * 5 + [202]
     assert len({said["id"] for _, said in answers}) == 1
@@ -154,15 +152,19 @@ async def test_amounts_that_this_kind_of_tool_does_not_use_change_nothing() -> N
     assert one == two
 
 
-async def test_the_same_key_of_someone_else_is_another_start(db: Conn, world: World) -> None:
+async def test_the_same_key_of_another_owner_is_another_start(
+    db: Conn, db_url: str, world: World
+) -> None:
     theirs = request()
     theirs.project.id = "p-b"
     await save_project(db, theirs.project, B_ID)
     status, mine = await begin()
     assert status == 202
+    await finished(db, mine["id"])
+    only(db_url, B)
     sent = body(theirs)
     digest = digest_of(StartRequest.model_validate(sent))
-    async with acting_as(B) as client:
+    async with the_page() as client:
         given = {"idempotency-key": KEY}
         checked = await client.post("/api/run-preflight", json=sent, headers=given)
         assert checked.json() == {"owner": B_ID.hex, "digest": digest, "existing": False}
@@ -205,7 +207,7 @@ async def test_a_start_that_was_not_set_aside_for_exactly_this(
     before = await written(db)
     all = [("idempotency-key", KEY), ("content-type", "application/json")]
     all += [("x-stack-reservation", one) for one in (given if isinstance(given, list) else [given])]
-    async with acting_as(A) as client:
+    async with the_page() as client:
         if given is None:
             client.event_hooks["request"] = []  # which would add it
             all.pop()
@@ -237,7 +239,7 @@ async def test_a_start_without_one_good_key(keys: list[str], db: Conn, world: Wo
     before = await written(db)
     all = [("x-stack-reservation", NEW), ("content-type", "application/json")]
     all += [("idempotency-key", key) for key in keys]
-    async with acting_as(A) as client:
+    async with the_page() as client:
         client.event_hooks["request"] = []
         for url in ("/api/run-preflight", "/api/runs"):
             answer = await client.post(url, json=body(request()), headers=all)
@@ -265,7 +267,7 @@ async def test_a_start_that_was_lost_halfway(db: Conn, world: World) -> None:
     for how in (PRIOR, NEW):
         status, said = await begin(how)
         assert (status, said["id"], said["status"]) == (200, run.id, "failed")
-    assert "start a new run" in said["error"] and world.untouched()
+    assert "Start a new run" in said["error"] and world.untouched()
 
 
 async def test_reading_a_lost_run_ends_it_too(db: Conn, db_url: str, world: World) -> None:
@@ -273,16 +275,18 @@ async def test_reading_a_lost_run_ends_it_too(db: Conn, db_url: str, world: Worl
     run = await save_run(db, request())
     await db.commit()
     url = f"/api/runs/{run.id}"
-    async with acting_as(A) as mine, acting_as(B) as other:
+    async with the_page() as mine:
         await age(db, "30 s")
         assert (await mine.get(url)).json()["status"] == "running"
         await age(db, "61 s")
-        assert (await other.get(url)).status_code == 404
+        only(db_url, B)
+        assert (await mine.get(url)).status_code == 404
+        only(db_url, A)
         async with connect(db_url) as conn:  # as `start_run` does, until it is accepted or not
             await conn.execute("select from runs for update")
             assert (await mine.get(url)).json()["status"] == "running"
         said = (await mine.get(url)).json()
-        assert said["status"] == "failed" and "start a new run" in said["error"]
+        assert said["status"] == "failed" and "Start a new run" in said["error"]
     await db.rollback()
     ended = await db.execute("select from runs where status = 'failed' and finished_at is not null")
     assert ended.rowcount == 1 and world.untouched()
@@ -290,9 +294,9 @@ async def test_reading_a_lost_run_ends_it_too(db: Conn, db_url: str, world: Worl
 
 async def test_reading_an_accepted_run_does_not_go_on_with_it(db: Conn, world: World) -> None:
     run = await save_run(db, request())
-    await db.execute("update runs set session_id = %s, accepted_at = now()", [A.session])
+    await db.execute("update runs set session_id = 'started', accepted_at = now()")
     await age(db, "10 min")
-    async with acting_as(A) as client:
+    async with the_page() as client:
         assert (await client.get(f"/api/runs/{run.id}")).json()["status"] == "running"
     assert world.untouched() and not runs._tasks  # pyright: ignore[reportPrivateUsage]
     assert await unfinished() == (200, [run.id])  # only this does
@@ -307,21 +311,21 @@ async def test_there_is_no_empty_list_while_work_for_a_former_member_ends(
     run = await start(db, request(), db_url=db_url)
     await until(world.hanging.is_set)
     assert await unfinished() == (200, [run.id])
-    await db.execute("update members set disabled_at = now() where id = %s", [A_ID])
-    await db.commit()
+    only(db_url)
     assert await unfinished() == (503, WAITING)
     await workflow.stop_background_runs()
     assert await unfinished() == (200, [])
 
 
-async def test_a_member_who_was_removed_cannot_start_or_retry(db: Conn, world: World) -> None:
+async def test_an_owner_who_was_removed_cannot_start_or_retry(
+    db: Conn, db_url: str, world: World
+) -> None:
     status, run = await begin()
     assert status == 202
     await finished(db, run["id"])
-    await db.execute("update members set disabled_at = now() where id = %s", [A_ID])
-    await db.commit()
+    only(db_url)
     before = await written(db), did(world)
-    no = (403, {"detail": "You are not a member"})
+    no = (503, {"detail": "Stack Finder is closed for now. Try again later."})
     assert await check() == no and await begin(PRIOR) == no
     assert await begin(NEW, str(uuid4())) == no
     assert (await written(db), did(world)) == before

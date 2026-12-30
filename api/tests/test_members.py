@@ -13,14 +13,13 @@ import psycopg
 import pytest
 
 from stack_finder import auth, deletion, members
-from stack_finder.auth import Principal
 from stack_finder.db import Conn, migrate
 from stack_finder.deletion import Member
 from stack_finder.sample import sample_report
 from stack_finder.suppression import Ledger
 
 from .conftest import add_people
-from .people import A_ID, B_ID, C_ID, A, B, acting_as
+from .people import A_ID, B_ID, C_ID, A, B, only, the_page
 from .test_deletion import command as deletion_command
 from .test_deletion import delete_a, restored, rows, until_blocked
 
@@ -47,18 +46,19 @@ async def command(url: str, *args: str, said: object) -> tuple[int, dict[str, An
     return process.returncode, json.loads(out)
 
 
-async def owner_of(url: str, subject: str) -> object:
+async def the_owner(url: str) -> object:
     async with await psycopg.AsyncConnection.connect(url) as conn:
-        return await auth.owner(conn, Principal(A.issuer, subject, "sess_new"))
+        return await auth.owner(conn)
 
 
 # --- members add --------------------------------------------------------------
 
 
 async def test_add_makes_a_member_once(db_url: str) -> None:
+    only(db_url)
     code, said = await command(db_url, "add", said=NEW)
     assert code == 0 and said["new"] is True
-    assert str(await owner_of(db_url, "user_new")) == said["owner_id"]
+    assert str(await the_owner(db_url)) == said["owner_id"]
     before = rows(db_url)
     assert await command(db_url, "add", said=NEW) == (0, said | {"new": False})
     assert rows(db_url) == before
@@ -72,11 +72,11 @@ async def test_add_makes_a_member_once(db_url: str) -> None:
         "[]",
         {"subject": "user_new"},
         NEW | {"extra": "1"},
-        NEW | {"issuer": "http://clerk.test.invalid"},
+        NEW | {"issuer": "http://people.test.invalid"},
         NEW | {"issuer": f"{A.issuer}/"},
         NEW | {"issuer": f"{A.issuer}/path"},
         NEW | {"issuer": f"{A.issuer}?q=1"},
-        NEW | {"issuer": "https://someone@clerk.test.invalid"},
+        NEW | {"issuer": "https://someone@people.test.invalid"},
         NEW | {"issuer": "https://"},
         NEW | {"issuer": f"{A.issuer}\n"},
         NEW | {"subject": "user_"},
@@ -217,11 +217,12 @@ async def test_claim_old_counts_first_and_saves_only_when_told(
     ]
 
     monkeypatch.setenv("DATABASE_URL", old_url)
-    async with acting_as(A) as client:
+    async with the_page() as client:
         assert (await client.get("/api/reports/good")).status_code == 200
         for id in ("running", "nowhere", "disputed", "theirs", "detached"):
             assert (await client.get(f"/api/reports/{id}")).status_code == 404
-    async with acting_as(B) as client:
+    only(old_url, B)
+    async with the_page() as client:
         assert (await client.get("/api/reports/good")).status_code == 404
 
     # Again, it finds nothing more to give, and touches nothing that has an owner.
@@ -255,7 +256,7 @@ async def test_claim_old_counts_as_visible_only_what_the_api_can_read(
     assert said["hidden"]["runs"] == {"run_has_no_spend_limit": 1, "run_unreadable": 1}
     if apply:
         monkeypatch.setenv("DATABASE_URL", old_url)
-        async with acting_as(A) as client:
+        async with the_page() as client:
             assert (await client.get("/api/runs/good")).status_code == 200
             assert (await client.get("/api/runs/no-limit")).status_code == 404
 
@@ -279,6 +280,7 @@ async def test_of_two_claims_at_once_only_one_says_it_got_something(old_url: str
     one_old(old_url)
     await migrate(old_url)
     add_people(old_url)
+    only(old_url, A, B)  # as while one takes over from the other
     with psycopg.connect(old_url) as holder:
         holder.execute("select from projects where id = 'p1' for update")
         claims = [
@@ -369,14 +371,12 @@ async def test_a_backup_from_after_the_claim_is_replayed_with_what_has_no_owner(
 
 
 async def test_the_first_launch_is_not_held_up(old_url: str, ledger: Path) -> None:
-    """A new ledger, and nothing has an owner yet."""
+    """A new ledger with the owner, and nothing is theirs yet."""
     one_old(old_url)
     await migrate(old_url)
     ledger.unlink()
     assert (await deletion_command(old_url, "new"))[0] == 0
-    code, added = await command(old_url, "add", said=NEW)
-    assert code == 0
-    proof = PROOF | {"owner_id": added["owner_id"]}
+    proof = PROOF | {"owner_id": str(await the_owner(old_url))}
     for args in (("claim-old",), ("claim-old", "--apply")):
         code, said = await command(old_url, *args, said=proof)
         assert code == 0 and said["visible"] == {"projects": 1, "runs": 1, "reports": 1}

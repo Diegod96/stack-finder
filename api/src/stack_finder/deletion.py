@@ -43,10 +43,13 @@ from .suppression import (
 # run asks before the next one.
 RUNS_MAY_TAKE_S = 200
 # For any one lock. A request of theirs that began before has its connection for 15 at most. A paid
-# one that is being sent has their row during its last check, which may ask Clerk, and while each of
+# one that is being sent has their row during its last check, and while each of
 # its parts is written (permission.py). Mostly that is milliseconds, but nothing bounds the sum. So
 # this may be too short, and then they are not kept out yet.
 A_LOCK_MAY_TAKE_S = 30
+
+# Issuer and subject of the owner that `new` adds. Made up, as nobody signs in here.
+OWNER = ("https://owner.stack-finder.invalid", "user_owner")
 
 CHECKPOINTS = ("checkpoints", "checkpoint_writes", "checkpoint_blobs")  # of LangGraph, by run
 # In this order. Once the first has gone, no row in `reports` may still point at the run.
@@ -107,7 +110,7 @@ class Disputed(Exception):
 
 
 class Member(BaseModel):
-    """Who to delete, as all three were read elsewhere, such as from Clerk and from `members`."""
+    """Who to delete, as all three were read elsewhere, such as from `members`."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -125,7 +128,8 @@ type Said = dict[str, object]
 
 
 async def new(url: str) -> Said:
-    """An empty ledger, for a database that has no members yet. One with members may be a backup."""
+    """An empty ledger, and then the owner, for a database that has no members yet. One with members
+    may be a backup."""
     with _alone():
         path = ledger_path()
         if path.is_symlink() or path.exists():
@@ -134,9 +138,16 @@ async def new(url: str) -> Said:
             for table in ("members", "deletions"):
                 if (await conn.execute(f"select from {table} limit 1".encode())).rowcount:
                     raise Refused("This database has had members, so it needs the ledger it had")
+            may = await conn.execute(
+                "select from pg_class where oid = 'members'::regclass "
+                "and has_table_privilege(oid, 'insert')"
+            )
+            if not may.rowcount:
+                raise Refused("This role may not add the owner. It has no members (insert)")
             ledger = Ledger(databases=[await _identity(conn)])
-        _write(ledger)
-    return {"did": "made an empty ledger", "head": ledger.head()}
+            _write(ledger)
+            await conn.execute("insert into members (issuer, subject) values (%s, %s)", OWNER)
+    return {"did": "made an empty ledger and added the owner", "head": ledger.head()}
 
 
 async def delete(url: str, who: Member, so_far: Said | None = None) -> Said:
@@ -587,7 +598,7 @@ def add_commands(parser: argparse.ArgumentParser) -> None:
         command.set_defaults(run=run)
         return command
 
-    add("new", "make an empty ledger for a database without members")
+    add("new", "make an empty ledger and add the owner, for a database without members")
     add("delete", 'delete a member. Reads {"owner_id", "issuer", "subject", "code"} from its input')
     add("replay", "delete all of them again in a restored backup. Reads the last head from input")
     grants = add("grants", "print what the operator's own database role needs")
