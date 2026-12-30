@@ -22,7 +22,7 @@ from stack_finder.suppression import Ledger
 from .conftest import add_people
 from .people import A_ID, B_ID, C_ID, A, B, acting_as
 from .test_deletion import command as deletion_command
-from .test_deletion import delete_a, restored, rows
+from .test_deletion import delete_a, restored, rows, until_blocked
 
 NEW = {"issuer": A.issuer, "subject": "user_new"}
 PROOF = {"owner_id": str(A_ID), "proof": "MARKER-OF-PROOF 1", "approved_by": "MARKER-OF-PERSON"}
@@ -273,6 +273,27 @@ async def test_claim_old_saves_all_or_nothing(old_url: str) -> None:
     code, said = await command(old_url, "claim-old", "--apply", said=PROOF)
     assert code == 3 and said["not_finished"].startswith("RaiseException")
     assert rows(old_url) == before
+
+
+async def test_of_two_claims_at_once_only_one_says_it_got_something(old_url: str) -> None:
+    one_old(old_url)
+    await migrate(old_url)
+    add_people(old_url)
+    with psycopg.connect(old_url) as holder:
+        holder.execute("select from projects where id = 'p1' for update")
+        claims = [
+            asyncio.create_task(
+                command(old_url, "claim-old", "--apply", said=PROOF | {"owner_id": str(who)})
+            )
+            for who in (A_ID, B_ID)
+        ]
+        await until_blocked(old_url, 2)
+    answers = sorted(await asyncio.gather(*claims), key=lambda answer: answer[0])
+    assert [code for code, _ in answers] == [0, 1]
+    assert answers[1][1] == {
+        "refused": "This changed while it was being claimed. Do the dry run again"
+    }
+    assert len({*owners(old_url, "projects").values(), *owners(old_url, "runs").values()}) == 1
 
 
 @pytest.mark.parametrize(

@@ -213,10 +213,12 @@ async def _give(conn: Conn, claim: Claim, table: str, id: str, and_set: str) -> 
         "values (%s, %s, %s, %s, %s) on conflict (item, id) do nothing",
         [table, id, claim.owner_id, claim.proof, claim.approved_by],
     )
-    await conn.execute(
+    given = await conn.execute(
         f"update {table} set owner_id = %s{and_set} where id = %s and owner_id is null".encode(),
         [claim.owner_id, id],
     )
+    if given.rowcount != 1:  # someone else was faster
+        raise Refused("This changed while it was being claimed. Do the dry run again")
 
 
 def add_commands(parser: argparse.ArgumentParser) -> None:
