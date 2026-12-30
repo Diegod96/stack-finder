@@ -6,6 +6,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import type { Need, Product, Report, Run, Size, StartRequest } from "./api";
+import { currentRoute, opensInAddress, restoreAddress, route } from "./address.ts";
 import { createProject, decide, getCategories, getHints, getRun, isStarting, needEdits, startRun } from "./api.ts";
 import type { operations } from "./api-types";
 import { ABOUT } from "./categories/index.ts";
@@ -1324,6 +1325,43 @@ function go(flow: ReturnType<typeof createFlow>, to: "" | "demo" | "run", from =
   if (to === "run") void flow.resume("r1");
 }
 
+test("a run or the demo in the address opens at once, and neither starts research", async () => {
+  const runPage = following(() => run({ status: "done", report }));
+  const pushed: string[] = [];
+  restoreAddress(runPage.flow, { search: "?run=r1", pathname: "/", push: (url) => pushed.push(url) });
+  await runPage.time.until(MANY);
+  assert.equal(at(runPage.flow, "report").report, report);
+  assert.deepEqual([runPage.reads, runPage.starts.length, pushed], [[0], 0, []]);
+
+  let demos = 0;
+  const demoPage = world({ getReport: async () => (demos++, report) });
+  restoreAddress(demoPage.flow, { search: "?demo=1", pathname: "/", push: (url) => pushed.push(url) });
+  await settle();
+  assert.equal(at(demoPage.flow, "report").report, report);
+  assert.deepEqual([demos, demoPage.sent.length, pushed], [1, 0, []]);
+
+  restoreAddress(demoPage.flow, { search: "?demo=1", pathname: "/", push: (url) => pushed.push(url) });
+  await settle();
+  assert.deepEqual([demos, demoPage.sent.length, pushed], [1, 0, []]);
+  for (const [search, expected] of [["?run=r1", true], ["?demo=1", true], ["", false], ["?demo=2", false], ["?run=", false]] as const)
+    assert.equal(opensInAddress(search), expected, search);
+  assert.equal(currentRoute("?run=r1"), "?run=r1");
+  assert.equal(currentRoute("?demo=1"), "?demo=1");
+  assert.equal(route({ step: "start" }), "");
+});
+
+test("Back while a start is on its way keeps the setup and sends nothing else", async () => {
+  let starts = 0;
+  const { flow } = world({ startRun: async () => (starts++, new Promise<{ id: string }>(() => {})) });
+  await flow.readProject("words");
+  void flow.startRun();
+  await settle();
+  assert.equal(at(flow, "setup").starting, true);
+  const pushed: string[] = [];
+  restoreAddress(flow, { search: "?run=old", pathname: "/", push: (url) => pushed.push(url) });
+  assert.deepEqual([pushed, at(flow, "setup").starting, starts, flow.get().step], [["/"], true, 1, "setup"]);
+});
+
 test("what Back or Forward leads to is opened at once, and never starts research", async () => {
   for (const from of ["empty", "a report", "a run"])
     for (const to of ["demo", "run"] as const) {
@@ -1553,6 +1591,17 @@ test("only the Worker's own word means that there is no capacity", async (t) => 
   }
 });
 
+test("a busy service is not asked again by itself, even after a while", async (t) => {
+  const { sent, pass } = server(t, Response.json(
+    { detail: "The service has no time left. Try again later." },
+    { status: 503, headers: { "x-no-capacity": "1" } },
+  ));
+  await assert.rejects(getCategories(), { status: 503, capacity: true });
+  assert.deepEqual([sent.map((s) => s.url), isStarting()], [["/api/categories"], false]);
+  await pass(120_000);
+  assert.equal(sent.length, 1);
+});
+
 test("edits are numbered, a start keeps only its id, and a call that is given up is not sent", async (t) => {
   const seen: [string, Record<string, unknown>][] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
@@ -1656,6 +1705,29 @@ test("whoever leaves while the service starts sends nothing more", async (t) => 
   assert.equal(isStarting(), false);
   for (let n = 0; n < 5; n++) await pass();
   assert.deepEqual([sent.length, flow.get()], [1, { step: "start" }]);
+});
+
+test("leaving while the service starts and coming back sends one fresh call, and works when pressed", async (t) => {
+  const { sent, pass } = server(t, isBeingStarted(), isBeingStarted(), Response.json(report));
+  const { flow } = world({ getReport: apiModule.getReport });
+  void flow.openDemo();
+  await settle();
+  assert.equal(isStarting(), true);
+  flow.reset();
+  await settle();
+  assert.deepEqual([sent.length, isStarting(), flow.get()], [1, false, { step: "start" }]);
+  await pass(60_000);
+  assert.equal(sent.length, 1); // the old wait is gone
+
+  // Coming back by the address starts a fresh call; leaving again sends nothing of the old one.
+  restoreAddress(flow, { search: "?demo=1", pathname: "/", push: () => {} });
+  await settle();
+  assert.equal(isStarting(), true);
+  flow.reset();
+  await settle();
+  restoreAddress(flow, { search: "?demo=1", pathname: "/", push: () => {} });
+  await settle();
+  assert.deepEqual([at(flow, "report").report, sent.length, isStarting()], [report, 3, false]);
 });
 
 test("the wait for the service is said near what is waited for, and nothing is hidden", async () => {

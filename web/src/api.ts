@@ -69,6 +69,12 @@ export function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** A head start for a service that sleeps. Nothing waits for it, its answer is not used, and it does
+ *  not say that anything is starting. */
+export function warm(): void {
+  void fetch("/api/categories", { cache: "no-store" }).catch(() => {});
+}
+
 export async function getReport(id: string, signal?: AbortSignal): Promise<Report> {
   return get(`/api/reports/${encodeURIComponent(id)}`, signal);
 }

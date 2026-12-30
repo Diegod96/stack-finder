@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { currentRoute, opensInAddress, restoreAddress, route } from "@/address";
 import * as api from "@/api";
 import { ProgressView } from "@/components/progress";
 import { ReportView } from "@/components/report-view";
@@ -8,6 +9,7 @@ import { SetupView } from "@/components/setup";
 import { Icon, Top, useNarrow, useStarting } from "@/components/ui";
 import { ABOUT } from "@/categories";
 import { busy, createFlow, sizesFor, toSource, type Flow } from "@/flow";
+import { wakeWhenSeen } from "@/wake";
 
 const KINDS = { github: "GitHub link", site: "Live site", description: "Description" };
 const READING = {
@@ -15,19 +17,6 @@ const READING = {
   site: "Reading site metadata…",
   description: "Reading your description…",
 };
-
-function route(flow: Flow) {
-  const id = flow.step === "running" || flow.step === "report" ? flow.runId : undefined;
-  if (id) return `?run=${encodeURIComponent(id)}`;
-  if (flow.step === "report" || (flow.step === "reading" && flow.what === "demo")) return "?demo=1";
-  return "";
-}
-
-function currentRoute() {
-  const query = new URLSearchParams(location.search);
-  const run = query.get("run");
-  return run ? `?run=${encodeURIComponent(run)}` : query.get("demo") === "1" ? "?demo=1" : "";
-}
 
 /** For the browser's tab. A project is named only for the demo and for one that is public on GitHub. */
 function titleOf(open: Flow | null) {
@@ -49,19 +38,11 @@ export default function Home() {
   // Before the first paint, so that a run or the demo in the address opens without the start page.
   useLayoutEffect(() => {
     function restore() {
-      const current = control.get();
-      if (currentRoute() === route(current)) return;
-      if (current.step === "setup" && current.starting) {
-        history.pushState(null, "", location.pathname);
-        return;
-      }
-      const target = currentRoute();
-      if (current.step === "running" && busy(current)) control.leave(route(current));
-      else if (control.earlier() === target) control.leave("");
-      control.reset();
-      const id = new URLSearchParams(location.search).get("run");
-      if (id) void control.resume(id);
-      else if (target === "?demo=1") void control.openDemo();
+      restoreAddress(control, {
+        search: location.search,
+        pathname: location.pathname,
+        push: (url) => history.pushState(null, "", url),
+      });
     }
     restore();
     window.addEventListener("popstate", restore);
@@ -71,14 +52,21 @@ export default function Home() {
     };
   }, [control]);
 
+  // Wake a sleeping service as soon as a visible start page is looked at. Nothing waits for it.
+  useEffect(() => {
+    const wake = wakeWhenSeen(() => !document.hidden, () => opensInAddress(location.search), api.warm);
+    document.addEventListener("visibilitychange", wake);
+    return () => document.removeEventListener("visibilitychange", wake);
+  }, []);
+
   useEffect(() => {
     if (!flow || flow !== control.get() || (flow.step === "reading" && flow.what === "demo")) return;
-    if (flow.step === "start" && flow.error && currentRoute() === "?demo=1") {
+    if (flow.step === "start" && flow.error && currentRoute(location.search) === "?demo=1") {
       history.replaceState(null, "", location.pathname);
       return;
     }
     const next = route(flow);
-    if (currentRoute() !== next) history.pushState(null, "", next || location.pathname);
+    if (currentRoute(location.search) !== next) history.pushState(null, "", next || location.pathname);
   }, [flow, control]);
 
   const starting = flow?.step === "setup" && flow.starting;
@@ -100,7 +88,7 @@ export default function Home() {
   const hint = narrow ? "Link or description" : "GitHub link, live site or a short description";
 
   if (!flow) {
-    // The header as it is coming, with nothing in it. Nothing of anyone is in the page.
+    // The header as it is coming, with nothing in it. The page has not opened yet.
     return (
       <>
         <Top>
