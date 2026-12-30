@@ -86,11 +86,14 @@ async def turn() -> AsyncIterator[None]:
         release()
 
 
-async def check_owner() -> None:
-    """For an answer that is ready at once."""
+async def check_owner(owner_id: UUID | None = None) -> UUID:
+    """For an answer that is ready at once. With `owner_id`, it must still be that one."""
     async with turn(), connect(database_url()) as conn:
         await conn.set_autocommit(True)
-        await owner(conn)
+        found = await owner(conn)
+        if owner_id is not None and found != owner_id:
+            raise NoOwner
+        return found
 
 
 @asynccontextmanager

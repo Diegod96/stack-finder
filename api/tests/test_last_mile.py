@@ -1259,8 +1259,6 @@ async def test_a_refusal_about_what_is_theirs_is_also_only_for_the_owner(
     }[what]
     async with the_page() as client:
         answer = await client.request(how_sent, f"/api/{url}", json=sent)
-    if what == "import" and how == "someone else":
-        how = "nothing"  # it says what was wrong with what they sent, and nothing of A
     assert answer.status_code == (status if how == "nothing" else 503), answer.text
     assert await saved(db) == did
 

@@ -162,9 +162,12 @@ async def create_project(source: ProjectSource) -> Project:
     try:
         project = await projects.read_project(source)
     except projects.ProjectNotReadable as error:
-        await check_owner()  # reading can take long, and this says what was found
+        # reading can take long, and this says what was found
+        await check_owner(owner_id)
         raise HTTPException(422, str(error)) from error
-    async with as_owner(writes=True) as (conn, owner_id):
+    async with as_owner(writes=True) as (conn, same_owner):
+        if same_owner != owner_id:
+            raise NoOwner
         await conn.execute(
             "insert into projects (id, project, owner_id) values (%s, %s, %s)",
             [project.id, Jsonb(project.model_dump(mode="json")), owner_id],
@@ -313,7 +316,7 @@ async def _hints(request: DecideRequest, wanted: HintRequest, number: int) -> Hi
     async with hints.batch():
         hints.check_newest(request, number)
         if request.report_id in FIXED:
-            await check_owner()
+            owner_id = await check_owner()
             report = FIXED[request.report_id]()
         else:
             async with as_owner() as (conn, owner_id):
@@ -347,7 +350,7 @@ async def _hints(request: DecideRequest, wanted: HintRequest, number: int) -> Hi
                 found.append(Hint(kind=kind, about=about, flip=said.flip))
             else:
                 found.append(Hint(kind=kind, about=about, decision=said))
-    await check_owner()  # that took a while
+    await check_owner(owner_id)  # that took a while, and it must still be the same one
     return Hints(hints=found, next_page=more)
 
 

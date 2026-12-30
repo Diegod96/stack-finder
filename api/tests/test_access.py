@@ -16,7 +16,7 @@ import pytest
 from fastapi.routing import APIRoute
 from psycopg.types.json import Jsonb
 
-from stack_finder import auth, projects, stories, workflow
+from stack_finder import auth, hints, projects, stories, workflow
 from stack_finder.app import app
 from stack_finder.auth import internal
 from stack_finder.db import Conn
@@ -25,7 +25,7 @@ from stack_finder.shapes import METRICS, Project, ProjectSource
 from stack_finder.workflow import runs, steps
 
 from .conftest import save_project, start
-from .people import A_ID, B_ID, INTERNAL_TOKEN, ORIGIN, A, B, only, our_worker, the_page
+from .people import A_ID, INTERNAL_TOKEN, ORIGIN, A, B, only, our_worker, the_page
 from .workflow.conftest import World, body, finished, request, two_days_ago, world
 from .workflow.test_run import everything
 
@@ -558,12 +558,39 @@ async def test_access_that_ends_during_a_long_read(
         only(db_url, *OTHERS[then])
         go_on.set()
         answers = [await task for task in asking]
-    # What was imported is not A's any more, and not lost either when B is the owner by then.
-    imported = 200 if then == "someone else" else 503
-    assert [a.status_code for a in answers] == [503, 503, imported]
+    # What was imported is not A's any more, and the next owner does not get it either.
+    assert [a.status_code for a in answers] == [503, 503, 503]
     assert not any("beta" in a.text for a in answers)
     saved = await db.execute("select owner_id from projects where id = 'new'")
-    assert await saved.fetchall() == ([(B_ID,)] if then == "someone else" else [])
+    assert await saved.fetchall() == []
+
+
+async def test_hints_for_a_private_report_are_not_given_to_another_owner(
+    db: Conn,
+    db_url: str,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = await finished(db, (await start(db, request(), db_url=db_url)).id)
+    reached, go_on = asyncio.Event(), asyncio.Event()
+    real = hints.let_others_first
+
+    async def slow() -> None:
+        reached.set()
+        await go_on.wait()
+        await real()
+
+    monkeypatch.setattr(hints, "let_others_first", slow)
+    sent = {"report_id": run.id, "size": SIZE} | HINTS
+    async with the_page() as client:
+        asking = asyncio.create_task(client.post("/api/decide", json=sent))
+        await reached.wait()
+        only(db_url, B)
+        go_on.set()
+        answer = await asking
+    assert answer.status_code == 503
+    assert list(answer.json()) == ["detail"] and "hints" not in answer.text
+    assert "beta" not in answer.text
 
 
 # --- How much one person may ask ----------------------------------------------

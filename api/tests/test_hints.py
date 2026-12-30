@@ -379,11 +379,12 @@ async def test_an_answer_that_a_newer_edit_passed_is_not_what_its_hints_go_by(
 
     real, held, go = api.check_owner, asyncio.Event(), asyncio.Event()
 
-    async def check_owner() -> None:
-        await real()
+    async def check_owner(*args: Any, **more: Any) -> Any:
+        found = await real(*args, **more)
         if not held.is_set():
             held.set()
             await go.wait()
+        return found
 
     monkeypatch.setattr(api, "check_owner", check_owner)
     async with the_page() as client:
@@ -619,7 +620,7 @@ async def test_the_121st_request_also_when_some_were_batches(
         assert not quick
 
 
-@pytest.mark.parametrize("active", [(), (A, B)], ids=["nobody", "two"])
+@pytest.mark.parametrize("active", [(), (A, B), (B,)], ids=["nobody", "two", "someone else"])
 async def test_nothing_is_said_when_the_owner_changes_during_a_batch(
     active: tuple[Person, ...], db_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
