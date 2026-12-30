@@ -6,6 +6,7 @@ import { createServer, type IncomingHttpHeaders, type ServerResponse } from "nod
 import { connect, type AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { after, beforeEach, test } from "node:test";
+import "next/dist/server/node-environment-baseline.js"; // first: the rest of Next needs what it sets
 import { getCloneableBody } from "next/dist/server/body-streams.js";
 import { unstable_doesMiddlewareMatch as matches } from "next/experimental/testing/server.js";
 import * as route from "./app/api/[...path]/route.ts";
