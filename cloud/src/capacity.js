@@ -13,7 +13,7 @@ const DAY = 24 * 60 * MINUTE;
 
 const RUNS_PER_DAY = 20; // for everyone together, and in the same counter as worker.js
 const RUNS_PER_MEMBER = 2; // a day
-const MOST_AHEAD = 63 * MINUTE; // what one call may reserve: a run of an hour, with its start and end
+const MOST_AHEAD = 63 * MINUTE; // what one call may reserve
 const STOP_BEFORE = MINUTE; // stopping takes time too, and that time must already be paid for
 // A clock may run back this much, and then we use the latest time we stored. That one is at most as
 // much behind the latest time we saw, so together a clock never gets back a whole minute.

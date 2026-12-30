@@ -14,8 +14,8 @@ const CALL_MAY_TAKE_MS = 10_000;
 
 // How long each may be awake from now, with starting, idling and stopping. The reader ends first.
 const FOR_PRICES = { api: 16 * MINUTE, reader: 15 * MINUTE };
-const FOR_A_RUN = { api: 63 * MINUTE, reader: 62 * MINUTE }; // the API ends any run after an hour
-const FOR_A_WHILE = { api: 8 * MINUTE, reader: 7 * MINUTE }; // anything else, and again while it goes on
+// A start of a run, and anything else, and again while it goes on. The API ends any run after an hour.
+const FOR_A_WHILE = { api: 8 * MINUTE, reader: 7 * MINUTE };
 const KEEP = 0; // in place of a time: no more than it has, only ask if it may still go on
 // How little must be left before more is asked for. ALL: always, and take nothing less.
 const [ALL, SOON] = [Infinity, 4 * MINUTE];
@@ -604,7 +604,8 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       });
     }
 
-    // Its time was set aside with its slot. A start that was made before gets no more.
+    // Its first minutes were set aside with its slot, and more are asked for as it goes on. A start that
+    // was made before gets none.
     async startRun(path, init) {
       const reservation = await this.claim(init);
       this.mustBeWarm();
@@ -633,7 +634,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       }
     }
 
-    // Asks the API whose start this is, and takes one of the day's runs with all the time it can need.
+    // Asks the API whose start this is, and takes one of the day's runs with the time to begin it.
     // What this returns is how the API knows: `new` may begin a run, `prior` can only find one.
     async claim({ headers, body }) {
       const response = await onlyJson(
@@ -656,7 +657,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       if (!isRight) throw new Refusal(502, "The service failed. Try again.");
 
       const start = { owner, key: headers["idempotency-key"], digest };
-      const isNew = !existing && !(await this.cover("other", FOR_A_RUN, ALL, start)).replayed;
+      const isNew = !existing && !(await this.cover("other", FOR_A_WHILE, ALL, start)).replayed;
       if (isNew) return `new:${owner}:${digest}`;
       try {
         // An old start gives no time of its own.

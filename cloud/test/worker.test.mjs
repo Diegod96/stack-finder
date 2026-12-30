@@ -1473,6 +1473,25 @@ const spent = (world) => {
 const bigger = (change) => () => approvals({ revision: 2, ...change });
 const NOTHING_LEFT = { used: { gib: 0, vcpu: 1800, gb: 0, cost: 0 }, meteredAt: START };
 const events = (place) => place.events.filter((event) => !event.startsWith("stay"));
+// Much more time for both than any one start sets aside, as a run that goes on for long gets.
+const muchMore = async (world) =>
+  (await world.api.object()).cover("other", { api: 63 * MINUTE, reader: 62 * MINUTE }, Infinity);
+/** A run that the API has not finished, which reads a page each minute, until `until`. */
+async function goOn(world, until, meanwhile = () => {}) {
+  world.unfinished = [RUN];
+  for (let page = Date.now(); Date.now() < until; ) {
+    await meanwhile();
+    if (Date.now() >= page) {
+      assert.equal((await world.gateway(scrape())).status, 200);
+      page += MINUTE;
+    }
+    mock.timers.setTime(Math.min(world.api.alarmAt, page, until));
+    for (const place of [world.reader, world.api]) {
+      if (place.alarmAt !== null && place.alarmAt <= Date.now()) await place.ring();
+    }
+  }
+  world.unfinished = [];
+}
 /** Lets everything that is planned happen, with the containers asleep once no run is left. */
 async function rest(world) {
   while (lookAt(world) !== null) await nextLook(world);
@@ -1522,6 +1541,77 @@ test("without a list of approvals, as in index.js, an open gate still starts not
   assert.deepEqual([world.api.events, world.api.sent, world.api.alarmAt], [[], [], null]);
   const lines = said.mock.calls.map((c) => c.arguments[0]);
   assert.deepEqual(lines, ["no time for other work: no_approval", "no time for price work: no_approval"]);
+});
+
+// --- A run is paid for as it goes on: 8 and 7 minutes to begin, and more while it is not over
+
+// The processor minutes that are left to other work, when the price job's share is kept for it.
+const roomFor = (minutes) => {
+  const { api, reader } = approvals()[0].price;
+  return bigger({ limits: { gib: 3600, vcpu: api + reader + minutes, gb: 12_000, cost: 30_000_000 } });
+};
+
+test("a run that takes as long as runs do is charged exactly 8 and 7 minutes on a warm API", async () => {
+  const world = await warm();
+  assert.deepEqual(spent(world), [8, 0]);
+  assert.equal((await begin(world, KEY)).status, 202);
+  assert.deepEqual(spent(world), [8, 7]);
+  await goOn(world, START + 44_000); // the longest of 82 real ones
+  await rest(world);
+  assert.deepEqual(spent(world), [8, 7]);
+
+  // And it is not begun without all of them.
+  const short = await warm();
+  short.periods = roomFor(14);
+  await noCapacity(await begin(short, KEY));
+  assert.deepEqual([spent(short), slots(short), runs(short).length], [[8, 0], 0, 0]);
+});
+
+test("a run that goes on for an hour asks again and again, also on a new object", async (t) => {
+  const charged = [];
+  for (const lost of [[], [10, 33]]) {
+    at(0);
+    const world = await warm();
+    assert.equal((await begin(world, KEY)).status, 202);
+    await goOn(world, START + 60 * MINUTE, () => {
+      if (Date.now() >= START + lost[0] * MINUTE) (lost.shift(), world.api.lose());
+    });
+    assert.deepEqual([events(world.api), world.reader.starts.length, destroys(world.reader)], [["start"], 1, 0]);
+    assert.equal(world.api.data.get("looking").failures, 0);
+    assert.ok(lease(world).epoch > 8);
+    await rest(world);
+    charged.push(spent(world));
+  }
+  t.diagnostic(`charged for a run of an hour, API and reader minutes: ${charged[0]}`);
+  assert.deepEqual(charged, [[66.5, 63], [66.5, 63]]);
+});
+
+test("the month's cap is reached to the minute, one more is refused, and a run that is cut off is still owed", async () => {
+  const world = await warm();
+  world.periods = roomFor(15);
+  assert.equal((await begin(world, KEY)).status, 202); // the last 15 minutes of the month
+  const api = await world.api.object();
+  for (const name of ["api", "reader"]) {
+    const left = lease(world, name).until - Date.now();
+    await api.cover("other", { [name]: left }, Infinity);
+    await assert.rejects(api.cover("other", { [name]: left + MINUTE }, Infinity));
+  }
+  assert.deepEqual(spent(world), [8, 7]);
+
+  world.unfinished = [RUN];
+  while (world.api.container.running) {
+    assert.ok(Date.now() < START + 7 * MINUTE);
+    await nextLook(world);
+  }
+  assert.equal(Date.now(), START + 7 * MINUTE); // all that was paid for was used
+  assert.deepEqual([events(world.api), spent(world)], [["start", "destroy"], [8, 7]]);
+  assert.ok(world.api.data.get("looking").owed);
+
+  world.periods = bigger({ revision: 3 });
+  const asked = atWork(world.api).length;
+  await nextLook(world); // and with new room it goes on
+  assert.deepEqual([world.api.starts.length, atWork(world.api).slice(asked)], [2, ["/api/unfinished-runs"]]);
+  assert.ok(world.api.data.get("looking").owed);
 });
 
 test("the price job has 16 and 15 minutes, both set aside before it starts, and each ends on time", async () => {
@@ -1622,24 +1712,29 @@ for (const days of [30, 31]) {
       if (day % 7 === 0 && day < 28) {
         mock.timers.setTime(first + day * DAY + 16 * 60 * MINUTE);
         assert.equal((await run()).status, 202);
+        await goOn(world, Date.now() + 60 * MINUTE);
         await rest(world);
       }
     }
     const [api, reader] = spent(world);
-    assert.deepEqual([api, reader], days === 30 ? [972, 698] : [996, 713]);
-    assert.deepEqual([api + 3 * reader, api + reader, 4 * api + 8 * reader], days === 30 ? [3066, 1670, 9472] : [3135, 1709, 9688]);
+    assert.deepEqual([api, reader], days === 30 ? [986, 702] : [1010, 717]);
+    assert.deepEqual([api + 3 * reader, api + reader, 4 * api + 8 * reader], days === 30 ? [3092, 1688, 9560] : [3161, 1727, 9776]);
 
-    // One more would need 1,834 minutes of processor time or, in the short month, 1,795.
+    // A fifth such run begins, and is cut off when the month's 1,800 minutes of processor time are used.
     if (days === 30) return;
     mock.timers.setTime(first + (days - 1) * DAY + 18 * 60 * MINUTE);
-    const before = [slots(world), runs(world).length, world.reader.starts.length];
-    await noCapacity(await run());
-    assert.deepEqual([slots(world), runs(world).length, world.reader.starts.length], before);
-    assert.equal(lease(world, "reader").open, false);
+    assert.equal((await run()).status, 202);
+    world.unfinished = [RUN];
+    const began = Date.now();
+    while (world.api.container.running) {
+      await world.gateway(scrape());
+      await nextLook(world);
+    }
+    assert.ok(Date.now() - began < 40 * MINUTE);
+    const [ofApi, ofReader] = spent(world);
+    assert.ok(ofApi + ofReader <= 1800 && ofApi + ofReader > 1784, `${ofApi} + ${ofReader}`);
     assert.ok(said.mock.calls.some((c) => c.arguments[0] === "no time for other work: over_limit vcpu"));
-    await rest(world);
-    const [last] = spent(world);
-    assert.equal(last, 1004, "only the view that woke it");
+    assert.ok(world.api.data.get("looking").owed, "the run is not forgotten");
   });
 }
 
@@ -1714,6 +1809,7 @@ test("time that both uses share must be allowed for each when it is used, also o
     // The other way round: a run goes on, and the job's own share is taken away.
     world.periods = bigger({ revision: 3 });
     assert.equal((await begin(world, KEY)).status, 202);
+    await muchMore(world);
     world.periods = bigger({ revision: 4, price: { api: 0, reader: 0 } });
     before = [structuredClone(world.api.data.get("capacity").leases), spent(world), world.reader.sent.length];
     assert.equal((await world.gateway(price(job.address))).status, 503);
@@ -1809,7 +1905,7 @@ test("an old alarm, an old stop and a second wake do not touch time that was ren
   const world = await quiet();
   assert.equal((await world.gateway(scrape())).status, 200);
   const old = lease(world, "reader").epoch;
-  await world.fetch(post("/api/runs")); // which sets more aside
+  await muchMore(world);
   world.reader.alarmAt = null;
   assert.equal(await world.env.READER.getByName("one").halt(old - 1), false);
   assert.equal((await world.gateway(scrape())).status, 200);
@@ -2147,8 +2243,8 @@ test("a page of a price job is refused once that job is over, also while a later
   assert.deepEqual([copy(world), world.reader.events, world.reader.sent], [before, [], []]);
   assert.equal((await world.gateway(price(second.address))).status, 200);
 
-  // A run gives both containers more time, but not the job or its pages.
-  assert.equal((await begin(world, KEY)).status, 202);
+  // A run that goes on gives both containers more time, but not the job or its pages.
+  await muchMore(world);
   at(13.9);
   const limits = mock.method(AbortSignal, "timeout");
   assert.equal((await world.gateway(price(second.address))).status, 200);
@@ -2178,7 +2274,7 @@ test("a page whose body comes after a refusal is refused, and after more time it
   answer = world.gateway(page);
   await settled();
   const { epoch } = world.reader.data.get("lease");
-  assert.equal((await begin(world, KEY)).status, 202); // the reader never stopped, and has more time now
+  await muchMore(world); // the reader never stopped, and has more time now
   send();
   assert.equal((await answer).status, 200);
   assert.equal(world.reader.data.get("lease").epoch, epoch + 1);
@@ -2206,7 +2302,7 @@ test("a yes that arrives after the reader was stopped, or after a newer one, is 
 
   calls = 0;
   meanwhile = async () => {
-    await begin(world, KEY);
+    await muchMore(world);
     assert.equal((await world.gateway(scrape())).status, 200);
   };
   assert.equal((await world.gateway(scrape())).status, 200);
@@ -2217,7 +2313,7 @@ test("a yes that arrives after the reader was stopped, or after a newer one, is 
   at(5);
   calls = -2;
   meanwhile = async () => {
-    await begin(world, crypto.randomUUID());
+    await muchMore(world);
     assert.equal((await world.gateway(scrape())).status, 200);
   };
   const { epoch } = world.reader.data.get("lease");
@@ -2319,6 +2415,7 @@ test("when one use loses its right during a start that two share, the other goes
 test("one that must stop early and cannot closes everything, and is tried again every 30 seconds", async () => {
   const world = await quiet();
   assert.equal((await begin(world, KEY)).status, 202);
+  await muchMore(world);
   world.unfinished = [RUN];
   world.destroyFails = "API";
   world.periods = bigger(NOTHING_LEFT);
@@ -2510,9 +2607,9 @@ test("when the reader's time is over and it can tell nobody that it did not stop
     at(0);
     const world = await quiet();
     assert.equal((await world.gateway(scrape())).status, 200);
-    // A run gives both more time, but the reader hears of that only when it asks for a page itself. The
+    // Both get more time, but the reader hears of that only when it asks for a page itself. The
     // gateway asked too, and then its page was lost.
-    assert.equal((await begin(world, KEY)).status, 202);
+    await muchMore(world);
     assert.ok((await world.env.API.getByName("one").lend("other")).stopBy);
     const { alarmAt } = world.reader;
     assert.ok(lease(world, "reader").until > alarmAt + 50 * MINUTE);
@@ -2708,6 +2805,7 @@ test("a price job that may not go on is stopped at the next alarm, also when a r
     const world = offline();
     const job = await pricesRun(world);
     if (shared) assert.equal((await begin(world, KEY)).status, 202);
+    if (shared) await muchMore(world); // it goes on for longer than the job
     if (shared) world.unfinished = [RUN];
     assert.equal(lease(world).use, shared ? "other" : "price");
     assert.equal(world.api.alarmAt, START + 30_000);
@@ -2820,7 +2918,7 @@ test("the price command does not begin once its time is over, and gets what is l
   for (const [left, begins] of [[1, 1], [0, 0], [-1, 0]]) {
     at(0);
     const world = await quiet();
-    assert.equal((await begin(world, KEY)).status, 202); // so the containers have more time than the job
+    await muchMore(world); // so the containers have more time than the job
     const end = Date.now() + 14 * MINUTE;
     const { transactionSync } = world.api.storage;
     // The last answer about the time comes late.
@@ -2843,7 +2941,7 @@ test("the price command does not begin once its time is over, and gets what is l
 
 test("what a page of a price job needs first ends with that job too, and does not cost others the reader", async (t) => {
   const world = await quiet();
-  assert.equal((await begin(world, KEY)).status, 202);
+  await muchMore(world);
   const job = await pricesRun(world);
   const end = Date.now() + 14 * MINUTE;
   mock.timers.setTime(end - 1000);
