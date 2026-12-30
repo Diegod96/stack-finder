@@ -381,6 +381,16 @@ async def test_what_does_not_fit_any_more_right_before_sending_is_not_sent(
     assert left.rowcount == 0  # it costs nothing
 
 
+async def test_the_daily_job_says_that_the_budget_is_switched_off_on_purpose(
+    db: Conn, ai: Claude, web: Web
+) -> None:
+    await db.execute("update month_limits set limit_usd = 0")
+    await db.commit()
+    said = "\n".join(await job.run(db))
+    assert "This month's AI budget is not available: it is switched off on purpose" in said
+    assert job.NOT_CHECKED not in said and ai.asked == []
+
+
 async def is_free(conn: Conn) -> bool:
     """Whether another check of this tool could start now."""
     name = "hashtextextended('checking:acme-db', 0)"

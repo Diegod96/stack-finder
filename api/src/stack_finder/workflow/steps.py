@@ -39,8 +39,17 @@ FRESH_FOR = timedelta(hours=24)
 # These also tell a restart not to go on. `ai` makes no new call for a run that has said one.
 STOPPED = "Stopped: the spending limit was reached"
 ENDED = "Stopped: the sign-in that started this run has ended"
+# A month's limit of 0 is set on purpose, such as after a backup was restored.
+SWITCHED_OFF = "Stopped: this month's AI budget is switched off on purpose"
 
 log = logging.getLogger(__name__)
+
+
+async def _is_switched_off(conn: Conn) -> bool:
+    found = await conn.execute(
+        "select 1 from month_limits where bucket = 'research' and limit_usd = 0"
+    )
+    return await found.fetchone() is not None
 
 
 class CannotRun(Exception):
@@ -96,7 +105,7 @@ class Steps:
         """No more paid calls. What other tools have already paid for is still finished."""
         self._stopped = True
         if not isinstance(error, NotAllowed):
-            await self._say(conn, step, STOPPED)
+            await self._say(conn, step, SWITCHED_OFF if await _is_switched_off(conn) else STOPPED)
             return {"stopped": True}
         try:
             async with asyncio.timeout(SHORT_S):
@@ -333,6 +342,8 @@ class Steps:
             except (ai.AIError, SpendLimitReached) as error:
                 log.warning("run %s: no explanation: %s", self.run_id, broke(error))
                 why = "the spending limit was reached"
+                if await _is_switched_off(conn):
+                    why = "this month's AI budget is switched off on purpose"
                 if isinstance(error, ai.AIError):
                     why = "the AI could not be used"
                 await self._say(

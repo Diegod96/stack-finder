@@ -235,6 +235,11 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
             error, ai.MayBePaid | ai.TakenOver
         ):
             why = "An earlier AI call may have been charged, and it was not sent again"
+        off = await conn.execute(
+            "select 1 from month_limits where bucket = 'prices' and limit_usd = 0"
+        )
+        if isinstance(error, SpendLimitReached) and await off.fetchone():
+            why = "This month's AI budget is not available: it is switched off on purpose"
         said.append(f"{id}: the AI could not read a changed page, kept the last facts. {why}")
         answers, read_in_full = {}, False
     if await _read_since(conn, id, good):

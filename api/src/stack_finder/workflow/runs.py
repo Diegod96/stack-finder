@@ -24,7 +24,7 @@ from ..permission import NotAllowed, check_allowed, only_while
 from ..shapes import Report, Run, RunEvent, RunRequest
 from ..sizes import sizes_for
 from ..suppression import IS_MEMBER, check_open, person_of, share_sending_lock, when_open
-from .steps import ENDED, STOPPED, CannotRun, State, Steps, products_of
+from .steps import ENDED, STOPPED, SWITCHED_OFF, CannotRun, State, Steps, products_of
 
 DEFAULT_RUN_LIMIT_USD = Decimal("0.50")
 TOOLS_AT_ONCE = 4
@@ -37,6 +37,10 @@ ASK_AGAIN_S = 5  # when Clerk cannot say whether the sign-in is still good
 # Runs with no owner, or whose owner is no longer a member, are left alone: no work, no spending.
 _OWNED = f"runs r join members m on m.id = r.owner_id and {IS_MEMBER}"
 
+_SWITCHED_OFF_WHY = (
+    "This month's AI budget is not available. It is switched off on purpose, so no new research "
+    "can be done for now. Nothing is broken."
+)
 _ENDED_WHY = f"{ENDED}. Sign in and start a new run."
 # The page knows this run by these words.
 _MAY_HAVE_PAID = "Research stopped. A charge may have occurred. No retry was sent."
@@ -575,12 +579,14 @@ async def _finish_stopped(conn: Conn, run_id: str) -> bool:
         return True
     rows = await conn.execute(
         "select event->>'message' from run_events "
-        "where run_id = %s and event->>'message' in (%s, %s)",
-        [run_id, STOPPED, ENDED],
+        "where run_id = %s and event->>'message' in (%s, %s, %s)",
+        [run_id, STOPPED, ENDED, SWITCHED_OFF],
     )
     why = {message for (message,) in await rows.fetchall()}
     if ENDED in why:
         await _finish(conn, run_id, "failed", _ENDED_WHY)
+    elif SWITCHED_OFF in why:  # not `stopped_at_limit`, which tells them to compare fewer tools
+        await _finish(conn, run_id, "failed", _SWITCHED_OFF_WHY)
     elif why:
         await _finish(conn, run_id, "stopped_at_limit")
     return bool(why)

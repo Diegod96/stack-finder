@@ -308,3 +308,32 @@ async def test_a_replaced_container_goes_on(
     # The same request both times, also once it is remembered. The real `ask` answers it from
     # the saved reply and sends nothing (test_paid_crash.py). This stand-in has none.
     assert len(beta.models) == 2
+
+
+async def test_a_member_is_told_that_the_budget_is_switched_off_on_purpose(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ai, "find_facts", facts.find_facts)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up")
+    await db.execute("update month_limits set limit_usd = 0")
+    await db.commit()
+    run = await finished(db, (await start(db, request(), db_url=db_url)).id)
+    assert run.status == "failed" and run.cost_usd == 0 and run.report is None
+    assert run.error and "switched off on purpose" in run.error and "Nothing is broken" in run.error
+    said = [event.message for event in run.events]
+    assert "Stopped: this month's AI budget is switched off on purpose" in said
+    assert not any("spending limit" in message for message in said)
+
+
+async def test_a_missing_explanation_says_that_the_budget_is_switched_off(
+    db: Conn, db_url: str, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def explain(conn: Conn, *args: Any) -> Any:
+        await conn.execute("update month_limits set limit_usd = 0")  # since the facts were read
+        await conn.commit()
+        raise limit_error()
+
+    monkeypatch.setattr(ai, "explain", explain)
+    run = await finished(db, (await start(db, request(), db_url=db_url)).id)
+    assert run.status == "done"
+    assert "switched off on purpose" in run.events[-1].message
