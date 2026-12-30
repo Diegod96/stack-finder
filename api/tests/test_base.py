@@ -12,6 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
+from stack_finder import db as db_module
 from stack_finder import demo, workflow
 from stack_finder.db import Conn, migrate
 from stack_finder.prices import store, vendors
@@ -256,6 +257,23 @@ async def test_the_database_refuses_what_has_no_owner_or_another_one(
         write = write.replace(name, value)
     with pytest.raises(psycopg.Error, match=why):
         await db.execute(write.encode())
+
+
+async def test_a_migration_gives_up_on_what_is_in_use_and_holds_nothing(
+    old_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(db_module, "LOCK_MAY_TAKE_S", 1, raising=False)
+    async with await psycopg.AsyncConnection.connect(old_url) as busy:
+        await busy.execute("select from ai_calls")  # and its transaction stays open
+        with pytest.raises(TimeoutError, match="Something else uses the database"):
+            async with asyncio.timeout(20):
+                await migrate(old_url)
+        with psycopg.connect(old_url) as conn:
+            assert conn.execute("select to_regclass('members')").fetchone() == (None,)
+            assert conn.execute("select max(name) from migrations").fetchone() == (
+                "0004_not_stated.sql",
+            )
+    assert (await migrate(old_url))[0] == "0005_ownership.sql"
 
 
 async def test_old_rows_are_kept_as_they_were_and_need_proof_to_get_an_owner(old_url: str) -> None:

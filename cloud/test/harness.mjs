@@ -254,7 +254,8 @@ export function offline({ env = {}, open = true, apiUrl } = {}) {
   // again after `api.lose()` or when its container stopped.
   world.prepare = async () => (await world.api.object()).wake("other", { api: 8 * MINUTE }, 4 * MINUTE);
   world.fetch = (request) => made.handlers.fetch(request, world.env);
-  world.scheduled = () => made.handlers.scheduled({}, world.env);
+  // `scheduledTime` is what Cloudflare gives with its trigger.
+  world.scheduled = (scheduledTime = Date.now()) => made.handlers.scheduled({ scheduledTime }, world.env);
   world.gateway = (request) => new made.ReaderGateway({}, world.env).fetch(request);
   return world;
 }

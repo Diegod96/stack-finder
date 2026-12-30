@@ -11,11 +11,23 @@ import pytest
 from conftest import Claude, message
 
 from stack_finder import deletion
-from stack_finder.ai import AIError, MayBePaid, TakenOver, end_run_calls, set_limit, spending
+from stack_finder.ai import (
+    AIError,
+    MayBePaid,
+    TakenOver,
+    claude,
+    end_run_calls,
+    find_facts,
+    set_limit,
+    spending,
+)
 from stack_finder.ai.claude import CHEAP, ask
-from stack_finder.db import Conn
+from stack_finder.db import Conn, connect
 from stack_finder.prices import job, store, vendors
 from stack_finder.shapes import SpendLimitReached
+from stack_finder.workflow.events import add_event
+from stack_finder.workflow.steps import STOPPED
+from tests.ai.test_facts import PRODUCT, asks, page
 from tests.conftest import save_project, save_run
 from tests.prices.conftest import DOCS, PRICES, PRICING, VENDORS, Web
 from tests.workflow.conftest import request
@@ -293,6 +305,90 @@ async def web(db: Conn, ai: Claude, monkeypatch: pytest.MonkeyPatch) -> Web:
     answer = {"id": "q0", "page": 1, "quote": NOW, "value": "22", "currency": "USD"}
     ai.replies = [message({"answers": [answer], "not_stated": []})]
     return web
+
+
+async def test_a_page_that_fails_leaves_the_paid_answer_for_the_next_check(
+    db: Conn, ai: Claude, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def crash(*args: object) -> None:
+        raise RuntimeError("lost before the price was saved")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(job, "_save_check", crash)
+        await job.run(db)
+    web.tomorrow()
+    web.failing[PRICES] = "timed_out"
+    await job.run(db)
+    assert [state for state, _, _ in await rows(db)] == ["answered"]
+    web.failing.clear()
+    web.tomorrow()
+    said = await job.run(db)
+    assert len(ai.asked) == 1 and any("published" in line for line in said), said
+    assert await rows(db) == [("closed", False, None)]
+
+
+async def test_no_stronger_model_is_asked_after_the_run_said_that_it_stops(
+    db: Conn, db_url: str, ai: Claude, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scope = await a_run(db)
+    await set_limit(db, scope, Decimal(1))
+    await db.commit()
+    ai.replies = [message({"answers": [], "not_stated": []})]  # so the stronger model is next
+    answer = ai.handle
+
+    async def while_another_tool_stops(request: httpx2.Request) -> httpx2.Response:
+        async with connect(db_url) as other:
+            await add_event(other, scope, "other_tools", STOPPED)
+        return await answer(request)
+
+    monkeypatch.setattr(ai, "handle", while_another_tool_stops)
+    with pytest.raises(SpendLimitReached, match="has stopped"):
+        await find_facts(db, scope, PRODUCT, [page()], asks())
+    assert ai.models == [CHEAP]
+
+
+@pytest.mark.parametrize(
+    "meanwhile",
+    [
+        # Midnight at the end of a month, seen from the call.
+        "update ai_calls set created_at = date_trunc('month', now(), 'UTC') - interval '1 second'",
+        "update month_limits set limit_usd = 0",
+        # What another took of the month after this one was set aside.
+        "insert into ai_calls (scope, purpose, model, estimate_usd) "
+        "select scope, 'p', 'm', 4 from ai_calls",
+    ],
+)
+async def test_what_does_not_fit_any_more_right_before_sending_is_not_sent(
+    db: Conn, db_url: str, ai: Claude, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+) -> None:
+    scope = await a_run(db)
+    real = claude.reserve
+
+    async def reserve_then(*args: Any, **kwargs: Any) -> Any:
+        call_id = await real(*args, **kwargs)
+        async with connect(db_url) as other:
+            await other.execute(meanwhile.encode())
+        return call_id
+
+    monkeypatch.setattr(claude, "reserve", reserve_then)
+    ai.replies = [message({})]
+    with pytest.raises(SpendLimitReached, match="does not fit"):
+        await call(db, scope)
+    assert ai.asked == []
+    left = await db.execute(
+        "select from ai_calls where scope = %s and purpose = 'explain'", [scope]
+    )
+    assert left.rowcount == 0  # it costs nothing
+
+
+async def test_the_daily_job_says_that_the_budget_is_switched_off_on_purpose(
+    db: Conn, ai: Claude, web: Web
+) -> None:
+    await db.execute("update month_limits set limit_usd = 0")
+    await db.commit()
+    said = "\n".join(await job.run(db))
+    assert "This month's AI budget is not available: it is switched off on purpose" in said
+    assert job.NOT_CHECKED not in said and ai.asked == []
 
 
 async def is_free(conn: Conn) -> bool:

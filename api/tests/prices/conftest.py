@@ -124,7 +124,13 @@ class Web:
         assert scope.startswith("prices:") and limit_usd > 0
 
     async def find_facts(
-        self, conn: Conn, scope: str, product: Product, pages: list[Page], asks: list[FactAsk]
+        self,
+        conn: Conn,
+        scope: str,
+        product: Product,
+        pages: list[Page],
+        asks: list[FactAsk],
+        used: set[int] | None = None,
     ) -> dict[str, AnyFact]:
         self.asked += asks
         if self.ai_error:

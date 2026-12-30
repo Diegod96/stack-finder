@@ -523,7 +523,8 @@ test("time that ran over a period's end is charged on both sides, and none of it
       if (why[0] === "stale_metering") poor.disk.get("capacity").periods[0].meteredAt = a.meteredAt;
       await denied(poor, go, ...why);
       const alone = { ...more, periods: more.periods.slice(1) };
-      await denied(poor, () => ask(poor.again(), now, { api: 8 }, alone), ...why);
+      // With old figures, a call that no longer names the old period settles it. See the end of the file.
+      if (why[0] !== "stale_metering") await denied(poor, () => ask(poor.again(), now, { api: 8 }, alone), ...why);
       const withRun = { ...more, use: "other", start: run(1, 1) };
       await denied(poor, () => ask(poor.again(), now, { api: 8 }, withRun), ...why);
     }
@@ -1348,4 +1349,80 @@ test("400 full days stay small, and each call touches a few entries", async (t) 
   assert.ok(most.keys <= 2 + 36 * 20 + 2, `${most.keys} keys`);
   assert.ok(most.book < 8000, `${most.book} bytes in the book`);
   assert.ok(storage.book.periods.length <= 16);
+});
+
+// An alarm that comes after the end of a billing period leaves a debt in the one that is over, whose
+// figures are never new again. `from24th(n)` is as approved.js gives them: metered at the start of each day.
+const END = Date.UTC(2027, 0, 24);
+const from24th = (n, more = {}) => ({
+  ...period(0),
+  from: Date.UTC(2026, 11 + n, 24),
+  to: Date.UTC(2026, 12 + n, 24),
+  price: { api: 31 * 16, reader: 31 * 15 },
+  ...more,
+});
+const at = (storage, now, n, old = {}) => {
+  const meteredAt = now - (now % DAY);
+  const periods = [from24th(n, { meteredAt, ...old }), from24th(n + 1, { meteredAt })];
+  return reserve(storage, { now, use: "other", until: { api: now + 8 * MINUTE, reader: now + 7 * MINUTE }, periods });
+};
+/** Both were to be gone by 23:59:59, and the alarm that stops them comes `late` after that. */
+async function lateAlarm(late, old) {
+  const storage = new Storage();
+  await granted(at(storage, END - 8 * MINUTE - 1000, 0, old));
+  const until = { api: END - 1000, reader: END - MINUTE - 1000 };
+  const stoppedAt = END - 1000 + late;
+  for (const instance of ["api", "reader"]) {
+    const { epoch } = storage.book.leases[instance];
+    // The alarm comes twice.
+    for (const now of [stoppedAt, stoppedAt + 1]) assert.ok(stopped(storage, { now, instance, epoch }).ok);
+    assert.equal(storage.book.leases[instance].paid, until[instance]);
+  }
+  return { storage, now: stoppedAt + 1000, debt: { api: late, reader: stoppedAt - until.reader } };
+}
+/** The milliseconds of other work in each period. */
+const counted = (storage, name) => storage.book.periods.map(({ spent }) => spent.other[name]);
+
+test("a debt that a late alarm left in the period that is over is paid there, once", async () => {
+  const { storage, now, debt } = await lateAlarm(2000);
+  const before = { api: counted(storage, "api"), reader: counted(storage, "reader") };
+  await granted(at(storage, now, 1));
+  for (const [name, minutes] of [["api", 8], ["reader", 7]]) {
+    // All but the last second of each debt was before midnight.
+    assert.deepEqual(counted(storage, name), [
+      before[name][0] + debt[name] - 1000,
+      before[name][1] + 1000 + minutes * MINUTE,
+      0,
+    ]);
+  }
+  const after = structuredClone(storage.book.periods);
+  await granted(at(storage, now, 1));
+  assert.deepEqual(storage.book.periods, after, "not twice");
+});
+
+test("what the old period cannot pay is counted in the new one, in full and once", async () => {
+  // Room in the old period for the two leases and not a millisecond more.
+  const cost = 8 * 13_668 + 7 * 16_836;
+  const full = { used: { ...NONE, cost: 30_000_000 - cost }, price: { api: 0, reader: 0 } };
+  const { storage, now, debt } = await lateAlarm(2000, full);
+  const old = storage.book.periods[0].spent;
+  await granted(at(storage, now, 1));
+  assert.deepEqual(storage.book.periods[0].spent, old, "not a millisecond more than the limit");
+  assert.deepEqual(
+    [counted(storage, "api")[1], counted(storage, "reader")[1]],
+    [debt.api + 8 * MINUTE, debt.reader + 7 * MINUTE],
+  );
+  await granted(at(storage, now + 1, 1));
+  assert.equal(counted(storage, "reader")[1], debt.reader + 7 * MINUTE + 1);
+});
+
+test("a debt that no period could hold closes the one that it is counted in, and not the next", async () => {
+  const { storage, debt } = await lateAlarm(40 * 60 * MINUTE);
+  const later = END + 2 * DAY;
+  for (const now of [later, later + 1]) {
+    assert.deepEqual(await at(storage, now, 1), { ok: false, reason: "over_limit", about: "gib" });
+    assert.deepEqual([counted(storage, "api").at(-2), counted(storage, "reader").at(-2)], [debt.api, debt.reader]);
+  }
+  await granted(at(storage, Date.UTC(2027, 1, 24, 1), 2));
+  assert.equal(storage.book.periods.at(-2).spent.other.api, 8 * MINUTE);
 });

@@ -43,7 +43,7 @@ curl http://127.0.0.1:30000/api/reports/demo
 | 409 | the Worker or the API | the key of this start was already used to ask for something else |
 | 502 | the page or the Worker | what came back from the next layer was not an answer from Stack Finder: nothing, a crash, a redirect or a web page |
 | 503 | the page | its sign-in settings are missing or wrong |
-| 503 | the Worker | it is closed, or the API is asleep. Only a visit of `PILOT_SUBJECT` wakes it (see "Hosting"). These have the header `x-no-capacity`, and the page asks nothing more until Resume |
+| 503 | the Worker | it is closed, or the API is asleep. Only a visit of `PILOT_SUBJECT` wakes it (see "Hosting"). These have the header `x-no-capacity`, and the page asks nothing more until Resume. The one exception is a start, which says when to try again: while the page is seen, it does that by itself, at most four times in a row |
 | 503 | the API | It has no ledger of deletions, or one that does not match the database: see "Delete a member" |
 | 503 | the API | Clerk cannot say whether the session is active, too many calls are waiting, or starting a run took too long. Both proxies pass it on |
 
@@ -80,6 +80,10 @@ stack-finder members add < who                  # {"issuer": …, "subject": …
 stack-finder members claim-old < claim          # {"owner_id": …, "proof": …, "approved_by": …}, only counts
 stack-finder members claim-old --apply < claim  # gives them what was saved before anything had an owner
 ```
+
+**A claim can never be changed or taken back.** Before `--apply`, check that the owner id is the right person's, and read the counts of the run without it.
+
+**The first time, on a database from before owners:** stop the old API and its daily job, then run `stack-finder migrate`. It gives up after waiting 10 seconds for something else that uses the database, and changes nothing. After it, never run the old version on that database again: it knows nothing of owners or of who was deleted. To go back, keep the Worker shut and keep this code.
 
 ## Delete a member
 
@@ -124,9 +128,20 @@ If the command was killed and said nothing, it is unknown too. Run it again.
 
 **To restore a backup**, restore it to a separate database, run `migrate`, then `replay`, and only then point the API at it. Until `replay` is done, the API, unfinished runs and the daily job all refuse to work there.
 
-`replay` first looks whether it has every right, and whether each id is still the same person. If not, it changes nothing. It also refuses while a deletion is not finished: only the database where that began knows all that was spent. Repeat `delete` there first. If that database is lost, the backup stays closed until someone has worked out the costs by hand. There is no command for that.
+`replay` also sets both monthly AI limits to 0 when the ledger does not know the database yet, and says so as `month_limits_set_to_zero`. A backup does not know what was spent after it was made. Compare with the AI provider's bill, then set them again by hand:
+
+```sql
+update month_limits set limit_usd = 4 where bucket = 'research';
+update month_limits set limit_usd = 3 where bucket = 'prices';
+```
+
+Before that, either wait for the next UTC month, or take what was already spent this month and is not in the database off the 4 and the 3 (not below 0), and set the usual values again next month.
+
+`replay` first looks whether it has every right, and whether each id is still the same person. If not, it changes nothing. It also refuses a backup from before the owners were set (no `claim-old` in it, and rows without an owner) once the ledger has a deletion that the backup does not know: nobody can tell what in it was deleted, so use a later backup. Make one right after `claim-old --apply`. It also refuses while a deletion is not finished: only the database where that began knows all that was spent. Repeat `delete` there first. If that database is lost, the backup stays closed until someone has worked out the costs by hand. There is no command for that.
 
 A hosted API has its own copy of the ledger, taken from a secret when its container starts. Nothing carries a deletion over to it: after one, it refuses everything until the secret is updated and the container restarted, and the command does not wait for paid requests that the hosted API is sending. Stop the API first.
+
+If the member is the one in the Worker setting `PILOT_SUBJECT` (see "Hosting"), remove that setting too. Otherwise their sign-in can still start the API, which then refuses them.
 
 What this cannot notice: an old copy of the ledger put back together with an old backup, in the very same database. Both then agree on a time before the deletion. So keep the ledger where only the newest copy exists, and never restore over the database in use.
 
@@ -143,9 +158,10 @@ The page is on Vercel, the API and page reader are on Cloudflare Containers, and
 (cd web && vercel deploy --prod)            # the page
 ```
 
+- The hosted API does not migrate the database when it starts. For a release with a new migration, close the site and run it by hand before the deploy: `cd api && DATABASE_URL=... uv run stack-finder migrate`.
 - Every Vercel address needs a sign-in to the Vercel account. The page adds `API_TOKEN` to its calls, and Cloudflare refuses calls without it.
 - The page reader has no address of its own. Only the API can reach it.
-- Both containers sleep when nobody uses them. A person's call does not wake them, and gets 503. The one exception is the member whose Clerk user id is in the optional Worker setting `PILOT_SUBJECT`: their call starts the API and the page says when to try again. Without the setting nobody's does.
+- Both containers sleep when nobody uses them. A person's call does not wake them, and gets 503. The one exception is the member whose Clerk user id is in the optional Worker setting `PILOT_SUBJECT`: their call starts the API and the page says when to try again. With the setting, everybody else gets 403, as a person who is not a member does; without it nobody's call wakes them.
 - Once the Worker is open, Cloudflare runs the price job every day at 10:15 UTC. `npx wrangler@4.177.0 tail` and the dashboard show its log. Plans it holds keep their old price until someone decides: `cd api && DATABASE_URL=... uv run stack-finder prices held`, then `approve` or `reject`.
 - `cloud/src/capacity.js` allows 20 runs a day, and 2 for each member. Each run also has its own AI spending limit. The API lets a member read 10 projects a day.
 - A UTC month also has AI caps in the `month_limits` table: research $4 and prices $3. Change the row to change the cap.

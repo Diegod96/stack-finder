@@ -20,6 +20,7 @@ from ..shapes import (
 )
 from .claude import CHEAP, STRONG, WARM, ask
 from .proof import names_another_plan, proves
+from .spending import answers_used
 
 ASKS_PER_CALL = 20
 # The most text to send to each model, for all of a tool's pages together. A call sets aside what
@@ -159,14 +160,21 @@ def _text(page: Page) -> str:
 
 
 async def find_facts(
-    conn: Conn, scope: str, product: Product, pages: list[Page], asks: list[FactAsk]
+    conn: Conn,
+    scope: str,
+    product: Product,
+    pages: list[Page],
+    asks: list[FactAsk],
+    used: set[int] | None = None,
 ) -> dict[str, AnyFact]:
     """Answer every ask, by ask id. Each quote has passed `check_quote`.
 
     Not stated is `unknown`. If every page failed, the answers are `failed`. If only some
     failed, what the others do not state is also `failed`: it may be on the page we missed.
     Raises SpendLimitReached instead of going past the limit, and AIError without a key.
+    `used` gets the id of each call whose answer was read.
     """
+    answers_used.set(used)
     good = [page for page in pages if page.status == "ok"]
     missed = next((page for page in pages if page.status == "failed"), None)
     if not good:

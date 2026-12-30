@@ -30,10 +30,13 @@ export class Refused extends Error {
   status: number;
   /** Whose token it was, when only its time is over. The browser may just not have the next one yet. */
   over?: string;
-  constructor(status: number, detail: string, over?: string) {
+  /** Another site's page called us by itself, so it may not empty this browser's storage. */
+  elsewhere?: boolean;
+  constructor(status: number, detail: string, over?: string, elsewhere?: boolean) {
     super(detail);
     this.status = status;
     this.over = over;
+    this.elsewhere = elsewhere;
   }
 }
 
@@ -85,17 +88,22 @@ export function admit(request: Request): { token: string; settings: Settings } {
   const settings = readSettings();
   const token = sessionCookie(request.headers.get("cookie") ?? "");
   const good = token && valid(token, settings);
-  if (!good) throw new Refused(401, "Sign in first");
+  // A browser that does not say where a call is from is taken to be ours.
+  const from = request.headers.get("sec-fetch-site") ?? "";
+  // A form that another site sends looks like a page that is opened, but never brings the cookie.
+  const isOpened = request.headers.get("sec-fetch-dest") === "document" && ["GET", "HEAD"].includes(request.method);
+  const elsewhere = ["cross-site", "same-site"].includes(from) && !isOpened;
+  if (!good) throw new Refused(401, "Sign in first", undefined, elsewhere);
   if (good === "over") throw new Refused(401, "Sign in first", markOf(token, settings));
   return { token, settings };
 }
 
 export function refusal(error: unknown): Response {
-  const { status, message, over } = error instanceof Refused ? error : new Refused(500, "Something went wrong");
+  const { status, message, over, elsewhere } = error instanceof Refused ? error : new Refused(500, "Something went wrong");
   const headers = new Headers({ "cache-control": "no-store" });
   // Nobody is signed in, so what the last person kept in this browser goes, also when no script runs.
   if (over) headers.set(OVER, over);
-  else if (status === 401) headers.set("clear-site-data", '"storage"');
+  else if (status === 401 && !elsewhere) headers.set("clear-site-data", '"storage"');
   return Response.json({ detail: message }, { status, headers });
 }
 
@@ -105,7 +113,7 @@ export function refusalPage(error: unknown, search = ""): Response {
   const said = refusal(error);
   const headers = new Headers(said.headers);
   headers.set("content-type", "text/html; charset=utf-8");
-  headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'");
+  headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
   const signIn = `/sign-in${kept(search)}`; // nothing in it needs escaping
   const [heading, text, onward] =
     said.status === 401
@@ -169,6 +177,7 @@ function valid(token: string, { key, issuer, audience, origin }: Settings): bool
     const now = Date.now() / 1000;
     const ours =
       claims.v === 2 &&
+      !("act" in claims) && // someone else signed in as them
       iss === issuer &&
       aud === audience &&
       azp === origin &&

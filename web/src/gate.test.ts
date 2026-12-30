@@ -148,6 +148,20 @@ test("a page can tell that the sign-in changed, but not who anyone is", async ()
 test("without a sign-in the browser is told to drop what this site kept", async () => {
   for (const response of [proxy(ask("/?run=a", {}, "")), proxy(ask("/api/session", {}, "")), await call(ask("/api/session", {}, ""))])
     assert.equal(response.headers.get("clear-site-data"), '"storage"');
+  // Nor by a call that another site's page makes by itself. A page the person opened still does.
+  for (const [site, dest, clear] of [
+    ["cross-site", "image", null],
+    ["same-site", "empty", null],
+    ["cross-site", "document", '"storage"'],
+    ["same-origin", "empty", '"storage"'],
+    ["none", "document", '"storage"'],
+  ] as const) {
+    const from = { headers: { "sec-fetch-site": site, "sec-fetch-dest": dest } };
+    for (const response of [proxy(ask("/api/session", from, ""))!, await call(ask("/api/session", from, ""))])
+      assert.deepEqual([response.status, response.headers.get("clear-site-data")], [401, clear], `${site} ${dest}`);
+  }
+  const form = { method: "POST", headers: { "sec-fetch-site": "cross-site", "sec-fetch-dest": "document" } };
+  assert.deepEqual([proxy(ask("/", form, ""))!].map((r) => [r.status, r.headers.get("clear-site-data")]), [[401, null]]);
   // Not by another refusal, as then someone else's things may be there.
   const other = await call(ask("/api/session", { headers: { "x-session-mark": "x" } }));
   assert.deepEqual([other.status, other.headers.get("clear-site-data")], [412, null]);
@@ -227,7 +241,7 @@ test("only a session that we can prove gets in", async () => {
     sub: [undefined, "", "mch_a", "user_", "user_é", "user_a\n", ["user_a"]],
     sid: [undefined, "", "oat_a", "sess_", "sess_é", "sess_a\n", ["sess_a"]],
     sts: ["pending", null], typ: ["access"], type: ["m2m_token"], token_type: ["oauth_token"],
-    v: [undefined, 1, "2"], token_use: ["access"],
+    v: [undefined, 1, "2"], token_use: ["access"], act: [{ sub: "user_b" }, "", false, null],
     exp: [undefined, now - 1, now, String(now + 60)], nbf: [undefined, now + 30], iat: [undefined, now + 3],
   };
   for (const [name, values] of Object.entries(claims))
@@ -371,6 +385,13 @@ test("pages need a sign-in too. Only the page's own files and icon do not", () =
   const page = proxy(ask("/?run=a"));
   assert.equal(page.headers.get("x-middleware-next"), "1");
   assert.equal(page.headers.get("cache-control"), "no-store");
+  for (const response of [page, proxy(ask("/sign-in", {}, ""))!]) {
+    assert.equal(response.headers.get("content-security-policy"), "frame-ancestors 'none'");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("referrer-policy"), "same-origin");
+  }
+  const refused = proxy(ask("/", { headers: { accept: "text/html" } }, ""))!;
+  assert.match(refused.headers.get("content-security-policy")!, /frame-ancestors 'none'/);
 });
 
 test("nothing is written to the log", async (t) => {
@@ -500,7 +521,7 @@ test("a person who opens the site is told in words, with the very same status an
     const { "content-type": json, ...same } = Object.fromEntries(data.headers);
     assert.deepEqual(rest, same, why);
     assert.deepEqual([type, json, policy], [
-      "text/html; charset=utf-8", "application/json", "default-src 'none'; style-src 'unsafe-inline'",
+      "text/html; charset=utf-8", "application/json", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
     ], why);
     const html = await page.text();
     assert.match(html, data.status === 401 ? /<h1>Sign in to use Stack Finder<\/h1><p>This is a private tool\.<\/p>/ : /<h1>Stack Finder is not available right now<\/h1>/, why);
