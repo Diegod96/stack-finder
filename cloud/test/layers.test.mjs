@@ -1143,7 +1143,9 @@ test("no secret and nothing of A's is anywhere it should not be, and everything 
   const has = (text, words) => words.filter((word) => text.includes(word)).map((word) => names[word] ?? "something private");
   for (const { hop, path, text, headers } of answers) assert.deepEqual(has(text + JSON.stringify(headers), secrets), [], `${hop} ${path}`);
   for (const { hop, as, text, path } of answers) if (as !== "a") assert.deepEqual(has(text, [CANARY, id, project.id]), [], `${hop} ${path}`);
-  for (const text of loaded) assert.deepEqual(has(text, [...secrets, "API_TOKEN", "CLERK_", CANARY]), []);
+  // Names of settings that hold no secret: the public key's, and two that Clerk's own code looks for.
+  const open_ = /NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY|CLERK_TELEMETRY_(DISABLED|DEBUG)/g;
+  for (const text of loaded) assert.deepEqual(has(text.replace(open_, ""), [...secrets, "API_TOKEN", "CLERK_", CANARY]), []);
   const log = noise.join("\n");
   assert.deepEqual(has(log, [...secrets, CANARY, id, project.id, "eyJ", "user_", "sess_"]), []);
   // Nor in what a failure prints.
