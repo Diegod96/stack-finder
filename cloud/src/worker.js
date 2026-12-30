@@ -163,9 +163,9 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       }
     }
 
-    // For our own work and the pilot member's start only, never to hold a person's call. `may` throws once the work that this is for
-    // may not go on, or has no time left. Each step can take a while, so it is asked again before
-    // the next.
+    // For our own work and the pilot member's start only, never to hold a person's call. `may` throws
+    // once the work that this is for may not go on, or has no time left. Each step can take a while,
+    // so it is asked again before the next.
     ready(may) {
       return this.together("starting", () => this.start(may));
     }

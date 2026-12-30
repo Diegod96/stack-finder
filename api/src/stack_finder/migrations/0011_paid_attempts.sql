@@ -22,8 +22,8 @@ create table run_inputs (
     primary key (run_id, product_id)
 );
 
--- The most that may be spent in one UTC month. These are proposed values, Diego has not chosen
--- them; change the row to change the cap.
+-- The most that may be spent in one UTC month. The owner chose these values on 2026-12-29. Change
+-- the row to change the cap.
 create table month_limits (
     bucket text primary key,
     limit_usd numeric not null check (limit_usd >= 0)
