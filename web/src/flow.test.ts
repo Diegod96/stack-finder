@@ -11,7 +11,7 @@ import type { operations } from "./api-types";
 import { ABOUT } from "./categories/index.ts";
 import * as apiModule from "./api.ts";
 import * as flowModule from "./flow.ts";
-import { busy, chosen, createFlow, dots, edited, startToRepeat, toSource, type Flow, type FlowApi, type Setup } from "./flow.ts";
+import { busy, chosen, createFlow, dots, edited, retryStart, startToRepeat, toSource, type Flow, type FlowApi, type Setup } from "./flow.ts";
 import * as facts from "./facts.ts";
 import * as progress from "./progress.ts";
 import type { Notice, Watch } from "./live.ts";
@@ -2889,5 +2889,74 @@ test("every call says which sign-in it is for, and none leaves a hidden page", a
   } finally {
     globalThis.fetch = real;
     guardWith((work, { signal }) => work(undefined, signal ?? new AbortController().signal));
+  }
+});
+
+test("a service that is starting is asked again by itself, four times, and only while the page is seen", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let seen = true;
+  const page: Awaited<ReturnType<typeof withSetup>> = await withSetup({
+    startRun: async () => Promise.reject(starting()),
+  });
+  const starting = () => asleep({ at: page.clock.now + 5000 });
+  const retry = retryStart(page.session, () => seen, () => page.clock.now);
+  page.session.subscribe(retry.look);
+  const pass = async (ms = 5000) => (t.mock.timers.tick(ms), await settle());
+  const checks = () => page.asked.filter((call) => call === "check").length;
+
+  void page.control.startRun(); // refused, as nothing runs yet
+  await settle();
+  assert.deepEqual([page.why(), retry.trying()], ["capacity", true]);
+  page.says.push(...Array.from({ length: 4 }, starting));
+  await pass(4999);
+  assert.equal(checks(), 0); // not before it said
+  await pass(1);
+  assert.equal(checks(), 1);
+  for (let more = 0; more < 6; more++) await pass();
+  assert.deepEqual([checks(), page.why(), retry.trying()], [4, "capacity", false]); // then the button is left
+  assert.deepEqual(page.asked.filter((call) => call !== "check"), ["startRun"]); // no try started research
+
+  await page.session.open(); // a press, which opens it
+  await settle(); // and the refusal reaches the setup
+  assert.deepEqual([page.why(), retry.trying()], ["open", true]);
+
+  // Not while nobody sees it, and at once when it is seen again after its time.
+  seen = false;
+  void page.control.startRun();
+  await settle();
+  assert.equal(page.why(), "capacity");
+  page.asked.length = 0;
+  await pass();
+  assert.equal(checks(), 0);
+  page.clock.now += 5000;
+  seen = true;
+  retry.look(); // as page.tsx does when the page is seen
+  await pass(1);
+  assert.deepEqual([checks(), page.why()], [1, "open"]);
+
+  // A press while it waits is the only check.
+  void page.control.startRun();
+  await settle();
+  assert.equal(page.why(), "capacity");
+  page.asked.length = 0;
+  page.says.push(new Promise<Checked>(() => {}));
+  void page.session.open();
+  await pass();
+  assert.equal(checks(), 1);
+
+  // Never for another reason of a pause, also with a time, and never after a sign-out.
+  for (const signsOut of [false, true]) {
+    const other = await withSetup();
+    const again = retryStart(other.session, () => true, () => other.clock.now);
+    other.session.subscribe(again.look);
+    other.session.hide("idle");
+    const late = { at: other.clock.now + 5000 };
+    other.says.push(signsOut ? asleep(late) : Object.assign(problem(429, "Too often"), late));
+    await other.session.open();
+    assert.equal(other.why(), signsOut ? "capacity" : "unchecked");
+    if (signsOut) other.session.leave();
+    other.asked.length = 0;
+    await pass();
+    assert.deepEqual(other.asked, []);
   }
 });

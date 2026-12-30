@@ -15,6 +15,7 @@ import type {
 import { needEdits } from "./api.ts";
 import { ABOUT } from "./categories/index.ts";
 import { isOlder, listen, LONGEST_RUN_MS, remainingOf, revisionOf, type Known, type Watch } from "./live.ts";
+import { isStarting, type View } from "./session.ts";
 
 export type Setup = {
   project: Project;
@@ -187,6 +188,32 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
     const timer = setTimeout(done, ms);
     signal.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true });
   });
+}
+
+const MOST_TRIES = 4;
+
+/** While the service is starting, opens the page again by itself when it said to, a few times in a row.
+ *  That is all that "Check again" does, so it never starts research. `look` after each change of the
+ *  view, and of whether the page is seen. */
+export function retryStart(session: { get(): View; open(): unknown }, isSeen: () => boolean, now: () => number = Date.now) {
+  let tries = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    /** Whether it still tries by itself. */
+    trying: () => tries < MOST_TRIES,
+    look() {
+      clearTimeout(timer);
+      const view = session.get();
+      if (view.state === "checking") return; // one try, or a press, is on its way
+      if (view.state !== "paused" || !isStarting(view.why, view.at)) return void (tries = 0);
+      if (tries < MOST_TRIES && isSeen())
+        timer = setTimeout(() => {
+          tries += 1;
+          void session.open();
+        }, Math.max(0, view.at! - now()));
+    },
+    stop: () => clearTimeout(timer),
+  };
 }
 
 export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => number = Date.now) {

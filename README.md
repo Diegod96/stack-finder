@@ -43,7 +43,7 @@ curl http://127.0.0.1:30000/api/reports/demo
 | 409 | the Worker or the API | the key of this start was already used to ask for something else |
 | 502 | the page or the Worker | what came back from the next layer was not an answer from Stack Finder: nothing, a crash, a redirect or a web page |
 | 503 | the page | its sign-in settings are missing or wrong |
-| 503 | the Worker | it is closed, or the API is asleep. Only a visit of `PILOT_SUBJECT` wakes it (see "Hosting"). These have the header `x-no-capacity`, and the page asks nothing more until Resume |
+| 503 | the Worker | it is closed, or the API is asleep. Only a visit of `PILOT_SUBJECT` wakes it (see "Hosting"). These have the header `x-no-capacity`, and the page asks nothing more until Resume. The one exception is a start, which says when to try again: while the page is seen, it does that by itself, at most four times in a row |
 | 503 | the API | It has no ledger of deletions, or one that does not match the database: see "Delete a member" |
 | 503 | the API | Clerk cannot say whether the session is active, too many calls are waiting, or starting a run took too long. Both proxies pass it on |
 
