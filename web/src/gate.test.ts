@@ -160,6 +160,8 @@ test("without a sign-in the browser is told to drop what this site kept", async 
     for (const response of [proxy(ask("/api/session", from, ""))!, await call(ask("/api/session", from, ""))])
       assert.deepEqual([response.status, response.headers.get("clear-site-data")], [401, clear], `${site} ${dest}`);
   }
+  const form = { method: "POST", headers: { "sec-fetch-site": "cross-site", "sec-fetch-dest": "document" } };
+  assert.deepEqual([proxy(ask("/", form, ""))!].map((r) => [r.status, r.headers.get("clear-site-data")]), [[401, null]]);
   // Not by another refusal, as then someone else's things may be there.
   const other = await call(ask("/api/session", { headers: { "x-session-mark": "x" } }));
   assert.deepEqual([other.status, other.headers.get("clear-site-data")], [412, null]);

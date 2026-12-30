@@ -90,7 +90,9 @@ export function admit(request: Request): { token: string; settings: Settings } {
   const good = token && valid(token, settings);
   // A browser that does not say where a call is from is taken to be ours.
   const from = request.headers.get("sec-fetch-site") ?? "";
-  const elsewhere = ["cross-site", "same-site"].includes(from) && request.headers.get("sec-fetch-dest") !== "document";
+  // A form that another site sends looks like a page that is opened, but never brings the cookie.
+  const isOpened = request.headers.get("sec-fetch-dest") === "document" && ["GET", "HEAD"].includes(request.method);
+  const elsewhere = ["cross-site", "same-site"].includes(from) && !isOpened;
   if (!good) throw new Refused(401, "Sign in first", undefined, elsewhere);
   if (good === "over") throw new Refused(401, "Sign in first", markOf(token, settings));
   return { token, settings };
