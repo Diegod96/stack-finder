@@ -14,8 +14,9 @@ const NONE = { gib: 0, vcpu: 0, gb: 0, cost: 0 };
 const STARTS_ON = 24; // the day of the month on which Cloudflare's billing period begins, 1 to 28
 // What the version before this one used in the period in which this one opens. `from` is its first
 // moment. In minutes, and `cost` in units of 0.0000001 dollars. Read on 2026-12-30: 369, 21 and 1325
-// minutes. A fifth is added for what the page did not show yet.
-const BEFORE = { from: Date.UTC(2026, 11, 24), used: { gib: 450, vcpu: 30, gb: 1600, cost: 1_102_200 } };
+// minutes. A fifth is added for what the page did not show yet, and 30 minutes of both containers for
+// the trial of that day, which was the most it could use.
+const BEFORE = { from: Date.UTC(2026, 11, 24), used: { gib: 570, vcpu: 90, gb: 1960, cost: 2_017_320 } };
 
 /** This billing period and the next one. */
 export function approved(now = Date.now(), startsOn = STARTS_ON, before = BEFORE) {
