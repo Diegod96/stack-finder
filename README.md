@@ -106,6 +106,8 @@ grant insert on members to NAME;
 revoke insert on members from NAME;
 ```
 
+If that command is cut off, repeat it. If it then says that there already is a file, and `members` and `deletions` are both empty and the file lists no deletions, remove the file and repeat it once more.
+
 ```
 stack-finder deletion new              # once, for a database that has no members yet. Adds the owner
 stack-finder deletion delete < who     # counts what there is, and gives a code
