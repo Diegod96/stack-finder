@@ -161,7 +161,7 @@ The page is on Vercel, the API and page reader are on Cloudflare Containers, and
 - The hosted API does not migrate the database when it starts. For a release with a new migration, close the site and run it by hand before the deploy: `cd api && DATABASE_URL=... uv run stack-finder migrate`.
 - Every Vercel address needs a sign-in to the Vercel account. The page adds `API_TOKEN` to its calls, and Cloudflare refuses calls without it.
 - The page reader has no address of its own. Only the API can reach it.
-- Both containers sleep when nobody uses them. A person's call does not wake them, and gets 503. The one exception is the member whose Clerk user id is in the optional Worker setting `PILOT_SUBJECT`: their call starts the API and the page says when to try again. Without the setting nobody's does.
+- Both containers sleep when nobody uses them. A person's call does not wake them, and gets 503. The one exception is the member whose Clerk user id is in the optional Worker setting `PILOT_SUBJECT`: their call starts the API and the page says when to try again. With the setting, everybody else gets 403, as a person who is not a member does; without it nobody's call wakes them.
 - Once the Worker is open, Cloudflare runs the price job every day at 10:15 UTC. `npx wrangler@4.177.0 tail` and the dashboard show its log. Plans it holds keep their old price until someone decides: `cd api && DATABASE_URL=... uv run stack-finder prices held`, then `approve` or `reject`.
 - `cloud/src/capacity.js` allows 20 runs a day, and 2 for each member. Each run also has its own AI spending limit. The API lets a member read 10 projects a day.
 - A UTC month also has AI caps in the `month_limits` table: research $4 and prices $3. Change the row to change the cap.

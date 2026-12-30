@@ -597,8 +597,12 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         mustBeOpen(this.env);
         // Checked again here: during a deploy the call can come from an older version of the Worker.
         const { path, subject, ...init } = await admit(request, this.env, this.env.API_INTERNAL_TOKEN);
+        // While there is a pilot, nobody else reaches the API: each call would cost it a question to Clerk
+        // and a turn at the database. They get what the API says to a person who is not a member.
+        const { PILOT_SUBJECT } = this.env;
+        if (PILOT_SUBJECT && subject !== PILOT_SUBJECT) throw new Refusal(403, "You are not a member");
         // A setting that is missing or is no id is equal to no verified subject.
-        if (!this.isWarm() && subject === this.env.PILOT_SUBJECT) await this.startSoon();
+        if (!this.isWarm() && subject === PILOT_SUBJECT) await this.startSoon();
         this.mustBeWarm(); // before anything is counted, asked or planned
         const { api } = (await this.cover("other", { api: KEEP })).leases; // more only for a member, see below
         this.mustBeWarm(); // it can have stopped, or be replaced, meanwhile

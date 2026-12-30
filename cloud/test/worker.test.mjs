@@ -786,7 +786,7 @@ test("the pilot member's call starts the API, and does not wait for it", async (
     assert.deepEqual([atWork(world.api), spent(world), lease(world).epoch], [[], [8, 0], 1]);
     assert.ok(lookAt(world) > Date.now()); // which asks for its unfinished runs
     await starting(await world.fetch(call("/api/sizes")));
-    await usual(await world.fetch(call("/api/sizes", { headers: { "x-stack-user-token": token({ sub: "user_b" }) } })));
+    await refused(await world.fetch(call("/api/sizes", { headers: { "x-stack-user-token": token({ sub: "user_b" }) } })), 403);
     await answer();
     assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
     assert.deepEqual([world.api.starts.length, spent(world), world.reader.starts.length], [1, [8, 0], 0]);
@@ -804,17 +804,34 @@ test("only a call that admit let in, with exactly the pilot's id, starts it", as
   await refused(await world.fetch(post("/api/runs", { headers: { origin: "null" } })), 403);
   for (const sub of ["user_b", "user_A", "user_a2", "user_"]) {
     const response = await world.fetch(asked({ sub }));
-    if (sub === "user_") await refused(response, 401);
-    else await usual(response);
+    await refused(response, sub === "user_" ? 401 : 403);
   }
   asleep(world);
 
   for (const setting of [undefined, "", "user_", "a", "sess_a", "user_a ", "user_a,user_b", "*"]) {
     const none = pilot({ PILOT_SUBJECT: setting });
-    await usual(await none.fetch(call("/api/sizes")));
+    if (setting) await refused(await none.fetch(call("/api/sizes")), 403);
+    else await usual(await none.fetch(call("/api/sizes")));
     await settled();
     asleep(none);
   }
+});
+
+test("while there is a pilot, nobody else reaches the API, awake or not", async () => {
+  const stranger = () => call("/api/sizes", { headers: { "x-stack-user-token": token({ sub: "user_b" }) } });
+  const world = pilot();
+  await world.prepare();
+  const before = [world.api.sent.length, spent(world)];
+  for (const request of [stranger(), post("/api/runs", { headers: { "x-stack-user-token": token({ sub: "user_b" }) } })]) {
+    const response = await world.fetch(request);
+    await refused(response.clone(), 403);
+    assert.deepEqual(await response.json(), { detail: "You are not a member" });
+  }
+  assert.deepEqual([world.api.sent.length, spent(world), world.api.data.get("today")], [...before, undefined]);
+  assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
+  // Without the setting the API judges, as before.
+  const open = await warm();
+  assert.equal((await open.fetch(stranger())).status, 200);
 });
 
 test("behind a closed gate the pilot's call starts nothing", async () => {
