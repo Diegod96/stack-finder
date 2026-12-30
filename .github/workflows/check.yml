@@ -21,7 +21,7 @@ env:
 jobs:
   tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25 # 8 on a usual machine, 15 on a slow one
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,7 +33,7 @@ jobs:
       - run: make -j3 migrate
       - run: make -j3 check-tests TESTS=--ignore=tests/rules
 
-  other-checks: # and the tests in tests/rules, which are slow and need no database
+  other-checks: # and the tests in tests/rules, which are slow. The database is for check-layers
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -52,5 +52,5 @@ jobs:
           package_json_file: web/package.json # its version of pnpm
           cache: true
           cache_dependency_path: web/pnpm-lock.yaml
-      - run: make -j3 setup-api setup-web
-      - run: make -j3 check-lint check-types check-web check-tests TESTS=tests/rules
+      - run: make setup
+      - run: make -j3 check-lint check-types check-web check-cloud check-layers check-tests TESTS=tests/rules

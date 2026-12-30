@@ -124,7 +124,13 @@ class Web:
         assert scope.startswith("prices:") and limit_usd > 0
 
     async def find_facts(
-        self, conn: Conn, scope: str, product: Product, pages: list[Page], asks: list[FactAsk]
+        self,
+        conn: Conn,
+        scope: str,
+        product: Product,
+        pages: list[Page],
+        asks: list[FactAsk],
+        used: set[int] | None = None,
     ) -> dict[str, AnyFact]:
         self.asked += asks
         if self.ai_error:
@@ -142,6 +148,13 @@ class Web:
 
     def tomorrow(self) -> None:
         self.now += timedelta(days=1)
+
+
+def nested(kind: type[Exception]) -> Exception:
+    """Nothing that it says, or that its cause says, may be logged or printed."""
+    error = kind("canary-outer")
+    error.__cause__ = ValueError("canary-inner")
+    return error
 
 
 @pytest.fixture

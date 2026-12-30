@@ -123,7 +123,9 @@ function NeedRow(props: {
   const edit = (change: Partial<Need>) =>
     props.onChange({ ...need, ...change, source: "person", question: null });
   const title = useRef<HTMLHeadingElement>(null);
-  function answer(level: "must" | "not_needed") {
+  /** An open yes-or-no question takes the place of the switch. */
+  const asked = !!need.question && budget === null;
+  function answer(level: "must" | "nice" | "not_needed") {
     edit({ level });
     title.current?.focus();
   }
@@ -146,7 +148,7 @@ function NeedRow(props: {
           <code>{e.snippet}</code>
         </p>
       ))}
-      <div className="need-edit">
+      {!asked && <div className="need-edit">
         {!unset && (
           <Choice
             small
@@ -182,7 +184,7 @@ function NeedRow(props: {
             Undo<span className="sr"> your change to {need.label}</span>
           </button>
         )}
-      </div>
+      </div>}
       {need.question && (
         <div className="question">
           <p>
@@ -193,6 +195,9 @@ function NeedRow(props: {
             <div className="row">
               <button type="button" className="small" onClick={() => answer("must")}>
                 Yes, must have
+              </button>
+              <button type="button" className="small" onClick={() => answer("nice")}>
+                Nice to have
               </button>
               <button type="button" className="small" onClick={() => answer("not_needed")}>
                 No
@@ -257,9 +262,12 @@ export function Amounts(props: {
             )}
           </div>
           <p className="sub">
-            These amounts are guesses{memory.length > 0 && ", except memory the project asks for"}. Drag or
-            type to change one, and it counts as exact.
-            {sliders.some((metric) => known?.whatIf?.zones[metric]) && " The blue stretch is where today’s answer holds."}
+            These amounts are guesses{memory.length > 0 && ", except memory the project asks for"}. The numbers at
+            a slider’s ends are its likely range. Drag or type to change one, and it counts as exact.
+            {sliders.some((metric) => known?.whatIf?.zones[metric]) &&
+              (known!.decision.outcome === "no_verified_fit"
+                ? " Nothing fits at any amount in the brown stretch."
+                : " The blue stretch is where today’s answer holds.")}
           </p>
         </div>
         <Choice
@@ -305,17 +313,13 @@ export function Amounts(props: {
           <summary>{more}</summary>
           <ul className="amounts">
             {amounts.filter((m) => !sliders.includes(m)).map((metric) => (
-              <li key={`${size.name}-${metric}`}>
-                <div className="spread">
-                  <label htmlFor={`amount-${metric}`}>{METRICS[metric].name}</label>
-                  <AmountBox metric={metric} size={size} onChange={(v) => props.onChange(metric, v)} />
-                </div>
-                <p id={`${metric}-range`} className="sub">
-                  {metric === "active_hours" && known && neverSleeps(known.decision.inputs)
-                    ? "Not used now. The project must never sleep, so all 730 hours count."
-                    : likely(metric, size)}
-                </p>
-              </li>
+              <Typed
+                key={`${size.name}-${metric}`}
+                metric={metric}
+                size={size}
+                known={known}
+                onChange={(v) => props.onChange(metric, v)}
+              />
             ))}
           </ul>
         </details>
@@ -324,9 +328,38 @@ export function Amounts(props: {
   );
 }
 
-function AmountBox({ metric, size, onChange }: { metric: Metric; size: Size; onChange: (value: number) => void }) {
+/** An amount without a slider. */
+function Typed({ metric, size, known, onChange }: { metric: Metric; size: Size; known?: Known; onChange: (value: number) => void }) {
+  const [problem, setProblem] = useState("");
+  return (
+    <li>
+      <div className="spread">
+        <label htmlFor={`amount-${metric}`}>{METRICS[metric].name}</label>
+        <AmountBox metric={metric} size={size} onChange={onChange} onProblem={setProblem} />
+      </div>
+      <p id={`${metric}-range`} className="sub">
+        {problem ? (
+          <span role="alert" className="error">{problem}</span>
+        ) : metric === "active_hours" && known && neverSleeps(known.decision.inputs) ? (
+          "Not used now. The project must never sleep, so all 730 hours count."
+        ) : (
+          likely(metric, size)
+        )}
+      </p>
+    </li>
+  );
+}
+
+function AmountBox({ metric, size, onChange, onProblem }: {
+  metric: Metric;
+  size: Size;
+  onChange: (value: number) => void;
+  /** A refused number is said on the line below the amount, which is always there. */
+  onProblem: (text: string) => void;
+}) {
   return (
     <NumberBox
+      onProblem={onProblem}
       id={`amount-${metric}`}
       value={size.usage[metric].value}
       before={metric === "payment_usd" ? "$" : undefined}
@@ -359,6 +392,9 @@ function Slider(props: {
   const low = Math.min(now.low, held?.low ?? now.low);
   const high = Math.max(now.high, held?.high ?? now.high);
   const zone = known?.whatIf?.zones[metric];
+  const [problem, setProblem] = useState("");
+  const unused = metric === "teams" && known && noTeams(known.decision.inputs);
+  const exact = size.usage[metric].low === size.usage[metric].high;
 
   function drag(to: number) {
     setHeld({ low, high });
@@ -371,7 +407,7 @@ function Slider(props: {
     <li>
       <div className="spread">
         <label htmlFor={`amount-${metric}`}>{METRICS[metric].name}</label>
-        <AmountBox metric={metric} size={size} onChange={onChange} />
+        <AmountBox metric={metric} size={size} onChange={onChange} onProblem={setProblem} />
       </div>
       <div className="slider">
         <span className="track">
@@ -395,9 +431,17 @@ function Slider(props: {
         <span>{amount(metric, high)}</span>
       </div>
       <p id={`${metric}-range`} className="sub">
-        {metric === "teams" && known && noTeams(known.decision.inputs)
-          ? "Not used now. Teams count only when they are a must-have."
-          : `${likely(metric, size)} ${zone && known ? changes(zone, known.products) : ""}`}
+        {problem ? (
+          <span role="alert" className="error">{problem}</span>
+        ) : unused ? (
+          "Not used now. Teams count only when they are a must-have."
+        ) : (
+          <>
+            {/* The ends already show the range. */}
+            <span className={exact ? undefined : "sr"}>{likely(metric, size)}</span>{" "}
+            {zone && known && changes(zone, known.products)}
+          </>
+        )}
       </p>
       {props.children}
     </li>

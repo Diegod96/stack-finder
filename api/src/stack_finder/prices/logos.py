@@ -12,6 +12,7 @@ from pathlib import Path
 
 import httpx
 
+from ..logs import kind_of
 from ..projects import ProjectNotReadable, check
 from .vendors import Listing
 
@@ -40,7 +41,13 @@ async def save_logos(chosen: Iterable[Listing], folder: Path = FOLDER) -> list[s
                 raise BadLogo(f"it is not a {path.suffix} image")
         except (BadLogo, ProjectNotReadable, httpx.HTTPError, TimeoutError) as error:
             kept = "kept the last one" if path.exists() else "there is no earlier one"
-            said.append(f"{path.name}: failed, {kept}: {error or type(error).__name__}")
+            if isinstance(error, (BadLogo, ProjectNotReadable)):
+                why = str(error)  # our own words
+            elif isinstance(error, (httpx.TimeoutException, TimeoutError)):
+                why = "the site was too slow"
+            else:
+                why = kind_of(error)
+            said.append(f"{path.name}: failed, {kept}: {why}")
             continue
         if path.exists() and path.read_bytes() == data:
             said.append(f"{path.name}: unchanged")

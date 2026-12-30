@@ -80,7 +80,8 @@ async def _search_all(
                         async with asyncio.timeout(wait):
                             return await _search(http, product, now)
                     except (httpx.HTTPError, TimeoutError, ValueError) as error:
-                        log.warning("Hacker News search failed for %s: %r", product.id, error)
+                        why = type(error).__name__
+                        log.warning("Hacker News search failed for %s: %s", product.id, why)
                         if not isinstance(error, (httpx.TransportError, TimeoutError)):
                             break  # it did answer, so asking again is no use
             return None

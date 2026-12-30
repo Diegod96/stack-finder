@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx2
@@ -30,6 +30,22 @@ def message(
     } | ({"usage": usage} if usage else {})
 
 
+class Transport(httpx2.MockTransport):
+    """Says when it would send the first and the last byte, as a real connection does."""
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        await request.extensions["trace"]("http11.send_request_headers.started", {})
+        await request.extensions["trace"]("http11.send_request_body.complete", {})
+        return await super().handle_async_request(request)
+
+
+def offline(real: AsyncAnthropic, transport: Transport) -> AsyncAnthropic:
+    hooks = real._client.event_hooks  # pyright: ignore[reportPrivateUsage]
+    return real.with_options(
+        http_client=DefaultAsyncHttpxClient(transport=transport, event_hooks=hooks)
+    )
+
+
 class Claude:
     """Answers with saved replies, in order. No request leaves this process."""
 
@@ -55,11 +71,10 @@ class Claude:
 @pytest.fixture
 def ai(monkeypatch: pytest.MonkeyPatch) -> Claude:
     fake = Claude()
-    real: Callable[[str], AsyncAnthropic] = claude._client  # pyright: ignore[reportPrivateUsage]
+    real = claude._client  # pyright: ignore[reportPrivateUsage]
 
-    def client(key: str) -> AsyncAnthropic:
-        http = DefaultAsyncHttpxClient(transport=httpx2.MockTransport(fake.handle))
-        return real(key).with_options(http_client=http)
+    def client(key: str, last: Callable[[], Awaitable[None]]) -> AsyncAnthropic:
+        return offline(real(key, last), Transport(fake.handle))
 
     monkeypatch.setattr(claude, "_client", client)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up")

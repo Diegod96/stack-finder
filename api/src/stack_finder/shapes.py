@@ -800,6 +800,8 @@ class RunEvent(Shape):
 
 
 class RunRequest(Shape):
+    """What a run works from, saved with it. The API makes it from a StartRequest."""
+
     project: Project = Field(description="With the person's edits to its needs")
     category: Category
     size: Size
@@ -820,13 +822,91 @@ class Run(Shape):
     limit_usd: Amount
     report: Report | None
     error: str | None = None
+    reconciliation_estimate_usd: Amount | None = Field(
+        default=None,
+        description="Only on a run that ended because a call may have been charged: the estimate "
+        "of those calls. It is part of cost_usd already, so never add it",
+    )
+
+
+class Session(Shape):
+    """How long the person's sign-in can still be used without a new token. Nothing about them."""
+
+    expires_at: int = Field(description="Seconds since 1970")
+
+
+class NeedEdit(Shape):
+    """A person's answer to one saved need. Everything else about the need stays as it was found."""
+
+    id: str
+    level: Literal["must", "nice", "not_needed"]
+    max_usd_per_month: Amount | None = Field(
+        default=None, description="Only for a budget. Must be given to turn one on"
+    )
+
+
+class StartRequest(Shape):
+    """Start a run for a saved project. The API adds what it found when it read the project."""
+
+    project_id: str
+    needs: list[NeedEdit] = Field(default=[], description="Only the needs the person changed")
+    category: Category
+    size: Size
+    product_ids: list[str] | None = Field(default=None, description="None for the whole list")
+
+
+class HintRequest(Shape):
+    """Which hints. What they are about is worked out here, never sent."""
+
+    sizes: list[Size] = Field(
+        min_length=3, max_length=3, description="Each size of the report, with the person's edits"
+    )
+    page: int = Field(default=0, ge=0, le=100)
 
 
 class DecideRequest(Shape):
     """Recalculate from saved facts. No AI calls."""
 
     report_id: str
-    inputs: DecisionInputs
+    needs: list[NeedEdit] = Field(default=[], description="Only the needs the person changed")
+    size: Size
+    preferred_plan_id: str | None = Field(default=None, description="The person's answer to a tie")
+    tab: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9-]{8,64}$",
+        description="A random name for one open page. Its newest call stops the hints before it",
+    )
+    turn: int | None = Field(
+        default=None,
+        ge=0,
+        le=2**53 - 1,
+        description="Which call of that page this is. One that comes after a later one is refused",
+    )
+    hints: HintRequest | None = Field(
+        default=None, description="Answer with Hints about this same edit instead"
+    )
+
+    @model_validator(mode="after")
+    def _hints_are_for_a_tab(self) -> Self:
+        if (self.tab is None) != (self.turn is None) or (self.hints and self.tab is None):
+            raise ValueError("hints need a tab and its turn, and those two go together")
+        return self
+
+
+class Hint(Shape):
+    """The answer after one more change. The first two are only about a flip on that side."""
+
+    kind: Literal["below", "above", "yes", "no", "size", "no_budget"]
+    about: str = Field(description="The amount, the need or the name of the size. Else empty")
+    flip: Flip | None = None
+    decision: Decision | None = None
+
+
+class Hints(Shape):
+    """What would change an answer, worked out from the same saved facts. No AI calls."""
+
+    hints: list[Hint]
+    next_page: int | None = Field(description="None when these were the last")
 
 
 # --- Between the reader, the AI and the price list ---------------------------

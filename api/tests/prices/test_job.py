@@ -4,7 +4,10 @@ from decimal import Decimal
 
 import pytest
 
+from stack_finder.ai import AIError
+from stack_finder.ai.claude import AnthropicKeyNotSet
 from stack_finder.db import Conn
+from stack_finder.permission import NotAllowed
 from stack_finder.prices import job, list_products, read, refresh, store, vendors
 from stack_finder.prices.job import run
 from stack_finder.shapes import (
@@ -20,7 +23,7 @@ from stack_finder.shapes import (
     SpendLimitReached,
 )
 
-from .conftest import DOCS, PRICES, VENDORS, Web
+from .conftest import DOCS, PRICES, VENDORS, Web, nested
 
 
 async def plan(db: Conn, name: str) -> Plan:
@@ -493,22 +496,44 @@ async def test_a_failed_page_keeps_its_old_price(db: Conn, web: Web) -> None:
     assert (await price(db)).amount == 21
 
 
-@pytest.mark.parametrize("error", [SpendLimitReached("no money"), RuntimeError("no key")])
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (SpendLimitReached("canary"), "AI limit reached"),
+        (AnthropicKeyNotSet("canary"), "AnthropicKeyNotSet"),
+        (nested(AIError), "AIError from ValueError"),
+        (nested(RuntimeError), "RuntimeError from ValueError"),
+    ],
+    ids=["no money", "no key", "no answer", "anything"],
+)
 async def test_without_ai_the_price_stays_and_is_tried_again(
-    db: Conn, web: Web, error: Exception
+    db: Conn, web: Web, error: Exception, why: str
 ) -> None:
     await refresh(db)
     before = await plan(db, "Small")
     web.tomorrow()
     web.edit("$20 / month", "Only 22 dollars")
     web.ai_error = error
-    assert "kept the last facts" in (await run(db))[0]
+    said = "acme-db: the AI could not read a changed page, kept the last facts. "
+    assert (await run(db))[0] == said + why
     assert await plan(db, "Small") == before
 
     web.ai_error = None
     web.answers["Small money"] = answer("22")
     await refresh(db)
     assert (await price(db)).amount == 22
+
+
+async def test_it_stops_as_a_whole_when_it_may_not_pay_any_more(db: Conn, web: Web) -> None:
+    await refresh(db)
+    before = await plan(db, "Small")
+    web.tomorrow()
+    web.edit("$20 / month", "Only 22 dollars")
+    web.ai_error = NotAllowed()
+    with pytest.raises(NotAllowed):
+        await refresh(db)
+    await db.rollback()
+    assert await plan(db, "Small") == before
 
 
 async def test_docs_are_read_once_a_week(db: Conn, web: Web) -> None:

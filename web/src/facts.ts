@@ -22,19 +22,19 @@ import { ABOUT } from "./categories/index.ts";
 export const METRICS: Record<Metric, { name: string; many: string; one?: string; box: string; per: string }> = {
   memory_gb: { name: "Memory", many: "GB", box: "GB", per: "GB of memory" },
   storage_gb: { name: "Storage", many: "GB", box: "GB", per: "GB" },
-  transfer_gb: { name: "Data transfer", many: "GB", box: "GB / mo", per: "GB" },
-  active_hours: { name: "Busy hours", many: "hours", box: "hours / mo", per: "busy hour" },
+  transfer_gb: { name: "Data transfer", many: "GB", box: "GB a month", per: "GB" },
+  active_hours: { name: "Busy hours", many: "hours", box: "hours a month", per: "busy hour" },
   vcpu: { name: "Processors", many: "processors", one: "processor", box: "", per: "processor" },
-  monthly_users: { name: "Monthly users", many: "users", one: "user", box: "users / mo", per: "user" },
+  monthly_users: { name: "Monthly users", many: "users", one: "user", box: "users a month", per: "user" },
   teams: { name: "Teams", many: "teams", one: "team", box: "teams", per: "team" },
   sso_connections: { name: "Company sign-in", many: "companies", one: "company", box: "companies", per: "company" },
-  sso_users: { name: "People in company sign-in", many: "people", one: "person", box: "people / mo", per: "person" },
+  sso_users: { name: "People in company sign-in", many: "people", one: "person", box: "people a month", per: "person" },
   payments: { name: "Payments", many: "payments", one: "payment", box: "a month", per: "payment" },
   payment_usd: { name: "Average payment", many: "dollars", box: "", per: "dollar" },
   emails: { name: "Emails", many: "emails", one: "email", box: "a month", per: "email" },
   emails_per_day: { name: "Daily emails", many: "emails", one: "email", box: "a day", per: "email a day" },
-  input_mtok: { name: "Input tokens", many: "million input tokens", box: "million / mo", per: "million input tokens" },
-  output_mtok: { name: "Output tokens", many: "million output tokens", box: "million / mo", per: "million output tokens" },
+  input_mtok: { name: "Input tokens", many: "million input tokens", box: "million a month", per: "million input tokens" },
+  output_mtok: { name: "Output tokens", many: "million output tokens", box: "million a month", per: "million output tokens" },
   prompt_ktok: { name: "Longest prompt", many: "thousand tokens", box: "thousand tokens", per: "thousand tokens" },
 };
 /** How big one thing is. Nothing happens "past" these: a bigger one does not fit. */
@@ -140,6 +140,17 @@ export function day(iso: string): string {
   );
 }
 
+/** A vendor's quote as a person reads it, without the page's own code: heading marks, table bars and
+ *  backticks. Only for showing. The saved quote, its link and every check use it as it is. */
+export function shownQuote(quote: string): string {
+  const cells = quote
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replaceAll("`", "")
+    .split(/(?:^|\s)\|(?=\s|$)/);
+  if (cells.length === 1) return cells[0];
+  return cells.map((cell) => cell.trim()).filter((cell) => !/^:?-*:?$/.test(cell)).join(", ");
+}
+
 /** Links come from outside, so only web links are ever followed. */
 export function webLink(url: string): string | undefined {
   try {
@@ -188,7 +199,11 @@ export function changeFeedback(before: Decision, after: Decision, products: Prod
   if (after.outcome === "tie") {
     return `Tied now: ${after.tied.map((id) => headlineForPlan(after, products, id)).join(" and ")}.`;
   }
-  if (!after.pick) return `No verified fit. ${after.summary}`;
+  // The answer card says why, so it is not said twice.
+  if (!after.pick) {
+    const was = before.pick || before.outcome === "tie" ? `Was ${headline(before, products)}. Now` : "Still";
+    return `${was} nothing fits.`;
+  }
   if (before.pick === after.pick && before.outcome === after.outcome && before.decided_by === after.decided_by) {
     const was = result(before, after.pick).bill.usd;
     const now = result(after, after.pick).bill.usd;

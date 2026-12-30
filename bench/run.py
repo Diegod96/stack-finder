@@ -43,6 +43,16 @@ CAPS: dict[str, dict[str, Any] | None] = {
     "docker-4gb": {"cpus": "0,1", "api": "1g", "reader": "3g"},
 }
 
+# Both answer the sample report without signing in, which the real app does not.
+APP = "stack_finder.demo:app"
+IN_DOCKER = {
+    "command": f"sh -c 'stack-finder migrate && exec uvicorn {APP} --host 0.0.0.0 --port 8000'",
+    "healthcheck": {
+        "test": 'python -c "from urllib.request import urlopen;'
+        " urlopen('http://127.0.0.1:8000/api/reports/sample')\""
+    },
+}
+
 # Only shell builtins, so that looking costs next to nothing.
 LOOK = r"""
 exec 9<> <(:)
@@ -255,9 +265,9 @@ def native(reader: str) -> Iterator[Running]:
                 raise SystemExit("the reader did not start")
             time.sleep(0.02)
         subprocess.run([bin / "stack-finder", "migrate"], check=True, **quiet)
-        serve = [bin / "uvicorn", "stack_finder.app:app", "--port", str(port)]
+        serve = [bin / "uvicorn", APP, "--port", str(port)]
         children.append(subprocess.Popen(serve, **quiet))
-        ready(f"http://127.0.0.1:{port}/api/products")
+        ready(f"http://127.0.0.1:{port}/api/reports/sample")
         running = Running(f"http://127.0.0.1:{port}", [str(bin / "python")], watch, env)
         watch.processes(
             lambda: {"reader": [children[0].pid], "api": [children[1].pid, *running.loading]}
@@ -291,6 +301,7 @@ def docker(caps: dict[str, Any]) -> Iterator[Running]:
         | ({"cpuset": caps["cpus"]} if "cpus" in caps else {})
         for part in ("api", "reader")
     }
+    limits["api"] |= IN_DOCKER
     port = os.environ["API_PORT"]
     env = os.environ | {"READER_TOKEN": os.urandom(16).hex()}
     watch = Watch()
@@ -305,7 +316,7 @@ def docker(caps: dict[str, Any]) -> Iterator[Running]:
             raise SystemExit("The containers of `make up` are still there. Run `make down` first.")
         try:
             subprocess.run([*compose, "up", "-d", "--force-recreate", "api", "reader"], **go)
-            ready(f"http://127.0.0.1:{port}/api/products")
+            ready(f"http://127.0.0.1:{port}/api/reports/sample")
             ids = {
                 part: subprocess.run([*compose, "ps", "-q", part], **go).stdout.strip()
                 for part in ("api", "reader")
@@ -323,14 +334,13 @@ def docker(caps: dict[str, Any]) -> Iterator[Running]:
 
 
 async def ask_api(base: str) -> list[dict[str, Any]]:
-    """Requests that need no reader and no AI, sent from the Mac to both."""
+    """Requests that need no reader, no AI and no sign-in, sent from the Mac to both."""
     lines: list[dict[str, Any]] = []
     async with httpx.AsyncClient(base_url=base, timeout=30) as http:
         report = (await http.get("/api/reports/sample")).json()
-        body = {"report_id": "sample", "inputs": report["decision"]["inputs"]}
+        body = {"report_id": "sample", "size": report["decision"]["inputs"]["size"]}
         calls = {
-            "sizes": lambda: http.get("/api/sizes"),
-            "products (database)": lambda: http.get("/api/products"),
+            "sample report": lambda: http.get("/api/reports/sample"),
             "decide (ranking)": lambda: http.post("/api/decide", json=body),
         }
         for name, call in calls.items():

@@ -9,16 +9,18 @@ export COMPOSE_PROJECT_NAME := stack-finder-$(ID)
 export DATABASE_URL := postgresql://stack:stack@127.0.0.1:$(DB_PORT)/stack
 export API_URL := http://127.0.0.1:$(API_PORT)
 export NEXT_TELEMETRY_DISABLED := 1
+# Otherwise pyright asks PyPI for a newer version of itself each time.
+export PYRIGHT_PYTHON_IGNORE_WARNINGS := 1
 # How many tests run at once. Each worker has its own databases.
 TEST_WORKERS ?= 4
 
 APP := docker compose -f compose.yaml -f compose.app.yaml
 
-.PHONY: check setup migrate db api web cli types ports up down clean setup-api setup-web check-lint check-types check-tests check-web bench
+.PHONY: check setup migrate db preview api web cli types ports up down clean setup-api setup-web check-lint check-types check-tests check-web check-cloud check-layers bench
 
 # GitHub Actions runs the same parts in two jobs. A new part must also go in .github/workflows/check.yml.
 check: setup ## Set up and run every check. Start here
-	@$(MAKE) -j4 check-lint check-types check-tests check-web
+	@$(MAKE) -j4 check-lint check-types check-tests check-web check-cloud check-layers
 
 setup: ## Everything except the checks
 	@$(MAKE) -j3 migrate setup-web
@@ -41,6 +43,15 @@ check-tests: ## Only some: make check-tests TESTS=tests/rules
 	cd api && uv run pytest -q -n $(TEST_WORKERS) $(TESTS)
 check-web:
 	cd web && pnpm types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
+check-cloud: ## The Worker alone, with stand-ins for Cloudflare
+	node cloud/test/run.mjs cloud/test/worker.test.mjs cloud/test/capacity.test.mjs cloud/test/closed.test.mjs cloud/test/lease.test.mjs
+# After check-web, because it runs the page that was built there and nothing else may build it then.
+check-layers: check-web ## The page, the Worker and the API together, offline
+	node cloud/test/run.mjs cloud/test/layers.test.mjs
+
+preview: db ## Look at the page by hand with made-up people, offline. Needs `make setup` once
+	cd web && pnpm build
+	node cloud/test/preview.mjs
 
 api: ## Run the API
 	cd api && uv run uvicorn stack_finder.app:app --reload --port $(API_PORT)

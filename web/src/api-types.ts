@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session
+         * @description Always asks Clerk again. For a page that shows something private, to know it still may.
+         */
+        get: operations["get_session_api_session_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sizes": {
         parameters: {
             query?: never;
@@ -133,7 +153,7 @@ export interface paths {
         };
         /**
          * Get Report
-         * @description A finished report. `sample` is always there.
+         * @description A finished report. `demo` and `sample` are always there, for every member.
          */
         get: operations["get_report_api_reports__report_id__get"];
         put?: never;
@@ -156,6 +176,8 @@ export interface paths {
         /**
          * Decide
          * @description Recalculate a report with edited needs or size. No AI calls.
+         *
+         *     With `hints` it says what else would change that same answer. Ask for the answer first.
          */
         post: operations["decide_api_decide_post"];
         delete?: never;
@@ -284,7 +306,30 @@ export interface components {
         DecideRequest: {
             /** Report Id */
             report_id: string;
-            inputs: components["schemas"]["DecisionInputs"];
+            /**
+             * Needs
+             * @description Only the needs the person changed
+             * @default []
+             */
+            needs: components["schemas"]["NeedEdit"][];
+            size: components["schemas"]["Size"];
+            /**
+             * Preferred Plan Id
+             * @description The person's answer to a tie
+             */
+            preferred_plan_id?: string | null;
+            /**
+             * Tab
+             * @description A random name for one open page. Its newest call stops the hints before it
+             */
+            tab?: string | null;
+            /**
+             * Turn
+             * @description Which call of that page this is. One that comes after a later one is refused
+             */
+            turn?: number | null;
+            /** @description Answer with Hints about this same edit instead */
+            hints?: components["schemas"]["HintRequest"] | null;
         };
         /**
          * Decision
@@ -472,6 +517,53 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * Hint
+         * @description The answer after one more change. The first two are only about a flip on that side.
+         */
+        Hint: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "below" | "above" | "yes" | "no" | "size" | "no_budget";
+            /**
+             * About
+             * @description The amount, the need or the name of the size. Else empty
+             */
+            about: string;
+            flip?: components["schemas"]["Flip"] | null;
+            decision?: components["schemas"]["Decision"] | null;
+        };
+        /**
+         * HintRequest
+         * @description Which hints. What they are about is worked out here, never sent.
+         */
+        HintRequest: {
+            /**
+             * Sizes
+             * @description Each size of the report, with the person's edits
+             */
+            sizes: components["schemas"]["Size"][];
+            /**
+             * Page
+             * @default 0
+             */
+            page: number;
+        };
+        /**
+         * Hints
+         * @description What would change an answer, worked out from the same saved facts. No AI calls.
+         */
+        Hints: {
+            /** Hints */
+            hints: components["schemas"]["Hint"][];
+            /**
+             * Next Page
+             * @description None when these were the last
+             */
+            next_page: number | null;
+        };
+        /**
          * Limit
          * @description How much of `metric` a plan gives.
          *
@@ -580,6 +672,24 @@ export interface components {
              * @description Set only when the answer could change the pick
              */
             question?: string | null;
+        };
+        /**
+         * NeedEdit
+         * @description A person's answer to one saved need. Everything else about the need stays as it was found.
+         */
+        NeedEdit: {
+            /** Id */
+            id: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "must" | "nice" | "not_needed";
+            /**
+             * Max Usd Per Month
+             * @description Only for a budget. Must be given to turn one on
+             */
+            max_usd_per_month?: number | null;
         };
         /** NumberFact */
         NumberFact: {
@@ -972,6 +1082,11 @@ export interface components {
             report: components["schemas"]["Report"] | null;
             /** Error */
             error?: string | null;
+            /**
+             * Reconciliation Estimate Usd
+             * @description Only on a run that ended because a call may have been charged: the estimate of those calls. It is part of cost_usd already, so never add it
+             */
+            reconciliation_estimate_usd?: number | null;
         };
         /** RunEvent */
         RunEvent: {
@@ -997,21 +1112,16 @@ export interface components {
              */
             cost_usd: number;
         };
-        /** RunRequest */
-        RunRequest: {
-            /** @description With the person's edits to its needs */
-            project: components["schemas"]["Project"];
+        /**
+         * Session
+         * @description How long the person's sign-in can still be used without a new token. Nothing about them.
+         */
+        Session: {
             /**
-             * Category
-             * @enum {string}
+             * Expires At
+             * @description Seconds since 1970
              */
-            category: "database" | "app_hosting" | "server" | "logins" | "payments" | "email" | "ai_models";
-            size: components["schemas"]["Size"];
-            /**
-             * Product Ids
-             * @description None for the whole list
-             */
-            product_ids?: string[] | null;
+            expires_at: number;
         };
         /**
          * Size
@@ -1059,6 +1169,31 @@ export interface components {
              *     }
              */
             settings: components["schemas"]["ReaderSettings"];
+        };
+        /**
+         * StartRequest
+         * @description Start a run for a saved project. The API adds what it found when it read the project.
+         */
+        StartRequest: {
+            /** Project Id */
+            project_id: string;
+            /**
+             * Needs
+             * @description Only the needs the person changed
+             * @default []
+             */
+            needs: components["schemas"]["NeedEdit"][];
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "database" | "app_hosting" | "server" | "logins" | "payments" | "email" | "ai_models";
+            size: components["schemas"]["Size"];
+            /**
+             * Product Ids
+             * @description None for the whole list
+             */
+            product_ids?: string[] | null;
         };
         /**
          * Story
@@ -1132,6 +1267,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_session_api_session_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+        };
+    };
     get_sizes_api_sizes_get: {
         parameters: {
             query?: {
@@ -1257,11 +1412,20 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RunRequest"];
+                "application/json": components["schemas"]["StartRequest"];
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description The run began, but may not go on after a restart */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description The run began, and goes on after a restart */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -1362,7 +1526,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Decision"];
+                    "application/json": components["schemas"]["Decision"] | components["schemas"]["Hints"];
                 };
             };
             /** @description Validation Error */

@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -42,7 +43,17 @@ from stack_finder.shapes import (
 )
 from stack_finder.sizes import SIZES
 
+from ..people import A_ID
+
 COST = Decimal("0.01")
+# Its own id, the id and the project inside it. Each names the run "r" of the project "p1", but the
+# three do not agree.
+OLD_REPORTS = [
+    ("other", "r", "p1"),
+    ("other", "other", "p1"),
+    ("r", "other", "p1"),
+    ("r", "r", "p2"),
+]
 
 
 def proof(url: str = "https://example.com") -> list[Evidence]:
@@ -109,6 +120,12 @@ def request(*, product_ids: list[str] | None = None) -> RunRequest:
     return RunRequest(project=project, category="database", size=SIZES[1], product_ids=product_ids)
 
 
+def body(request: RunRequest) -> dict[str, Any]:
+    """What the page sends to start this run."""
+    sent = request.model_dump(mode="json", exclude={"project"})
+    return sent | {"project_id": request.project.id}
+
+
 class World:
     """What the run will find, and what it did."""
 
@@ -127,6 +144,13 @@ class World:
         self.stories: list[Story] = []
         self.stories_error: Exception | None = None
         self.hanging = asyncio.Event()
+        self.pages_read = 0
+        self.stories_read = 0
+
+    def untouched(self) -> bool:
+        """Nothing outside was read or paid for."""
+        calls = (self.asked, self.explained, self.refreshed, self.pages_read, self.stories_read)
+        return not any(calls)
 
     async def _spend(self, conn: Conn, scope: str, purpose: str) -> None:
         """The real spending code, so limits and costs are real."""
@@ -147,6 +171,7 @@ class World:
     async def read_pages(
         self, conn: Conn, requests: list[PageRequest], *, max_age_hours: float = 24
     ) -> list[Page]:
+        self.pages_read += 1
         for id, ready in self.slow_pages.items():
             if any(f"//{id}." in r.url for r in requests):
                 await ready.wait()
@@ -186,20 +211,24 @@ class World:
         return Explanation(why="It is the cheapest.", setup_tip="Use a pool.")
 
     async def fetch_stories(self, conn: Conn, products: list[Product]) -> stories.FoundStories:
+        self.stories_read += 1
         if self.stories_error:
             raise self.stories_error
         return stories.FoundStories(list(self.stories), ["gamma"])
+
+    def replace(self, patch: pytest.MonkeyPatch) -> None:
+        patch.setattr(prices, "list_products", self.list_products)
+        patch.setattr(prices, "refresh", self.refresh)
+        patch.setattr(reader, "read_pages", self.read_pages)
+        patch.setattr(ai, "find_facts", self.find_facts)
+        patch.setattr(ai, "explain", self.explain)
+        patch.setattr(stories, "fetch_stories", self.fetch_stories)
 
 
 @pytest.fixture
 async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
     world = World()
-    monkeypatch.setattr(prices, "list_products", world.list_products)
-    monkeypatch.setattr(prices, "refresh", world.refresh)
-    monkeypatch.setattr(reader, "read_pages", world.read_pages)
-    monkeypatch.setattr(ai, "find_facts", world.find_facts)
-    monkeypatch.setattr(ai, "explain", world.explain)
-    monkeypatch.setattr(stories, "fetch_stories", world.fetch_stories)
+    world.replace(monkeypatch)
     yield world
     await workflow.stop_background_runs()
 
@@ -207,7 +236,7 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
 async def finished(conn: Conn, run_id: str) -> Run:
     async with asyncio.timeout(20):
         while True:
-            run = await workflow.get_run(conn, run_id)
+            run = await workflow.get_run(conn, run_id, A_ID)
             await conn.commit()
             assert run
             if run.status != "running":

@@ -13,8 +13,8 @@ services:
     depends_on:
       db: { condition: service_healthy }
       reader: { condition: service_healthy }
-    healthcheck: # reads the database too
-      test: python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/products')"
+    healthcheck: # the API answers, which without proof is a refusal, and the database can be read
+      test: python -c "import os, psycopg; from http.client import HTTPConnection as C; c = C('127.0.0.1', 8000, timeout=5); c.request('GET', '/api/health'); assert c.getresponse().status == 401; psycopg.connect(os.environ['DATABASE_URL']).execute('select from members')"
       interval: 30s
       start_period: 60s
       start_interval: 1s

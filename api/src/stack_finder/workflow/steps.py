@@ -3,6 +3,7 @@
 What passes between steps is plain JSON, so an older saved run can still be read.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from operator import or_
@@ -12,26 +13,43 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Send
+from psycopg.types.json import Json
 
 from .. import ai, prices, reader, rules
-from ..db import Conn, connect
+from ..db import SHORT_S, Conn, connect
+from ..logs import broke
+from ..permission import NotAllowed, check_allowed
 from ..shapes import (
     Decision,
     DecisionInputs,
+    FactAsk,
+    Page,
     PageRequest,
     Product,
     RunRequest,
     RunStep,
     SpendLimitReached,
+    YesNoFact,
 )
 from ..sizes import for_category, sizes_for
 from .events import add_event
 from .missing import Found, Missing, recall, remember, with_found
 
 FRESH_FOR = timedelta(hours=24)
-STOPPED = "Stopped: the spending limit was reached"  # also tells a restart not to go on
+# These also tell a restart not to go on. `ai` makes no new call for a run that has said one.
+STOPPED = "Stopped: the spending limit was reached"
+ENDED = "Stopped: the sign-in that started this run has ended"
+# A month's limit of 0 is set on purpose, such as after a backup was restored.
+SWITCHED_OFF = "Stopped: this month's AI budget is switched off on purpose"
 
 log = logging.getLogger(__name__)
+
+
+async def _is_switched_off(conn: Conn) -> bool:
+    found = await conn.execute(
+        "select 1 from month_limits where bucket = 'research' and limit_usd = 0"
+    )
+    return await found.fetchone() is not None
 
 
 class CannotRun(Exception):
@@ -83,6 +101,20 @@ class Steps:
         graph.add_edge("explaining", END)
         return graph.compile(checkpointer=saver)
 
+    async def _stop(self, conn: Conn, step: RunStep, error: SpendLimitReached) -> State:
+        """No more paid calls. What other tools have already paid for is still finished."""
+        self._stopped = True
+        if not isinstance(error, NotAllowed):
+            await self._say(conn, step, SWITCHED_OFF if await _is_switched_off(conn) else STOPPED)
+            return {"stopped": True}
+        try:
+            async with asyncio.timeout(SHORT_S):
+                await self._say(conn, step, ENDED)
+                await conn.commit()
+        except Exception:
+            raise error from None  # it is still a no, and must not wait here with a turn
+        return {"stopped": True}
+
     async def _say(
         self, conn: Conn, step: RunStep, message: str, product_id: str | None = None
     ) -> None:
@@ -122,9 +154,20 @@ class Steps:
         return await self._check("other_tools", Product.model_validate(state["product"]))
 
     async def _check(self, step: RunStep, product: Product) -> State:
-        """Ask the AI for the facts that are missing. Its own connection, as `ai` commits it."""
-        missing = Missing(product, self.request)
+        """Ask the AI for the facts that are missing. Its own connection, as `ai` commits it.
+
+        What is sent is saved first, so that after a restart it is the same request.
+        """
         async with connect(self.db_url) as conn:
+            found = await conn.execute(
+                "select inputs from run_inputs where run_id = %s and product_id = %s",
+                [self.run_id, product.id],
+            )
+            row = await found.fetchone()
+            saved: dict[str, Any] | None = row[0] if row else None
+            if saved:
+                product = Product.model_validate(saved["product"])
+            missing = Missing(product, self.request)
             if not missing.asks:
                 done = f"{product.name}: every needed fact is already checked"
                 await self._say(conn, step, done, product.id)
@@ -132,15 +175,24 @@ class Steps:
             count = len(missing.asks)
             looking = f"{product.name}: reading its pages for {_facts(count)}"
             await self._say(conn, step, looking, product.id)
-            pages = await reader.read_pages(
-                conn,
-                [
-                    PageRequest(url=s.url, settings=s.settings)
-                    for s in product.sources
-                    # Price feeds are long and never describe features.
-                    if not (missing.only_features and s.kind == "data" and s.covers == "prices")
-                ],
-            )
+            if saved:
+                pages = [Page.model_validate(page) for page in saved["pages"]]
+            else:
+                try:
+                    await check_allowed()
+                    pages = await reader.read_pages(
+                        conn,
+                        [
+                            PageRequest(url=s.url, settings=s.settings)
+                            for s in product.sources
+                            # Price feeds are long and never describe features.
+                            if not (
+                                missing.only_features and s.kind == "data" and s.covers == "prices"
+                            )
+                        ],
+                    )
+                except NotAllowed as error:
+                    return await self._stop(conn, step, error)
             await conn.commit()
             if self._stopped:  # by another tool, while the pages were read
                 return {"stopped": True}
@@ -148,16 +200,21 @@ class Steps:
             left_out = f"Too long to read: {', '.join(page.url for page in too_long)}"
             if too_long:
                 await self._say(conn, step, f"{product.name}: {left_out}", product.id)
-            known = await recall(conn, product, pages, missing.asks)
-            asks = [ask for ask in missing.asks if ask.id not in known]
+            if saved:
+                known = {id: YesNoFact.model_validate(f) for id, f in saved["known"].items()}
+                asks = [FactAsk.model_validate(ask) for ask in saved["asks"]]
+            else:
+                known = await recall(conn, product, pages, missing.asks)
+                asks = [ask for ask in missing.asks if ask.id not in known]
+                await self._pin(conn, product, pages, known, asks)
             try:
                 answers = await ai.find_facts(conn, self.run_id, product, to_send, asks)
-            except SpendLimitReached:
-                self._stopped = True
-                await self._say(conn, step, STOPPED)
-                return {"stopped": True}
+            except SpendLimitReached as error:
+                return await self._stop(conn, step, error)
+            except ai.MayBePaid as error:
+                return self._may_be_paid(error)
             except ai.AIError as error:
-                log.warning("run %s: no AI for %s: %s", self.run_id, product.id, error)
+                log.warning("run %s: no AI for %s: %s", self.run_id, product.id, broke(error))
                 why = f"{product.name}: the AI could not be used, so {_facts(count)} stay unknown"
                 await self._say(conn, step, why, product.id)
                 return {}
@@ -172,6 +229,34 @@ class Steps:
             done = f"{product.name}: found proof for {proven} of {_facts(count)}"
             await self._say(conn, step, done, product.id)
             return {"found": missing.found(answers)}
+
+    async def _pin(
+        self,
+        conn: Conn,
+        product: Product,
+        pages: list[Page],
+        known: dict[str, Any],
+        asks: list[FactAsk],
+    ) -> None:
+        inputs = {
+            "product": product.model_dump(mode="json"),
+            "pages": [page.model_dump(mode="json") for page in pages],
+            "known": {id: fact.model_dump(mode="json") for id, fact in known.items()},
+            "asks": [ask.model_dump(mode="json") for ask in asks],
+        }
+        await conn.commit()
+        await conn.execute(
+            "insert into run_inputs (run_id, product_id, inputs) "
+            "select id, %s, %s from runs where id = %s and status = 'running' for share",
+            [product.id, Json(inputs), self.run_id],
+        )
+        await conn.commit()
+
+    def _may_be_paid(self, error: ai.MayBePaid) -> State:
+        """No more paid calls. The run ends as failed, which `runs` sees to."""
+        log.warning("run %s: %s", self.run_id, broke(error))
+        self._stopped = True
+        return {"stopped": True}
 
     # --- Pick, and put it into words --------------------------------------------
 
@@ -201,9 +286,13 @@ class Steps:
             names = " and ".join(p.name for p in products if p.id in stale)
             await self._say(conn, "rechecking", f"Reading prices again: {names}")
             try:
+                await check_allowed()
                 await prices.refresh(conn, [*stale])
-            except Exception:  # the last good prices still stand
-                log.exception("run %s: could not read prices again", self.run_id)
+            except NotAllowed as error:
+                await conn.rollback()
+                return await self._stop(conn, "rechecking", error)
+            except Exception as error:  # the last good prices still stand
+                log.error("run %s: could not read prices again: %s", self.run_id, broke(error))
                 await conn.rollback()
             listed = await prices.list_products(conn, category=self.request.category)
             fresh = {p.id: p for p in listed if p.id in stale}
@@ -246,9 +335,15 @@ class Steps:
                 explanation = await ai.explain(
                     conn, self.run_id, self.request.project, products_of(state), decision
                 )
+            except NotAllowed as error:
+                return await self._stop(conn, "explaining", error)
+            except ai.MayBePaid as error:
+                return self._may_be_paid(error)
             except (ai.AIError, SpendLimitReached) as error:
-                log.warning("run %s: no explanation: %s", self.run_id, error)
+                log.warning("run %s: no explanation: %s", self.run_id, broke(error))
                 why = "the spending limit was reached"
+                if await _is_switched_off(conn):
+                    why = "this month's AI budget is switched off on purpose"
                 if isinstance(error, ai.AIError):
                     why = "the AI could not be used"
                 await self._say(

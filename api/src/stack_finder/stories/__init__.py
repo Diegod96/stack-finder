@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import NamedTuple
 
 from ..db import Conn
+from ..logs import broke
 from ..shapes import Product, Story
 from .hn import fetch_hn
 from .youtube import cleanup_expired, fetch_youtube
@@ -35,7 +36,7 @@ async def fetch_stories(conn: Conn, products: list[Product]) -> FoundStories:
             found += stories
             failed |= lost
         except Exception as error:
-            log.warning("could not fetch %s stories: %s", name, error)
+            log.warning("could not fetch %s stories: %s", name, broke(error))
             failed |= {p.id for p in products}
     return FoundStories(found, [p.id for p in products if p.id in failed])
 

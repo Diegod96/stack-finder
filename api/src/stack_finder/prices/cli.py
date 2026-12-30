@@ -15,9 +15,11 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from ..db import Conn, connect, database_url
+from ..logs import broke, kind_of
 from ..reader import check_quote, read_pages
 from ..shapes import AnyFact, Evidence, MoneyFact, PageRequest
 from ..stories import cleanup_expired_stories
+from ..suppression import check_open
 from . import store
 from .job import NOT_CHECKED, name_of, refresh_rates, run
 from .logos import save_logos
@@ -83,12 +85,17 @@ def _main(work: Awaitable[None]) -> int:
     except asyncio.CancelledError:
         print("Stopped.")
         return 1
+    except Exception as error:  # Python would print all that it says
+        print(f"Something went wrong: {broke(error)}")
+        return 1
     return 0
 
 
 async def _run(args: argparse.Namespace) -> None:
     if unknown := set(args.product) - set(listings()):
         raise CommandError(f"Not on the price list: {', '.join(sorted(unknown))}")
+    async with connect(database_url()) as conn:
+        await check_open(conn)  # not in a backup that is being put back
     problems: list[str] = []
     try:
         # First, so it happens on days when the page reader does not start.
@@ -96,8 +103,7 @@ async def _run(args: argparse.Namespace) -> None:
             await cleanup_expired_stories(conn)
     except Exception as error:  # the prices do not need it
         problems.append("Expired stories could not be deleted")
-        # Only its type, as the text can have the database's address.
-        print(f"{problems[0]}: {type(error).__name__}")
+        print(f"{problems[0]}: {kind_of(error)}")
     async with connect(database_url()) as conn, page_reader(conn):
         said = await run(conn, args.product or None)
         for line in said:
@@ -254,7 +260,7 @@ async def _own_reader() -> AsyncIterator[None]:
             stderr=asyncio.subprocess.DEVNULL,
         )
     except OSError as error:
-        raise CommandError(f"firecrawl-local could not be started: {error}") from None
+        raise CommandError(f"firecrawl-local could not be started: {kind_of(error)}") from None
     previous_token = os.environ.get("FIRECRAWL_LOCAL_TOKEN")
     os.environ["FIRECRAWL_LOCAL_TOKEN"] = token
     os.environ["FIRECRAWL_LOCAL_URL"] = f"http://127.0.0.1:{port}"

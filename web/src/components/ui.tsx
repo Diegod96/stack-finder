@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { CellStatus, Product, Project } from "@/api";
 import { day, parseNumber, STATUSES, webLink } from "@/facts";
 
@@ -128,11 +128,15 @@ export function NumberBox(props: {
   placeholder?: string;
   describedBy?: string;
   onCommit: (value: number) => void;
+  /** Given by a box that says what is wrong in its own line, so that nothing moves. */
+  onProblem?: (text: string) => void;
 }) {
   const [draft, setDraft] = useState<string>();
   const [problem, setProblem] = useState<{ text: string; at: number | null }>();
   // The message goes away once the value changes, for example after a reset.
   const error = problem?.at === props.value ? problem.text : "";
+  const { onProblem } = props;
+  useEffect(() => onProblem?.(error), [error, onProblem]);
 
   function commit() {
     if (draft === undefined) return;
@@ -161,14 +165,14 @@ export function NumberBox(props: {
           value={draft ?? props.value ?? ""}
           placeholder={props.placeholder}
           aria-invalid={!!error}
-          aria-describedby={[props.describedBy, error && `${props.id}-error`].filter(Boolean).join(" ") || undefined}
+          aria-describedby={[props.describedBy, error && !onProblem && `${props.id}-error`].filter(Boolean).join(" ") || undefined}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => e.key === "Enter" && commit()}
         />
         {props.after && <span>{props.after}</span>}
       </span>
-      {error && (
+      {error && !onProblem && (
         <span id={`${props.id}-error`} role="alert" className="error">
           {error}
         </span>
@@ -180,7 +184,9 @@ export function NumberBox(props: {
 export function ProjectLine({ project }: { project: Project }) {
   return (
     <p className="sub">
-      {project.summary} Read {day(project.read_at)}
+      {project.summary}
+      {/[.!?…]\s*$/.test(project.summary) ? " " : ". "}
+      Read {day(project.read_at)}
       {project.commit && ` at commit ${project.commit.slice(0, 7)}`}.
       {project.source.kind !== "description" && (
         <>
@@ -192,6 +198,17 @@ export function ProjectLine({ project }: { project: Project }) {
   );
 }
 
+const NARROW = "(max-width: 680px)";
+function watchNarrow(changed: () => void) {
+  const query = matchMedia(NARROW);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+}
+/** A phone's width, as in globals.css. */
+export function useNarrow(): boolean {
+  return useSyncExternalStore(watchNarrow, () => matchMedia(NARROW).matches, () => false);
+}
+
 /** For the heading of a view, so that a new view starts at the top and is read out. */
 export function useHeading() {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -200,4 +217,41 @@ export function useHeading() {
     window.scrollTo(0, 0);
   }, []);
   return heading;
+}
+
+function toggleTheme() {
+  const root = document.documentElement;
+  const dark = root.dataset.theme
+    ? root.dataset.theme === "dark"
+    : matchMedia("(prefers-color-scheme: dark)").matches;
+  root.dataset.theme = dark ? "light" : "dark";
+  try {
+    localStorage.setItem("theme", root.dataset.theme);
+  } catch {
+    // Storage is disabled, so it lasts until the page is loaded again.
+  }
+}
+
+/** The header. `onSignOut` is there only while there is a sign-in to end. */
+export function Top({ children, onSignOut }: { children?: ReactNode; onSignOut?: () => void }) {
+  return (
+    <header className="top">
+      <div className="frame">
+        <p className="brand">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M16 3 30 10 16 17 2 10Z" />
+            <path d="m2 16 14 7 14-7M2 22l14 7 14-7" />
+          </svg>
+          Stack Finder
+        </p>
+        {children}
+        {onSignOut && (
+          <button type="button" className="ghost leave" onClick={onSignOut}>Sign out</button>
+        )}
+        <button type="button" className="ghost theme" onClick={toggleTheme} aria-label="Switch between light and dark">
+          <Icon name="theme" />
+        </button>
+      </div>
+    </header>
+  );
 }
