@@ -126,6 +126,16 @@ test("a run of under a minute, from cold, pays for one start and both are stoppe
   assert.equal(world.api.data.get("looking"), undefined);
 });
 
+test("a run that starts on an API with some time left still gets its full time first", async () => {
+  const world = offline();
+  await world.prepare();
+  const { until } = lease(world, "api");
+  mock.timers.setTime(until - 5 * MINUTE); // enough for a visit, which adds nothing then
+  assert.equal((await begin(world)).status, 202);
+  const left = ["api", "reader"].map((name) => (lease(world, name).until - Date.now()) / MINUTE);
+  assert.deepEqual(left, [8, 7]);
+});
+
 test("a run of a full hour is extended as it goes, never far ahead, and is stopped on time after it", async () => {
   const world = await running();
   const at = stops(world);
