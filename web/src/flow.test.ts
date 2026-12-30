@@ -133,6 +133,22 @@ test("only the person's own answers are sent, never the needs or their proof", a
   assert.ok(request.needs.some((n: { max_usd_per_month: number }) => n.max_usd_per_month === 12));
 });
 
+test("reading a project asks for its sizes once, together with the tools", async () => {
+  const asked: string[] = [];
+  const sizes = Promise.withResolvers<Size[]>();
+  const { flow } = world({
+    getSizes: async () => (asked.push("sizes"), sizes.promise),
+    getProducts: async () => (asked.push("products"), report.products),
+  });
+  const read = flow.readProject("words");
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(asked.toSorted(), ["products", "sizes"]); // the tools do not wait for the sizes
+  sizes.resolve(structuredClone(report.sizes));
+  await read;
+  assert.equal(asked.length, 2);
+  assert.equal(at(flow, "setup").setup.products.state, "ready");
+});
+
 test("a project that cannot be read says why", async () => {
   const { flow } = world({ createProject: async () => Promise.reject(problem(422, "That repo is private.")) });
   await flow.readProject("https://github.com/a/b");

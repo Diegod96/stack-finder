@@ -419,6 +419,12 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
           api.getCategories(signal),
         ]);
         if (!categories.length) throw new Error("There are no tools available to compare yet.");
+        list = new AbortController(); // as in loadProducts, so that another category ends this one
+        const first = list.signal;
+        const tools: Promise<Setup["products"]> = api.getProducts(categories[0], first).then(
+          (found) => ({ state: "ready", list: found }),
+          (error) => ({ state: "failed", why: words(error) }),
+        );
         const sizes = await api.getSizes(project.id, categories[0], signal);
         if (signal.aborted) return;
         const setup: Setup = {
@@ -433,7 +439,8 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
           skipped: [],
         };
         set({ step: "setup", setup, starting: false });
-        await loadProducts();
+        const products = await tools;
+        if (!first.aborted) edit({ products });
       } catch (error) {
         if (signal.aborted) return;
         begin(); // the other call can still be waiting
