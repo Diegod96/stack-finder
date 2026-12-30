@@ -7,7 +7,7 @@ import { arrive, kept, signOut } from "./signin.ts";
 
 type Clerk = NonNullable<Awaited<ReturnType<typeof loadClerk>>>;
 
-function clerk({ signedIn = true, status = "ready", token = "t" as string | null, ends = true } = {}) {
+function clerk({ signedIn = true, status = "ready", token = "t" as string | null, ends = true, reached = true } = {}) {
   const done: unknown[] = [];
   const session = {
     getToken: async (options: unknown) => (done.push(["token", options]), token),
@@ -15,9 +15,11 @@ function clerk({ signedIn = true, status = "ready", token = "t" as string | null
   const made = {
     status,
     session: signedIn ? session : null,
+    client: { signedInSessions: signedIn ? [session] : [] },
     async signOut(after: () => void) {
       done.push("sign out");
-      if (!ends) throw new Error("offline");
+      if (!ends) throw new Error("refused");
+      if (reached) made.client.signedInSessions = [];
       after();
     },
   };
@@ -76,6 +78,7 @@ test("a sign-out hides and forgets before Clerk is asked, and is done only when 
 
   let went = 0; // as if signed out, when they are not
   await assert.rejects(signOut(() => {}, clerk({ ends: false }).load, () => went++));
+  await assert.rejects(signOut(() => {}, clerk({ reached: false }).load, () => went++));
   await assert.rejects(signOut(() => {}, async () => null, () => went++));
   assert.equal(went, 0);
 });

@@ -44,5 +44,9 @@ export async function signOut(forget: () => void, load: () => Promise<Clerk | nu
   forget();
   const clerk = await load();
   if (!clerk) throw new Error("no sign-in service");
-  await clerk.signOut(done); // with this, Clerk does not go to an address of its own
+  // With this, Clerk does not go to an address of its own. It also calls it when it could not be reached.
+  await clerk.signOut(() => {
+    if (clerk.client?.signedInSessions.length) throw new Error("still signed in");
+    done();
+  });
 }
