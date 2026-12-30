@@ -81,6 +81,10 @@ stack-finder members claim-old < claim          # {"owner_id": …, "proof": …
 stack-finder members claim-old --apply < claim  # gives them what was saved before anything had an owner
 ```
 
+**A claim can never be changed or taken back.** Before `--apply`, check that the owner id is the right person's, and read the counts of the run without it.
+
+**The first time, on a database from before owners:** stop the old API and its daily job, then run `stack-finder migrate`. It gives up after waiting 10 seconds for something else that uses the database, and changes nothing. After it, never run the old version on that database again: it knows nothing of owners or of who was deleted. To go back, keep the Worker shut and keep this code.
+
 ## Delete a member
 
 Only at the command line, by an operator, never through the page or the API. The API can go on meanwhile. It has two settings:
