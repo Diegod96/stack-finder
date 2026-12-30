@@ -78,7 +78,7 @@ make clean   # delete this checkout's database, containers, images and ledger
 
 ## The owner
 
-The API works for exactly one member, the owner, and refuses everything when there is none or more than one. A new database gets its owner and its ledger from `stack-finder deletion new`, after `stack-finder migrate`. The database keeps the word member, and could hold more than one again.
+The API works for exactly one member, the owner, and refuses everything when there is none or more than one. A new database gets its owner and its ledger from `stack-finder deletion new`, after `stack-finder migrate`. The database keeps the word member, and could hold more than one again. Never add or switch on a second member while a run is at work: a paid request that is being sent at that moment still goes out.
 
 The commands below are for a database that gets its owner another way. Both need `DATABASE_URL` and `DELETION_LEDGER`, and take what they need on standard input, not as arguments.
 

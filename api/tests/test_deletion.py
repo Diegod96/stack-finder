@@ -693,6 +693,22 @@ async def test_a_new_database_is_shut_until_it_gets_its_ledger_and_its_owner(
             assert {*await statuses(client, calls("p", run))} == {503}
 
 
+async def test_a_new_ledger_that_is_cut_off_can_be_made_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "new.json"
+    monkeypatch.setenv("DELETION_LEDGER", str(path))
+    with own_database() as name:
+        await migrate(url_of(name))
+        with monkeypatch.context() as patch:
+            cut_at("before the ledger", patch)
+            with pytest.raises(Cut):
+                await deletion.new(url_of(name))
+        assert not path.exists() and rows(url_of(name))["members"] == []
+        assert (await command(url_of(name), "new"))[0] == 0
+        assert path.exists() and len(rows(url_of(name))["members"]) == 1
+
+
 async def test_a_role_that_may_not_add_the_owner_makes_no_ledger(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -953,6 +969,32 @@ async def test_nothing_is_sent_when_the_fence_comes_while_it_connects(
     assert "ai_calls" not in said["deleted"] and not rows(db_url)["purged_charges"]
     assert names_a(db_url, a) == ["deletions"] and not world.explained
     assert await in_as(A) == 503 and await in_as(B) == 200
+
+
+async def test_nothing_is_sent_while_there_is_a_second_owner_since_it_connected(
+    db_url: str, world: World, wire: Wire, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last look, right before the first byte, also counts the owners."""
+    monkeypatch.setattr(runs, "ASK_AGAIN_S", 0.01)
+    real, looks = runs._check_starter, 0  # pyright: ignore[reportPrivateUsage]
+
+    async def look(*args: Any) -> Any:
+        nonlocal looks
+        looks += 1
+        return await real(*args)
+
+    a = await start_for(db_url, A_ID, "p-a", THEIRS)
+    await wire.reached["connect"].wait()
+    only(db_url, A, B)
+    monkeypatch.setattr(runs, "_check_starter", look)
+    for go in wire.go.values():
+        go.set()
+    await until(lambda: looks > 5 or bool(wire.sent))
+    assert not wire.sent
+    only(db_url, A)  # and then it is sent once
+    await until_ended(db_url, a)
+    paid = [row for row in rows(db_url)["ai_calls"] if ",facts:" in row]
+    assert b"".join(wire.sent).count(b"POST ") == len(wire.hosts) == len(paid) == 3
 
 
 @pytest.mark.parametrize(

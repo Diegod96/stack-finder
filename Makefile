@@ -32,7 +32,7 @@ migrate cli api: export DELETION_LEDGER := $(LEDGER)
 migrate: export DELETION_DATABASE_URL := $(DATABASE_URL)
 migrate: db setup-api
 	@cd api && uv run stack-finder migrate
-	@test -e $(LEDGER) || { mkdir -p -m 700 $(dir $(LEDGER)) && cd api && uv run stack-finder deletion new; }
+	@test -e "$(LEDGER)" || { mkdir -p -m 700 "$(CURDIR)/.local" && cd api && uv run stack-finder deletion new; }
 
 db:
 	docker compose up --wait --quiet-pull
@@ -91,7 +91,7 @@ down: ## Stop those containers. The database keeps running
 
 clean: ## Delete this checkout's database, containers and images
 	$(APP) down --volumes --rmi local
-	rm -rf $(dir $(LEDGER))
+	rm -rf "$(CURDIR)/.local"
 
 bench: export READER_TOKEN := none
 bench: setup ## Time the containers against this Mac. See bench/run.py

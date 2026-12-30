@@ -218,6 +218,12 @@ test("only the quote that states a price has its amount next to it", () => {
   const quotes = costCell(result(report.decision, plan.id), plan).quotes;
   assert.equal(quotes.find((q) => q.evidence.quote === own.quote)?.price, priceWords(plan.prices[0]));
   assert.equal(quotes.find((q) => q.evidence.quote.startsWith("Custom"))?.price, undefined);
+
+  // An amount of two parts, each with its own quote.
+  price.evidence = [own];
+  plan.prices[0].percent = { status: "verified", value: 3.49, evidence: [{ ...own, quote: "3.49% of each payment" }] };
+  const both = costCell(result(report.decision, plan.id), plan).quotes.filter((q) => q.price?.includes("3.49%"));
+  assert.deepEqual(both.map((q) => [q.evidence.quote, q.price]), [[own.quote, priceWords(plan.prices[0])]]);
 });
 
 test("a project that must never sleep is shown as busy all month", () => {

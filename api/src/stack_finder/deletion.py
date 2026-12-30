@@ -145,8 +145,9 @@ async def new(url: str) -> Said:
             if not may.rowcount:
                 raise Refused("This role may not add the owner. It has no members (insert)")
             ledger = Ledger(databases=[await _identity(conn)])
-            _write(ledger)
-            await conn.execute("insert into members (issuer, subject) values (%s, %s)", OWNER)
+            async with conn.transaction():  # so that a cut in between leaves neither
+                await conn.execute("insert into members (issuer, subject) values (%s, %s)", OWNER)
+                _write(ledger)
     return {"did": "made an empty ledger and added the owner", "head": ledger.head()}
 
 
