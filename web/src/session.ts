@@ -271,7 +271,7 @@ export function createSession(env: Env) {
       return () => void listeners.delete(listener);
     },
     guard,
-    /** When the page is opened, and when the person presses Resume. Nothing else does this. */
+    /** When the page is opened, when the person presses Resume, and while the service starts (retryStart). */
     open,
     /** Before a sign-out that the person asked for: hides and forgets all, also in their other tabs. */
     leave: () => lose("signed out"),
