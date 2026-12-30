@@ -1,5 +1,6 @@
 // Who may pass. proxy.ts asks before anything is served, and the API route asks again by itself.
 import { createHmac, createPublicKey, verify, type KeyObject } from "node:crypto";
+import { kept } from "./signin.ts";
 
 const MOST_QUERY = 8192;
 export const MOST_BODY = 131_072;
@@ -99,18 +100,23 @@ export function refusal(error: unknown): Response {
 }
 
 /** The same refusal as a small page, for a person who opened the site. Nothing in it is about them,
- *  and it has no script and loads nothing. */
-export function refusalPage(error: unknown): Response {
+ *  and it has no script and loads nothing. Without a sign-in it goes on to the sign-in page. */
+export function refusalPage(error: unknown, search = ""): Response {
   const said = refusal(error);
   const headers = new Headers(said.headers);
   headers.set("content-type", "text/html; charset=utf-8");
   headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'");
-  const [heading, text] =
+  const signIn = `/sign-in${kept(search)}`; // nothing in it needs escaping
+  const [heading, text, onward] =
     said.status === 401
-      ? ["Sign in to use Stack Finder", "<p>This is a private tool.</p>"]
-      : ["Stack Finder is not available right now", ""];
+      ? [
+          "Sign in to use Stack Finder",
+          `<p>This is a private tool.</p><p><a href="${signIn}">Sign in</a></p>`,
+          `<meta http-equiv="refresh" content="0;url=${signIn}">`,
+        ]
+      : ["Stack Finder is not available right now", "", ""];
   return new Response(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${onward}
 <title>Stack Finder</title><style>:root{color-scheme:light dark;font:14px/1.5 system-ui,sans-serif}
 body{display:grid;place-content:center;min-height:90vh;margin:0;padding:16px;text-align:center;background:#fafafa;color:#141416}
 h1{margin:8px 0;font-size:24px;line-height:1.25}p{margin:0}

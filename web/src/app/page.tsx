@@ -6,10 +6,12 @@ import * as api from "@/api";
 import { ProgressView } from "@/components/progress";
 import { ReportView } from "@/components/report-view";
 import { SetupView } from "@/components/setup";
-import { Icon, useHeading, useNarrow } from "@/components/ui";
+import { Icon, Top, useHeading, useNarrow } from "@/components/ui";
 import { ABOUT } from "@/categories";
+import { freshToken, hasSession, loadClerk, onClerk } from "@/clerk";
 import { busy, createFlow, dots, edited, sizesFor, toSource, type Flow } from "@/flow";
-import { clearTab, createSession, type View, type Why } from "@/session";
+import { clearTab, createSession, isStarting, STARTING, type View, type Why } from "@/session";
+import { signOut } from "@/signin";
 
 const KINDS = { github: "GitHub link", site: "Live site", description: "Description" };
 const READING = {
@@ -54,19 +56,6 @@ function currentRoute() {
   return run ? `?run=${encodeURIComponent(run)}` : query.get("demo") === "1" ? "?demo=1" : "";
 }
 
-function toggleTheme() {
-  const root = document.documentElement;
-  const dark = root.dataset.theme
-    ? root.dataset.theme === "dark"
-    : matchMedia("(prefers-color-scheme: dark)").matches;
-  root.dataset.theme = dark ? "light" : "dark";
-  try {
-    localStorage.setItem("theme", root.dataset.theme);
-  } catch {
-    // Storage is disabled, so it lasts until the page is loaded again.
-  }
-}
-
 /** For the browser's tab. A project is named only for the demo and for one that is public on GitHub. */
 function titleOf(flow: Flow | null, view: View | null) {
   const open = view?.state === "open" ? flow : null;
@@ -84,7 +73,10 @@ export default function Home() {
   const previousRun = useSyncExternalStore(control.subscribe, control.earlier, () => "");
   const [session] = useState(() =>
     createSession({
-      check: api.checkSession,
+      async check(mark, signal) {
+        await freshToken();
+        return api.checkSession(mark, signal);
+      },
       owned: control.readAgain,
       shows: control.shows,
       forget(mark) {
@@ -102,6 +94,16 @@ export default function Home() {
     }),
   );
   const view = useSyncExternalStore<View | null>(session.subscribe, session.get, () => null);
+  const signedIn = useSyncExternalStore(onClerk, hasSession, () => false);
+  const [leaving, setLeaving] = useState<"now" | "failed">();
+  const onSignOut = signedIn
+    ? () => {
+        setLeaving("now");
+        signOut(() => flushSync(session.leave), loadClerk, () => location.replace("/sign-in")).catch(() =>
+          setLeaving("failed"),
+        );
+      }
+    : undefined;
 
   // Only saved run IDs and the public demo go into history. Back and Forward never start research.
   useEffect(() => {
@@ -221,7 +223,7 @@ export default function Home() {
     // The header as it is coming, with nothing in it. Nothing of anyone is in the page.
     return (
       <>
-        <Top>
+        <Top onSignOut={onSignOut}>
           <form>
             <span className="ask">
               <Icon name="link" />
@@ -238,7 +240,8 @@ export default function Home() {
       </>
     );
   }
-  if (view.state === "paused") return <Paused view={view} onResume={session.open} />;
+  if (view.state === "paused")
+    return <Paused view={view} leaving={leaving} onResume={session.open} onSignOut={onSignOut} />;
   const reading = flow.step === "reading" ? flow.what : null;
   const locked = busy(flow);
   // In the start card on the first step, and in the header on every other one.
@@ -288,7 +291,7 @@ export default function Home() {
   );
   return (
     <>
-      <Top>
+      <Top onSignOut={onSignOut}>
         {flow.step !== "start" && form}
         <button
           type="button"
@@ -404,48 +407,53 @@ function ProjectBox({ text, isHidden, onText, ...rest }: Omit<ComponentProps<"in
 }
 
 /** In place of everything, so that nothing private is left in the page. */
-function Paused({ view, onResume }: { view: Extract<View, { state: "paused" }>; onResume: () => void }) {
+function Paused({ view, leaving, onResume, onSignOut }: {
+  view: Extract<View, { state: "paused" }>;
+  leaving?: "now" | "failed";
+  onResume: () => void;
+  onSignOut?: () => void;
+}) {
   const heading = useHeading();
   const { why, at } = view;
-  const stopped = STOPPED[why];
+  const starting = isStarting(why, at);
+  const stopped = starting ? STARTING : STOPPED[why];
   const button = stopped ? "Check again" : "Resume";
+  const title = leaving === "now" ? "Signing out…" : leaving ? "Sign-out did not finish" : (stopped ?? "Viewing paused");
   return (
     <>
-      <Top />
+      <Top onSignOut={leaving ? undefined : onSignOut} />
       <main className="frame">
         <section className="card pad paused">
-          <h1 ref={heading} tabIndex={-1} aria-describedby="paused">
-            {stopped ?? "Viewing paused"}
+          <h1 ref={heading} tabIndex={-1} aria-describedby={leaving === "now" ? undefined : "paused"}>
+            {title}
           </h1>
-          <p id="paused">
-            {PAUSED[why]}{" "}
-            {at && `Try again after ${new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. `}
-            This checks your access first. It never starts research.
-          </p>
-          <button type="button" className="primary" onClick={onResume}>{button}</button>
+          {leaving === "failed" ? (
+            <>
+              <p id="paused">
+                You may still be signed in. Check your connection, reload the page and sign out again.
+              </p>
+              <button type="button" className="primary" onClick={() => location.reload()}>Reload page</button>
+            </>
+          ) : (
+            !leaving && (
+              <>
+                <p id="paused">
+                  {PAUSED[why]}{" "}
+                  {at && `Try again after ${new Date(at).toLocaleTimeString([], {
+                    hour: "numeric",
+                    minute: "2-digit",
+                    second: starting ? "2-digit" : undefined,
+                  })}. `}
+                  This checks your access first. It never starts research.
+                </p>
+                <button type="button" className="primary" onClick={onResume}>{button}</button>
+                {why === "signed out" && <a href="/sign-in">Sign in</a>}
+              </>
+            )
+          )}
         </section>
       </main>
     </>
-  );
-}
-
-function Top({ children }: { children?: ReactNode }) {
-  return (
-    <header className="top">
-      <div className="frame">
-        <p className="brand">
-          <svg viewBox="0 0 32 32" aria-hidden="true">
-            <path d="M16 3 30 10 16 17 2 10Z" />
-            <path d="m2 16 14 7 14-7M2 22l14 7 14-7" />
-          </svg>
-          Stack Finder
-        </p>
-        {children}
-        <button type="button" className="ghost theme" onClick={toggleTheme} aria-label="Switch between light and dark">
-          <Icon name="theme" />
-        </button>
-      </div>
-    </header>
   );
 }
 

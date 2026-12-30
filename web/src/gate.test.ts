@@ -503,11 +503,43 @@ test("a person who opens the site is told in words, with the very same status an
     ], why);
     const html = await page.text();
     assert.match(html, data.status === 401 ? /<h1>Sign in to use Stack Finder<\/h1><p>This is a private tool\.<\/p>/ : /<h1>Stack Finder is not available right now<\/h1>/, why);
-    assert.doesNotMatch(html, /<script|<link|src=|href=|<button|user_a|sess_a/, why);
+    // The one way on, and only where signing in helps.
+    const onward = ['<meta http-equiv="refresh" content="0;url=/sign-in?demo=1">', '<p><a href="/sign-in?demo=1">Sign in</a></p>'];
+    assert.deepEqual(onward.map((part) => html.includes(part)), onward.map(() => data.status === 401), why);
+    const others = onward.reduce((left, part) => left.replace(part, ""), html);
+    assert.doesNotMatch(others, /<script|<link|src=|href=|http-equiv|sign-in|<button|user_a|sess_a/, why);
     for (const path of ["/api", "/api/session", "/api/nothing"]) {
       const called = proxy(ask(path, { headers: { accept: "text/html" } }, cookie))!;
       assert.equal(called.headers.get("content-type"), "application/json", `${why} ${path}`);
     }
   }
   assert.equal(seen.length, 0);
+});
+
+test("only the sign-in page opens without a sign-in, and only to be read", async () => {
+  for (const method of ["GET", "HEAD"])
+    for (const path of ["/sign-in", "/sign-in?run=a", "/sign-in?__clerk_db_jwt=x"]) {
+      const response = proxy(ask(path, { method }, ""));
+      assert.equal(response.headers.get("x-middleware-next"), "1", path);
+      assert.equal(response.headers.get("cache-control"), "no-store", path);
+    }
+  for (const path of [
+    "/sign-in/", "/sign-in/x", "/sign-inx", "/sign-in.rsc", "//sign-in", "/x/sign-in", "/Sign-in",
+    "/sign%2din", "/%73ign-in", "/sign-in%2F", "/sign-in%3F", "/api/sign-in", "/",
+  ])
+    assert.notEqual(proxy(ask(path, {}, "")).headers.get("x-middleware-next"), "1", path);
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    assert.equal(proxy(ask("/sign-in", { method }, ""))!.status, 401, method);
+});
+
+test("the way to the sign-in page keeps a run or the demo, and nothing else", async () => {
+  const onward = async (path: string) => {
+    const html = await proxy(ask(path, { headers: { accept: "text/html" } }, ""))!.text();
+    return [html.match(/url=([^"]*)"/)![1], html.match(/href="([^"]*)"/)![1]];
+  };
+  for (const [from, to] of [
+    ["/", "/sign-in"], ["/?run=a_B-9", "/sign-in?run=a_B-9"], ["/?demo=1&x=2", "/sign-in?demo=1"],
+    ["/?run=%22%3E%3Cscript%3E", "/sign-in"], ["/?demo=2&next=https://evil.test", "/sign-in"],
+  ])
+    assert.deepEqual(await onward(from), [to, to], from);
 });

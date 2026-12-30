@@ -601,6 +601,7 @@ button.read {
 }
 /* On the far side, whether or not the box is there to push them. */
 .top .demo,
+.top .brand + .leave,
 .top .brand + .theme {
   margin-left: auto;
 }
@@ -617,6 +618,9 @@ button.read {
 }
 .paused button {
   margin-top: 16px;
+}
+.paused button + a {
+  margin-left: 16px;
 }
 .ask {
   display: flex;
