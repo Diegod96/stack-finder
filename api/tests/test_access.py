@@ -180,6 +180,29 @@ async def test_our_workers_own_calls(monkeypatch: pytest.MonkeyPatch) -> None:
         assert await statuses(client, INSIDE) == [401, 401]
 
 
+async def test_an_internal_route_needs_the_gates_own_mark() -> None:
+    """The gate saw a page address, so the route is not for it, even when the router reads its path
+    as an internal one."""
+    said: list[Any] = []
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: Any) -> None:
+        said.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/health",
+        "raw_path": b"/api/categories",
+        "query_string": b"",
+        "headers": [(b"authorization", f"Bearer {INTERNAL_TOKEN}".encode())],
+    }
+    await app(scope, receive, send)
+    assert said[0]["status"] == 401 and said[1]["body"] == b'{"detail":"Not allowed"}'
+
+
 @pytest.fixture
 def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Everything that Postgres is asked, also what psycopg adds, and each new connection."""
