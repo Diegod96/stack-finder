@@ -22,6 +22,7 @@ from uuid import UUID, uuid4
 import httpcore2
 import psycopg
 import pytest
+from fastapi import HTTPException
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
@@ -1793,6 +1794,39 @@ async def test_a_backup_from_the_middle_of_a_deletion(
         assert await in_as(A) == 403 and await in_as(B, f"/api/reports/{b}") == 200
         monkeypatch.setenv("DATABASE_URL", db_url)
         assert await in_as(B) == 200 and spent_in_all(db_url) == spent
+
+
+async def test_neons_own_timeline_makes_a_branch_another_database(db: Conn) -> None:
+    """A branch there has the same identifier, oid and Postgres timeline. Elsewhere there is no such
+    setting, and what the ledger knows stays the same."""
+
+    async def identity() -> str:
+        row = await (await db.execute(f"select {suppression.IDENTITY}".encode())).fetchone()
+        assert row
+        return row[0]
+
+    async def timeline(value: str) -> None:
+        await db.execute("select set_config('neon.timeline_id', %s, false)", [value])
+
+    rows = await db.execute(
+        "select encode(sha256(convert_to(concat_ws('|', s.system_identifier, d.oid, "
+        "c.timeline_id), 'UTF8')), 'hex') from pg_control_system() s, pg_control_checkpoint() c, "
+        "pg_database d "
+        "where d.datname = current_database()"
+    )
+    plain = await rows.fetchone()
+    assert plain and await identity() == plain[0]
+    await suppression.check_open(db)
+
+    await timeline("")
+    assert await identity() == plain[0]
+    await timeline("a" * 32)
+    first = await identity()
+    await timeline("b" * 32)
+    assert len({plain[0], first, await identity()}) == 3
+    with pytest.raises(HTTPException) as shut:
+        await suppression.check_open(db)
+    assert shut.value.status_code == 503
 
 
 async def test_a_moment_between_the_ledger_and_the_database_is_waited_out(

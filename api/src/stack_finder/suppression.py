@@ -31,10 +31,12 @@ from .logs import broke
 LOOK_AGAIN_S = (0.05, 0.2, 0.75)
 
 # A copy of a database is another one, and so is one that was started from a backup. Postgres lets
-# every role read these unless someone took that away. Then nothing opens.
+# every role read these unless someone took that away. Then nothing opens. On Neon all three stay
+# the same for every branch and restore, but its server gives each its own `neon.timeline_id`.
+# Elsewhere that is not set, and concat_ws leaves it out.
 IDENTITY = """(
-    select encode(sha256(convert_to(concat_ws('|', s.system_identifier, d.oid, c.timeline_id),
-        'UTF8')), 'hex')
+    select encode(sha256(convert_to(concat_ws('|', s.system_identifier, d.oid, c.timeline_id,
+        nullif(current_setting('neon.timeline_id', true), '')), 'UTF8')), 'hex')
     from pg_control_system() s, pg_control_checkpoint() c, pg_database d
     where d.datname = current_database()
 )"""
