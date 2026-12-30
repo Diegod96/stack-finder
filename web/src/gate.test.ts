@@ -227,7 +227,7 @@ test("only a session that we can prove gets in", async () => {
     sub: [undefined, "", "mch_a", "user_", "user_é", "user_a\n", ["user_a"]],
     sid: [undefined, "", "oat_a", "sess_", "sess_é", "sess_a\n", ["sess_a"]],
     sts: ["pending", null], typ: ["access"], type: ["m2m_token"], token_type: ["oauth_token"],
-    v: [undefined, 1, "2"], token_use: ["access"],
+    v: [undefined, 1, "2"], token_use: ["access"], act: [{ sub: "user_b" }, "", false, null],
     exp: [undefined, now - 1, now, String(now + 60)], nbf: [undefined, now + 30], iat: [undefined, now + 3],
   };
   for (const [name, values] of Object.entries(claims))

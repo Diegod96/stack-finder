@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 from urllib.parse import unquote
 
 import httpx
+import jwt
 import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
@@ -35,6 +36,7 @@ from .people import (
     CLERK_SECRET,
     INTERNAL_TOKEN,
     ISSUER,
+    KEY,
     ORIGIN,
     STRANGER,
     A,
@@ -324,6 +326,14 @@ async def test_a_token_that_is_not_a_session_of_this_app(
         client.headers["x-stack-user-token"] = token(A, **changes)
         assert (await client.get("/api/reports/sample")).status_code == 401
     assert not clerk.asked
+
+
+@pytest.mark.parametrize("act", [{"sub": "user_b"}, {}, "user_b", "", False, 0, None])
+async def test_a_token_of_someone_signed_in_as_another(act: object) -> None:
+    claims = jwt.decode(token(A), options={"verify_signature": False})
+    headers = {"cat": "cl_B7d4PD111AAA"}
+    assert auth.verify(jwt.encode(claims, KEY, "RS256", headers))
+    assert auth.verify(jwt.encode(claims | {"act": act}, KEY, "RS256", headers)) is None
 
 
 async def test_a_token_is_good_from_the_second_it_was_made_until_the_second_it_ends() -> None:

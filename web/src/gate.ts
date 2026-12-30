@@ -169,6 +169,7 @@ function valid(token: string, { key, issuer, audience, origin }: Settings): bool
     const now = Date.now() / 1000;
     const ours =
       claims.v === 2 &&
+      !("act" in claims) && // someone else signed in as them
       iss === issuer &&
       aud === audience &&
       azp === origin &&
