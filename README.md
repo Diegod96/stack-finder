@@ -15,13 +15,16 @@ Status: it works on real projects, for one person: its owner. It has no sign-in 
 You need Docker, [uv](https://docs.astral.sh/uv/), Node 22 and pnpm.
 
 ```
+make setup   # set up a new checkout without the checks
 make check   # set up and run every check
 make api     # the API, and in another terminal:
 make web     # the page. `make ports` says where
 make preview # the page with made-up vendors, offline, to look at in a browser
 ```
 
-Every project and run belongs to the owner, who is made together with the database's ledger (see "The owner"). `make` does that for a new checkout. The page proves itself to the API with `API_TOKEN` and the API expects `API_INTERNAL_TOKEN`, which Cloudflare swaps when hosted. Without `ANTHROPIC_API_KEY` no AI is asked, and a report says that it has no written explanation.
+Every project and run belongs to the owner, who is made together with the database's ledger (see "The owner"). `make setup` does that for a new checkout. The page proves itself with `API_TOKEN`, and the API expects `API_INTERNAL_TOKEN`. `make api` and `make web` use the same one on this machine; Cloudflare swaps it when hosted. Without `ANTHROPIC_API_KEY` no AI is asked, and a report says that it has no written explanation.
+
+With only `make api` and `make web`, reading a project works, but a comparison never starts: the API answers "This start was not checked first", because only the Worker does that check. `make preview` shows a whole run, offline.
 
 The API can serve the two bundled reports alone, with no database or keys:
 
@@ -41,8 +44,8 @@ curl http://127.0.0.1:30000/api/reports/demo
 | Status | Who says it | What it means |
 |---|---|---|
 | 401, 403, 404, 413, 415, 422, 429 | any layer, the same everywhere | the request was refused. Trying it again unchanged does not help, except after a wait for 429. 401 means that the layer before it sent the wrong token |
-| 400 | any layer | the address cannot be read, or a start has no valid key |
-| 409 | the Worker or the API | the key of this start was already used to ask for something else |
+| 400 | any layer | the address cannot be read, or a start has no valid key or was not checked first |
+| 409 | the Worker or the API | the key of this start was already used to ask for something else, or a newer edit took the place of an older one |
 | 502 | the page or the Worker | what came back from the next layer was not an answer from Stack Finder: nothing, a crash, a redirect or a web page |
 | 503 | the page | its settings are missing or wrong |
 | 503 | the Worker | it is closed or busy, or the API is still starting. These have the header `x-no-capacity`. With `retry-after` it is starting and nothing was accepted, so the page asks again by itself, at most eight times in a row |
@@ -59,13 +62,13 @@ This is optional and only for this machine. It builds two Linux images: the API,
 
 ```
 make up      # build, migrate, start and wait until both are ready
-make web     # the page, in another terminal
 make down    # stop both, keep the database
-make clean   # delete this checkout's database, containers and images
+make clean   # delete this checkout's database, containers, images and ledger
 ```
 
 - The API is on `127.0.0.1`, on the same port as `make api`, so stop that one first. The page reader has no port. Only the API can call it, with a password made for each `make up`.
 - The containers get no keys, so the AI and Firecrawl's paid service stay off.
+- The containers have no API settings or ledger of deletions, so the API refuses every call from the page. Use `make api` and `make web` here, or `make preview`.
 - `make up` prints the command that runs the price job there. That job now needs a ledger of deletions (see "Delete the owner"), which the containers do not have, so it refuses.
 - `API_MEMORY=1g READER_MEMORY=3g make up` changes the memory limits. The defaults are 512 MB and 1.5 GB.
 - Chrome keeps its sandbox. That needs `docker/reader/chromium-seccomp.json`, which is Docker's own default filter plus `chroot`, `clone`, `setns` and `unshare`.
@@ -91,10 +94,17 @@ stack-finder members claim-old --apply < claim  # gives them what was saved befo
 
 ## Delete the owner
 
-Only at the command line, by an operator, never through the page or the API. The API can go on meanwhile. It has two settings:
+Only at the command line, by an operator, never through the page or the API. The API can go on meanwhile. It needs `DELETION_LEDGER`, and the command also needs `DELETION_DATABASE_URL`:
 
 - `DELETION_LEDGER`: a private file (mode 600) outside the database that lists every deletion. The API reads it before it shows, resumes or pays for anything, and answers 503 without it. Never put it in the same backup as the database. Always use the newest copy. The API and the command must use the same file on the same machine, and both must be able to make files beside it: one for each member while something is paid for them. Without that nothing is paid for.
 - `DELETION_DATABASE_URL`: a database role for this only. `deletion grants NAME` prints what it needs. It never falls back to `DATABASE_URL`. The first run makes tables of its own, so give the rights again after it. Until then the command says what is missing and changes nothing.
+
+For a new database, `deletion new` also needs `insert` on `members` to add the owner; `deletion grants` does not give it. Give it for that one command, then take it back:
+
+```sql
+grant insert on members to NAME;
+revoke insert on members from NAME;
+```
 
 ```
 stack-finder deletion new              # once, for a database that has no members yet. Adds the owner
@@ -167,8 +177,8 @@ The page is on Vercel, the API and page reader are on Cloudflare Containers, and
 - Once the Worker is open, Cloudflare runs the price job every day at 10:15 UTC. `npx wrangler@4.177.0 tail` and the dashboard show its log. Plans it holds keep their old price until someone decides: `cd api && DATABASE_URL=... uv run stack-finder prices held`, then `approve` or `reject`.
 - `cloud/src/capacity.js` allows 20 runs a day, and 2 for the owner. Each run also has its own AI spending limit. The API reads at most 10 projects a day.
 - A UTC month also has AI caps in the `month_limits` table: research $4 and prices $3. Change the row to change the cap. A lowered cap counts for every call that was not yet saved as paid, so 0 stops all paid calls at once. To stop everything, close the Worker too: nothing new starts then, and what already runs ends with the time set aside for it, after at most 8 minutes, or 16 for the price job.
-- Cloudflare's secrets are `DATABASE_URL` (Neon's direct address, not the pooled one), `API_TOKEN` and `READER_TOKEN`. `ANTHROPIC_API_KEY` is optional. The three tokens must differ. Vercel's are `API_URL` the same `API_TOKEN`, and the same `APP_ORIGIN` as below. It must never get `API_INTERNAL_TOKEN`.
-- The API also needs these, and refuses every request while one is missing: `API_INTERNAL_TOKEN` (what Cloudflare proves itself with, never the same as `API_TOKEN`) and `APP_ORIGIN` (the page's address, such as `https://example.com`). `STACK_FINDER_BUILD_ID` names the build. It is a plain setting in `cloud/wrangler.jsonc`; the others are Cloudflare secrets.
+- Cloudflare's secrets are `DATABASE_URL` (Neon's direct address, not the pooled one), `API_TOKEN`, `API_INTERNAL_TOKEN`, `READER_TOKEN` and `APP_ORIGIN`. `ANTHROPIC_API_KEY` is optional. The three tokens must differ. Vercel's are `API_URL`, the same `API_TOKEN`, and the same `APP_ORIGIN`. It must never get `API_INTERNAL_TOKEN`.
+- The Worker and the API are given `API_INTERNAL_TOKEN` (what Cloudflare proves itself with, never the same as `API_TOKEN`) and `APP_ORIGIN` (the page's address, such as `https://example.com`). Both refuse every request while one of them is missing or malformed. `STACK_FINDER_BUILD_ID` names the build. It is a plain setting in `cloud/wrangler.jsonc`; the others are Cloudflare secrets.
 - The ledger of deletions is the secret `DELETION_LEDGER_JSON`, which each new API container writes to a private file. The Worker stays closed without it.
 - Change `STACK_FINDER_BUILD_ID` with each release, in both places in `cloud/wrangler.jsonc`. The Worker gives no work to a container from another release, and replaces it at its next start.
 

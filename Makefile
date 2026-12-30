@@ -68,7 +68,7 @@ api: ## Run the API
 	cd api && uv run uvicorn stack_finder.app:app --reload --port $(API_PORT)
 
 web: ## Run the page
-	cd web && pnpm dev --port $(WEB_PORT)
+	cd web && pnpm dev --port $(WEB_PORT) --hostname 127.0.0.1
 
 cli: ## make cli ARGS="migrate"
 	cd api && uv run stack-finder $(ARGS)
