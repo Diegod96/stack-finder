@@ -763,6 +763,13 @@ class Story(Shape):
     has_referral: bool
 
 
+class RecentReport(Shape):
+    id: str
+    name: str
+    category: Category
+    created_at: AwareDatetime
+
+
 class Report(Shape):
     """Everything the page needs. `products` are the saved facts the decision used.
 

@@ -54,7 +54,9 @@ curl http://127.0.0.1:30000/api/reports/demo
 
 After a 502 or 503 to a start, the run may exist. The Worker looks for it, and it goes on only if the API had accepted it.
 
-The page gives each start a key. Asking again with the same key and the same request finds the run that it began, and never begins a second one, not even when the day's runs are used up. The database keeps the key for as long as the run. The page forgets it on a reload. If the first try took one of the day's runs but left no run, asking again stays 503: only a new start can begin one.
+The start page lists the owner’s ten latest completed reports. Reopening a setup reads the saved project and applies edits kept in this tab. No project text goes in the address.
+
+The page gives each start a key. Asking again with the same key and the same request finds the run that it began, and never begins a second one, not even when the day's runs are used up. The database keeps the key for as long as the run. While an answer is uncertain, this tab keeps the key with the setup so it survives a reload. Reopening a setup never starts a run. If the first try took one of the day's runs but left no run, asking again stays 503: only a new start can begin one.
 
 ## Run it in containers
 

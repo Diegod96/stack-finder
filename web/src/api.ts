@@ -2,6 +2,7 @@ import type { components } from "./api-types";
 
 // Shapes come from api/src/stack_finder/shapes.py. Run `make types` after it changes.
 type Shapes = components["schemas"];
+export type RecentReport = Shapes["RecentReport"];
 export type Report = Shapes["Report"];
 export type Decision = Shapes["Decision"];
 export type DecisionInputs = Shapes["DecisionInputs"];
@@ -69,10 +70,12 @@ export function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** A head start for a service that sleeps. Nothing waits for it, its answer is not used, and it does
- *  not say that anything is starting. */
-export function warm(): void {
-  void fetch("/api/categories", { cache: "no-store" }).catch(() => {});
+export function getProject(id: string, signal: AbortSignal): Promise<Project> {
+  return get(`/api/projects/${encodeURIComponent(id)}`, signal);
+}
+
+export function getRecent(signal: AbortSignal): Promise<RecentReport[]> {
+  return get("/api/reports", signal);
 }
 
 export async function getReport(id: string, signal?: AbortSignal): Promise<Report> {

@@ -235,17 +235,17 @@ function toggleTheme() {
 /** What to say in place of what is waited for, while the service is starting. */
 export const useStarting = () => useSyncExternalStore(onStarting, isStarting, () => false) ? STARTING : undefined;
 
-export function Top({ children }: { children?: ReactNode }) {
+export function Top({ children, onHome, locked }: { children?: ReactNode; onHome?: () => void; locked?: boolean }) {
   return (
     <header className="top">
       <div className="frame">
-        <p className="brand">
+        <button type="button" className="brand" onClick={onHome} disabled={locked} aria-label="Stack Finder home">
           <svg viewBox="0 0 32 32" aria-hidden="true">
             <path d="M16 3 30 10 16 17 2 10Z" />
             <path d="m2 16 14 7 14-7M2 22l14 7 14-7" />
           </svg>
           Stack Finder
-        </p>
+        </button>
         {children}
         <button type="button" className="ghost theme" onClick={toggleTheme} aria-label="Switch between light and dark">
           <Icon name="theme" />

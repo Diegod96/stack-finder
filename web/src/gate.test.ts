@@ -64,6 +64,7 @@ async function bothRefuse(make: () => Request, status: number, why?: string) {
 }
 
 const GETS = [
+  "/api/reports", "/api/projects/p1",
   "/api/categories", "/api/products?category=database", "/api/sizes", "/api/sizes?project_id=p1&category=database",
   "/api/runs/0f3a", "/api/reports/demo", "/api/reports/sample", "/api/reports/a_B-9",
 ];

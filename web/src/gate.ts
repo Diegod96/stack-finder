@@ -5,7 +5,7 @@ export const MOST_BODY = 131_072;
 
 // The only calls that exist for a browser, spelled exactly like this.
 const ROUTES: Record<string, RegExp> = {
-  GET: /^\/api\/(categories|products|sizes|(runs|reports)\/[A-Za-z0-9_-]{1,128})$/,
+  GET: /^\/api\/(categories|products|sizes|reports|(projects|runs|reports)\/[A-Za-z0-9_-]{1,128})$/,
   POST: /^\/api\/(projects|runs|decide)$/,
 };
 

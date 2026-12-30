@@ -23,6 +23,14 @@ export function SetupView(props: {
   const heading = useHeading();
   const wait = useStarting();
 
+  const tools = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (setup.fromRun) {
+      tools.current?.focus({ preventScroll: true });
+      tools.current?.scrollIntoView({ block: "start" });
+    }
+  }, [setup.fromRun]);
+
   const warning = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (props.unsure && !starting) warning.current?.focus({ preventScroll: true });
@@ -81,7 +89,10 @@ export function SetupView(props: {
         />
 
         <section className="card pad" aria-labelledby="tools" aria-busy={products.state === "loading"}>
-          <h2 id="tools" tabIndex={-1}>Tools to compare</h2>
+          <div className="spread">
+            <h2 ref={tools} id="tools" tabIndex={-1}>Tools to compare</h2>
+            {setup.fromRun && !starting && <a href={`?run=${encodeURIComponent(setup.fromRun)}`}>Back to report</a>}
+          </div>
           <p className="sub">
             From our hand-kept list of {ABOUT[category].noun}s. Untick any you do not want to see.
           </p>
