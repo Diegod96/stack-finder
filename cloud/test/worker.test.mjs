@@ -1,6 +1,7 @@
 // node --test cloud/test/worker.test.mjs
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import { request as httpRequest } from "node:http";
 import { beforeEach, mock, test } from "node:test";
@@ -3025,4 +3026,19 @@ test("time that ran on in a billing period that nobody knows any more keeps all 
     ]);
     assert.deepEqual([world.api.starts.length, world.api.execs.length, lease(world).stoppedAt], [1, 0, stoppedAt]);
   }
+});
+
+test("the API's image and the Worker are given the same build id", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  // Comments go, and what is in quotes stays.
+  const text = read("../wrangler.jsonc").replace(/("(?:\\.|[^"\\])*")|\/\/.*$/gm, "$1");
+  const { vars, containers } = JSON.parse(text);
+  const [{ images }] = containers;
+  assert.match(vars.STACK_FINDER_BUILD_ID, /^\S+$/);
+  assert.equal(images.api.build_vars.STACK_FINDER_BUILD_ID, vars.STACK_FINDER_BUILD_ID);
+  assert.equal(vars.CLERK_AUDIENCE, "stack-finder");
+  // Only the last stage is what runs.
+  const last = read("../../api/Dockerfile").split(/^FROM /m).at(-1);
+  assert.match(last, /^ARG STACK_FINDER_BUILD_ID=""$/m);
+  assert.match(last, /^ENV STACK_FINDER_BUILD_ID=\$STACK_FINDER_BUILD_ID$/m);
 });
