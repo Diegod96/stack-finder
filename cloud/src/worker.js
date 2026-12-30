@@ -1,7 +1,6 @@
 // Runs the API and the page reader, one container each. Both sleep when nobody uses them.
 // Only calls that pass admit.js get in, and only the API can call the reader.
-// Only the API can say who is a member, and it may be asleep. So of all people's calls only those of
-// the one in PILOT_SUBJECT start it, after admit.js has let them in. No setting, nobody's does.
+// Each of those calls may also start the API.
 // No container runs for a minute that capacity.js has not set aside first, in the API object's storage.
 import { admit, answer, configured, noCapacity, Refusal, same } from "./admit.js";
 import { check, forget, reserve, stopped } from "./capacity.js";
@@ -163,9 +162,8 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       }
     }
 
-    // For our own work and the pilot member's start only, never to hold a person's call. `may` throws
-    // once the work that this is for may not go on, or has no time left. Each step can take a while,
-    // so it is asked again before the next.
+    // Never holds a person's call. `may` throws once the work that this is for may not go on, or has no
+    // time left. Each step can take a while, so it is asked again before the next.
     ready(may) {
       return this.together("starting", () => this.start(may));
     }
@@ -290,15 +288,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     options() {
       const env = this.priceSettings();
       // `configured` has checked that they are all there.
-      for (const name of [
-        "API_INTERNAL_TOKEN",
-        "APP_ORIGIN",
-        "CLERK_AUDIENCE",
-        "CLERK_ISSUER",
-        "CLERK_JWT_KEY",
-        "CLERK_SECRET_KEY",
-        "DELETION_LEDGER_JSON",
-      ]) {
+      for (const name of ["API_INTERNAL_TOKEN", "APP_ORIGIN", "DELETION_LEDGER_JSON"]) {
         env[name] = this.env[name];
       }
       // An access log would hold the ids and questions in every address.
@@ -596,15 +586,10 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       return answer(async () => {
         mustBeOpen(this.env);
         // Checked again here: during a deploy the call can come from an older version of the Worker.
-        const { path, subject, ...init } = await admit(request, this.env, this.env.API_INTERNAL_TOKEN);
-        // While there is a pilot, nobody else reaches the API: each call would cost it a question to Clerk
-        // and a turn at the database. They get what the API says to a person who is not a member.
-        const { PILOT_SUBJECT } = this.env;
-        if (PILOT_SUBJECT && subject !== PILOT_SUBJECT) throw new Refusal(403, "You are not a member");
-        // A setting that is missing or is no id is equal to no verified subject.
-        if (!this.isWarm() && subject === PILOT_SUBJECT) await this.startSoon();
+        const { path, ...init } = await admit(request, this.env, this.env.API_INTERNAL_TOKEN);
+        if (!this.isWarm()) await this.startSoon();
         this.mustBeWarm(); // before anything is counted, asked or planned
-        const { api } = (await this.cover("other", { api: KEEP })).leases; // more only for a member, see below
+        const { api } = (await this.cover("other", { api: KEEP })).leases; // more only for a good answer, see below
         this.mustBeWarm(); // it can have stopped, or be replaced, meanwhile
         const { others } = this;
         const one = {}; // and nothing of what is in it
@@ -614,7 +599,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         }
         const response = await this.send(path, { ...init, stopBy: api.stopBy });
         others.delete(one); // not when the answer was lost, because the work may go on
-        // The API let this person in, so it may stay awake for them. If not, it still ends on time.
+        // The API gave what was asked for, so it may stay awake. If not, it still ends on time.
         if (response.ok && api.until - Date.now() < SOON) {
           await this.cover("other", { api: FOR_A_WHILE.api }).catch(() => {}); // they still get their answer
         }
@@ -622,9 +607,9 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       });
     }
 
-    // Begins a start, or goes on with the one that is under way, without holding the call for it, as
-    // Clerk's tokens last a minute. Throws the answer that says when to ask again. Returns when there
-    // is no time for a start, or the build was refused, so they get the usual answer.
+    // Begins a start, or goes on with the one that is under way, without holding the call for it.
+    // Throws the answer that says when to ask again. Returns when there is no time for a start, or the
+    // build was refused, so they get the usual answer.
     async startSoon() {
       const isPaid = await new Promise((done) => {
         const failed = () => {
@@ -1074,7 +1059,7 @@ function namesRun(text) {
 }
 
 // The API only ever answers with JSON. Its redirects, crashes and other headers stay inside.
-// Its 503 goes on, because it says what to do, such as when Clerk cannot be asked.
+// Its 503 goes on, because it says what to do.
 async function onlyJson(response) {
   const { status, headers, body } = response;
   const isJson = headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/json";

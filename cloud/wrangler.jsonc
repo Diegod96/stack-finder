@@ -7,9 +7,9 @@
   "preview_urls": false,
   "observability": { "enabled": true },
   "triggers": { "crons": ["15 10 * * *"] }, // the daily price job, 10:15 UTC
-  // The only settings that are no secret. Change both STACK_FINDER_BUILD_ID, here and in the API's
+  // The only setting that is no secret. Change both STACK_FINDER_BUILD_ID, here and in the API's
   // image below, with each release: a build that was refused once is never tried again.
-  "vars": { "STACK_FINDER_BUILD_ID": "2026-12-29.1", "CLERK_AUDIENCE": "stack-finder" },
+  "vars": { "STACK_FINDER_BUILD_ID": "2026-12-30.1" },
   "containers": [
     {
       "class_name": "Api",
@@ -17,7 +17,7 @@
       "images": {
         "api": {
           "dockerfile": "../api/Dockerfile",
-          "build_vars": { "STACK_FINDER_BUILD_ID": "2026-12-29.1" } // the same as in `vars`
+          "build_vars": { "STACK_FINDER_BUILD_ID": "2026-12-30.1" } // the same as in `vars`
         }
       }
     },

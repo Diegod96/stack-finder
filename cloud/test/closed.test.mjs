@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
 import { close } from "../src/closed.js";
 import { create } from "../src/worker.js";
-import { DurableObject, offline, settings, token, WorkerEntrypoint } from "./harness.mjs";
+import { DurableObject, offline, settings, WorkerEntrypoint } from "./harness.mjs";
 
 const START = Date.parse("2026-12-28T12:00:00Z");
 const MINUTE = 60_000;
@@ -36,7 +36,6 @@ const post = (path, body = "{}") =>
     body,
     headers: {
       authorization: "Bearer from-next",
-      "x-stack-user-token": token(),
       origin: settings.APP_ORIGIN,
       "content-type": "application/json",
       "idempotency-key": KEY,
@@ -106,7 +105,7 @@ async function allRefused(world) {
   for (const request of [
     post("/api/runs"),
     ...["operate", "status", "stop", "export"].map((name) => post(`/api/${name}`)),
-    new Request("https://worker.test/api/session"), // nobody
+    new Request("https://worker.test/api/sizes"), // without our proof
   ]) {
     assert.equal((await world.fetch(request)).status, 503);
   }
@@ -353,7 +352,7 @@ test("no answer, row or log holds a person, key, digest, build, password or proo
   const world = await funded();
   const { members } = world.api.data.get("capacity");
   const secrets = [
-    ...[PROOF, KEY, RUN, world.owner, "canary", "user_a", "capacity:start"],
+    ...[PROOF, KEY, RUN, world.owner, "canary", "capacity:start"],
     ...Object.values(settings),
     ...Object.keys(members),
     ...[...world.api.data.keys()].flatMap((key) => key.split(":").slice(2)),

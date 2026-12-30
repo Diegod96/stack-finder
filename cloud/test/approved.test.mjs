@@ -4,7 +4,7 @@ import { register } from "node:module";
 import { mock, test } from "node:test";
 import { approved } from "../src/approved.js";
 import { create } from "../src/worker.js";
-import { DurableObject, offline, settings, token, WorkerEntrypoint } from "./harness.mjs";
+import { DurableObject, offline, settings, WorkerEntrypoint } from "./harness.mjs";
 
 const NONE = { gib: 0, vcpu: 0, gb: 0, cost: 0 };
 const OLD = { gib: 40, vcpu: 20, gb: 160, cost: 300_000 };
@@ -41,17 +41,22 @@ test("without both, and before the period they are for, nothing is approved", ()
 });
 
 const ask = () => {
-  const headers = { authorization: `Bearer ${settings.API_TOKEN}`, "x-stack-user-token": token() };
-  return new Request("https://worker.test/api/session", { headers });
+  const headers = { authorization: `Bearer ${settings.API_TOKEN}` };
+  return new Request("https://worker.test/api/categories", { headers });
 };
 
-test("with these the daily job runs and the pilot member gets in, on each day of a year", async () => {
+/** The start goes on after its call was answered. */
+const started = async (world) => {
+  while (!world.api.live.isWarm()) await new Promise(setImmediate);
+};
+
+test("with these the daily job runs and a visitor gets in, on each day of a year", async () => {
   mock.timers.enable({ apis: ["Date"], now: BEFORE.from });
   mock.method(console, "log", () => {});
   globalThis.scheduler = { wait: async () => {} };
   const periods = () => approved(Date.now(), 9, BEFORE);
   const made = create(DurableObject, WorkerEntrypoint, { open: true, periods });
-  const world = offline({ env: { PILOT_SUBJECT: "user_a" } });
+  const world = offline();
   world.api.Class = made.Api;
   world.reader.Class = made.Reader;
   // Both go to sleep, and each alarm comes when it is due.
@@ -69,7 +74,7 @@ test("with these the daily job runs and the pilot member gets in, on each day of
     mock.timers.setTime(BEFORE.from + day * DAY + 20 * HOUR);
     const { status, headers } = await world.fetch(ask());
     assert.deepEqual([status, headers.has("retry-after")], [503, true], `day ${day}`);
-    while (world.api.live.starting) await world.api.live.starting;
+    await started(world);
     assert.equal((await world.fetch(ask())).status, 200, `day ${day}`);
     await rest();
   }
@@ -89,10 +94,10 @@ test("index.js, which is what Cloudflare runs, is open, but only from the approv
   register(`data:text/javascript,${encodeURIComponent(hook)}`);
   const real = await import("../src/index.js");
   assert.deepEqual(Object.keys(real).sort(), ["Api", "Reader", "ReaderGateway", "default"]);
-  const world = offline({ env: { PILOT_SUBJECT: "user_a" } });
+  const world = offline();
   world.api.Class = real.Api;
   world.reader.Class = real.Reader;
-  const wrong = new Request(ask(), { headers: { authorization: `Bearer ${settings.API_TOKEN}` } });
+  const wrong = new Request(ask(), { headers: { authorization: "Bearer other" } });
   assert.equal((await real.default.fetch(wrong, world.env)).status, 401); // so it is open
   assert.equal((await real.default.fetch(ask(), world.env)).status, 503);
   await assert.rejects(real.default.scheduled({}, world.env));
@@ -110,12 +115,12 @@ test("an alarm that comes after the billing period ends does not close the site"
   mock.method(console, "error", () => {});
   globalThis.scheduler = { wait: async () => {} };
   const made = create(DurableObject, WorkerEntrypoint, { open: true, periods: () => approved() });
-  const world = offline({ env: { PILOT_SUBJECT: "user_a" } });
+  const world = offline();
   world.api.Class = made.Api;
   world.reader.Class = made.Reader;
   const visit = async () => {
     await world.fetch(ask());
-    while (world.api.live.starting) await world.api.live.starting;
+    await started(world);
     return (await world.fetch(ask())).status;
   };
   const headers = { authorization: `Bearer ${settings.READER_TOKEN}` };

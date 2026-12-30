@@ -2,7 +2,7 @@
 // stopped, and what happens at the month's cap. worker.test.mjs has the single steps.
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { approvals, offline, settings, token } from "./harness.mjs";
+import { approvals, offline, settings } from "./harness.mjs";
 
 const RUN = "0f8fad5bd9cb469fa16570867728950e";
 const MINUTE = 60_000;
@@ -23,7 +23,6 @@ const begin = (world) =>
       body: "{}",
       headers: {
         authorization: "Bearer from-next",
-        "x-stack-user-token": token(),
         origin: settings.APP_ORIGIN,
         "content-type": "application/json",
         "idempotency-key": crypto.randomUUID(),
@@ -108,7 +107,7 @@ async function over(world) {
 }
 
 test("a run of under a minute, from cold, pays for one start and both are stopped a minute early", async () => {
-  const world = offline({ env: { PILOT_SUBJECT: "user_a" } });
+  const world = offline();
   const at = stops(world);
   assert.equal((await begin(world)).status, 503); // it starts the API
   for (let i = 0; i < 20; i++) await new Promise(setImmediate);
