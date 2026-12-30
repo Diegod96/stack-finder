@@ -383,6 +383,13 @@ test("pages need a sign-in too. Only the page's own files and icon do not", () =
   const page = proxy(ask("/?run=a"));
   assert.equal(page.headers.get("x-middleware-next"), "1");
   assert.equal(page.headers.get("cache-control"), "no-store");
+  for (const response of [page, proxy(ask("/sign-in", {}, ""))!]) {
+    assert.equal(response.headers.get("content-security-policy"), "frame-ancestors 'none'");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("referrer-policy"), "same-origin");
+  }
+  const refused = proxy(ask("/", { headers: { accept: "text/html" } }, ""))!;
+  assert.match(refused.headers.get("content-security-policy")!, /frame-ancestors 'none'/);
 });
 
 test("nothing is written to the log", async (t) => {
@@ -512,7 +519,7 @@ test("a person who opens the site is told in words, with the very same status an
     const { "content-type": json, ...same } = Object.fromEntries(data.headers);
     assert.deepEqual(rest, same, why);
     assert.deepEqual([type, json, policy], [
-      "text/html; charset=utf-8", "application/json", "default-src 'none'; style-src 'unsafe-inline'",
+      "text/html; charset=utf-8", "application/json", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
     ], why);
     const html = await page.text();
     assert.match(html, data.status === 401 ? /<h1>Sign in to use Stack Finder<\/h1><p>This is a private tool\.<\/p>/ : /<h1>Stack Finder is not available right now<\/h1>/, why);

@@ -111,7 +111,7 @@ export function refusalPage(error: unknown, search = ""): Response {
   const said = refusal(error);
   const headers = new Headers(said.headers);
   headers.set("content-type", "text/html; charset=utf-8");
-  headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'");
+  headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
   const signIn = `/sign-in${kept(search)}`; // nothing in it needs escaping
   const [heading, text, onward] =
     said.status === 401
