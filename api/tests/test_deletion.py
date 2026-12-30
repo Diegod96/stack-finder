@@ -35,12 +35,13 @@ from stack_finder.deletion import OF_A_MEMBER, OF_A_RUN, Disputed, Member, NotFi
 from stack_finder.shapes import ProjectSource, SpendLimitReached
 from stack_finder.suppression import Deletion, Ledger, read_ledger
 from stack_finder.workflow import runs
+from stack_finder.workflow.steps import STOPPED
 
 from .ai.conftest import message
 from .conftest import make_ledger, own_database, save_project, save_run, url_of
 from .people import A_ID, B_ID, A, B, C, acting_as, token
 from .test_access import DESCRIPTION, SIZE, Clock, calls, clock, statuses, until
-from .workflow.conftest import COST, OLD_REPORTS, World, body, request, world, yes
+from .workflow.conftest import COST, OLD_REPORTS, World, body, product, request, world, yes
 
 __all__ = ["clock", "world"]  # fixtures
 
@@ -847,6 +848,41 @@ async def test_nothing_is_sent_when_the_fence_comes_while_it_connects(
     assert "ai_calls" not in said["deleted"] and not rows(db_url)["purged_charges"]
     assert names_a(db_url, a) == ["deletions"] and not world.explained
     assert await in_as(A) == 403 and await in_as(B) == 200
+
+
+@pytest.mark.parametrize(
+    "meanwhile",
+    [
+        "update month_limits set limit_usd = 0",
+        # Midnight at the end of a month, seen from the calls.
+        "update ai_calls set created_at = date_trunc('month', now(), 'UTC') - interval '1 second'",
+        # What another tool of the run says.
+        "insert into run_events select id, 99, jsonb_build_object("
+        f"'seq', 99, 'at', now(), 'step', 'other_tools', 'message', '{STOPPED}') from runs",
+    ],
+)
+async def test_four_calls_that_wait_at_their_last_look_are_not_sent_when_the_money_is_gone(
+    meanwhile: str, db_url: str, world: World, wire: Wire
+) -> None:
+    """Whoever changes the member makes them wait there, after they are connected."""
+    world.products += [product("delta", 12), product("epsilon", 13)]
+    a = await start_for(db_url, A, A_ID, "p-a", THEIRS)
+    wire.go["connect"].set()
+    await wire.reached["write"].wait()  # the first tool, which goes alone and is paid for
+    wire.go["connect"].clear()
+    wire.go["write"].set()
+    wire.go["read"].set()
+    await until(lambda: len(wire.hosts) == 5)
+    sent = len(wire.sent)
+    async with connect(db_url) as other:
+        await other.execute("select from members where id = %s for update", [A_ID])
+        wire.go["connect"].set()
+        await until_blocked(db_url, 4)
+        assert len(rows(db_url)["ai_calls"]) == 5
+        alter(db_url, meanwhile)
+    await until_ended(db_url, a)
+    assert len(wire.sent) == sent and len(rows(db_url)["ai_calls"]) == 1
+    await delete_a(db_url)  # so none of them still holds anything of A
 
 
 @pytest.mark.parametrize("then", ["it is answered", "the run is stopped"])

@@ -2,9 +2,11 @@
 
 import asyncio
 import contextlib
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Any
 
+import httpcore2
 import httpx2
 import psycopg
 import pytest
@@ -15,7 +17,6 @@ from stack_finder.ai import (
     AIError,
     MayBePaid,
     TakenOver,
-    claude,
     end_run_calls,
     find_facts,
     set_limit,
@@ -347,6 +348,36 @@ async def test_no_stronger_model_is_asked_after_the_run_said_that_it_stops(
     assert ai.models == [CHEAP]
 
 
+class Connecting(httpcore2.AsyncMockBackend):
+    """In place of the network. It does `meanwhile` first, and nobody answers."""
+
+    def __init__(self, meanwhile: Callable[[], Awaitable[None]]) -> None:
+        self.meanwhile, self.sent = meanwhile, list[bytes]()
+
+    async def connect_tcp(self, *_: Any, **__: Any) -> httpcore2.AsyncNetworkStream:
+        await self.meanwhile()
+        stream = httpcore2.AsyncMockStream([])
+
+        async def write(buffer: bytes, timeout: float | None = None) -> None:  # noqa: ASYNC109
+            self.sent.append(buffer)
+
+        stream.write = write
+        return stream
+
+
+@pytest.fixture
+def connecting(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Connecting]:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up")
+
+    def set_up(meanwhile: Callable[[], Awaitable[None]]) -> Connecting:
+        wire = Connecting(meanwhile)
+        monkeypatch.setattr("httpcore2._async.connection_pool.AutoBackend", lambda: wire)
+        return wire
+
+    return set_up
+
+
+@pytest.mark.parametrize("prices", [False, True])
 @pytest.mark.parametrize(
     "meanwhile",
     [
@@ -358,27 +389,40 @@ async def test_no_stronger_model_is_asked_after_the_run_said_that_it_stops(
         "select scope, 'p', 'm', 4 from ai_calls",
     ],
 )
-async def test_what_does_not_fit_any_more_right_before_sending_is_not_sent(
-    db: Conn, db_url: str, ai: Claude, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+async def test_what_does_not_fit_any_more_right_before_the_first_byte_is_not_sent(
+    db: Conn, db_url: str, connecting: Callable[..., Connecting], meanwhile: str, prices: bool
 ) -> None:
-    scope = await a_run(db)
-    real = claude.reserve
+    scope = await (a_price_day(db, "2026-12-01") if prices else a_run(db))
 
-    async def reserve_then(*args: Any, **kwargs: Any) -> Any:
-        call_id = await real(*args, **kwargs)
+    async def change() -> None:
         async with connect(db_url) as other:
             await other.execute(meanwhile.encode())
-        return call_id
 
-    monkeypatch.setattr(claude, "reserve", reserve_then)
-    ai.replies = [message({})]
+    wire = connecting(change)
     with pytest.raises(SpendLimitReached, match="does not fit"):
         await call(db, scope)
-    assert ai.asked == []
+    assert wire.sent == []
     left = await db.execute(
         "select from ai_calls where scope = %s and purpose = 'explain'", [scope]
     )
     assert left.rowcount == 0  # it costs nothing
+
+
+async def test_a_call_that_never_connects_fails_once_and_keeps_its_estimate(
+    db: Conn, connecting: Callable[..., Connecting]
+) -> None:
+    scope, tried = await a_run(db), 0
+
+    async def refuse() -> None:
+        nonlocal tried
+        tried += 1
+        raise httpcore2.ConnectError("refused")
+
+    wire = connecting(refuse)
+    for _ in range(2):  # the second is told what became of the first
+        with pytest.raises(AIError, match="did not answer"):
+            await call(db, scope)
+    assert tried == 1 and wire.sent == [] and await rows(db) == [("answered", True, None)]
 
 
 async def test_the_daily_job_says_that_the_budget_is_switched_off_on_purpose(

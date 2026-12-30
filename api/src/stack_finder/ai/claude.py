@@ -2,7 +2,9 @@
 
 import json
 import os
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
+from functools import partial
 from hashlib import sha256
 from typing import Any, NamedTuple
 
@@ -49,15 +51,17 @@ class AnthropicKeyNotSet(AIError):
 _NEVER_CONNECTED = (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
 
 
-def _client(key: str) -> anthropic.AsyncAnthropic:
-    """No hidden retries, so every call is counted. The key goes only to Anthropic."""
+def _client(key: str, last: Callable[[], Awaitable[None]]) -> anthropic.AsyncAnthropic:
+    """No hidden retries, so every call is counted. The key goes only to Anthropic. `last` is done
+    right before the first byte."""
     return anthropic.AsyncAnthropic(
         api_key=key,
         base_url="https://api.anthropic.com",
         max_retries=0,
         timeout=anthropic.Timeout(180, write=A_WRITE_MAY_TAKE_S),
         http_client=anthropic.DefaultAsyncHttpxClient(
-            event_hooks={"request": [ask_before_sending]}, follow_redirects=False
+            event_hooks={"request": [partial(ask_before_sending, then=last)]},
+            follow_redirects=False,
         ),
     )
 
@@ -100,8 +104,8 @@ async def ask(
             raise AIError(call.failed)
         return call.reply
     try:
-        async with _client(key) as client:
-            await claim(conn, call)  # nothing may come between this and the request
+        # Claimed only once it is connected and nothing is left to wait for.
+        async with _client(key, partial(claim, conn, call)) as client:
             reply = await client.messages.create(
                 model=model,
                 max_tokens=MAX_TOKENS,
@@ -113,10 +117,11 @@ async def ask(
                 },
             )
         answer, cost = _json(reply), _cost(model, reply.usage)
-    except TakenOver:
-        raise
-    except Exception as error:  # when cancelled it stays `dispatching`, which means the same later
-        if isinstance(error.__cause__, NotAllowed):  # which is only raised before the first byte
+    except Exception as error:  # when cancelled its state stays, and says if it may be paid
+        # These two are only raised before the first byte.
+        if isinstance(error.__cause__, TakenOver):
+            raise error.__cause__ from None
+        if isinstance(error.__cause__, NotAllowed):
             await give_back(conn, call)
             raise error.__cause__ from None
         if isinstance(error, anthropic.APIStatusError) or isinstance(
