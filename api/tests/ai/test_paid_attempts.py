@@ -11,11 +11,22 @@ import pytest
 from conftest import Claude, message
 
 from stack_finder import deletion
-from stack_finder.ai import AIError, MayBePaid, TakenOver, end_run_calls, set_limit, spending
+from stack_finder.ai import (
+    AIError,
+    MayBePaid,
+    TakenOver,
+    end_run_calls,
+    find_facts,
+    set_limit,
+    spending,
+)
 from stack_finder.ai.claude import CHEAP, ask
-from stack_finder.db import Conn
+from stack_finder.db import Conn, connect
 from stack_finder.prices import job, store, vendors
 from stack_finder.shapes import SpendLimitReached
+from stack_finder.workflow.events import add_event
+from stack_finder.workflow.steps import STOPPED
+from tests.ai.test_facts import PRODUCT, asks, page
 from tests.conftest import save_project, save_run
 from tests.prices.conftest import DOCS, PRICES, PRICING, VENDORS, Web
 from tests.workflow.conftest import request
@@ -313,6 +324,26 @@ async def test_a_page_that_fails_leaves_the_paid_answer_for_the_next_check(
     said = await job.run(db)
     assert len(ai.asked) == 1 and any("published" in line for line in said), said
     assert await rows(db) == [("closed", False, None)]
+
+
+async def test_no_stronger_model_is_asked_after_the_run_said_that_it_stops(
+    db: Conn, db_url: str, ai: Claude, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scope = await a_run(db)
+    await set_limit(db, scope, Decimal(1))
+    await db.commit()
+    ai.replies = [message({"answers": [], "not_stated": []})]  # so the stronger model is next
+    answer = ai.handle
+
+    async def while_another_tool_stops(request: httpx2.Request) -> httpx2.Response:
+        async with connect(db_url) as other:
+            await add_event(other, scope, "other_tools", STOPPED)
+        return await answer(request)
+
+    monkeypatch.setattr(ai, "handle", while_another_tool_stops)
+    with pytest.raises(SpendLimitReached, match="has stopped"):
+        await find_facts(db, scope, PRODUCT, [page()], asks())
+    assert ai.models == [CHEAP]
 
 
 async def is_free(conn: Conn) -> bool:

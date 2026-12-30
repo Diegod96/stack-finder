@@ -167,6 +167,10 @@ async def _reserve(
                 return Saved(reply, failed)
             # Nothing was sent for it, so this takes its place.
             await conn.execute("delete from ai_calls where id = %s", [id])
+    # Only a new call gets this far. Once a run has said that it stops, it makes none, whichever of
+    # its tools asks: the stronger model and the next questions too.
+    if run and await _says_stopped(conn, scope):
+        raise SpendLimitReached(f"{scope}: the run has stopped")
     used = await spent(conn, scope)
     if used + estimate_usd > limit[0]:
         raise SpendLimitReached(
@@ -189,6 +193,16 @@ async def _reserve(
     call = await added.fetchone()
     assert call
     return call[0]
+
+
+async def _says_stopped(conn: Conn, run_id: str) -> bool:
+    """What the run says when it stops begins with "Stopped: " (workflow/steps.py)."""
+    found = await conn.execute(
+        "select 1 from run_events where run_id = %s "
+        "and event->>'message' like 'Stopped: %%' limit 1",
+        [run_id],
+    )
+    return await found.fetchone() is not None
 
 
 async def claim(conn: Conn, call_id: int) -> None:
