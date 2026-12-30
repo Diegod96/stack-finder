@@ -26,9 +26,9 @@ export class Refusal extends Error {
   }
 }
 
-/** Nothing runs that could answer, and no call may start it. Only this tells the page to stop asking:
- *  the API's own 503, and one for a call that broke, can pass. */
-export const noCapacity = (detail) => new Refusal(503, detail, { "x-no-capacity": "1" });
+/** Nothing runs that could answer. Only this tells the page to stop asking: the API's own 503, and one
+ *  for a call that broke, can pass. With `retry-after`, and only then, a start is under way for them. */
+export const noCapacity = (detail, headers) => new Refusal(503, detail, { "x-no-capacity": "1", ...headers });
 
 // Turns whatever goes wrong into JSON that says nothing private. The log gets no error text,
 // because one can hold an address or a secret.
@@ -89,7 +89,8 @@ export async function admit(request, env, token) {
     throw new Refusal(400, "The address is not valid");
   }
   const person = request.headers.get("x-stack-user-token") ?? "";
-  if (!(await isSession(person, env))) throw new Refusal(401, "Sign in first");
+  const subject = await subjectOf(person, env);
+  if (!subject) throw new Refusal(401, "Sign in first");
   if (request.headers.has("content-encoding")) throw new Refusal(415, "Send plain JSON");
 
   const headers = { "x-stack-user-token": person };
@@ -107,7 +108,7 @@ export async function admit(request, env, token) {
     headers.origin = env.APP_ORIGIN;
     headers["content-type"] = "application/json";
   }
-  return { path: pathname + search, method: request.method, headers, body };
+  return { path: pathname + search, method: request.method, headers, body, subject };
 }
 
 // The bytes as they came. Counted while they arrive, because a length can be missing or wrong.
@@ -130,9 +131,9 @@ async function readJson(request) {
   }
 }
 
-// A Clerk session token, signed with the one key we know. Whether the session is still active and
-// the person is a member is for the API to say.
-async function isSession(token, env) {
+// Whose Clerk session token this is, signed with the one key we know, or false. Whether the session
+// is still active and the person is a member is for the API to say.
+async function subjectOf(token, env) {
   const key = await crypto.subtle.importKey(
     "spki",
     bytesOf(env.CLERK_JWT_KEY.replace(/-----(BEGIN|END) PUBLIC KEY-----|\s/g, "")),
@@ -151,7 +152,7 @@ async function isSession(token, env) {
 
     const claims = parse(bytesOf(body));
     const now = Date.now() / 1000;
-    return (
+    const isGood =
       claims.v === 2 &&
       claims.iss === env.CLERK_ISSUER &&
       claims.aud === AUDIENCE &&
@@ -166,8 +167,8 @@ async function isSession(token, env) {
       ["typ", "type", "token_type", "token_use"].every((name) =>
         [undefined, "session", "session_token"].includes(claims[name]),
       ) &&
-      [undefined, "active"].includes(claims.sts)
-    );
+      [undefined, "active"].includes(claims.sts);
+    return isGood && claims.sub;
   } catch {
     return false;
   }

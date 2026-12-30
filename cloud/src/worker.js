@@ -1,6 +1,7 @@
 // Runs the API and the page reader, one container each. Both sleep when nobody uses them.
 // Only calls that pass admit.js get in, and only the API can call the reader.
-// No person's call starts a container: only the API can say who is a member, and it may be asleep.
+// Only the API can say who is a member, and it may be asleep. So of all people's calls only those of
+// the one in PILOT_SUBJECT start it, after admit.js has let them in. No setting, nobody's does.
 // No container runs for a minute that capacity.js has not set aside first, in the API object's storage.
 import { admit, answer, configured, noCapacity, Refusal, same } from "./admit.js";
 import { check, forget, reserve, stopped } from "./capacity.js";
@@ -17,6 +18,8 @@ const FOR_PRICES = { api: 16 * MINUTE, reader: 15 * MINUTE };
 // A start of a run, and anything else, and again while it goes on. The API ends any run after an hour.
 const FOR_A_WHILE = { api: 8 * MINUTE, reader: 7 * MINUTE };
 const KEEP = 0; // in place of a time: no more than it has, only ask if it may still go on
+const ONLY_NEW = 0; // in place of how little must be left: take time only when none is set aside
+const RETRY_AFTER_S = 5; // when to ask again while it starts. A start takes a few seconds
 // How little must be left before more is asked for. ALL: always, and take nothing less.
 const [ALL, SOON] = [Infinity, 4 * MINUTE];
 
@@ -160,7 +163,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       }
     }
 
-    // For our own work only, never for a person's call. `may` throws once the work that this is for
+    // For our own work and the pilot member's start only, never to hold a person's call. `may` throws once the work that this is for
     // may not go on, or has no time left. Each step can take a while, so it is asked again before
     // the next.
     ready(may) {
@@ -535,12 +538,13 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     }
 
     // Starts the API, or goes on with the one that runs. The time comes first.
-    async wake(use, ahead, least) {
+    async wake(use, ahead, least, paid) {
       mustBeOpen(this.env);
       if (!this.ctx.container.running) await this.mustBeWanted();
       this.waking = (this.waking ?? 0) + 1; // so nobody takes its time for that of one that stopped
       try {
         await this.cover(use, ahead, least);
+        paid?.();
         // Ask it for its unfinished runs, which is what makes it go on with them. Never for prices.
         if (use === "other" && !this.ctx.container.running) await this.lookLater();
         const may = this.goingOn(use);
@@ -584,7 +588,9 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       return answer(async () => {
         mustBeOpen(this.env);
         // Checked again here: during a deploy the call can come from an older version of the Worker.
-        const { path, ...init } = await admit(request, this.env, this.env.API_INTERNAL_TOKEN);
+        const { path, subject, ...init } = await admit(request, this.env, this.env.API_INTERNAL_TOKEN);
+        // A setting that is missing or is no id is equal to no verified subject.
+        if (!this.isWarm() && subject === this.env.PILOT_SUBJECT) await this.startSoon();
         this.mustBeWarm(); // before anything is counted, asked or planned
         const { api } = (await this.cover("other", { api: KEEP })).leases; // more only for a member, see below
         this.mustBeWarm(); // it can have stopped, or be replaced, meanwhile
@@ -602,6 +608,21 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         }
         return onlyJson(response);
       });
+    }
+
+    // Begins a start, or goes on with the one that is under way, without holding the call for it, as
+    // Clerk's tokens last a minute. Throws the answer that says when to ask again. Returns when there
+    // is no time for a start, or the build was refused, so they get the usual answer.
+    async startSoon() {
+      const isPaid = await new Promise((done) => {
+        const failed = () => {
+          console.error("could not start the API");
+          done(false); // too late to matter once the time was paid for
+        };
+        this.wake("other", { api: FOR_A_WHILE.api }, ONLY_NEW, () => done(true)).catch(failed);
+      });
+      if (!isPaid) return;
+      throw noCapacity("The service is starting. Try again shortly.", { "retry-after": String(RETRY_AFTER_S) });
     }
 
     // Its first minutes were set aside with its slot, and more are asked for as it goes on. A start that

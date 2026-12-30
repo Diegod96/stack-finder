@@ -747,6 +747,154 @@ for (const [why, reply] of Object.entries(unclear)) {
 
 // --- Starting, and proving which build runs
 
+// --- The one person whose call may start the API, as PILOT_SUBJECT names them
+
+const pilot = (env = {}) => offline({ env: { PILOT_SUBJECT: "user_a", ...env } });
+/** The API does not answer until what this gives is called, and then its start goes on. */
+function slowStart(world) {
+  const { API } = world;
+  const waits = [];
+  let isUp = false;
+  globalThis.scheduler = { wait: () => new Promise((done) => waits.push(done)) };
+  world.API = async function (request) {
+    return isUp ? API.call(this, request) : new Response("", { status: 500 });
+  };
+  return async () => {
+    isUp = true;
+    globalThis.scheduler = { wait: async () => {} };
+    for (const done of waits.splice(0)) done();
+    await settled();
+  };
+}
+// The answer of a start that is under way. Anyone else gets the one without `retry-after`.
+async function starting(response) {
+  assert.equal(response.headers.get("retry-after"), "5");
+  await noCapacity(response);
+}
+async function usual(response) {
+  assert.equal(response.headers.get("retry-after"), null);
+  await noCapacity(response);
+}
+
+test("the pilot member's call starts the API, and does not wait for it", async () => {
+  for (const [method, path] of [["GET", "/api/session"], ["POST", "/api/runs"]]) {
+    const world = pilot();
+    const answer = slowStart(world);
+    await starting(await world.fetch(call(path, { method, body: method === "POST" ? "{}" : undefined })));
+    await settled();
+    assert.equal(world.api.starts.length, 1);
+    assert.deepEqual([atWork(world.api), spent(world), lease(world).epoch], [[], [8, 0], 1]);
+    assert.ok(lookAt(world) > Date.now()); // which asks for its unfinished runs
+    await starting(await world.fetch(call("/api/sizes")));
+    await usual(await world.fetch(call("/api/sizes", { headers: { "x-stack-user-token": token({ sub: "user_b" }) } })));
+    await answer();
+    assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
+    assert.deepEqual([world.api.starts.length, spent(world), world.reader.starts.length], [1, [8, 0], 0]);
+  }
+});
+
+test("only a call that admit let in, with exactly the pilot's id, starts it", async () => {
+  const asked = (claims, headers) => call("/api/sizes", { headers: { "x-stack-user-token": token(claims), ...headers } });
+  const world = pilot();
+  const now = START / 1000;
+  await refused(await world.fetch(asked({ iss: "https://other.test.invalid" })), 401);
+  await refused(await world.fetch(asked({ aud: "other" })), 401);
+  await refused(await world.fetch(asked({ exp: now })), 401);
+  await refused(await world.fetch(asked({}, { authorization: "Bearer from-worker" })), 401);
+  await refused(await world.fetch(post("/api/runs", { headers: { origin: "null" } })), 403);
+  for (const sub of ["user_b", "user_A", "user_a2", "user_"]) {
+    const response = await world.fetch(asked({ sub }));
+    if (sub === "user_") await refused(response, 401);
+    else await usual(response);
+  }
+  asleep(world);
+
+  for (const setting of [undefined, "", "user_", "a", "sess_a", "user_a ", "user_a,user_b", "*"]) {
+    const none = pilot({ PILOT_SUBJECT: setting });
+    await usual(await none.fetch(call("/api/sizes")));
+    await settled();
+    asleep(none);
+  }
+});
+
+test("behind a closed gate the pilot's call starts nothing", async () => {
+  for (const open of [false, "true"]) {
+    const world = offline({ open, env: { PILOT_SUBJECT: "user_a" } });
+    await usual(await world.fetch(call("/api/sizes")));
+    await settled();
+    asleep(world);
+  }
+});
+
+test("without time for a start the pilot gets the usual answer", async () => {
+  for (const periods of [() => [], bigger(NOTHING_LEFT)]) {
+    const world = pilot();
+    world.periods = periods;
+    await usual(await world.fetch(call("/api/sizes")));
+    await settled();
+    assert.deepEqual([world.api.starts.length, spent(world), world.api.alarmAt], [0, spent(world).map(() => 0), null]);
+  }
+});
+
+test("ten calls at once make one start and one lease", async () => {
+  const world = pilot();
+  const answer = slowStart(world);
+  const all = await Promise.all(Array.from({ length: 10 }, () => world.fetch(call("/api/sizes"))));
+  for (const response of all) await starting(response);
+  await answer();
+  assert.deepEqual([events(world.api), world.api.starts.length], [["start"], 1]);
+  assert.deepEqual([spent(world), lease(world).epoch, lease(world, "reader")], [[8, 0], 1, undefined]);
+  assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
+});
+
+test("a start of the pilot's that keeps failing adds no lease, and a new object finds the container", async () => {
+  const world = pilot();
+  const { API } = world;
+  let answers = false;
+  world.API = async function (request) {
+    return answers ? API.call(this, request) : new Response("", { status: 500 });
+  };
+  for (let minute = 0; minute < 7; minute++) {
+    at(minute);
+    for (let i = 0; i < 3; i++) await starting(await world.fetch(call("/api/sizes")));
+    await settled();
+    world.api.lose();
+  }
+  assert.deepEqual([world.api.starts.length, spent(world), lease(world).epoch], [1, [8, 0], 1]);
+  assert.ok(said.mock.calls.some((c) => c.arguments[0] === "could not start the API"));
+  answers = true;
+  await starting(await world.fetch(call("/api/sizes"))); // this object has no proof yet
+  await settled();
+  assert.equal((await world.fetch(call("/api/sizes"))).status, 200);
+  assert.deepEqual([world.api.starts.length, events(world.api)], [1, ["start"]]);
+
+  // One that will not start at all. Nothing is added while its time is set aside, and once that is
+  // over the next try takes new time.
+  at(0);
+  const dead = pilot();
+  const container = (await dead.api.object()).ctx.container;
+  container.start = () => {
+    throw new Error("no room for it");
+  };
+  for (let minute = 0; minute < 8; minute++) {
+    at(minute);
+    for (let i = 0; i < 3; i++) await starting(await dead.fetch(call("/api/sizes")));
+    await settled();
+    assert.deepEqual(spent(dead), [minute < 7 ? 8 : 15, 0]);
+  }
+});
+
+test("a build that was refused is not started for the pilot either", async () => {
+  const world = pilot();
+  world.build = "build-0";
+  await starting(await world.fetch(call("/api/sizes")));
+  await settled();
+  assert.equal(world.api.data.get("refused"), "build-1");
+  await usual(await world.fetch(call("/api/sizes")));
+  await settled();
+  assert.equal(world.api.starts.length, 1);
+});
+
 test("our own starts that come together share one, and a lost object does not start another", async () => {
   const world = offline();
   await Promise.all(Array.from({ length: 10 }, () => world.prepare()));
