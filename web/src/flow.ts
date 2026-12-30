@@ -418,6 +418,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
           api.createProject(toSource(text), signal),
           api.getCategories(signal),
         ]);
+        if (signal.aborted) return; // or the tools are asked for with nobody to cancel it
         if (!categories.length) throw new Error("There are no tools available to compare yet.");
         list = new AbortController(); // as in loadProducts, so that another category ends this one
         const first = list.signal;

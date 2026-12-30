@@ -149,6 +149,17 @@ test("reading a project asks for its sizes once, together with the tools", async
   assert.equal(at(flow, "setup").setup.products.state, "ready");
 });
 
+test("a project that is left while it is read asks for nothing more", async () => {
+  const asked: string[] = [];
+  const { flow } = world({
+    getCategories: async () => (flow.reset(), ["database"]),
+    getSizes: async () => (asked.push("sizes"), report.sizes),
+    getProducts: async () => (asked.push("products"), report.products),
+  });
+  await flow.readProject("words");
+  assert.deepEqual([asked, flow.get().step], [[], "start"]);
+});
+
 test("a project that cannot be read says why", async () => {
   const { flow } = world({ createProject: async () => Promise.reject(problem(422, "That repo is private.")) });
   await flow.readProject("https://github.com/a/b");
