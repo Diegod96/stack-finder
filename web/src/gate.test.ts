@@ -148,6 +148,18 @@ test("a page can tell that the sign-in changed, but not who anyone is", async ()
 test("without a sign-in the browser is told to drop what this site kept", async () => {
   for (const response of [proxy(ask("/?run=a", {}, "")), proxy(ask("/api/session", {}, "")), await call(ask("/api/session", {}, ""))])
     assert.equal(response.headers.get("clear-site-data"), '"storage"');
+  // Nor by a call that another site's page makes by itself. A page the person opened still does.
+  for (const [site, dest, clear] of [
+    ["cross-site", "image", null],
+    ["same-site", "empty", null],
+    ["cross-site", "document", '"storage"'],
+    ["same-origin", "empty", '"storage"'],
+    ["none", "document", '"storage"'],
+  ] as const) {
+    const from = { headers: { "sec-fetch-site": site, "sec-fetch-dest": dest } };
+    for (const response of [proxy(ask("/api/session", from, ""))!, await call(ask("/api/session", from, ""))])
+      assert.deepEqual([response.status, response.headers.get("clear-site-data")], [401, clear], `${site} ${dest}`);
+  }
   // Not by another refusal, as then someone else's things may be there.
   const other = await call(ask("/api/session", { headers: { "x-session-mark": "x" } }));
   assert.deepEqual([other.status, other.headers.get("clear-site-data")], [412, null]);
