@@ -15,6 +15,7 @@ from stack_finder.ai import (
     AIError,
     MayBePaid,
     TakenOver,
+    claude,
     end_run_calls,
     find_facts,
     set_limit,
@@ -344,6 +345,40 @@ async def test_no_stronger_model_is_asked_after_the_run_said_that_it_stops(
     with pytest.raises(SpendLimitReached, match="has stopped"):
         await find_facts(db, scope, PRODUCT, [page()], asks())
     assert ai.models == [CHEAP]
+
+
+@pytest.mark.parametrize(
+    "meanwhile",
+    [
+        # Midnight at the end of a month, seen from the call.
+        "update ai_calls set created_at = date_trunc('month', now(), 'UTC') - interval '1 second'",
+        "update month_limits set limit_usd = 0",
+        # What another took of the month after this one was set aside.
+        "insert into ai_calls (scope, purpose, model, estimate_usd) "
+        "select scope, 'p', 'm', 4 from ai_calls",
+    ],
+)
+async def test_what_does_not_fit_any_more_right_before_sending_is_not_sent(
+    db: Conn, db_url: str, ai: Claude, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+) -> None:
+    scope = await a_run(db)
+    real = claude.reserve
+
+    async def reserve_then(*args: Any, **kwargs: Any) -> Any:
+        call_id = await real(*args, **kwargs)
+        async with connect(db_url) as other:
+            await other.execute(meanwhile.encode())
+        return call_id
+
+    monkeypatch.setattr(claude, "reserve", reserve_then)
+    ai.replies = [message({})]
+    with pytest.raises(SpendLimitReached, match="does not fit"):
+        await call(db, scope)
+    assert ai.asked == []
+    left = await db.execute(
+        "select from ai_calls where scope = %s and purpose = 'explain'", [scope]
+    )
+    assert left.rowcount == 0  # it costs nothing
 
 
 async def is_free(conn: Conn) -> bool:

@@ -230,7 +230,10 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     except Exception as error:  # no key, no money left, or no answer: try again tomorrow
         await conn.rollback()
         why = "AI limit reached" if isinstance(error, SpendLimitReached) else kind_of(error)
-        if isinstance(error, ai.MayBePaid | ai.TakenOver):
+        # One that did not fit any more is also a TakenOver, and was certainly not sent.
+        if not isinstance(error, SpendLimitReached) and isinstance(
+            error, ai.MayBePaid | ai.TakenOver
+        ):
             why = "An earlier AI call may have been charged, and it was not sent again"
         said.append(f"{id}: the AI could not read a changed page, kept the last facts. {why}")
         answers, read_in_full = {}, False

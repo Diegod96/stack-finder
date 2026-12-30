@@ -53,6 +53,11 @@ class TakenOver(Exception):
     """Someone else has this call, or the run is over. Nothing is changed or sent."""
 
 
+class _NoRoomNow(SpendLimitReached, TakenOver):
+    """`claim` found that a reserved call does not fit any more. Nothing was sent. It is also a
+    TakenOver so that `ask` lets it through as it is, and settles nothing."""
+
+
 class Saved(NamedTuple):
     """The answer of an attempt that was made before."""
 
@@ -128,16 +133,8 @@ async def _reserve(
     run = await found.fetchone()
     if run and run[0] != "running":
         raise TakenOver("The run is over")
-    bucket = "prices" if scope.startswith("prices:") else "research"
-    # Everyone else who spends waits here until we commit. It is an update, not a lock, so a
-    # stricter isolation level fails instead of reading an old total.
-    found = await conn.execute(
-        "update month_limits set limit_usd = limit_usd where bucket = %s returning limit_usd",
-        [bucket],
-    )
-    month = await found.fetchone()
-    if month is None:
-        raise ValueError(f"month_limits has no row for {bucket!r}")
+    bucket = _bucket(scope)
+    month = await _lock_month(conn, bucket)
     found = await conn.execute(
         "update spend_limits set limit_usd = limit_usd where scope = %s returning limit_usd",
         [scope],
@@ -177,12 +174,10 @@ async def _reserve(
             f"{scope}: ${used:.4f} of ${limit[0]:.2f} is used, "
             f"and the next call could cost ${estimate_usd:.4f}"
         )
-    found = await conn.execute(_MONTH_SPENT, {"prices": bucket == "prices"})
-    total = await found.fetchone()
-    assert total
-    if total[0] + estimate_usd > month[0]:
+    total = await _month_spent(conn, bucket)
+    if total + estimate_usd > month:
         raise SpendLimitReached(
-            f"{bucket}: ${total[0]:.4f} of ${month[0]:.2f} for this month is used, "
+            f"{bucket}: ${total:.4f} of ${month:.2f} for this month is used, "
             f"and the next call could cost ${estimate_usd:.4f}"
         )
     added = await conn.execute(
@@ -205,16 +200,68 @@ async def _says_stopped(conn: Conn, run_id: str) -> bool:
     return await found.fetchone() is not None
 
 
+def _bucket(scope: str) -> str:
+    return "prices" if scope.startswith("prices:") else "research"
+
+
+async def _lock_month(conn: Conn, bucket: str) -> Decimal:
+    """The month's limit as it is now. Everyone else who spends waits here until we commit. It is an
+    update, not a lock, so a stricter isolation level fails instead of reading an old total."""
+    found = await conn.execute(
+        "update month_limits set limit_usd = limit_usd where bucket = %s returning limit_usd",
+        [bucket],
+    )
+    month = await found.fetchone()
+    if month is None:
+        raise ValueError(f"month_limits has no row for {bucket!r}")
+    return month[0]
+
+
+async def _month_spent(conn: Conn, bucket: str) -> Decimal:
+    found = await conn.execute(_MONTH_SPENT, {"prices": bucket == "prices"})
+    total = await found.fetchone()
+    assert total
+    return total[0]
+
+
 async def claim(conn: Conn, call_id: int) -> None:
-    """Saved right before the request is sent. Only one can, and from then on it counts as paid."""
+    """Saved right before the request is sent. Only one can, and from then on it counts as paid.
+
+    The month can have turned, or its limit gone down, since the money was set aside. Then nothing
+    may be sent: the reservation is given back and SpendLimitReached is raised."""
     async with _turns.setdefault(conn, asyncio.Lock()):
-        done = await conn.execute(
-            "update ai_calls set state = 'dispatching' where id = %s and state = 'reserved'",
-            [call_id],
-        )
         await conn.commit()
-    if not done.rowcount:
+        try:
+            async with conn.transaction():
+                no_room = await _claim(conn, call_id)
+        finally:
+            await conn.commit()
+    if no_room:
+        raise _NoRoomNow(no_room)
+
+
+async def _claim(conn: Conn, call_id: int) -> str | None:
+    """Why the call does not fit now, if so."""
+    found = await conn.execute("select scope from ai_calls where id = %s", [call_id])
+    row = await found.fetchone()
+    if row is None:
         raise TakenOver("Someone else has this call")
+    bucket = _bucket(row[0])
+    month = await _lock_month(conn, bucket)
+    # The clock is read after the wait for the lock, which can be what took us past midnight.
+    found = await conn.execute(
+        "update ai_calls set state = 'dispatching' where id = %s and state = 'reserved' "
+        "returning date_trunc('month', created_at, 'UTC') "
+        "= date_trunc('month', clock_timestamp(), 'UTC')",
+        [call_id],
+    )
+    this_month = await found.fetchone()
+    if this_month is None:
+        raise TakenOver("Someone else has this call")
+    if this_month[0] and await _month_spent(conn, bucket) <= month:
+        return None
+    await conn.execute("delete from ai_calls where id = %s", [call_id])
+    return f"{bucket}: the call does not fit this month's limit any more, and was not sent"
 
 
 async def settle(
