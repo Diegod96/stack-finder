@@ -35,9 +35,9 @@ const PAUSED: Record<Why, string> = {
   unchecked: "Your access could not be checked.",
   typing: "Your access was not checked for a while, and text from this kind of keyboard cannot be hidden while you type it. Your text is kept.",
   capacity: "",
-  "signed out": "You are signed out. Everything from that sign-in was cleared from this tab.",
+  "signed out": "Everything from that sign-in was cleared from this tab.",
   "not a member": "This sign-in has no access. Everything from it was cleared from this tab.",
-  changed: "The sign-in changed. Everything from the last one was cleared from this tab.",
+  changed: "Everything from the last one was cleared from this tab.",
 };
 
 // To the other tabs of this browser. Next also loads this file on its server, where there are none.
@@ -320,7 +320,9 @@ export default function Home() {
       <main className="frame">
         {previousRun && !locked && route(flow) !== previousRun && (
           <p className="change warn">
-            <a href={previousRun}>Check the earlier run</a> before starting another. Research may still be in progress.
+            <span>
+              <a href={previousRun}>Check the earlier run</a> before starting another. Research may still be in progress.
+            </span>
           </p>
         )}
         {flow.step === "start" && flow.error && <p id="project-error" role="alert" className="change bad">{flow.error}</p>}
