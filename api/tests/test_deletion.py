@@ -1076,6 +1076,7 @@ async def test_a_start_that_is_being_saved(
         await commit(conn)
 
     await save_project(db, request().project)
+    monkeypatch.setattr(runs, "SHORT_S", 60)  # two commands start while it is held
     monkeypatch.setattr(psycopg.AsyncConnection, "commit", hold)
     async with acting_as(A) as client:
         starting = asyncio.create_task(client.post("/api/runs", json=body(request())))
