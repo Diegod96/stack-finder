@@ -54,7 +54,7 @@ export default function Home() {
 
   useEffect(() => {
     if (!flow || flow !== control.get() || flow.step === "reading") return;
-    if (flow.step === "start" && flow.error && opensInAddress(location.search)) {
+    if (flow.step === "start" && flow.openError && opensInAddress(location.search)) {
       history.replaceState(null, "", location.pathname);
       return;
     }
@@ -101,7 +101,7 @@ export default function Home() {
       </>
     );
   }
-  const reading = flow.step === "reading" ? flow.what : flow.replacing ? "project" : null;
+  const reading = flow.step === "reading" ? (flow.projectId ? "setup" : flow.what) : flow.replacing;
   const readError = flow.step === "start" ? flow.error : flow.readError;
   const locked = busy(flow);
   // In the start card on the first step, and in the header on every other one.
@@ -141,7 +141,13 @@ export default function Home() {
   );
   return (
     <>
-      <Top onHome={() => { control.write(""); control.reset(); window.scrollTo(0, 0); }} locked={locked}>
+      <Top onHome={() => {
+        if (flow.step !== "start") {
+          control.write("");
+          control.reset();
+        }
+        window.scrollTo(0, 0);
+      }} locked={locked}>
         {flow.step !== "start" && form}
         <button
           type="button"
@@ -162,22 +168,23 @@ export default function Home() {
           </p>
         )}
         {readError && <p id="project-error" role="alert" className="change bad">{readError}</p>}
-        {flow.step === "reading" && (
-          <p role="status" className="placeholder pad">
+        {flow.openError && <p role="alert" className="change bad">{flow.openError}</p>}
+        {reading && (
+          <p role="status" className={flow.replacing ? "change replacing" : "placeholder pad"}>
             {wait ?? (reading === "demo"
               ? "Opening the demo, a recorded run of a real project"
-              : flow.projectId ? "Reopening setup…" : READING[toSource(text).kind])}
+              : reading === "setup" ? "Reopening setup…" : READING[toSource(text).kind])}
           </p>
         )}
         {flow.step === "start" && <><Welcome form={form} /><RecentReports /></>}
-        <div inert={flow.replacing}>
+        <div inert={!!flow.replacing}>
           {flow.step === "setup" && (
             <SetupView
               key={flow.setup.project.id}
               setup={flow.setup}
               starting={flow.starting}
               error={flow.error}
-              unsure={flow.unsure}
+              unsure={flow.unsure || !!previousRun}
               onEdit={control.edit}
               onCategory={control.setCategory}
               onReload={control.loadProducts}

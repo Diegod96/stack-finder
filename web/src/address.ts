@@ -18,7 +18,7 @@ export function currentRoute(search: string) {
   return run ? `?run=${encodeURIComponent(run)}` : query.get("demo") === "1" ? "?demo=1" : "";
 }
 
-/** Whether the address already opens a run or the demo. */
+/** Whether the address already opens a setup, a run or the demo. */
 export const opensInAddress = (search: string) => currentRoute(search) !== "";
 
 type Control = {
@@ -31,15 +31,14 @@ type Control = {
   openDemo(): Promise<unknown>;
 };
 
-/** What Back, Forward or an address that opens the page leads to. It only ever reads a run or the
- *  demo; it never starts research. */
+/** Back, Forward and opening a saved address only read existing data. */
 export function restoreAddress(
   control: Control,
   { search, pathname, push }: { search: string; pathname: string; push: (url: string) => void },
 ) {
   const current = control.get();
   const target = currentRoute(search);
-  if (target === route(current) && current.step !== "reading") return;
+  if (target === route(current)) return;
   if (current.step === "setup" && current.starting) {
     push(pathname + route(current));
     return;

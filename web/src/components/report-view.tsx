@@ -55,11 +55,11 @@ export function ReportView(props: {
   useEffect(() => {
     // Watch the pick itself. The rest of the answer can fill another screen on a phone.
     const heading = document.getElementById("answer");
-    if (!heading || !change) return;
-    const observer = new IntersectionObserver(([entry]) => setAbove(entry.boundingClientRect.bottom <= 0));
+    if (!heading) return;
+    const observer = new IntersectionObserver((entries) => setAbove(entries.at(-1)!.boundingClientRect.bottom <= 0));
     observer.observe(heading);
     return () => observer.disconnect();
-  }, [decision, change]);
+  }, [decision]);
   const jumps = useRef(0);
   const latest = useRef<AbortController>(undefined);
   // One drag of a slider: shown at once, sent when the hand rests, undone in one go.
@@ -302,7 +302,7 @@ export function ReportView(props: {
 
       {above && change && state === "ready" && (
         <div className="change current-pick">
-          <strong>{now}</strong>
+          <strong>{decision.pick ? now : now.charAt(0).toUpperCase() + now.slice(1)}</strong>
           <a href="#recommendation">View answer ↑</a>
         </div>
       )}

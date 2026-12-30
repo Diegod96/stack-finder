@@ -670,6 +670,11 @@ button.read {
 .recent a {
   min-width: 0;
 }
+.replacing {
+  position: sticky;
+  top: 8px;
+  z-index: 5;
+}
 .current-pick {
   position: fixed;
   top: 8px;

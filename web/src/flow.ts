@@ -63,7 +63,7 @@ type Step =
     }
   | { step: "report"; report: Report; runId?: string; setup?: Setup };
 
-export type Flow = Step & { replacing?: boolean; readError?: string };
+export type Flow = Step & { replacing?: "project" | "setup" | "demo"; readError?: string; openError?: string };
 
 /** Leaving during a POST can lose the only copy of the run ID. */
 export function busy(flow: Flow): boolean {
@@ -203,6 +203,12 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
   let flow: Flow = { step: "start" };
   let draft = "";
   let earlier = "";
+  try {
+    const id = sessionStorage.getItem("earlier-run");
+    if (id) earlier = `?run=${encodeURIComponent(id)}`;
+  } catch {
+    // The link still works in memory when storage is unavailable.
+  }
   let task = new AbortController();
   let list = new AbortController();
   /** Whose run is being read right now. */
@@ -226,7 +232,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
 
   function edit(change: Partial<Setup>) {
     if (flow.step !== "setup" || busy(flow)) return;
-    set({ ...flow, error: undefined, setup: { ...flow.setup, ...change } });
+    set({ ...flow, error: undefined, readError: undefined, setup: { ...flow.setup, ...change } });
   }
 
   async function loadProducts() {
@@ -320,7 +326,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
   async function reopen(id: string, from?: Extract<Step, { step: "report" }>, edits?: ReportEdits) {
     const signal = begin();
     const saved = readSetup(id);
-    set(from ? { ...from, replacing: true, readError: undefined } : { step: "reading", what: "project", projectId: id });
+    set(from ? { ...from, replacing: "setup", readError: undefined, openError: undefined } : { step: "reading", what: "project", projectId: id });
     try {
       const [project, categories] = await Promise.all([api.getProject(id, signal), api.getCategories(signal)]);
       if (signal.aborted) return;
@@ -342,7 +348,8 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
           if (!edit) return need;
           const test = need.test.type === "budget" && edit.max_usd_per_month != null
             ? { ...need.test, max_usd_per_month: edit.max_usd_per_month } : need.test;
-          return { ...need, level: edit.level, source: "person", question: null, test };
+          const why = test === need.test ? need.why : "You set this budget.";
+          return { ...need, level: edit.level, source: "person", question: null, test, why };
         }),
         products: { state: "ready", list: products },
         skipped: chosen ? products.map((p) => p.id).filter((p) => !chosen.includes(p)) : saved?.skipped ?? [],
@@ -353,7 +360,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
     } catch (error) {
       if (signal.aborted) return;
       const message = `Could not reopen this setup. ${words(error)}`;
-      set(from ? { ...from, readError: message } : { step: "start", error: message });
+      set(from ? { ...from, readError: undefined, openError: message } : { step: "start", openError: message });
     }
   }
 
@@ -369,6 +376,8 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
     draft: () => draft,
     write(text: string) {
       draft = text;
+      if (flow.step === "start" && flow.error) return set({ step: "start" });
+      if (flow.readError) return set({ ...flow, readError: undefined });
       listeners.forEach((l) => l());
     },
 
@@ -376,6 +385,12 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
     earlier: () => earlier,
     leave(address: string) {
       earlier = address;
+      try {
+        // Save the ID before navigating, even if the next page is reloaded mid-request.
+        sessionStorage.setItem("earlier-run", new URLSearchParams(address).get("run") ?? "");
+      } catch {
+        // Keep the in-memory link.
+      }
       listeners.forEach((l) => l());
     },
 
@@ -394,7 +409,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
       }
       const before = flow;
       const signal = begin();
-      set(before.step === "start" ? { step: "reading", what: "project" } : { ...before, replacing: true, readError: undefined });
+      set(before.step === "start" ? { step: "reading", what: "project" } : { ...before, replacing: "project", readError: undefined, openError: undefined });
       try {
         const [project, categories] = await Promise.all([
           api.createProject(toSource(text), signal),
@@ -430,7 +445,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
         begin(); // the other call can still be waiting
         if (before.step === "start") set({ step: "start", error: unread(error) });
         else {
-          set({ ...before, readError: unread(error) });
+          set({ ...before, readError: unread(error), openError: undefined });
           if (before.step === "setup" && before.setup.products.state === "loading") void loadProducts();
         }
       }
@@ -438,13 +453,17 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
 
     async openDemo() {
       if (busy(flow)) return;
+      const before = flow;
       const signal = begin();
-      set({ step: "reading", what: "demo" });
+      set(before.step === "start" ? { step: "reading", what: "demo" } : { ...before, replacing: "demo", readError: undefined, openError: undefined });
       try {
         const report = await api.getReport("demo", signal);
         if (!signal.aborted) set({ step: "report", report });
       } catch (error) {
-        if (!signal.aborted) set({ step: "start", error: `The demo did not open. ${words(error)}` });
+        if (signal.aborted) return;
+        const openError = `The demo did not open. ${words(error)}`;
+        set(before.step === "start" ? { step: "start", openError } : { ...before, readError: undefined, openError });
+        if (before.step === "setup" && before.setup.products.state === "loading") void loadProducts();
       }
     },
 
@@ -473,7 +492,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
         // the service was only starting and surely took nothing. Then api.ts sends the very same one.
         const { id } = await api.startRun(start.request, start.key, signal);
         if (signal.aborted) return;
-        const settled = { ...setup, unanswered: others };
+        const settled = { ...setup, fromRun: undefined, unanswered: others };
         saveSetup(settled, Boolean(others?.length));
         set({ step: "running", runId: id, setup: settled, offline: false });
         await follow(id, signal, settled);
@@ -514,7 +533,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
       }
       if ((flow.step !== "running" && flow.step !== "report") || !flow.setup) return;
       const before = flow.setup;
-      const setup = { ...before, ...edits, fromRun: flow.step === "report" ? flow.runId : before.fromRun };
+      const setup = { ...before, ...edits, fromRun: flow.step === "report" ? flow.runId : undefined };
       // A report has the amounts of its own category only. The others stay as they were.
       setup.sizes = setup.sizes.map((size) => {
         const all = before.sizes.find((s) => s.name === size.name);

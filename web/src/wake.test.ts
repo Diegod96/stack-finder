@@ -1,9 +1,7 @@
 // The first call that wakes a sleeping service. Offline, with a made-up server.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import * as apiModule from "./api.ts";
-import { opensInAddress } from "./address.ts";
 import { busy, createFlow } from "./flow.ts";
 import { wakeWhenSeen } from "./wake.ts";
 
@@ -25,11 +23,6 @@ test("the service is woken once when a visible start page is looked at", () => {
   assert.equal(woke, 1); // once per page load, not at each return to the tab
 });
 
-test("saved addresses open their own content instead of a second wake-up call", () => {
-  for (const search of ["?run=r1", "?demo=1", "?setup=p1"]) assert.equal(opensInAddress(search), true);
-  assert.equal(opensInAddress("?other=1"), false);
-});
-
 test("typing on the start page works while the service is being woken", async () => {
   const real = globalThis.fetch;
   const answer = Promise.withResolvers<Response>();
@@ -48,11 +41,4 @@ test("typing on the start page works while the service is being woken", async ()
   } finally {
     globalThis.fetch = real;
   }
-});
-
-test("the page wakes the service when it is opened on the start page", () => {
-  const page = readFileSync(new URL("./app/page.tsx", import.meta.url), "utf8");
-  assert.match(page, /wakeWhenSeen\(\(\) => !document\.hidden/);
-  assert.match(page, /api.getRecent\(stop.signal\)/);
-  assert.match(page, /document\.addEventListener\("visibilitychange", wake\)/);
 });

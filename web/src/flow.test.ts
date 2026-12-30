@@ -1345,7 +1345,7 @@ test("a run or the demo in the address opens at once, and neither starts researc
   restoreAddress(demoPage.flow, { search: "?demo=1", pathname: "/", push: (url) => pushed.push(url) });
   await settle();
   assert.deepEqual([demos, demoPage.sent.length, pushed], [1, 0, []]);
-  for (const [search, expected] of [["?run=r1", true], ["?demo=1", true], ["", false], ["?demo=2", false], ["?run=", false]] as const)
+  for (const [search, expected] of [["?run=r1", true], ["?setup=p1", true], ["?demo=1", true], ["", false], ["?demo=2", false], ["?run=", false]] as const)
     assert.equal(opensInAddress(search), expected, search);
   assert.equal(currentRoute("?run=r1"), "?run=r1");
   assert.equal(currentRoute("?demo=1"), "?demo=1");
@@ -1514,7 +1514,7 @@ test("a run that is followed when capacity ends says so and is asked about no mo
   assert.deepEqual([at(other.flow, "setup").starting, at(other.flow, "setup").error], [false, "The run did not start. The service has no time left. Try again later."]);
   other.flow.reset();
   await other.flow.openDemo();
-  assert.match(at(other.flow, "start").error!, /demo did not open\. The service has no time left/);
+  assert.match(at(other.flow, "start").openError!, /demo did not open\. The service has no time left/);
   const closed = world({ createProject: async () => (calls.project++, Promise.reject(asleep())) });
   await closed.flow.readProject("words");
   assert.match(at(closed.flow, "start").error!, /no time left/);
@@ -1667,7 +1667,7 @@ test("a service that does not start is asked eight times more, and then the page
   void flow.openDemo();
   for (let n = 0; n < 10; n++) await pass();
   assert.deepEqual([sent.length, isStarting()], [9, false]);
-  assert.match(at(flow, "start").error!, /The service is starting\. Try again shortly\./);
+  assert.match(at(flow, "start").openError!, /The service is starting\. Try again shortly\./);
   await flow.openDemo(); // a press
   assert.equal(at(flow, "report").report.id, report.id);
 });
@@ -1766,39 +1766,86 @@ test("a rejected replacement leaves setup and the report in place, and a success
   assert.equal(at(flow, "report").report, report);
   assert.equal(route(flow.get()), "?run=r1");
   assert.match(flow.get().readError!, /private/);
+  flow.write("another link");
+  assert.equal(flow.get().readError, undefined);
 });
 
-test("reload restores setup edits and the key of an uncertain start without sending it", async () => {
+test("a failed demo or Change tools keeps the current page and leaves the project input alone", async () => {
+  const { flow } = world({
+    getReport: async () => { throw lost(); },
+    getProject: async () => { throw lost(); },
+  }, [run({ status: "done", report })]);
+  await flow.readProject("my app");
+  const setup = at(flow, "setup").setup;
+  const demo = flow.openDemo();
+  assert.equal(flow.get().replacing, "demo");
+  await demo;
+  assert.equal(at(flow, "setup").setup, setup);
+  assert.match(flow.get().openError!, /demo did not open/);
+  await flow.resume("r1");
+  const opening = flow.back();
+  assert.equal(flow.get().replacing, "setup");
+  await opening;
+  assert.equal(at(flow, "report").report, report);
+  assert.equal(flow.get().readError, undefined);
+  assert.match(flow.get().openError!, /Could not reopen/);
+});
+
+function tabStorage(t: TestContext) {
   const data = new Map<string, string>();
   const original = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
     setItem: (key: string, value: string) => data.set(key, value),
     getItem: (key: string) => data.get(key),
   } });
-  try {
-    const { startRun, starts } = answering(lost(), "r1");
-    const { flow } = world({ startRun });
-    await flow.readProject("my private description");
-    const { setup } = at(flow, "setup");
-    flow.edit({ size: "launch", skipped: ["tidepool"], needs: setup.needs.map((n) => n.id === "backups" ? answered(n, "must") : n) });
-    await flow.startRun();
-    const search = route(flow.get());
-    assert.equal(search, `?setup=${setup.project.id}`);
-    assert.doesNotMatch([...data.values()].join(""), /my private description|"source"/);
-    const next = world({ startRun, createProject: async () => assert.fail("another import") }, [run({ status: "done", report })]);
-    restoreAddress(next.flow, { search, pathname: "/", push: () => assert.fail("unexpected navigation") });
-    await settle();
-    const reopened = at(next.flow, "setup");
-    assert.equal(reopened.unsure, true);
-    assert.equal(reopened.setup.size, "launch");
-    assert.deepEqual(reopened.setup.skipped, ["tidepool"]);
-    assert.equal(starts.length, 1);
-    await next.flow.startRun();
-    assert.deepEqual(starts[1], starts[0]);
-  } finally {
+  t.after(() => {
     if (original) Object.defineProperty(globalThis, "sessionStorage", original);
     else Reflect.deleteProperty(globalThis, "sessionStorage");
-  }
+  });
+  return data;
+}
+
+test("Back and reload keep a link to the active comparison until it is checked", async (t) => {
+  tabStorage(t);
+  const { flow, sent } = world({ getRun: () => new Promise(() => {}) });
+  await flow.readProject("my app");
+  const address = { search: route(flow.get()), pathname: "/", push: () => assert.fail("unexpected navigation") };
+  void flow.startRun();
+  await settle();
+  restoreAddress(flow, address);
+  const next = world({}, [run({ status: "done", report })]);
+  restoreAddress(next.flow, address);
+  await settle();
+  at(next.flow, "setup");
+  assert.equal(next.flow.earlier(), "?run=r1");
+  restoreAddress(next.flow, { ...address, search: next.flow.earlier() });
+  await settle();
+  at(next.flow, "report");
+  assert.equal(world().flow.earlier(), "");
+  assert.deepEqual([sent.length, next.sent.length], [1, 0]);
+});
+
+test("reload restores setup edits and the key of an uncertain start without sending it", async (t) => {
+  const data = tabStorage(t);
+  const { startRun, starts } = answering(lost(), "r1");
+  const { flow } = world({ startRun });
+  await flow.readProject("my private description");
+  const { setup } = at(flow, "setup");
+  flow.edit({ size: "launch", skipped: ["tidepool"], needs: setup.needs.map((n) => n.id === "backups" ? answered(n, "must") : n) });
+  await flow.startRun();
+  const search = route(flow.get());
+  assert.equal(search, `?setup=${setup.project.id}`);
+  assert.doesNotMatch([...data.values()].join(""), /my private description|"source"/);
+  const next = world({ startRun, createProject: async () => assert.fail("another import") }, [run({ status: "done", report })]);
+  restoreAddress(next.flow, { search, pathname: "/", push: () => assert.fail("unexpected navigation") });
+  await settle();
+  const reopened = at(next.flow, "setup");
+  assert.equal(reopened.unsure, true);
+  assert.equal(reopened.setup.size, "launch");
+  assert.deepEqual(reopened.setup.skipped, ["tidepool"]);
+  assert.equal(starts.length, 1);
+  await next.flow.startRun();
+  assert.deepEqual(starts[1], starts[0]);
 });
 
 test("Change tools from a saved report restores the selection and a way back without a new run", async () => {
@@ -1813,4 +1860,7 @@ test("Change tools from a saved report restores the selection and a way back wit
   assert.deepEqual(setup.skipped, ["added"]);
   assert.equal(setup.category, report.decision.inputs.category);
   assert.equal(sent.length, 0);
+  await flow.startRun();
+  flow.back();
+  assert.equal(at(flow, "setup").setup.fromRun, undefined);
 });
