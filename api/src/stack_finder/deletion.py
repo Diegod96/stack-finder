@@ -90,6 +90,7 @@ end $grants$;
 grant update (disabled_at) on members to {role};
 grant select, insert, update on deletions to {role};
 grant select, insert, update, delete on purged_charges to {role};
+grant select, update on month_limits to {role};
 """
 
 
@@ -215,7 +216,10 @@ async def replay(url: str, head: str) -> Said:
     """For a restored backup, after `migrate` and before anything else uses it. `head` is what the
     last command said, so that an older copy of the ledger is not taken for the last one. It never
     finishes a deletion: what they spent after the backup is only known where that began. So the
-    head stays the same, and what was cut off can be repeated with it."""
+    head stays the same, and what was cut off can be repeated with it.
+
+    A database that the ledger does not know also lacks what was spent after the backup, so both
+    month limits go to 0 until a person sets them again."""
     began = time.monotonic()
     with _alone():
         ledger = read_ledger().model_copy(deep=True)
@@ -240,7 +244,8 @@ async def replay(url: str, head: str) -> Said:
             for known in ledger.deletions:  # also one that is finished here, as that costs nothing
                 gone += await _purge(conn, known.owner_id)
             await _take_over(conn, ledger)
-            if here not in ledger.databases:
+            if restored := here not in ledger.databases:
+                await conn.execute("update month_limits set limit_usd = 0")  # before it opens
                 ledger.databases.append(here)
                 _write(ledger)  # only now may anything else use this database
             unowned = await _unowned(conn)
@@ -249,6 +254,7 @@ async def replay(url: str, head: str) -> Said:
         "deletions": len(ledger.deletions),
         "deleted": dict(gone),
         "kept_without_an_owner": unowned,
+        "month_limits_set_to_zero": restored,
         "seconds": round(time.monotonic() - began, 3),
         "head": ledger.head(),
     }
@@ -450,6 +456,7 @@ async def _check_rights(conn: Conn) -> None:
     ]
     every += [("deletions", right) for right in ("select", "insert", "update")]
     every += [("purged_charges", right) for right in ("select", "insert", "update", "delete")]
+    every += [("month_limits", right) for right in ("select", "update")]
     rows = await conn.execute(
         """
         select t || ' (' || r || ')' from unnest(%s::text[], %s::text[]) e (t, r)

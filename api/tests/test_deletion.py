@@ -32,7 +32,7 @@ from stack_finder.ai import claude, spending
 from stack_finder.auth import Principal
 from stack_finder.db import Conn, connect, migrate
 from stack_finder.deletion import OF_A_MEMBER, OF_A_RUN, Disputed, Member, NotFinished, Refused
-from stack_finder.shapes import ProjectSource
+from stack_finder.shapes import ProjectSource, SpendLimitReached
 from stack_finder.suppression import Deletion, Ledger, read_ledger
 from stack_finder.workflow import runs
 
@@ -1477,6 +1477,12 @@ async def backup(
         yield url, a, b, said
 
 
+def limits(url: str, research: int = 4, prices: int = 3) -> None:
+    """As the operator sets them again after a replay."""
+    for bucket, usd in (("research", research), ("prices", prices)):
+        alter(url, "update month_limits set limit_usd = %s where bucket = %s", usd, bucket)
+
+
 async def all_is_shut(url: str, world: World, a: str, b: str) -> None:
     before, used = rows(url), (world.asked.copy(), world.explained, world.pages_read)
     for who, project, run in ((A, "p-a", a), (B, "p-b", b), (C, "p", "r")):
@@ -1520,13 +1526,17 @@ async def test_a_backup_is_shut_until_all_deletions_are_replayed(
 
     code, said = await command(url, "replay", last["head"])
     assert code == 0 and said["deletions"] == 1 and said["head"] == last["head"], said
+    assert said["month_limits_set_to_zero"] is True
     assert said["deleted"]["runs"] == 2 and said["deleted"]["reports"] == 1
     assert names_a(url, a, key) == ["deletions"]
     # What A spent after the backup is in the totals too.
     assert rows(url)["purged_charges"] == rows(db_url)["purged_charges"]
     assert rows(url)["deletions"] == rows(db_url)["deletions"]
     after = rows(url)
-    assert (await command(url, "replay", last["head"]))[0] == 0 and rows(url) == after
+    limits(url)
+    after = rows(url)
+    code, said = await command(url, "replay", last["head"])
+    assert code == 0 and said["month_limits_set_to_zero"] is False and rows(url) == after
 
     async with acting_as(A) as client:
         assert {*await statuses(client, calls("p-a", a))} == {403}
@@ -1601,6 +1611,41 @@ async def test_a_backup_in_the_same_place_is_shut_too(
     assert await in_as(A) == 403 and await in_as(B, f"/api/reports/{b}") == 200
 
 
+async def test_a_restored_backup_has_nothing_to_spend_until_the_limits_are_set_again(
+    db_url: str, world: World
+) -> None:
+    """Also not for a call that was only reserved when the backup was made."""
+    await fill(db_url)
+    alter(db_url, "insert into spend_limits values ('prices:2026-01-02', 1)")
+
+    async def reserve(url: str) -> int | spending.Saved:
+        async with connect(url) as conn:
+            return await spending.reserve(
+                conn, "prices:2026-01-02", "prices", "fake", Decimal("0.01"), "prices:x", "x"
+            )
+
+    await reserve(db_url)
+    with restored(db_url) as url:
+        assert (await command(url, "replay", Ledger().head()))[0] == 0
+        for paid in (reserve(url), reserve(url)):
+            with pytest.raises(SpendLimitReached):
+                await paid
+        limits(url)
+        assert await reserve(url)
+    assert await reserve(db_url)  # the one that was not restored
+
+
+async def test_a_replay_that_is_cut_off_leaves_no_money_to_spend(
+    backup: Backup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, _, _, last = backup
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(Cut):
+        cut_at("before the ledger", patch)  # the limits are 0 by then
+        await deletion.replay(url, last["head"])
+    with psycopg.connect(url) as conn:
+        assert conn.execute("select max(limit_usd) from month_limits").fetchone() == (0,)
+
+
 @pytest.mark.parametrize(
     "when",
     [
@@ -1664,6 +1709,7 @@ async def test_a_replay_needs_all_its_rights_before_it_begins(
             ("execute on function pg_control_checkpoint()", 3),
             ("delete on run_events", 1),
             ("update (disabled_at) on members", 1),
+            ("update on month_limits", 1),
         ):
             whose = "public" if "function" in thing else role
             admin.execute(f'revoke {thing} from "{whose}"'.replace('"public"', "public").encode())
