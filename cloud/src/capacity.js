@@ -86,6 +86,8 @@ export async function reserve(storage, { now, use, until, periods, start }) {
       until[name] <= time + MOST_AHEAD;
     if (!names.length || !names.every(isTime)) return no("invalid", "until");
 
+    settleOld(stored, periods, time);
+
     // From here on we work on a copy, and a refusal throws it away.
     const book = structuredClone(stored);
     for (const name of names) book.leases[name] ??= { epoch: 0, until: 0, paid: 0, open: false };
@@ -312,6 +314,28 @@ function charge(book, name, use, from, to) {
   for (const period of book.periods) period.spent[use][name] += overlap(period, from, to);
 }
 
+// Time that ran over and began in a period that is over, whose figures are old and which the approvals
+// no longer name. No newer figures come for it, so it is settled here, once and for good: where it belongs if the limit of each
+// period still holds it, and if not, all of it in the period that it is now. It stays counted also when
+// the call is refused, so even a debt that is too large closes only this period, and not the next.
+function settleOld(book, approvals, time) {
+  const current = book.periods.find((one) => one.from <= time && time < one.to);
+  for (const [name, { paid, stoppedAt }] of Object.entries(book.leases)) {
+    if (!stoppedAt || !current || paid >= current.from) continue;
+    const old = book.periods.find((one) => one.from <= paid && paid < one.to);
+    if (!old || time - old.meteredAt <= METERING_LASTS) continue;
+    if (approvals.some(({ from }) => from === old.from)) continue;
+    const periods = structuredClone(book.periods);
+    const owing = covering(periods, paid, stoppedAt);
+    if (!owing) continue;
+    charge({ periods }, name, "other", paid, stoppedAt);
+    const fits = !unfunded(owing, time, "other", true);
+    if (fits) charge(book, name, "other", paid, stoppedAt);
+    else current.spent.other[name] += stoppedAt - paid;
+    delete book.leases[name].stoppedAt;
+  }
+}
+
 // Why this lease may not be used now, if so. Nothing is granted that this would refuse at once.
 function barred(book, time, lease) {
   const needed = covering(book.periods, time, lease.until);
@@ -330,10 +354,12 @@ function exposed(book, time) {
 // Is what is spent in these periods still allowed, by numbers that are fresh?
 // All sums are whole numbers, far below what a number can hold exactly. Compared so that anything
 // that is not a number is refused too.
-function unfunded(periods, time, use) {
-  for (const { spent, rates, limits, used, others, price, meteredAt } of periods) {
+// `isSettling` is for what ran over in periods that are over, see `settleOld`.
+function unfunded(periods, time, use, isSettling = false) {
+  for (const { to, spent, rates, limits, used, others, price, meteredAt } of periods) {
+    const isOver = isSettling && to <= time; // no newer figures come, and the daily job can use no more
     if (Object.keys(RATES).some((name) => rates?.[name] !== RATES[name])) return no("bad_approval", "rates");
-    if (!(time - meteredAt <= METERING_LASTS)) return no("stale_metering");
+    if (!isOver && !(time - meteredAt <= METERING_LASTS)) return no("stale_metering");
     if (use === "price") {
       for (const name of Object.keys(SIZES)) {
         if (!(spent.price[name] <= price[name] * MINUTE)) return no("price_limit", name);
@@ -343,7 +369,7 @@ function unfunded(periods, time, use) {
       let sum = 0;
       for (const [name, size] of Object.entries(SIZES)) {
         // Other work must leave alone what the daily job may still need.
-        const kept = use === "price" ? 0 : Math.max(0, price[name] * MINUTE - spent.price[name]);
+        const kept = use === "price" || isOver ? 0 : Math.max(0, price[name] * MINUTE - spent.price[name]);
         sum += (spent.price[name] + spent.other[name] + kept) * size[resource];
       }
       const room = Math.min(MOST[resource], limits[resource] - others[resource]) - used[resource];
