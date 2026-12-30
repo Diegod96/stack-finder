@@ -267,7 +267,9 @@ async def test_a_start_that_took_too_long_is_refused(
         assert (await cloud.get("/api/unfinished-runs")).json() == WAITING
         id = await still_running(db)  # it is not ended at once
         await age(db)
-        assert await ask_five_times(cloud) == [[]] * 5
+        # Whoever asks while another one ends it meets a locked row, and is told to ask again.
+        assert all(said in ([], WAITING) for said in await ask_five_times(cloud))
+        assert (await cloud.get("/api/unfinished-runs")).json() == []
         held.go_on.set()
         answer = await starting
         assert answer.status_code == 503 and id not in answer.text
