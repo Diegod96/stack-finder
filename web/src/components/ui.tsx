@@ -184,7 +184,9 @@ export function NumberBox(props: {
 export function ProjectLine({ project }: { project: Project }) {
   return (
     <p className="sub">
-      {project.summary} Read {day(project.read_at)}
+      {project.summary}
+      {/[.!?…]\s*$/.test(project.summary) ? " " : ". "}
+      Read {day(project.read_at)}
       {project.commit && ` at commit ${project.commit.slice(0, 7)}`}.
       {project.source.kind !== "description" && (
         <>
