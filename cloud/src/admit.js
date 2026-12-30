@@ -154,6 +154,7 @@ async function subjectOf(token, env) {
     const now = Date.now() / 1000;
     const isGood =
       claims.v === 2 &&
+      !("act" in claims) && // someone else signed in as them
       claims.iss === env.CLERK_ISSUER &&
       claims.aud === AUDIENCE &&
       claims.azp === env.APP_ORIGIN &&

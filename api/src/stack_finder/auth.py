@@ -135,6 +135,7 @@ def verify(token: str) -> Principal | None:
         or other_type
         or odd
         or claims["v"] != 2
+        or "act" in claims  # someone else signed in as them
         or claims.get("sts", "active") != "active"
         or claims["azp"] != ours.origin
         or not _is_id("user", claims["sub"])

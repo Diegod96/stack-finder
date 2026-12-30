@@ -579,6 +579,7 @@ test("the same tokens are good or bad at every layer, before anything is passed 
   };
   for (const [name, values] of Object.entries(wrong))
     for (const value of values) bad[`${name} ${JSON.stringify(value)}`] = await token({ [name]: value });
+  for (const value of [{ sub: "user_c" }, {}, "user_c", "", false, 0, null]) bad[`act ${JSON.stringify(value)}`] = await token({ act: value });
   // Numbers that JSON allows and JSON.stringify never writes, and two that only Python reads.
   for (const name of ["exp", "nbf", "iat"])
     for (const value of ["1e999", "-1e999", "NaN", "Infinity"]) bad[`${name} ${value}`] = await token({ [name]: undefined }, {}, `,"${name}":${value}`);

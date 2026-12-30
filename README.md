@@ -128,6 +128,8 @@ If the command was killed and said nothing, it is unknown too. Run it again.
 
 A hosted API has its own copy of the ledger, taken from a secret when its container starts. Nothing carries a deletion over to it: after one, it refuses everything until the secret is updated and the container restarted, and the command does not wait for paid requests that the hosted API is sending. Stop the API first.
 
+If the member is the one in the Worker setting `PILOT_SUBJECT` (see "Hosting"), remove that setting too. Otherwise their sign-in can still start the API, which then refuses them.
+
 What this cannot notice: an old copy of the ledger put back together with an old backup, in the very same database. Both then agree on a time before the deletion. So keep the ledger where only the newest copy exists, and never restore over the database in use.
 
 The API's own role must be able to read `pg_control_system()` and `pg_control_checkpoint()`, which Postgres allows every role unless that was taken away. Otherwise all is refused. On Neon every branch and restore also has its own `neon.timeline_id`, which makes it another database here. The tests cover this on plain Postgres, not on Neon: whether the API's role may read all three there must be checked before hosting.
@@ -143,6 +145,7 @@ The page is on Vercel, the API and page reader are on Cloudflare Containers, and
 (cd web && vercel deploy --prod)            # the page
 ```
 
+- The hosted API does not migrate the database when it starts. For a release with a new migration, close the site and run it by hand before the deploy: `cd api && DATABASE_URL=... uv run stack-finder migrate`.
 - Every Vercel address needs a sign-in to the Vercel account. The page adds `API_TOKEN` to its calls, and Cloudflare refuses calls without it.
 - The page reader has no address of its own. Only the API can reach it.
 - Both containers sleep when nobody uses them. A person's call does not wake them, and gets 503. The one exception is the member whose Clerk user id is in the optional Worker setting `PILOT_SUBJECT`: their call starts the API and the page says when to try again. Without the setting nobody's does.
