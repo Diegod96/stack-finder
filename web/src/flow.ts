@@ -15,6 +15,7 @@ import type {
 import { needEdits } from "./api.ts";
 import { ABOUT } from "./categories/index.ts";
 import { isOlder, listen, LONGEST_RUN_MS, remainingOf, revisionOf, type Known, type Watch } from "./live.ts";
+import { isStarting, type View } from "./session.ts";
 
 export type Setup = {
   project: Project;
@@ -76,11 +77,11 @@ export type FlowApi = {
   startRun(request: StartRequest, key: string, signal: AbortSignal): Promise<Pick<Run, "id">>;
   getRun(id: string, signal: AbortSignal): Promise<Run>;
   getReport(id: string, signal: AbortSignal): Promise<Report>;
-  /** Only tests have one. Without it a run is asked about every second. */
+  /** Only tests have one. Without it a run is asked about every two seconds. */
   watch?: Watch;
 };
 
-const POLL_MS = 1000;
+const POLL_MS = 2000; // two open tabs stay within the API's calls of a minute
 const SLOWEST_POLL_MS = 8000;
 const LONGEST_SILENCE_MS = 10_000; // from a source of news, before a run is read anyway
 
@@ -187,6 +188,32 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
     const timer = setTimeout(done, ms);
     signal.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true });
   });
+}
+
+const MOST_TRIES = 4;
+
+/** While the service is starting, opens the page again by itself when it said to, a few times in a row.
+ *  That is all that "Check again" does, so it never starts research. `look` after each change of the
+ *  view, and of whether the page is seen. */
+export function retryStart(session: { get(): View; open(): unknown }, isSeen: () => boolean, now: () => number = Date.now) {
+  let tries = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    /** Whether it still tries by itself. */
+    trying: () => tries < MOST_TRIES,
+    look() {
+      clearTimeout(timer);
+      const view = session.get();
+      if (view.state === "checking") return; // one try, or a press, is on its way
+      if (view.state !== "paused" || !isStarting(view.why, view.at)) return void (tries = 0);
+      if (tries < MOST_TRIES && isSeen())
+        timer = setTimeout(() => {
+          tries += 1;
+          void session.open();
+        }, Math.max(0, view.at! - now()));
+    },
+    stop: () => clearTimeout(timer),
+  };
 }
 
 export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => number = Date.now) {
@@ -392,6 +419,12 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
           api.getCategories(signal),
         ]);
         if (!categories.length) throw new Error("There are no tools available to compare yet.");
+        list = new AbortController(); // as in loadProducts, so that another category ends this one
+        const first = list.signal;
+        const tools: Promise<Setup["products"]> = api.getProducts(categories[0], first).then(
+          (found) => ({ state: "ready", list: found }),
+          (error) => ({ state: "failed", why: words(error) }),
+        );
         const sizes = await api.getSizes(project.id, categories[0], signal);
         if (signal.aborted) return;
         const setup: Setup = {
@@ -406,7 +439,8 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
           skipped: [],
         };
         set({ step: "setup", setup, starting: false });
-        await loadProducts();
+        const products = await tools;
+        if (!first.aborted) edit({ products });
       } catch (error) {
         if (signal.aborted) return;
         begin(); // the other call can still be waiting

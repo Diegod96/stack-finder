@@ -9,7 +9,7 @@ import { SetupView } from "@/components/setup";
 import { Icon, Top, useHeading, useNarrow } from "@/components/ui";
 import { ABOUT } from "@/categories";
 import { freshToken, hasSession, loadClerk, onClerk } from "@/clerk";
-import { busy, createFlow, dots, edited, sizesFor, toSource, type Flow } from "@/flow";
+import { busy, createFlow, dots, edited, retryStart, sizesFor, toSource, type Flow } from "@/flow";
 import { clearTab, createSession, isStarting, STARTING, type View, type Why } from "@/session";
 import { signOut } from "@/signin";
 
@@ -95,6 +95,7 @@ export default function Home() {
   );
   const view = useSyncExternalStore<View | null>(session.subscribe, session.get, () => null);
   const signedIn = useSyncExternalStore(onClerk, hasSession, () => false);
+  const [retry] = useState(() => retryStart(session, () => !document.hidden));
   const [leaving, setLeaving] = useState<"now" | "failed">();
   const onSignOut = signedIn
     ? () => {
@@ -190,6 +191,17 @@ export default function Home() {
   }, [control, session]);
 
   useEffect(() => {
+    const views = session.subscribe(retry.look);
+    document.addEventListener("visibilitychange", retry.look);
+    retry.look();
+    return () => {
+      views();
+      document.removeEventListener("visibilitychange", retry.look);
+      retry.stop();
+    };
+  }, [session, retry]);
+
+  useEffect(() => {
     if (!flow || flow !== control.get() || (flow.step === "reading" && flow.what === "demo")) return;
     if (flow.step === "start" && flow.error && currentRoute() === "?demo=1") {
       history.replaceState(null, "", location.pathname);
@@ -241,7 +253,9 @@ export default function Home() {
     );
   }
   if (view.state === "paused")
-    return <Paused view={view} leaving={leaving} onResume={session.open} onSignOut={onSignOut} />;
+    return (
+      <Paused view={view} trying={retry.trying()} leaving={leaving} onResume={session.open} onSignOut={onSignOut} />
+    );
   const reading = flow.step === "reading" ? flow.what : null;
   const locked = busy(flow);
   // In the start card on the first step, and in the header on every other one.
@@ -407,8 +421,10 @@ function ProjectBox({ text, isHidden, onText, ...rest }: Omit<ComponentProps<"in
 }
 
 /** In place of everything, so that nothing private is left in the page. */
-function Paused({ view, leaving, onResume, onSignOut }: {
+function Paused({ view, trying, leaving, onResume, onSignOut }: {
   view: Extract<View, { state: "paused" }>;
+  /** Whether a service that is starting is still asked again by itself. */
+  trying: boolean;
   leaving?: "now" | "failed";
   onResume: () => void;
   onSignOut?: () => void;
@@ -439,7 +455,7 @@ function Paused({ view, leaving, onResume, onSignOut }: {
               <>
                 <p id="paused">
                   {PAUSED[why]}{" "}
-                  {at && `Try again after ${new Date(at).toLocaleTimeString([], {
+                  {at && `${starting && trying ? "Trying again at" : "Try again after"} ${new Date(at).toLocaleTimeString([], {
                     hour: "numeric",
                     minute: "2-digit",
                     second: starting ? "2-digit" : undefined,
