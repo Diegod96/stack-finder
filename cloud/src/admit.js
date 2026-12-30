@@ -57,6 +57,7 @@ export function configured(env) {
     env.CLERK_AUDIENCE === AUDIENCE &&
     URL.canParse(env.APP_ORIGIN) &&
     new URL(env.APP_ORIGIN).origin === env.APP_ORIGIN &&
+    isJsonObject(env.DELETION_LEDGER_JSON) && // the API reads what is in it (suppression.py)
     [
       env.DATABASE_URL,
       env.CLERK_ISSUER,
@@ -65,6 +66,15 @@ export function configured(env) {
       env.STACK_FINDER_BUILD_ID,
     ].every(Boolean)
   );
+}
+
+function isJsonObject(text) {
+  try {
+    const value = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 // Checks one call and gives back only what the next hop may see. `token` is what this hop asks for.

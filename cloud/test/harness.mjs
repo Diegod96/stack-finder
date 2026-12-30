@@ -31,6 +31,7 @@ export const settings = {
   CLERK_AUDIENCE: "stack-finder",
   APP_ORIGIN: "http://localhost:44433",
   STACK_FINDER_BUILD_ID: "build-1",
+  DELETION_LEDGER_JSON: '{"databases":[],"deletions":[],"charges":[]}',
 };
 
 // A session token as in the contract. Pass other claims, header fields or a key to spoil it.

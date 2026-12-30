@@ -1,7 +1,10 @@
 // node --test cloud/test/worker.test.mjs
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { register } from "node:module";
 import { request as httpRequest } from "node:http";
 import { beforeEach, mock, test } from "node:test";
@@ -453,6 +456,7 @@ for (const [name, value] of [
   ["CLERK_AUDIENCE", "other"],
   ["APP_ORIGIN", `${settings.APP_ORIGIN}/`],
   ["APP_ORIGIN", "*"],
+  ...["", "{", "[]", "null", '"{}"', "1"].map((value) => ["DELETION_LEDGER_JSON", value]),
 ]) {
   shut[`${name} set to ${JSON.stringify(value)}`] = async () => offline({ env: { [name]: value } });
 }
@@ -766,10 +770,12 @@ test("the API gets what it needs, does not migrate, and is never told its own bu
     "CLERK_JWT_KEY",
     "CLERK_SECRET_KEY",
     "DATABASE_URL",
+    "DELETION_LEDGER",
+    "DELETION_LEDGER_JSON",
     "FIRECRAWL_LOCAL_TOKEN",
     "FIRECRAWL_LOCAL_URL",
   ]);
-  assert.doesNotMatch(entrypoint.join(" "), /migrate|sh -c/);
+  assert.doesNotMatch(entrypoint.join(" "), /migrate/);
   assert.ok(entrypoint.includes("--no-access-log"));
   assert.deepEqual([image, labels, instance.memoryMib], ["api@sha256:1", { build: "build-1" }, 1024]);
   assert.deepEqual(world.api.outbound, { host: "reader.internal", to: "ReaderGateway" });
@@ -1121,17 +1127,65 @@ test("an API that asks for a page while it starts waits for its own proof", asyn
   }
 });
 
+// The API's own start command, run for real, with something else in place of uvicorn.
+test("the start command writes the ledger to a private file, and only then becomes the program", async (t) => {
+  const world = await warm();
+  const [{ entrypoint }] = world.api.starts;
+  const command = entrypoint.slice(entrypoint.indexOf("sh"), entrypoint.indexOf("uvicorn"));
+  const says = "console.log(JSON.stringify([process.pid, process.env, process.argv]))";
+  const odd = `{"a":"it's \\" $HOME $(echo no) \`echo no\` %s %n \\\\ é 雪", "b": [1]}\n\n  * ; & | > <`;
+  // The image's `sh` is dash.
+  for (const shell of ["sh", "/bin/dash"].filter((one) => one === "sh" || existsSync(one))) {
+    const top = mkdtempSync(join(tmpdir(), "ledger-"));
+    t.after(() => rmSync(top, { recursive: true, force: true }));
+    const path = join(top, "own", "ledger.json");
+    const run = (at) =>
+      spawnSync(shell, [...command.slice(1), process.execPath, "-e", says], {
+        env: { PATH: process.env.PATH, DELETION_LEDGER: at, DELETION_LEDGER_JSON: odd },
+        encoding: "utf8",
+      });
+
+    // Twice, and the second time the file is there already, open to others.
+    for (const again of [false, true]) {
+      if (again) chmodSync(path, 0o644);
+      const done = run(path);
+      assert.equal(done.status, 0, done.stderr);
+      const [pid, env, argv] = JSON.parse(done.stdout);
+      assert.equal(pid, done.pid); // `exec`, so signals reach it
+      assert.equal(env.DELETION_LEDGER, path);
+      assert.equal(env.DELETION_LEDGER_JSON, undefined);
+      assert.ok(!JSON.stringify([env, argv, command]).includes("echo no"));
+      assert.equal(readFileSync(path, "utf8"), odd);
+      assert.equal(statSync(path).mode & 0o777, 0o600);
+      assert.equal(statSync(join(top, "own")).mode & 0o777, 0o700);
+    }
+
+    // It cannot be written: the folder takes no file, or there is no folder.
+    rmSync(path);
+    chmodSync(join(top, "own"), 0o500);
+    for (const at of [path, join(top, "own", "new", "ledger.json")]) {
+      const done = run(at);
+      assert.notEqual(done.status, 0);
+      assert.equal(done.stdout, ""); // the program never began
+      assert.ok(!done.stderr.includes("echo no"));
+    }
+    chmodSync(join(top, "own"), 0o700);
+  }
+});
+
 test("the price job gets only what it needs, and none of its words are logged", async () => {
   const world = offline();
   await world.scheduled();
   const [{ command, options }] = world.api.execs;
-  assert.deepEqual(command.slice(-3), ["stack-finder", "prices", "run"]);
+  assert.deepEqual(command.slice(-6), ["env", "-u", "DELETION_LEDGER_JSON", "stack-finder", "prices", "run"]);
   assert.deepEqual(Object.keys(options.env).sort(), [
     "ANTHROPIC_API_KEY",
     "DATABASE_URL",
+    "DELETION_LEDGER",
     "FIRECRAWL_LOCAL_TOKEN",
     "FIRECRAWL_LOCAL_URL",
   ]);
+  assert.equal(options.env.DELETION_LEDGER, world.api.starts[0].env.DELETION_LEDGER);
   assert.deepEqual([options.stdout, options.stderr], ["ignore", "ignore"]);
   assert.deepEqual(logged.mock.calls.map((c) => c.arguments), [["prices, exit code 0"]]);
   world.exitCode = 1;

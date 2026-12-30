@@ -46,6 +46,21 @@ const FEWER_RIGHTS = [
   "--ambient-caps=-all",
 ];
 
+// The ledger of deletions (suppression.py) is kept as a secret, because a container's disk does not
+// last. Each new API container writes it to a file that only it can read, in a folder of its own for
+// the lock files beside it, and only then becomes the program it was told to run. The text is never
+// an argument, and that program no longer has it. If anything fails here, nothing runs.
+const LEDGER = "/tmp/stack-finder-ledger/ledger.json";
+const WRITE_LEDGER = [
+  "set -e",
+  "umask 077",
+  'mkdir -p "${DELETION_LEDGER%/*}"',
+  'rm -f "$DELETION_LEDGER"', // so that it is new, and has no rights that it had before
+  'printf %s "$DELETION_LEDGER_JSON" > "$DELETION_LEDGER"', // printf is the shell's own
+  "unset DELETION_LEDGER_JSON",
+  'exec "$@"',
+].join("\n");
+
 // Waits for something, but no longer than the signal says. It can still happen after that, so then
 // nobody knows, and nobody here is told any more.
 const before = (signal, promise) =>
@@ -261,6 +276,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     priceSettings(path = "") {
       const env = {
         DATABASE_URL: this.env.DATABASE_URL,
+        DELETION_LEDGER: LEDGER,
         FIRECRAWL_LOCAL_URL: `http://reader.internal${path}`,
         FIRECRAWL_LOCAL_TOKEN: this.env.READER_TOKEN,
       };
@@ -278,6 +294,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         "CLERK_ISSUER",
         "CLERK_JWT_KEY",
         "CLERK_SECRET_KEY",
+        "DELETION_LEDGER_JSON",
       ]) {
         env[name] = this.env[name];
       }
@@ -286,7 +303,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
       return {
         image: this.ctx.container.images.api,
         instance: { vcpu: 1, memoryMib: 1024, diskMb: 4000 },
-        entrypoint: [...FEWER_RIGHTS, ...serve.split(" ")],
+        entrypoint: [...FEWER_RIGHTS, "sh", "-c", WRITE_LEDGER, "sh", ...serve.split(" ")],
         env,
       };
     }
@@ -695,7 +712,8 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         if (this.job === job) this.endJob(); // it had not begun
         throw error;
       }
-      const command = [...FEWER_RIGHTS, "stack-finder", "prices", "run"];
+      // It reads the file that the API's start wrote, and needs no copy of its text.
+      const command = [...FEWER_RIGHTS, "env", "-u", "DELETION_LEDGER_JSON", "stack-finder", "prices", "run"];
       const quiet = { stdout: "ignore", stderr: "ignore" };
       try {
         const signal = AbortSignal.any([off.signal, AbortSignal.timeout(left)]);
