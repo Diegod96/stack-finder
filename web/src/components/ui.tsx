@@ -216,3 +216,40 @@ export function useHeading() {
   }, []);
   return heading;
 }
+
+function toggleTheme() {
+  const root = document.documentElement;
+  const dark = root.dataset.theme
+    ? root.dataset.theme === "dark"
+    : matchMedia("(prefers-color-scheme: dark)").matches;
+  root.dataset.theme = dark ? "light" : "dark";
+  try {
+    localStorage.setItem("theme", root.dataset.theme);
+  } catch {
+    // Storage is disabled, so it lasts until the page is loaded again.
+  }
+}
+
+/** The header. `onSignOut` is there only while there is a sign-in to end. */
+export function Top({ children, onSignOut }: { children?: ReactNode; onSignOut?: () => void }) {
+  return (
+    <header className="top">
+      <div className="frame">
+        <p className="brand">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M16 3 30 10 16 17 2 10Z" />
+            <path d="m2 16 14 7 14-7M2 22l14 7 14-7" />
+          </svg>
+          Stack Finder
+        </p>
+        {children}
+        {onSignOut && (
+          <button type="button" className="ghost leave" onClick={onSignOut}>Sign out</button>
+        )}
+        <button type="button" className="ghost theme" onClick={toggleTheme} aria-label="Switch between light and dark">
+          <Icon name="theme" />
+        </button>
+      </div>
+    </header>
+  );
+}
