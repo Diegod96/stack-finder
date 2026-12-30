@@ -35,13 +35,14 @@ Build what the plan asks for. No extra layers, settings or features "for later".
 - `make api`, `make web`, `make ports`, `make cli ARGS="..."`, `make clean`. Each checkout gets its own ports and database. Run Python through `make`, or set `DATABASE_URL` from `make ports`.
 - `make check-cloud` tests the Worker alone. `make check-layers` tests the page, the Worker and the API together, offline. It builds the page first, so do not run it next to `make web`.
 - `make preview` shows the page with made-up people, offline. Type `help` in it to sign out, switch person or end access.
-- `make up` and `make down` run the API and page reader in containers instead. No other command needs their images.
+- `make up` and `make down` run the API and page reader in containers instead. Only `make bench` also builds their images.
 
 ## Where things live
 - `api/src/stack_finder/shapes.py`: every shape that crosses a folder. Run `make types` after a change so the page's types match.
 - `api/src/stack_finder/gate.py`: what a request must prove before any route sees it. `auth.py`: whether they are a member, and their limits. A route for members does all its work inside `as_member`, with the owner id it gives. One whose answer is ready at once calls `check_member` instead. Add every new route to the calls in `api/tests/test_access.py`, which try each one as nobody, a stranger, a former member and another member.
 - `api/src/stack_finder/permission.py`: call `check_allowed` before every paid request, and give the client that sends it the hook `ask_before_sending`, which asks once more right before the first byte. `logs.py`: log an error with `broke`, never with its own text.
 - `api/src/stack_finder/suppression.py`: whether this database may be used at all, or is a backup with data that was deleted. `when_open` reads it together with whether someone is a member. A paid request for a member shares the file from `share_sending_lock` while it is sent. `deletion.py`: deletes a member and all that is theirs. A new table about a person goes into its `OF_A_RUN` or `OF_A_MEMBER`, and `api/tests/test_deletion.py` fails until it does.
+- `api/src/stack_finder/members.py`: the operator's commands that add a member and give them what was saved before owners existed.
 - `api/tests/people.py`: made-up members with signed tokens, and a stand-in for Clerk. `api/tests/serve.py` runs the real API with them, offline, for tests of several layers.
 - `api/src/stack_finder/migrations/`: tables. Add a new numbered file; never edit one that is on `main`.
 - `reader/`, `ai/`, `prices/`, `rules/`, `projects/`: one job each. Other folders import only from the folder's `__init__.py`, which holds its agreed functions.

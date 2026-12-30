@@ -6,9 +6,9 @@ Give it a public GitHub link, a live site or a description. It works out what th
 
 It covers databases, app hosting, servers, logins, payments, email and AI models.
 
-To see it work, open the page and press **Open the demo**: a recorded run of a real public project. It needs no keys and makes no AI calls.
+To see it work, sign in and press **Open the demo**: a recorded run of a real public project. It makes no AI calls.
 
-Status: it works on real projects, on a private site. In a blind test on seven projects it had never seen, 97.5% of its facts and 5 of 7 picks were right: [how accurate it is](docs/accuracy.md).
+Status: it works on real projects, for its members only. In a blind test on seven projects it had never seen, 97.5% of its facts and 5 of 7 picks were right: [how accurate it is](docs/accuracy.md).
 
 ## Run it
 
@@ -16,12 +16,10 @@ You need Docker, [uv](https://docs.astral.sh/uv/), Node 22 and pnpm.
 
 ```
 make check   # set up and run every check
-make api     # then, in another terminal:
-make web
-make ports   # where to open it
+make preview # the page with made-up people, offline, to look at in a browser
 ```
 
-Every project and run belongs to a member, and signing in is not finished: the page, `cloud/` and the API all check it, but there is no way to sign in yet. Until then `make web` answers everything with 503 "Sign-in is not set up", the demo too.
+`make api`, `make web` and `make ports` run the API and the page alone and say where. Every project and run belongs to a member, and both refuse everyone until sign-in is set up: a Clerk application, the settings under "Hosting", a ledger and a member. Without them `make web` answers everything but `/sign-in` with 503, the demo too. The page proves itself to the API with `API_TOKEN` and the API expects `API_INTERNAL_TOKEN`, which Cloudflare swaps when hosted.
 
 The API can serve the two bundled reports alone, with no sign-in, database or keys:
 
@@ -34,7 +32,7 @@ curl http://127.0.0.1:30000/api/reports/demo
 
 `make check-layers` builds the page and runs it with the Worker's code, the API and a database of its own, over real HTTP. Made-up members sign in with keys that are made for that one run. Clerk, web pages and AI are stand-ins, so it calls nobody and costs nothing. It needs `make setup` once, and is part of `make check`. `cloud/test/layers.test.mjs` is the test, and `api/tests/serve.py` says how to run that API by hand.
 
-`make preview` runs the same three layers to look at in a browser. It prints an address for a report of A and one of B, and takes lines such as `b`, `out`, `revoke` and `down` to switch person, sign out, end access or stop the API. `lose` loses the answer to the next start after it was saved, and `calls` counts what was asked, started and paid for. `delete a` deletes A for good, with the real command. `wait 5` delays each check of the sign-in by five seconds. The browser gets no sign-in and is kept on this machine.
+`make preview` runs the same three layers to look at in a browser, and needs `make setup` once too. It prints an address for a report of A and one of B, and takes lines such as `b`, `out`, `revoke` and `down` to switch person, sign out, end access or stop the API. `lose` loses the answer to the next start after it was saved, and `calls` counts what was asked, started and paid for. `delete a` deletes A for good, with the real command. `wait 5` delays each check of the sign-in by five seconds. The browser gets no sign-in and is kept on this machine.
 
 ### What an error means
 
@@ -66,12 +64,22 @@ make clean   # delete this checkout's database, containers and images
 
 - The API is on `127.0.0.1`, on the same port as `make api`, so stop that one first. The page reader has no port. Only the API can call it, with a password made for each `make up`.
 - The containers get no keys, so the AI and Firecrawl's paid service stay off.
-- `make up` prints the command that runs the price job there.
+- `make up` prints the command that runs the price job there. That job now needs a ledger of deletions (see "Delete a member"), which the containers do not have, so it refuses.
 - `API_MEMORY=1g READER_MEMORY=3g make up` changes the memory limits. The defaults are 512 MB and 1.5 GB.
 - Chrome keeps its sandbox. That needs `docker/reader/chromium-seccomp.json`, which is Docker's own default filter plus `chroot`, `clone`, `setns` and `unshare`.
 - `docker/reader/Dockerfile` takes Chromium from Debian as it was on one day. Move `DEBIAN_DAY` and `CHROMIUM` on to get security fixes.
 
 `make bench ARGS="native docker --out /a/folder/outside/git"` times the containers against this Mac. `bench/run.py` says how. Run one at a time, with nothing else heavy going on.
+
+## Add a member
+
+Only at the command line. Both commands need `DATABASE_URL` and `DELETION_LEDGER`, and take what they need on standard input, not as arguments. A database that has never had a member needs `stack-finder deletion new` first.
+
+```
+stack-finder members add < who                  # {"issuer": …, "subject": …}, prints the owner id
+stack-finder members claim-old < claim          # {"owner_id": …, "proof": …, "approved_by": …}, only counts
+stack-finder members claim-old --apply < claim  # gives them what was saved before anything had an owner
+```
 
 ## Delete a member
 
@@ -118,13 +126,15 @@ If the command was killed and said nothing, it is unknown too. Run it again.
 
 `replay` first looks whether it has every right, and whether each id is still the same person. If not, it changes nothing. It also refuses while a deletion is not finished: only the database where that began knows all that was spent. Repeat `delete` there first. If that database is lost, the backup stays closed until someone has worked out the costs by hand. There is no command for that.
 
+A hosted API has its own copy of the ledger, taken from a secret when its container starts. Nothing carries a deletion over to it: after one, it refuses everything until the secret is updated and the container restarted, and the command does not wait for paid requests that the hosted API is sending. Stop the API first.
+
 What this cannot notice: an old copy of the ledger put back together with an old backup, in the very same database. Both then agree on a time before the deletion. So keep the ledger where only the newest copy exists, and never restore over the database in use.
 
-The API's own role must be able to read `pg_control_system()` and `pg_control_checkpoint()`, which Postgres allows every role unless that was taken away. Otherwise all is refused. This was tried on Postgres 17 on this machine, not on Neon: whether its roles may, and whether a restored branch counts as another database there, must be checked before hosting.
+The API's own role must be able to read `pg_control_system()` and `pg_control_checkpoint()`, which Postgres allows every role unless that was taken away. Otherwise all is refused. On Neon every branch and restore also has its own `neon.timeline_id`, which makes it another database here. This was tried on Postgres 17 on this machine, not on Neon: whether the API's role may read all three there must be checked before hosting.
 
 ## Hosting
 
-**Do not deploy this version.** Signing in is not finished, and it is not decided how the hosted API gets the ledger of deletions. Without it every request is refused. `cloud/src/index.js` keeps the Worker shut: no visit, alarm or daily job starts a container.
+**The Worker is shut.** `cloud/src/index.js` keeps it so: no visit, alarm or daily job starts a container, and only a change to that file opens it. It approves no container time either (`periods`), so opening it takes both.
 
 The page is on Vercel, the API and page reader are on Cloudflare Containers, and the database is on Neon. All of it is private.
 
@@ -135,13 +145,14 @@ The page is on Vercel, the API and page reader are on Cloudflare Containers, and
 
 - Every Vercel address needs a sign-in to the Vercel account. The page adds `API_TOKEN` to its calls, and Cloudflare refuses calls without it.
 - The page reader has no address of its own. Only the API can reach it.
-- Both containers sleep when nobody uses them. The first request after that takes longer.
-- Cloudflare runs the price job every day at 10:15 UTC. `npx wrangler@4.177.0 tail` and the dashboard show its log. Plans it holds keep their old price until someone decides: `cd api && DATABASE_URL=... uv run stack-finder prices held`, then `approve` or `reject`.
-- `cloud/src/worker.js` allows 20 runs a day, and 2 for each member. Each run also has its own AI spending limit.
-- A UTC month also has AI caps in the `month_limits` table: research $4 and prices $3. These are proposed values, not yet chosen; change the row to change the cap.
-- Cloudflare's secrets are `DATABASE_URL` (Neon's direct address, not the pooled one), `API_TOKEN` and `READER_TOKEN`. `ANTHROPIC_API_KEY` is optional. Vercel's are `API_URL` and the same `API_TOKEN`, and the same `APP_ORIGIN`, `CLERK_ISSUER`, `CLERK_AUDIENCE` and `CLERK_JWT_KEY` as below. It must never get `CLERK_SECRET_KEY` or `API_INTERNAL_TOKEN`.
-- The API also needs these, and refuses every request while one is missing: `API_INTERNAL_TOKEN` (what Cloudflare proves itself with, never the same as `API_TOKEN`), `CLERK_SECRET_KEY`, `CLERK_JWT_KEY` (the public key, as PEM), `CLERK_ISSUER`, `CLERK_AUDIENCE` (`stack-finder`, which Clerk must be told to put in its session tokens) and `APP_ORIGIN` (the page's address, such as `https://example.com`). `STACK_FINDER_BUILD_ID` names the build.
-- A deploy reaches the containers once they have gone to sleep, so it can take a few minutes.
+- Both containers sleep when nobody uses them. A person's call does not wake them, and gets 503. The one exception is the member whose Clerk user id is in the optional Worker setting `PILOT_SUBJECT`: their call starts the API and the page says when to try again. Without the setting nobody's does.
+- Once the Worker is open, Cloudflare runs the price job every day at 10:15 UTC. `npx wrangler@4.177.0 tail` and the dashboard show its log. Plans it holds keep their old price until someone decides: `cd api && DATABASE_URL=... uv run stack-finder prices held`, then `approve` or `reject`.
+- `cloud/src/capacity.js` allows 20 runs a day, and 2 for each member. Each run also has its own AI spending limit. The API lets a member read 10 projects a day.
+- A UTC month also has AI caps in the `month_limits` table: research $4 and prices $3. Change the row to change the cap.
+- Cloudflare's secrets are `DATABASE_URL` (Neon's direct address, not the pooled one), `API_TOKEN` and `READER_TOKEN`. `ANTHROPIC_API_KEY` is optional. The three tokens must differ. Vercel's are `API_URL` and the same `API_TOKEN`, and the same `APP_ORIGIN`, `CLERK_ISSUER`, `CLERK_AUDIENCE` and `CLERK_JWT_KEY` as below, plus `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, which is public and is what the sign-in page needs. It must never get `CLERK_SECRET_KEY` or `API_INTERNAL_TOKEN`.
+- The API also needs these, and refuses every request while one is missing: `API_INTERNAL_TOKEN` (what Cloudflare proves itself with, never the same as `API_TOKEN`), `CLERK_SECRET_KEY`, `CLERK_JWT_KEY` (the public key, as PEM), `CLERK_ISSUER`, `CLERK_AUDIENCE` (`stack-finder`, which Clerk must be told to put in its session tokens) and `APP_ORIGIN` (the page's address, such as `https://example.com`). `STACK_FINDER_BUILD_ID` names the build. It and `CLERK_AUDIENCE` are plain settings in `cloud/wrangler.jsonc`; the others are Cloudflare secrets.
+- The ledger of deletions is the secret `DELETION_LEDGER_JSON`, which each new API container writes to a private file. The Worker stays closed without it.
+- Change `STACK_FINDER_BUILD_ID` with each release, in both places in `cloud/wrangler.jsonc`. The Worker gives no work to a container from another release, and replaces it at its next start.
 
 ## License
 

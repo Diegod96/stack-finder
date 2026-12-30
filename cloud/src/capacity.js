@@ -1,4 +1,4 @@
-// Counts what the two containers may cost, and how many runs may start. Not used by anything yet.
+// Counts what the two containers may cost, and how many runs may start.
 //
 // It only keeps the books, in the storage of the one API object. Whoever starts a container, keeps
 // one awake or stops one must ask here first and obey the answer. All input comes from our own code,
