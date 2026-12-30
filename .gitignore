@@ -1,6 +1,7 @@
 # Private planning and scratch work
 plans/
 scratch/
+.local/
 
 # Secrets
 .env
