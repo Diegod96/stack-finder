@@ -127,6 +127,10 @@ def a_report(id: str, project_id: str = "p1") -> str:
     return report.model_copy(update={"id": id, "project": project}).model_dump_json()
 
 
+def a_project(id: str) -> str:
+    return sample_report().project.model_copy(update={"id": id}).model_dump_json()
+
+
 def save_old(conn: psycopg.Connection, id: str, status: str, project_id: str, report: str) -> None:
     request = json.dumps({"project": {"id": project_id}})
     add = "insert into runs (id, request, status) values (%s, %s, %s)"
@@ -140,8 +144,8 @@ async def old_data(url: str) -> None:
     """One of each kind, from before anything had an owner. Then members, and B has something."""
     with psycopg.connect(url) as conn:
         for id, inside in (("p1", "p1"), ("p-b", "p-b"), ("p-odd", "another"), ("p2", "p2")):
-            project = json.dumps({"id": inside})
-            conn.execute("insert into projects (id, project) values (%s, %s)", [id, project])
+            add = "insert into projects (id, project) values (%s, %s)"
+            conn.execute(add, [id, a_project(inside)])
         save_old(conn, "good", "done", "p1", a_report("good"))
         save_old(conn, "plain", "failed", "p1", "")
         save_old(conn, "running", "running", "p1", a_report("running"))
@@ -164,13 +168,14 @@ async def old_data(url: str) -> None:
 
 
 COUNTS = {
-    "visible": {"projects": 2, "runs": 4, "reports": 1},
+    "visible": {"projects": 2, "runs": 3, "reports": 1},
     "hidden": {
         "projects": {"claimed_for_someone_else": 1, "project_names_another": 1},
         "runs": {
             "run_still_running": 1,
             "project_and_request_differ": 2,
             "claimed_for_someone_else": 1,
+            "run_unreadable": 1,  # it is done, and `get_run` reads its report
         },
         "reports": {
             "run_still_running": 1,
@@ -230,6 +235,31 @@ async def test_claim_old_counts_first_and_saves_only_when_told(
     assert rows(old_url)["reports"] == after["reports"]
 
 
+@pytest.mark.parametrize("apply", [(), ("--apply",)])
+async def test_claim_old_counts_as_visible_only_what_the_api_can_read(
+    old_url: str, monkeypatch: pytest.MonkeyPatch, apply: tuple[str, ...]
+) -> None:
+    one_old(old_url)
+    with psycopg.connect(old_url) as conn:
+        conn.execute("""insert into projects (id, project) values ('bare', '{"id": "bare"}')""")
+        for id in ("no-limit", "odd-event"):
+            save_old(conn, id, "failed", "p1", "")
+        conn.execute("delete from spend_limits where scope = 'no-limit'")
+        conn.execute("""insert into run_events values ('odd-event', 1, '{"message": "x"}')""")
+    await migrate(old_url)
+    add_people(old_url)
+    code, said = await command(old_url, "claim-old", *apply, said=PROOF)
+    assert code == 0
+    assert said["visible"] == {"projects": 1, "runs": 1, "reports": 1}
+    assert said["hidden"]["projects"] == {"project_unreadable": 1}
+    assert said["hidden"]["runs"] == {"run_has_no_spend_limit": 1, "run_unreadable": 1}
+    if apply:
+        monkeypatch.setenv("DATABASE_URL", old_url)
+        async with acting_as(A) as client:
+            assert (await client.get("/api/runs/good")).status_code == 200
+            assert (await client.get("/api/runs/no-limit")).status_code == 404
+
+
 async def test_claim_old_saves_all_or_nothing(old_url: str) -> None:
     await old_data(old_url)
     with psycopg.connect(old_url) as conn:
@@ -271,7 +301,7 @@ async def test_claim_old_needs_a_member_and_a_proof(old_url: str, said: dict[str
 def one_old(url: str) -> None:
     """What `claim-old` gives, and what it never can."""
     with psycopg.connect(url) as conn:
-        conn.execute("""insert into projects (id, project) values ('p1', '{"id": "p1"}')""")
+        conn.execute("insert into projects (id, project) values ('p1', %s)", [a_project("p1")])
         save_old(conn, "good", "done", "p1", a_report("good"))
         conn.execute("insert into reports values ('detached', null, %s)", [a_report("detached")])
 
