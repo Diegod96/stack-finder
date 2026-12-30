@@ -103,3 +103,49 @@ test("index.js, which is what Cloudflare runs, is open, but only from the approv
   assert.equal(world.api.starts.length, 1);
   mock.timers.reset();
 });
+
+test("an alarm that comes after the billing period ends does not close the site", async () => {
+  mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-23T23:51:59Z") });
+  mock.method(console, "log", () => {});
+  mock.method(console, "error", () => {});
+  globalThis.scheduler = { wait: async () => {} };
+  const made = create(DurableObject, WorkerEntrypoint, { open: true, periods: () => approved() });
+  const world = offline({ env: { PILOT_SUBJECT: "user_a" } });
+  world.api.Class = made.Api;
+  world.reader.Class = made.Reader;
+  const visit = async () => {
+    await world.fetch(ask());
+    while (world.api.live.starting) await world.api.live.starting;
+    return (await world.fetch(ask())).status;
+  };
+  const headers = { authorization: `Bearer ${settings.READER_TOKEN}` };
+  const page = () => world.gateway(new Request("http://reader.internal/v2/scrape", { method: "POST", body: "{}", headers }));
+  const asleep = () => {
+    for (const place of [world.api, world.reader]) place.container.running = false;
+  };
+  assert.equal(await visit(), 200);
+  assert.equal((await page()).status, 200);
+
+  // Both go to sleep, and their alarms come only after midnight, when the next period has begun.
+  asleep();
+  mock.timers.setTime(Date.parse("2027-01-24T00:00:01Z"));
+  await world.reader.ring();
+  await world.api.ring();
+  assert.equal(await visit(), 200);
+  assert.equal((await page()).status, 200);
+
+  // From here on each alarm comes when it is due.
+  asleep();
+  while (world.api.alarmAt !== null) {
+    mock.timers.setTime(Math.max(Date.now(), world.api.alarmAt));
+    await world.reader.ring();
+    await world.api.ring();
+  }
+  mock.timers.setTime(Date.parse("2027-01-24T10:15:00Z"));
+  await world.scheduled();
+  assert.equal(world.api.execs.length, 1);
+  const { periods, leases } = world.api.data.get("capacity");
+  assert.deepEqual([leases.api.stoppedAt, leases.reader.stoppedAt], [undefined, undefined]);
+  assert.ok(periods.at(-2).spent.other.api > 0);
+  mock.timers.reset();
+});
