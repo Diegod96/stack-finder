@@ -221,8 +221,9 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     missing = {
         item.plan.id for item in lost if item.slot.part == "price" and _is_gone(x, item, good)
     }
+    used = set[int]()  # the AI calls whose answers this check reads
     try:
-        answers = await _ask(conn, x, [i for i in lost if i.plan.id not in missing], good)
+        answers = await _ask(conn, x, [i for i in lost if i.plan.id not in missing], good, used)
         read_in_full = True
     except NotAllowed:
         raise
@@ -252,6 +253,7 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
             problems.setdefault(plan_id, []).append(because)
             new[plan_id][slot] = answer
 
+    all_saved = True
     for plan_id, version in plans.items():
         if plan_id in unanswered:
             continue
@@ -289,6 +291,7 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
             done = "not held any more, the page is as published" if as_published else None
         if not saved:
             unanswered.add(plan_id)  # so that tomorrow's run looks at the page again
+            all_saved = False
             done = "not saved, it was changed at the same time"
         if done:
             said.append(f"{plan_id}: {done}")
@@ -297,8 +300,8 @@ async def _check(conn: Conn, x: Listing, pages: list[Page], rates: Rates) -> lis
     for page in pages:
         # Without a new fingerprint, tomorrow's run looks at the page again.
         await _save_check(conn, id, page, None if unanswered else _fingerprint(page, x, after))
-    if read_in_full:  # otherwise what was answered is kept, and not paid for again
-        await ai.close_price_calls(conn, id)  # their answers are in what this saves
+    if read_in_full and all_saved:  # otherwise what was answered is kept, and not paid for again
+        await ai.close_price_calls(conn, used)  # their answers are in what this saves
     await conn.commit()
     return said
 
@@ -395,7 +398,7 @@ def _is_gone(x: Listing, item: _Lost, good: dict[str, Page]) -> bool:
 
 
 async def _ask(
-    conn: Conn, x: Listing, lost: list[_Lost], good: dict[str, Page]
+    conn: Conn, x: Listing, lost: list[_Lost], good: dict[str, Page], used: set[int]
 ) -> dict[tuple[str, Slot], AnyFact]:
     """Asks the AI once for each different question, also when several plans share the answer."""
     if not lost:
@@ -427,7 +430,7 @@ async def _ask(
     await ai.set_limit(conn, scope, AI_LIMIT_USD)
     await conn.commit()
     pages = [page for url, page in good.items() if url in urls]
-    found = await ai.find_facts(conn, scope, x.product, pages, [*asks.values()])
+    found = await ai.find_facts(conn, scope, x.product, pages, [*asks.values()], used=used)
     return {
         where: found[asks[key].id].model_copy(update={"note": item.last.note})
         if (found[asks[key].id]).status == "verified"

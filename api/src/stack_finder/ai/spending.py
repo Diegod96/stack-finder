@@ -7,6 +7,7 @@ goes `reserved`, `dispatching` just before it is sent, then `answered`, `closed`
 """
 
 import asyncio
+from contextvars import ContextVar
 from decimal import Decimal
 from typing import Any, NamedTuple
 from weakref import WeakKeyDictionary
@@ -32,6 +33,15 @@ select coalesce((select sum(coalesce(actual_usd, estimate_usd)) from ai_calls
         where not %(prices)s
             and day >= date_trunc('month', now() at time zone 'UTC')::date), 0)
 """
+
+
+# Whoever puts a set here gets the id of each answer that is used, new or saved before.
+answers_used: ContextVar[set[int] | None] = ContextVar("answers_used", default=None)
+
+
+def _note_used(call_id: int) -> None:
+    if (used := answers_used.get()) is not None:
+        used.add(call_id)
 
 
 class MayBePaid(Exception):
@@ -153,6 +163,7 @@ async def _reserve(
             if state == "answered":
                 if sent != digest:
                     raise RuntimeError("This call was made before with another request")
+                _note_used(id)
                 return Saved(reply, failed)
             # Nothing was sent for it, so this takes its place.
             await conn.execute("delete from ai_calls where id = %s", [id])
@@ -212,6 +223,8 @@ async def settle(
         await conn.commit()
     if not done.rowcount:
         raise TakenOver("The call is over")
+    if state == "answered":
+        _note_used(call_id)
 
 
 async def may_be_paid(conn: Conn, run_id: str) -> bool:
@@ -241,12 +254,13 @@ async def end_run_calls(conn: Conn, run_id: str) -> bool:
     return await _any(conn, "scope = %s and state = 'unsure'", run_id)
 
 
-async def close_price_calls(conn: Conn, product_id: str) -> None:
-    """With the save of what a price check found, in its transaction."""
+async def close_price_calls(conn: Conn, calls: set[int]) -> None:
+    """With the save of what a price check found, in its transaction. Only for the calls whose
+    answers are in it."""
     await conn.execute(
         "update ai_calls set state = 'closed', reply = null "
-        "where purpose = %s and state = 'answered' and scope like 'prices:%%'",
-        [f"facts:{product_id}"],
+        "where id = any(%s) and state = 'answered' and scope like 'prices:%%'",
+        [list(calls)],
     )
 
 

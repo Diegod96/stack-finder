@@ -295,6 +295,26 @@ async def web(db: Conn, ai: Claude, monkeypatch: pytest.MonkeyPatch) -> Web:
     return web
 
 
+async def test_a_page_that_fails_leaves_the_paid_answer_for_the_next_check(
+    db: Conn, ai: Claude, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def crash(*args: object) -> None:
+        raise RuntimeError("lost before the price was saved")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(job, "_save_check", crash)
+        await job.run(db)
+    web.tomorrow()
+    web.failing[PRICES] = "timed_out"
+    await job.run(db)
+    assert [state for state, _, _ in await rows(db)] == ["answered"]
+    web.failing.clear()
+    web.tomorrow()
+    said = await job.run(db)
+    assert len(ai.asked) == 1 and any("published" in line for line in said), said
+    assert await rows(db) == [("closed", False, None)]
+
+
 async def is_free(conn: Conn) -> bool:
     """Whether another check of this tool could start now."""
     name = "hashtextextended('checking:acme-db', 0)"
