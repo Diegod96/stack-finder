@@ -40,18 +40,30 @@ async def check_allowed() -> None:
         await still_allowed()
 
 
-async def ask_before_sending(request: Any) -> None:
+async def ask_before_sending(
+    request: Any, then: Callable[[], Awaitable[None]] | None = None
+) -> None:
     """A request hook for the httpx client of every paid service. Connecting can take long, so this
     asks once more after it, last before the first byte, and holds what `while_sending` holds until
-    the last byte is handed to this machine's socket. Never while the reply is awaited."""
-    if (while_sending := _while_sending.get()) is None:
+    the last byte is handed to this machine's socket. Never while the reply is awaited.
+
+    `then` comes after even that wait. Nothing is sent when it raises."""
+    while_sending = _while_sending.get()
+    if while_sending is None and then is None:
         return
     held = AsyncExitStack[bool | None]()
 
     async def trace(event: str, _: object) -> None:
         match event.partition(".")[2]:
             case "send_request_headers.started":
-                await held.enter_async_context(while_sending())
+                if while_sending:
+                    await held.enter_async_context(while_sending())
+                try:
+                    if then:
+                        await then()
+                except BaseException:
+                    await held.aclose()
+                    raise
             case (
                 "send_request_headers.failed"
                 | "send_request_body.failed"

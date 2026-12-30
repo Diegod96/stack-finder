@@ -225,10 +225,11 @@ async def _month_spent(conn: Conn, bucket: str) -> Decimal:
 
 
 async def claim(conn: Conn, call_id: int) -> None:
-    """Saved right before the request is sent. Only one can, and from then on it counts as paid.
+    """Saved right before the first byte is sent. Only one can, and from then on it counts as paid.
 
-    The month can have turned, or its limit gone down, since the money was set aside. Then nothing
-    may be sent: the reservation is given back and SpendLimitReached is raised."""
+    Since the money was set aside the month can have turned, its limit gone down, or the run said
+    that it stops. Then nothing may be sent: the reservation is given back and SpendLimitReached is
+    raised."""
     async with _turns.setdefault(conn, asyncio.Lock()):
         await conn.commit()
         try:
@@ -246,7 +247,8 @@ async def _claim(conn: Conn, call_id: int) -> str | None:
     row = await found.fetchone()
     if row is None:
         raise TakenOver("Someone else has this call")
-    bucket = _bucket(row[0])
+    scope: str = row[0]
+    bucket = _bucket(scope)
     month = await _lock_month(conn, bucket)
     # The clock is read after the wait for the lock, which can be what took us past midnight.
     found = await conn.execute(
@@ -258,10 +260,14 @@ async def _claim(conn: Conn, call_id: int) -> str | None:
     this_month = await found.fetchone()
     if this_month is None:
         raise TakenOver("Someone else has this call")
-    if this_month[0] and await _month_spent(conn, bucket) <= month:
-        return None
-    await conn.execute("delete from ai_calls where id = %s", [call_id])
-    return f"{bucket}: the call does not fit this month's limit any more, and was not sent"
+    why = None
+    if not this_month[0] or await _month_spent(conn, bucket) > month:
+        why = f"{bucket}: the call does not fit this month's limit any more, and was not sent"
+    elif await _says_stopped(conn, scope):
+        why = f"{scope}: the run has stopped, and the call was not sent"
+    if why:
+        await conn.execute("delete from ai_calls where id = %s", [call_id])
+    return why
 
 
 async def settle(
@@ -273,13 +279,17 @@ async def settle(
     actual_usd: Decimal | None = None,
     failed: str | None = None,
 ) -> None:
-    """How a call that was sent ended. TakenOver when it has ended otherwise by now, such as with
-    its run: a late reply revives nothing."""
+    """How a call ended. TakenOver when it has ended otherwise by now, such as with its run: a late
+    reply revives nothing. One that failed may have done so before it was claimed. One with an
+    answer was claimed."""
+    before = ["dispatching"]
+    if failed is not None or state == "unsure":
+        before.append("reserved")
     async with _turns.setdefault(conn, asyncio.Lock()):
         done = await conn.execute(
             "update ai_calls set state = %s, reply = %s, actual_usd = %s, failed = %s "
-            "where id = %s and state = 'dispatching'",
-            [state, None if reply is None else Json(reply), actual_usd, failed, call_id],
+            "where id = %s and state = any(%s)",
+            [state, None if reply is None else Json(reply), actual_usd, failed, call_id, before],
         )
         await conn.commit()
     if not done.rowcount:

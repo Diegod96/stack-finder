@@ -20,7 +20,6 @@ from uuid import uuid4
 import httpx2
 import psycopg
 import pytest
-from anthropic import DefaultAsyncHttpxClient
 
 from stack_finder import ai, auth, prices, reader, stories, workflow
 from stack_finder.ai import claude, spending
@@ -30,7 +29,7 @@ from stack_finder.prices import job, store, vendors
 from stack_finder.shapes import Page, PageRequest, Section, Source
 from stack_finder.workflow import runs, steps
 
-from ..ai.conftest import message
+from ..ai.conftest import Transport, message, offline
 from ..conftest import save_project, save_run
 from ..people import A, Clerk, settings
 from ..prices.conftest import PRICES, PRICING, VENDORS, Web
@@ -188,13 +187,7 @@ async def child(mode: str, url: str, kind: str, cut: str, receipts: Path) -> Non
     patch.setattr(auth, "transport", Clerk().transport)
     fake = provider(kind, cut, receipts)
     real = claude._client  # pyright: ignore[reportPrivateUsage]
-    patch.setattr(
-        claude,
-        "_client",
-        lambda key: real(key).with_options(
-            http_client=DefaultAsyncHttpxClient(transport=httpx2.MockTransport(fake))
-        ),
-    )
+    patch.setattr(claude, "_client", lambda key, last: offline(real(key, last), Transport(fake)))
     if kind == "price":
         await price_check(patch, mode, url, cut)
         return
