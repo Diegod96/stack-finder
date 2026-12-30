@@ -145,6 +145,7 @@ The page is on Vercel, the API and page reader are on Cloudflare Containers, and
 (cd web && vercel deploy --prod)            # the page
 ```
 
+- The hosted API does not migrate the database when it starts. For a release with a new migration, close the site and run it by hand before the deploy: `cd api && DATABASE_URL=... uv run stack-finder migrate`.
 - Every Vercel address needs a sign-in to the Vercel account. The page adds `API_TOKEN` to its calls, and Cloudflare refuses calls without it.
 - The page reader has no address of its own. Only the API can reach it.
 - Both containers sleep when nobody uses them. A person's call does not wake them, and gets 503. The one exception is the member whose Clerk user id is in the optional Worker setting `PILOT_SUBJECT`: their call starts the API and the page says when to try again. Without the setting nobody's does.
