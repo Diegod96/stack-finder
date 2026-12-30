@@ -341,7 +341,10 @@ function priceQuotes(price: Price): Quote[] {
   const words = priceWords(price);
   return [
     ...[price.price, price.percent].flatMap((fact) =>
-      (fact?.evidence ?? []).map((evidence) => ({ about: price.label, evidence, price: words })),
+      // Only the first quote is about the amount. The others back what the note says.
+      (fact?.evidence ?? []).map((evidence, i) =>
+        i ? { about: `${price.label}, more from the vendor`, evidence } : { about: price.label, evidence, price: words },
+      ),
     ),
     ...(price.above?.evidence ?? []).map((evidence) => ({ about: `${price.label}, where it starts`, evidence })),
     ...(price.up_to?.evidence ?? []).map((evidence) => ({ about: `${price.label}, where it ends`, evidence })),
