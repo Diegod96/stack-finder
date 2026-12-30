@@ -2337,8 +2337,12 @@ function slowPage(path = "") {
   const { headers } = scrape();
   return [new Request(`http://reader.internal${path}/v2/scrape`, { method: "POST", body, headers, duplex: "half" }), send];
 }
+// Checking a sign-in is done by other threads, which may be slow on a busy machine. This queues behind it.
 const settled = async () => {
-  for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+  for (let i = 0; i < 20; i++) {
+    await crypto.subtle.digest("SHA-256", new Uint8Array(1e5));
+    await new Promise(setImmediate);
+  }
 };
 const pages = (world) => atWork(world.reader).length;
 
@@ -3013,9 +3017,10 @@ test("other work that may not go on stops the API at the next alarm, also when p
       assert.equal(looking(world).owed, OWED.owed, "a lost answer gives no new right");
     }
     if (what === "a call") {
-      world.reply = () => new Promise(() => {});
-      void world.fetch(call("/api/sizes"));
-      await settled();
+      await new Promise((reached) => {
+        world.reply = () => (reached(), new Promise(() => {}));
+        void world.fetch(call("/api/sizes"));
+      });
     }
     if (what === "a call whose answer was lost") {
       world.reply = () => { throw new Error("the connection broke"); };
