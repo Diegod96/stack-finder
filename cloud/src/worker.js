@@ -704,8 +704,9 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     }
 
     // The daily job. If it is cut off, tomorrow's run catches up. Two that come together are one.
-    updatePrices() {
-      this.pricing ??= this.runPrices().finally(() => (this.pricing = undefined));
+    // `scheduled` is the time that Cloudflare gives with its trigger, which can come more than once.
+    updatePrices(scheduled) {
+      this.pricing ??= this.runPrices(scheduled).finally(() => (this.pricing = undefined));
       return this.pricing;
     }
 
@@ -723,11 +724,23 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
     }
 
     // Its words stay out of the log, because they can hold addresses.
-    async runPrices() {
+    async runPrices(scheduled = Date.now()) {
       const { container, storage } = this.ctx;
-      const end = Date.now() + PRICES_MAY_TAKE_MS; // starting the container counts too
+      // Stored is the latest day whose job got its time, when that was, and whether it ran to its end.
+      // A day runs to its end at most once. One that did not may go on, but only in the time it had.
+      const day = new Date(scheduled).toISOString().slice(0, 10);
+      const last = storage.kv.get("priced");
+      if (last?.day > day || (last?.day === day && last.done)) return 0;
+      const at = last?.day === day ? last.at : Date.now();
+      const ahead = {};
+      for (const [name, time] of Object.entries(FOR_PRICES)) ahead[name] = at + time - Date.now();
+      if (!(ahead.reader > MINUTE)) throw noCapacity("The time for this day's prices is over");
+      const end = at + PRICES_MAY_TAKE_MS; // starting the container counts too
       let readerUntil;
-      await this.wake("price", FOR_PRICES, ALL, () => (readerUntil = this.leases().reader.until));
+      await this.wake("price", ahead, ALL, () => {
+        readerUntil = this.leases().reader.until;
+        storage.kv.put("priced", { day, at });
+      });
       const off = new AbortController();
       const job = { id: crypto.randomUUID(), end, off, at: Date.now() + CHECK_EVERY_MS, readerUntil };
       storage.kv.put("pricing", true);
@@ -753,6 +766,7 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
         const exitCode = await before(signal, run());
         if (this.job !== job) throw new Error("it was stopped");
         this.endJob();
+        storage.kv.put("priced", { day, at, done: true });
         await this.arm().catch(() => {}); // only so that the alarm does not come for nothing
         return exitCode;
       } catch {
@@ -1024,9 +1038,9 @@ export function create(DurableObject, WorkerEntrypoint, { open, periods = () => 
   }
 
   const handlers = {
-    async scheduled(_event, env) {
+    async scheduled(event, env) {
       if (!isOpen(env)) return;
-      const exitCode = await env.API.getByName("one").updatePrices();
+      const exitCode = await env.API.getByName("one").updatePrices(event.scheduledTime);
       console.log(`prices, exit code ${exitCode}`);
       if (exitCode !== 0) throw new Error(`the price job ended with exit code ${exitCode}`);
     },

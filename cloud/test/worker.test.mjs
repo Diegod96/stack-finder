@@ -1337,7 +1337,7 @@ test("the price job gets only what it needs, and none of its words are logged", 
   assert.deepEqual([options.stdout, options.stderr], ["ignore", "ignore"]);
   assert.deepEqual(logged.mock.calls.map((c) => c.arguments), [["prices, exit code 0"]]);
   world.exitCode = 1;
-  await assert.rejects(world.scheduled(), { message: "the price job ended with exit code 1" });
+  await assert.rejects(world.scheduled(Date.now() + DAY), { message: "the price job ended with exit code 1" });
 });
 
 test("errors never say an address, a token or a setting, to the caller or the log", async () => {
@@ -1801,7 +1801,7 @@ test("the price job has 16 and 15 minutes, both set aside before it starts, and 
 });
 const price = (address) => new Request(`${address}/v2/scrape`, scrape());
 /** A price job that goes on until `end` is called. What it does with its signal is its own business. */
-async function pricesRun(world) {
+async function pricesRun(world, scheduledTime) {
   const { container, execs } = world.api;
   const { exec } = container;
   const job = {};
@@ -1811,7 +1811,7 @@ async function pricesRun(world) {
     Object.assign(job, { address: options.env.FIRECRAWL_LOCAL_URL, signal: options.signal });
     return { exitCode: new Promise((end) => (job.end = end)) };
   };
-  job.over = world.scheduled().then(() => "done", (error) => error.message);
+  job.over = world.scheduled(scheduledTime).then(() => "done", (error) => error.message);
   await settled();
   assert.ok(job.end, "it runs");
   return job;
@@ -1831,6 +1831,52 @@ test("research just before the daily job does not take away the job's time for t
   assert.deepEqual(spent(world)[1], 7 + 15 - 1 - 1 / 12, "no more than the job had set aside");
   job.end(0);
   assert.equal(await job.over, "done");
+});
+
+const DAILY = Date.parse("2026-12-28T10:15:00Z");
+const DAY = 24 * 60 * MINUTE;
+
+test("the daily trigger of one day runs the job once, however often and late it comes", async () => {
+  mock.timers.setTime(DAILY);
+  const world = offline();
+  // Both go to sleep, and the alarm sees to it.
+  const rest = async () => {
+    for (const place of [world.api, world.reader]) place.container.running = false;
+    while (world.api.alarmAt !== null) {
+      mock.timers.setTime(Math.max(Date.now(), world.api.alarmAt));
+      await world.api.ring();
+    }
+  };
+  await world.scheduled(DAILY);
+  await rest();
+  const paid = spent(world);
+  mock.timers.setTime(DAILY + 20 * MINUTE);
+  world.api.lose();
+  await world.scheduled(DAILY);
+  assert.deepEqual([world.api.execs.length, spent(world)], [1, paid]);
+  mock.timers.setTime(DAILY + DAY);
+  await world.scheduled(DAILY + DAY);
+  await world.scheduled(DAILY); // yesterday's once more, after today's
+  assert.equal(world.api.execs.length, 2);
+});
+
+test("a day's job that was cut off goes on only within the time that was set aside for it", async () => {
+  for (const late of [5, 20]) {
+    mock.timers.setTime(DAILY);
+    const world = offline();
+    const { container } = world.api;
+    const { exec } = container;
+    container.exec = async () => {
+      container.exec = exec;
+      throw new Error("cut off");
+    };
+    await assert.rejects(world.scheduled(DAILY), { message: "the price job did not finish" });
+    const paid = spent(world);
+    mock.timers.setTime(DAILY + late * MINUTE);
+    if (late < 15) await world.scheduled(DAILY);
+    else await assert.rejects(world.scheduled(DAILY));
+    assert.deepEqual([world.api.execs.length, spent(world)], [late < 15 ? 1 : 0, paid], `after ${late} minutes`);
+  }
 });
 
 test("cron, our own starts and calls that come together share one start and one stretch of time", async () => {
@@ -1983,7 +2029,7 @@ test("time that both uses share must be allowed for each when it is used, also o
     assert.equal(await job.over, "done");
     if (lose) world.api.lose();
     const execs = world.api.execs.length;
-    await assert.rejects(world.scheduled());
+    await assert.rejects(world.scheduled(Date.now() + DAY));
     assert.deepEqual([world.api.data.get("capacity").leases, spent(world), world.api.execs.length], [...before.slice(0, 2), execs]);
     assert.equal((await world.gateway(price(job.address))).status, 403, "a new object knows of no job");
   }
@@ -2020,7 +2066,7 @@ test("one that cannot be stopped closes both, is tried again, and is paid for be
     assert.equal(place.container.running, true);
     const sent = world.reader.sent.length + world.api.sent.length;
     await assert.rejects(world.prepare());
-    await assert.rejects(world.scheduled());
+    await assert.rejects(world.scheduled(Date.now() + DAY));
     await noCapacity(await world.fetch(call("/api/sizes")));
     assert.equal(world.reader.sent.length + world.api.sent.length, sent);
 
@@ -2398,7 +2444,7 @@ test("a page of a price job is refused once that job is over, also while a later
   assert.equal((await answers[0]).status, 403);
   assert.deepEqual([copy(world), world.reader.events, world.reader.sent], [before, [], []]);
 
-  const second = await pricesRun(world);
+  const second = await pricesRun(world, Date.now() + DAY);
   assert.notEqual(second.address, first.address);
   before = copy(world);
   sendOther();
