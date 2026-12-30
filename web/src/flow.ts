@@ -76,11 +76,11 @@ export type FlowApi = {
   startRun(request: StartRequest, key: string, signal: AbortSignal): Promise<Pick<Run, "id">>;
   getRun(id: string, signal: AbortSignal): Promise<Run>;
   getReport(id: string, signal: AbortSignal): Promise<Report>;
-  /** Only tests have one. Without it a run is asked about every second. */
+  /** Only tests have one. Without it a run is asked about every two seconds. */
   watch?: Watch;
 };
 
-const POLL_MS = 1000;
+const POLL_MS = 2000; // two open tabs stay within the API's calls of a minute
 const SLOWEST_POLL_MS = 8000;
 const LONGEST_SILENCE_MS = 10_000; // from a source of news, before a run is read anyway
 
