@@ -41,6 +41,7 @@ function world(change: Partial<FlowApi> = {}, polls: (Run | Error)[] = []) {
   const steps: string[] = [];
   const pauses: number[] = [];
   const api: FlowApi = {
+    getProject: async () => structuredClone(report.project),
     createProject: async () => structuredClone(report.project),
     getSizes: async () => structuredClone(report.sizes),
     getCategories: async () => ["database", "app_hosting", "server"],
@@ -882,6 +883,7 @@ function following(answer: (at: number) => Run | Error | Promise<Run>, watch?: W
   let open = 0;
   const { startRun, starts } = answering();
   const api: FlowApi = {
+    getProject: async () => report.project,
     createProject: async () => report.project,
     getSizes: async () => report.sizes,
     getCategories: async () => ["database"],
@@ -1359,7 +1361,7 @@ test("Back while a start is on its way keeps the setup and sends nothing else", 
   assert.equal(at(flow, "setup").starting, true);
   const pushed: string[] = [];
   restoreAddress(flow, { search: "?run=old", pathname: "/", push: (url) => pushed.push(url) });
-  assert.deepEqual([pushed, at(flow, "setup").starting, starts, flow.get().step], [["/"], true, 1, "setup"]);
+  assert.deepEqual([pushed, at(flow, "setup").starting, starts, flow.get().step], [[`/?setup=${report.project.id}`], true, 1, "setup"]);
 });
 
 test("what Back or Forward leads to is opened at once, and never starts research", async () => {
@@ -1743,4 +1745,72 @@ test("the wait for the service is said near what is waited for, and nothing is h
   } finally {
     starting = undefined;
   }
+});
+
+test("a rejected replacement leaves setup and the report in place, and a successful import clears the field", async () => {
+  let count = 0;
+  const { flow } = world({ createProject: async () => {
+    if (count++) throw problem(422, "That project is private or does not exist.");
+    return report.project;
+  } }, [run({ status: "done", report })]);
+  flow.write("my app");
+  await flow.readProject(flow.draft());
+  assert.equal(flow.draft(), "");
+  const before = at(flow, "setup").setup;
+  flow.write("github.com/invalid/repo");
+  await flow.readProject(flow.draft());
+  assert.equal(at(flow, "setup").setup, before);
+  assert.match(flow.get().readError!, /private/);
+  await flow.startRun();
+  await flow.readProject(flow.draft());
+  assert.equal(at(flow, "report").report, report);
+  assert.equal(route(flow.get()), "?run=r1");
+  assert.match(flow.get().readError!, /private/);
+});
+
+test("reload restores setup edits and the key of an uncertain start without sending it", async () => {
+  const data = new Map<string, string>();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+    setItem: (key: string, value: string) => data.set(key, value),
+    getItem: (key: string) => data.get(key),
+  } });
+  try {
+    const { startRun, starts } = answering(lost(), "r1");
+    const { flow } = world({ startRun });
+    await flow.readProject("my private description");
+    const { setup } = at(flow, "setup");
+    flow.edit({ size: "launch", skipped: ["tidepool"], needs: setup.needs.map((n) => n.id === "backups" ? answered(n, "must") : n) });
+    await flow.startRun();
+    const search = route(flow.get());
+    assert.equal(search, `?setup=${setup.project.id}`);
+    assert.doesNotMatch([...data.values()].join(""), /my private description|"source"/);
+    const next = world({ startRun, createProject: async () => assert.fail("another import") }, [run({ status: "done", report })]);
+    restoreAddress(next.flow, { search, pathname: "/", push: () => assert.fail("unexpected navigation") });
+    await settle();
+    const reopened = at(next.flow, "setup");
+    assert.equal(reopened.unsure, true);
+    assert.equal(reopened.setup.size, "launch");
+    assert.deepEqual(reopened.setup.skipped, ["tidepool"]);
+    assert.equal(starts.length, 1);
+    await next.flow.startRun();
+    assert.deepEqual(starts[1], starts[0]);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "sessionStorage", original);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+});
+
+test("Change tools from a saved report restores the selection and a way back without a new run", async () => {
+  const { flow, sent } = world({
+    getProducts: async () => [...report.products, { ...report.products[0], id: "added" }],
+  }, [run({ status: "done", report })]);
+  await flow.resume("r1");
+  const { needs, size } = report.decision.inputs;
+  await flow.back({ needs, size: size.name, sizes: report.sizes });
+  const { setup } = at(flow, "setup");
+  assert.equal(setup.fromRun, "r1");
+  assert.deepEqual(setup.skipped, ["added"]);
+  assert.equal(setup.category, report.decision.inputs.category);
+  assert.equal(sent.length, 0);
 });

@@ -252,6 +252,8 @@ test("a project is read, one run starts, its link opens again and editing the an
   }
   assert.deepEqual((await ask("page", `/api/runs/${id}`)).json.report, report);
   assert.deepEqual((await ask("page", `/api/reports/${id}`)).json, report);
+  assert.deepEqual((await ask("page", `/api/projects/${project.id}`)).json, project);
+  assert.deepEqual((await ask("page", "/api/reports")).json.map((item) => item.id), [id]);
 
   // Unchanged needs give the saved ranking. Each edit gives what the API alone gives.
   const same = await post("page", "/api/decide", { report_id: id, size: start_.size });
@@ -274,13 +276,14 @@ test("nobody gets any of it without the layer's own proof, and what is not there
   const about = (run, of) => [
     ["GET", `/api/runs/${run}`],
     ["GET", `/api/reports/${run}`],
+    ["GET", `/api/projects/${of}`],
     ["GET", `/api/sizes?project_id=${of}&category=database`],
     ["POST", "/api/decide", { report_id: run, size }],
     ["POST", "/api/decide", { report_id: run, size, tab: "tab-one-0001", turn: 1, hints: { sizes: report.sizes } }],
     ["POST", "/api/runs", { ...start_, project_id: of }],
   ];
   const open = [
-    ...["categories", "products?category=database", "sizes", "reports/demo", "reports/sample"].map((p) => ["GET", `/api/${p}`]),
+    ...["reports", "categories", "products?category=database", "sizes", "reports/demo", "reports/sample"].map((p) => ["GET", `/api/${p}`]),
     ["POST", "/api/projects", { kind: "description", text: "An app" }],
     ["POST", "/api/decide", { report_id: "sample", size }],
   ];
@@ -797,6 +800,8 @@ test("once the operator deletes the owner, all of it is gone and every layer is 
     ["GET", `/api/sizes?project_id=${project.id}&category=database`],
     ["GET", `/api/runs/${id}`],
     ["GET", `/api/reports/${id}`],
+    ["GET", "/api/reports"],
+    ["GET", `/api/projects/${project.id}`],
     ["GET", "/api/reports/demo"],
     ["GET", "/api/reports/sample"],
     ["POST", "/api/projects", { kind: "description", text: "Another app" }],

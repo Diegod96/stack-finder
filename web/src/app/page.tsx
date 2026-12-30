@@ -34,7 +34,7 @@ export default function Home() {
   const previousRun = useSyncExternalStore(control.subscribe, control.earlier, () => "");
   const wait = useStarting();
 
-  // Only saved run IDs and the public demo go into history. Back and Forward never start research.
+  // Only saved project and run IDs and the public demo go into history. Back and Forward never start research.
   // Before the first paint, so that a run or the demo in the address opens without the start page.
   useLayoutEffect(() => {
     function restore() {
@@ -52,16 +52,9 @@ export default function Home() {
     };
   }, [control]);
 
-  // Wake a sleeping service as soon as a visible start page is looked at. Nothing waits for it.
   useEffect(() => {
-    const wake = wakeWhenSeen(() => !document.hidden, () => opensInAddress(location.search), api.warm);
-    document.addEventListener("visibilitychange", wake);
-    return () => document.removeEventListener("visibilitychange", wake);
-  }, []);
-
-  useEffect(() => {
-    if (!flow || flow !== control.get() || (flow.step === "reading" && flow.what === "demo")) return;
-    if (flow.step === "start" && flow.error && currentRoute(location.search) === "?demo=1") {
+    if (!flow || flow !== control.get() || flow.step === "reading") return;
+    if (flow.step === "start" && flow.error && opensInAddress(location.search)) {
       history.replaceState(null, "", location.pathname);
       return;
     }
@@ -108,7 +101,8 @@ export default function Home() {
       </>
     );
   }
-  const reading = flow.step === "reading" ? flow.what : null;
+  const reading = flow.step === "reading" ? flow.what : flow.replacing ? "project" : null;
+  const readError = flow.step === "start" ? flow.error : flow.readError;
   const locked = busy(flow);
   // In the start card on the first step, and in the header on every other one.
   const form = (
@@ -125,8 +119,8 @@ export default function Home() {
           id="project"
           required
           disabled={locked}
-          aria-invalid={flow.step === "start" && !!flow.error}
-          aria-describedby={flow.step !== "start" ? undefined : flow.error ? "project-error project-use" : "project-use"}
+          aria-invalid={!!readError}
+          aria-describedby={readError ? "project-error" : flow.step === "start" ? "project-use" : undefined}
           maxLength={20000}
           autoComplete="off"
           spellCheck={false}
@@ -147,7 +141,7 @@ export default function Home() {
   );
   return (
     <>
-      <Top>
+      <Top onHome={() => { control.write(""); control.reset(); window.scrollTo(0, 0); }} locked={locked}>
         {flow.step !== "start" && form}
         <button
           type="button"
@@ -167,47 +161,85 @@ export default function Home() {
             </span>
           </p>
         )}
-        {flow.step === "start" && flow.error && <p id="project-error" role="alert" className="change bad">{flow.error}</p>}
-        {reading && (
+        {readError && <p id="project-error" role="alert" className="change bad">{readError}</p>}
+        {flow.step === "reading" && (
           <p role="status" className="placeholder pad">
             {wait ?? (reading === "demo"
               ? "Opening the demo, a recorded run of a real project"
-              : READING[toSource(text).kind])}
+              : flow.projectId ? "Reopening setup…" : READING[toSource(text).kind])}
           </p>
         )}
-        {flow.step === "start" && <Welcome form={form} />}
-        {flow.step === "setup" && (
-          <SetupView
-            key={flow.setup.project.id}
-            setup={flow.setup}
-            starting={flow.starting}
-            error={flow.error}
-            unsure={flow.unsure}
-            onEdit={control.edit}
-            onCategory={control.setCategory}
-            onReload={control.loadProducts}
-            onStart={control.startRun}
-          />
-        )}
-        {flow.step === "running" && (
-          <ProgressView
-            key={flow.runId}
-            flow={flow}
-            onBack={() => control.back()}
-            onRetry={() => control.resume(flow.runId)}
-            onReset={control.reset}
-          />
-        )}
-        {flow.step === "report" && (
-          <ReportView
-            key={flow.report.id}
-            report={flow.report}
-            sizes={flow.setup && sizesFor(flow.setup)}
-            onBack={flow.setup && control.back}
-          />
-        )}
+        {flow.step === "start" && <><Welcome form={form} /><RecentReports /></>}
+        <div inert={flow.replacing}>
+          {flow.step === "setup" && (
+            <SetupView
+              key={flow.setup.project.id}
+              setup={flow.setup}
+              starting={flow.starting}
+              error={flow.error}
+              unsure={flow.unsure}
+              onEdit={control.edit}
+              onCategory={control.setCategory}
+              onReload={control.loadProducts}
+              onStart={control.startRun}
+            />
+          )}
+          {flow.step === "running" && (
+            <ProgressView
+              key={flow.runId}
+              flow={flow}
+              onBack={() => control.back()}
+              onRetry={() => control.resume(flow.runId)}
+              onReset={control.reset}
+            />
+          )}
+          {flow.step === "report" && (
+            <ReportView
+              key={flow.report.id}
+              report={flow.report}
+              sizes={flow.setup && sizesFor(flow.setup)}
+              onBack={flow.runId ? control.back : undefined}
+            />
+          )}
+        </div>
       </main>
     </>
+  );
+}
+
+const reportDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+function RecentReports() {
+  const [reports, setReports] = useState<api.RecentReport[]>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const stop = new AbortController();
+    // Reading the list also wakes the service, once the start page is visible.
+    const wake = wakeWhenSeen(() => !document.hidden, () => {
+      api.getRecent(stop.signal).then(setReports, () => {
+        if (!stop.signal.aborted) setFailed(true);
+      });
+    });
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      stop.abort();
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, []);
+  if (failed) return <p className="sub" role="status">Recent reports couldn’t load. Reload to try again.</p>;
+  if (!reports?.length) return null;
+  return (
+    <section className="card pad recent" aria-labelledby="recent">
+      <h2 id="recent">Recent reports</h2>
+      <ul>
+        {reports.map(({ id, name, category, created_at }) => (
+          <li key={id} className="spread">
+            <a href={`?run=${encodeURIComponent(id)}`}>{name} · {ABOUT[category].title}</a>
+            <time className="sub" dateTime={created_at}>{reportDate.format(new Date(created_at))}</time>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

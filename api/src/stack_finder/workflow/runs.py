@@ -21,7 +21,7 @@ from ..auth import A_TURN_LASTS_S, NoOwner, take_turn
 from ..db import SHORT_S, Conn, connect, open_conn
 from ..logs import broke
 from ..permission import NotAllowed, check_allowed, only_while
-from ..shapes import Report, Run, RunEvent, RunRequest
+from ..shapes import RecentReport, Report, Run, RunEvent, RunRequest
 from ..sizes import sizes_for
 from ..suppression import IS_MEMBER, check_open, share_sending_lock, when_open
 from .steps import ENDED, STOPPED, SWITCHED_OFF, CannotRun, State, Steps, products_of
@@ -143,6 +143,22 @@ async def get_run(conn: Conn, run_id: str, owner_id: UUID) -> Run | None:
             await ai.unsure_usd(conn, run_id) if status == "failed" else None
         ),
     )
+
+
+async def recent_reports(conn: Conn, owner_id: UUID) -> list[RecentReport]:
+    found = await conn.execute(
+        "select p.id, p.report #>> '{project,name}', "
+        "p.report #>> '{decision,inputs,category}', p.created_at "
+        "from reports p join runs r on r.id = p.run_id "
+        "where r.owner_id = %s and r.status = 'done' and p.id = r.id and p.report ->> 'id' = r.id "
+        "and p.report #>> '{project,id}' = r.project_id "
+        "order by p.created_at desc, p.id desc limit 10",
+        [owner_id],
+    )
+    return [
+        RecentReport(id=id, name=name, category=category, created_at=at)
+        for id, name, category, at in await found.fetchall()
+    ]
 
 
 async def get_report(conn: Conn, report_id: str, owner_id: UUID) -> Report | None:

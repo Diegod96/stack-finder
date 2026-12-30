@@ -67,6 +67,8 @@ def calls(project_id: str = "p1", run_id: str = "r") -> list[Call]:
     return [
         ("GET", "/api/categories", None),
         ("GET", "/api/products", None),
+        ("GET", "/api/reports", None),
+        ("GET", f"/api/projects/{project_id}", None),
         ("GET", f"/api/sizes?project_id={project_id}&category=database", None),
         ("GET", f"/api/runs/{run_id}", None),
         ("GET", f"/api/reports/{run_id}", None),
@@ -155,8 +157,12 @@ async def test_whose_data_it_is(db: Conn, db_url: str, world: World) -> None:
         theirs = await statuses(client, mine)
         # A start is refused as one that was checked for A, once the project is not found.
         fixed = [200 if "p1" not in str(c) and run.id not in str(c) else 404 for c in mine]
-        assert theirs == fixed and fixed.count(404) == 7
+        assert theirs == fixed and fixed.count(404) == 8
+        assert (await client.get("/api/reports")).json() == []
         only(db_url, A)
+        recent = (await client.get("/api/reports")).json()
+        assert [item["id"] for item in recent] == [run.id]
+        assert set(recent[0]) == {"id", "name", "category", "created_at"}
         assert await statuses(client, mine) == [202 if c[1] == "/api/runs" else 200 for c in mine]
 
 

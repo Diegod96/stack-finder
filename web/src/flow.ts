@@ -30,16 +30,17 @@ export type Setup = {
   products: { state: "loading" } | { state: "failed"; why: string } | { state: "ready"; list: Product[] };
   /** Left out by the person, for each category. */
   skipped: string[];
-  /** Starts that got no clear answer. Kept only here, so they go when the setup goes, also on a reload. */
+  fromRun?: string;
+  /** Starts that got no clear answer, including a reload during a start. */
   unanswered?: Start[];
 };
 
 /** One start that the person asked for, as it was sent. */
 export type Start = { key: string; request: StartRequest };
 
-export type Flow =
+type Step =
   | { step: "start"; error?: string }
-  | { step: "reading"; what: "project" | "demo" }
+  | { step: "reading"; what: "project" | "demo"; projectId?: string }
   | {
       step: "setup";
       setup: Setup;
@@ -62,13 +63,16 @@ export type Flow =
     }
   | { step: "report"; report: Report; runId?: string; setup?: Setup };
 
+export type Flow = Step & { replacing?: boolean; readError?: string };
+
 /** Leaving during a POST can lose the only copy of the run ID. */
 export function busy(flow: Flow): boolean {
-  return flow.step === "reading" || (flow.step === "setup" && flow.starting) ||
+  return !!flow.replacing || flow.step === "reading" || (flow.step === "setup" && flow.starting) ||
     (flow.step === "running" && !flow.error && (!flow.run || flow.run.status === "running"));
 }
 
 export type FlowApi = {
+  getProject(id: string, signal: AbortSignal): Promise<Project>;
   createProject(source: ProjectSource, signal: AbortSignal): Promise<Project>;
   getSizes(projectId: string, category: Category, signal: AbortSignal): Promise<Size[]>;
   getCategories(signal: AbortSignal): Promise<Category[]>;
@@ -167,6 +171,34 @@ function unread(error: unknown) {
   return said.endsWith(".") ? said : `We couldn’t read that project. ${said}.`;
 }
 
+type ReportEdits = Pick<Setup, "needs" | "sizes" | "size">;
+type Saved = Pick<Setup, "category" | "sizes" | "size" | "skipped" | "unanswered" | "fromRun"> & {
+  needs: ReturnType<typeof needEdits>;
+  unsure?: boolean;
+};
+
+// Store edits in this tab only. The project, its source and vendor data always come from the API.
+function saveSetup(setup: Setup, unsure?: boolean) {
+  const { category, sizes, size, skipped, unanswered, fromRun } = setup;
+  const saved: Saved = { category, sizes, size, skipped, unanswered, fromRun, unsure, needs: needEdits(setup.needs) };
+  try {
+    sessionStorage.setItem(`setup:${setup.project.id}`, JSON.stringify(saved));
+  } catch {
+    // This setup still works in memory when the browser disallows storage.
+  }
+}
+
+function readSetup(id: string): Saved | undefined {
+  try {
+    const saved: Saved = JSON.parse(sessionStorage.getItem(`setup:${id}`) ?? "null");
+    if (!saved || !Array.isArray(saved.sizes) || !Array.isArray(saved.needs) || !Array.isArray(saved.skipped)) return;
+    if (saved.unanswered && !Array.isArray(saved.unanswered)) return;
+    return saved;
+  } catch {
+    // A missing draft can still be reopened from the original project.
+  }
+}
+
 export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => number = Date.now) {
   let flow: Flow = { step: "start" };
   let draft = "";
@@ -180,6 +212,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
 
   function set(next: Flow) {
     flow = next;
+    if (next.step === "setup") saveSetup(next.setup, next.unsure);
     listeners.forEach((l) => l());
   }
 
@@ -192,7 +225,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
   }
 
   function edit(change: Partial<Setup>) {
-    if (flow.step !== "setup" || flow.starting) return;
+    if (flow.step !== "setup" || busy(flow)) return;
     set({ ...flow, error: undefined, setup: { ...flow.setup, ...change } });
   }
 
@@ -284,14 +317,55 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
     }
   }
 
+  async function reopen(id: string, from?: Extract<Step, { step: "report" }>, edits?: ReportEdits) {
+    const signal = begin();
+    const saved = readSetup(id);
+    set(from ? { ...from, replacing: true, readError: undefined } : { step: "reading", what: "project", projectId: id });
+    try {
+      const [project, categories] = await Promise.all([api.getProject(id, signal), api.getCategories(signal)]);
+      if (signal.aborted) return;
+      const category = from?.report.decision.inputs.category ?? saved?.category ?? categories[0];
+      if (!categories.includes(category)) throw new Error("This kind of tool is no longer available.");
+      const [startSizes, products] = await Promise.all([api.getSizes(id, category, signal), api.getProducts(category, signal)]);
+      if (signal.aborted) return;
+      const chosen = from?.report.products.map((p) => p.id);
+      const values = edits ?? saved;
+      const sizes = startSizes.map((size) => {
+        const kept = values?.sizes.find((s) => s.name === size.name);
+        return { ...size, usage: { ...size.usage, ...kept?.usage } };
+      });
+      const size = sizes.find((s) => s.name === (values?.size ?? "side_project")) ?? sizes[0];
+      const setup: Setup = {
+        project, categories, category, startSizes, sizes, size: size.name,
+        needs: edits?.needs ?? project.needs.map((need) => {
+          const edit = saved?.needs.find((n) => n.id === need.id);
+          if (!edit) return need;
+          const test = need.test.type === "budget" && edit.max_usd_per_month != null
+            ? { ...need.test, max_usd_per_month: edit.max_usd_per_month } : need.test;
+          return { ...need, level: edit.level, source: "person", question: null, test };
+        }),
+        products: { state: "ready", list: products },
+        skipped: chosen ? products.map((p) => p.id).filter((p) => !chosen.includes(p)) : saved?.skipped ?? [],
+        fromRun: from?.runId ?? saved?.fromRun,
+        unanswered: saved?.unanswered,
+      };
+      set({ step: "setup", setup, starting: false, unsure: saved?.unsure });
+    } catch (error) {
+      if (signal.aborted) return;
+      const message = `Could not reopen this setup. ${words(error)}`;
+      set(from ? { ...from, readError: message } : { step: "start", error: message });
+    }
+  }
+
   return {
+    reopen,
     get: () => flow,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
 
-    /** What is typed in the box, which stays whatever step comes next. */
+    /** A failed read leaves the text available to correct. */
     draft: () => draft,
     write(text: string) {
       draft = text;
@@ -318,8 +392,9 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
         if (flow.step === "start") set({ step: "start", error: "Paste a link or describe your project first." });
         return;
       }
+      const before = flow;
       const signal = begin();
-      set({ step: "reading", what: "project" });
+      set(before.step === "start" ? { step: "reading", what: "project" } : { ...before, replacing: true, readError: undefined });
       try {
         const [project, categories] = await Promise.all([
           api.createProject(toSource(text), signal),
@@ -346,13 +421,18 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
           products: { state: "loading" },
           skipped: [],
         };
+        draft = "";
         set({ step: "setup", setup, starting: false });
         const products = await tools;
         if (!first.aborted) edit({ products });
       } catch (error) {
         if (signal.aborted) return;
         begin(); // the other call can still be waiting
-        set({ step: "start", error: unread(error) });
+        if (before.step === "start") set({ step: "start", error: unread(error) });
+        else {
+          set({ ...before, readError: unread(error) });
+          if (before.step === "setup" && before.setup.products.state === "loading") void loadProducts();
+        }
       }
     },
 
@@ -378,7 +458,7 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
     /** `shown` is the start that the pressed button said it repeats, or null for a new one. Leaving a
      *  box can change that in the middle of the press, and then nothing is sent. */
     async startRun(shown?: Start | null) {
-      if (flow.step !== "setup" || flow.starting) return;
+      if (flow.step !== "setup" || busy(flow)) return;
       const { setup, unsure } = flow;
       if (!chosen(setup).length) return set({ ...flow, error: "Choose at least one tool to compare." });
       const repeated = startToRepeat(setup);
@@ -387,12 +467,14 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
       const others = setup.unanswered?.filter((other) => other !== start);
       const signal = begin();
       set({ step: "setup", setup, starting: true, unsure });
+      saveSetup({ ...setup, unanswered: [...(others ?? []), start] }, true);
       try {
         // Asked for once only. A run spends money, so it is never sent again without being asked, unless
         // the service was only starting and surely took nothing. Then api.ts sends the very same one.
         const { id } = await api.startRun(start.request, start.key, signal);
         if (signal.aborted) return;
         const settled = { ...setup, unanswered: others };
+        saveSetup(settled, Boolean(others?.length));
         set({ step: "running", runId: id, setup: settled, offline: false });
         await follow(id, signal, settled);
       } catch (error) {
@@ -425,11 +507,14 @@ export function createFlow(api: FlowApi, sleep: typeof wait = wait, now: () => n
     },
 
     /** Back to the needs and tools, with every edit kept, also those made in the report. */
-    back(edits?: Pick<Setup, "needs" | "sizes" | "size">) {
+    back(edits?: ReportEdits) {
       if (busy(flow)) return;
+      if (flow.step === "report" && flow.runId && !flow.setup) {
+        return reopen(flow.report.project.id, flow, edits);
+      }
       if ((flow.step !== "running" && flow.step !== "report") || !flow.setup) return;
       const before = flow.setup;
-      const setup = { ...before, ...edits };
+      const setup = { ...before, ...edits, fromRun: flow.step === "report" ? flow.runId : before.fromRun };
       // A report has the amounts of its own category only. The others stay as they were.
       setup.sizes = setup.sizes.map((size) => {
         const all = before.sizes.find((s) => s.name === size.name);

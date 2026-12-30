@@ -38,6 +38,7 @@ from .shapes import (
     Product,
     Project,
     ProjectSource,
+    RecentReport,
     Report,
     Run,
     RunRequest,
@@ -152,6 +153,13 @@ async def get_products(category: Category | None = None) -> list[Product]:
     """The hand-kept list, for choosing what to compare."""
     async with as_owner() as (conn, _):
         return await prices.list_products(conn, category=category)
+
+
+@app.get("/api/projects/{project_id}")
+async def get_project(project_id: str) -> Project:
+    """Reopen a setup without importing the project again."""
+    async with as_owner() as (conn, owner_id):
+        return await _project(conn, project_id, owner_id)
 
 
 @app.post("/api/projects")
@@ -280,6 +288,13 @@ async def get_run(run_id: str) -> Run:
     if run is None:
         raise HTTPException(404, "No such run")
     return run
+
+
+@app.get("/api/reports")
+async def recent_reports() -> list[RecentReport]:
+    """The owner's last ten completed comparisons, newest first."""
+    async with as_owner() as (conn, owner_id):
+        return await workflow.recent_reports(conn, owner_id)
 
 
 @app.get("/api/reports/{report_id}")

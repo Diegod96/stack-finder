@@ -570,6 +570,13 @@ main > .change {
   gap: 8px;
   padding: 12px 0;
 }
+button.brand {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
+}
 .brand {
   display: flex;
   align-items: center;
@@ -645,6 +652,40 @@ button.read {
   color: var(--soft);
 }
 .ask .badge {
+  white-space: nowrap;
+}
+
+#tools,
+#recommendation {
+  scroll-margin-top: 16px;
+}
+.recent {
+  margin-top: 16px;
+}
+.recent li {
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.recent a {
+  min-width: 0;
+}
+.current-pick {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(600px, calc(100% - 32px));
+  z-index: 4;
+  background: var(--blue-bg);
+  box-shadow: var(--shadow);
+}
+.current-pick strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.current-pick a {
   white-space: nowrap;
 }
 

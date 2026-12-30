@@ -15,6 +15,7 @@ const KEY = "3b241101-e2bb-4255-8caf-4136c566a962";
 const GETS = [
   "/api/sizes",
   "/api/sizes?project_id=p1&category=databases",
+  "/api/reports", "/api/projects/p1",
   "/api/categories",
   "/api/products?category=email",
   `/api/runs/${RUN}`,

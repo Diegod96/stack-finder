@@ -7,7 +7,7 @@ const MOST_BODY = 131_072; // bytes
 // own calls.
 const ROUTES = {
   __proto__: null,
-  GET: /^\/api\/(sizes|categories|products|(runs|reports)\/[A-Za-z0-9_-]{1,128})$/,
+  GET: /^\/api\/(sizes|categories|products|reports|(projects|runs|reports)\/[A-Za-z0-9_-]{1,128})$/,
   POST: /^\/api\/(projects|runs|decide)$/,
 };
 

@@ -50,6 +50,16 @@ export function ReportView(props: {
   const [asked, setAsked] = useState<{ decision: typeof decision; found: WhatIf }>();
   const [open, setOpen] = useState<OpenCell>();
   const [saving, setSaving] = useState(false);
+  const [reset, setReset] = useState(0);
+  const [above, setAbove] = useState(false);
+  useEffect(() => {
+    // Watch the pick itself. The rest of the answer can fill another screen on a phone.
+    const heading = document.getElementById("answer");
+    if (!heading || !change) return;
+    const observer = new IntersectionObserver(([entry]) => setAbove(entry.boundingClientRect.bottom <= 0));
+    observer.observe(heading);
+    return () => observer.disconnect();
+  }, [decision, change]);
   const jumps = useRef(0);
   const latest = useRef<AbortController>(undefined);
   // One drag of a slider: shown at once, sent when the hand rests, undone in one go.
@@ -184,14 +194,32 @@ export function ReportView(props: {
 
   function undo() {
     hold();
-    setChange(undefined);
+    setChange({ label: "Last change undone", before: decision });
     send(past[past.length - 1], past.slice(0, -1));
   }
 
   function startOver() {
-    hold();
+    latest.current?.abort();
+    clearTimeout(drag.current?.timer);
+    drag.current = undefined;
+    held.current = [];
     setChange(undefined);
-    send(first, []);
+    setOpen(undefined);
+    setSaving(false);
+    setPast([]);
+    setChoices(first);
+    setConfirmed({ choices: first, past: [] });
+    setDecision(report.decision);
+    setState("ready");
+    remember(first);
+    try {
+      sessionStorage.removeItem(`chart:${report.id}`);
+    } catch {
+      setStorageError(true);
+    }
+    setReset((n) => n + 1);
+    heading.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
   }
 
   // After a reload the kept changes are applied like any other change, so they can be undone.
@@ -234,7 +262,7 @@ export function ReportView(props: {
         </div>
         <div className="row">
           {onBack && (
-            <button type="button" onClick={() => onBack({ needs: inputs.needs, sizes, size: inputs.size.name })}>
+            <button type="button" disabled={pending} onClick={() => onBack({ needs: inputs.needs, sizes, size: inputs.size.name })}>
               Change tools
             </button>
           )}
@@ -256,7 +284,7 @@ export function ReportView(props: {
 
       <div className="stack" aria-busy={state === "working"}>
         {previous}
-        <div inert={pending}>
+        <div inert={pending} id="recommendation" tabIndex={-1}>
           <Answer
             report={report}
             decision={decision}
@@ -272,6 +300,12 @@ export function ReportView(props: {
         </div>
       </div>
 
+      {above && change && state === "ready" && (
+        <div className="change current-pick">
+          <strong>{now}</strong>
+          <a href="#recommendation">View answer ↑</a>
+        </div>
+      )}
       <div className="stack" id="recalculate" tabIndex={-1}>
         <div role="status" className={state === "working" || (state === "ready" && change) ? "said change" : "said"}>
           {state === "working" ? wait ?? "Recalculating from saved facts…" : state === "ready" && change && (
@@ -336,7 +370,7 @@ export function ReportView(props: {
           Comparisons are paused until your edits are confirmed. <a href="#recalculate">Return to edits</a>
         </p>
       )}
-      <div className="stack" aria-busy={state === "working"} inert={pending} style={pending ? { display: "none" } : undefined}>
+      <div key={reset} className="stack" aria-busy={state === "working"} inert={pending} style={pending ? { display: "none" } : undefined}>
         <Chart storageKey={`chart:${report.id}`} products={products} decision={decision} onProof={showProof} />
         <Growth report={report} decision={decision} sizes={confirmed.choices.sizes} whatIf={whatIf} onSize={switchSize} />
         <PlanTable report={report} decision={decision} open={open} onOpen={setOpen} />
