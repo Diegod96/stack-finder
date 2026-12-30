@@ -45,7 +45,7 @@ curl http://127.0.0.1:30000/api/reports/demo
 | 409 | the Worker or the API | the key of this start was already used to ask for something else |
 | 502 | the page or the Worker | what came back from the next layer was not an answer from Stack Finder: nothing, a crash, a redirect or a web page |
 | 503 | the page | its settings are missing or wrong |
-| 503 | the Worker | it is closed or busy, or the API is still starting. These have the header `x-no-capacity`. With `retry-after` it is starting and nothing was accepted, so the page asks again by itself, at most four times in a row |
+| 503 | the Worker | it is closed or busy, or the API is still starting. These have the header `x-no-capacity`. With `retry-after` it is starting and nothing was accepted, so the page asks again by itself, at most eight times in a row |
 | 503 | the API | it has no ledger of deletions, or one that does not match the database (see "Delete the owner"), or not exactly one owner |
 | 503 | the API | too many calls are waiting, or starting a run took too long. Both proxies pass it on |
 

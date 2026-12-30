@@ -1610,12 +1610,12 @@ test("a service that is starting is asked again by itself, and then goes on with
   stop();
 });
 
-test("a service that does not start is asked four times more, and then the page says so", async (t) => {
-  const { sent, pass } = server(t, ...Array.from({ length: 5 }, isBeingStarted), Response.json(report));
+test("a service that does not start is asked eight times more, and then the page says so", async (t) => {
+  const { sent, pass } = server(t, ...Array.from({ length: 9 }, isBeingStarted), Response.json(report));
   const { flow } = world({ getReport: apiModule.getReport });
   void flow.openDemo();
   for (let n = 0; n < 10; n++) await pass();
-  assert.deepEqual([sent.length, isStarting()], [5, false]);
+  assert.deepEqual([sent.length, isStarting()], [9, false]);
   assert.match(at(flow, "start").error!, /The service is starting\. Try again shortly\./);
   await flow.openDemo(); // a press
   assert.equal(at(flow, "report").report.id, report.id);
@@ -1623,8 +1623,8 @@ test("a service that does not start is asked four times more, and then the page 
 
 test("a start waits for the service with its own key, and any other answer ends that", async (t) => {
   const accepted = () => Response.json({ id: "r1" }, { status: 202 });
-  for (const [last, count] of [[accepted(), 2], [lost(), 2], [Response.json({ detail: "No" }, { status: 503 }), 2], [null, 5]] as const) {
-    const { sent, pass } = server(t, ...(last ? [isBeingStarted(), last] : Array.from({ length: 5 }, isBeingStarted)));
+  for (const [last, count] of [[accepted(), 2], [lost(), 2], [Response.json({ detail: "No" }, { status: 503 }), 2], [null, 9]] as const) {
+    const { sent, pass } = server(t, ...(last ? [isBeingStarted(), last] : Array.from({ length: 9 }, isBeingStarted)));
     const { flow } = world({ startRun }, [run({ status: "done", report })]);
     await flow.readProject("words");
     void flow.startRun();

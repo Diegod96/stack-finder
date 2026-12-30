@@ -46,7 +46,7 @@ class ApiError extends Error {
   }
 }
 
-const MOST_TRIES = 4;
+const MOST_TRIES = 8; // the service says every 5 seconds, so for twice as long as it usually takes
 export const STARTING = "Stack Finder is starting. This usually takes 10 to 20 seconds.";
 
 let waiting = 0;
