@@ -8,12 +8,10 @@ from pathlib import Path
 from typing import Any, get_args
 
 import httpx
-import psycopg
 import pytest
 
 from stack_finder import app as api
 from stack_finder import auth, hints
-from stack_finder.auth import Principal
 from stack_finder.categories import SLIDERS
 from stack_finder.prices.vendors import listings
 from stack_finder.sample import demo_report, sample_report
@@ -27,7 +25,7 @@ from stack_finder.shapes import (
 )
 from stack_finder.sizes import sizes_for
 
-from .people import ISSUER, A, B, acting_as, headers
+from .people import A, B, Person, only, the_page
 from .test_access import Clock, until
 
 TAB = "tab-one-0001"
@@ -210,7 +208,7 @@ async def test_a_batch_says_the_same_as_each_question_by_itself(
     # Another size was edited too, and then left. Switching to it must count that edit.
     sizes = [inputs["size"] if s["name"] == inputs["size"]["name"] else s for s in report["sizes"]]
     sizes[-1]["usage"]["memory_gb"] = {"value": 5, "low": 5, "high": 5}
-    async with acting_as(A) as client:
+    async with the_page() as client:
 
         async def ask(sent: Json) -> Json:
             answer = await client.post("/api/decide", json=sent)
@@ -279,7 +277,7 @@ async def test_each_kind_of_tool_says_the_same_in_a_batch(
     )
     monkeypatch.setitem(api.FIXED, "demo", lambda: saved)
     report = dumped(saved)
-    async with acting_as(A) as client:
+    async with the_page() as client:
 
         async def ask(sent: Json) -> Json:
             answer = await client.post("/api/decide", json=sent)
@@ -315,7 +313,7 @@ async def test_more_than_24_come_in_pages(
     monkeypatch.setitem(api.FIXED, "sample", lambda: report)
     sent = primary(dumped(report.decision.inputs))
     wanted = {"sizes": dumped(report)["sizes"]}
-    async with acting_as(A) as client:
+    async with the_page() as client:
         pages: list[Json] = []
         for page in (0, 1, 0):
             worked_out.clear()
@@ -354,7 +352,7 @@ async def test_a_page_that_cannot_be_there_costs_no_work(
             wanted = {"hints": {"sizes": sizes, "page": page}}
             return await client.post("/api/decide", json=body | wanted)
 
-        async with acting_as(A) as client:
+        async with the_page() as client:
             for page in (2, 3, 100):
                 assert (await ask(page)).status_code == 422
                 assert not worked_out
@@ -379,16 +377,17 @@ async def test_an_answer_that_a_newer_edit_passed_is_not_what_its_hints_go_by(
         need = {"id": "budget", "level": "must", "max_usd_per_month": usd}
         return primary(inputs, turn=turn) | {"needs": [need]}
 
-    real, held, go = api.check_member, asyncio.Event(), asyncio.Event()
+    real, held, go = api.check_owner, asyncio.Event(), asyncio.Event()
 
-    async def check_member(who: Principal) -> None:
-        await real(who)
+    async def check_owner(*args: Any, **more: Any) -> Any:
+        found = await real(*args, **more)
         if not held.is_set():
             held.set()
             await go.wait()
+        return found
 
-    monkeypatch.setattr(api, "check_member", check_member)
-    async with acting_as(A) as client:
+    monkeypatch.setattr(api, "check_owner", check_owner)
+    async with the_page() as client:
         old = asyncio.create_task(client.post("/api/decide", json=budget(0.01, turn=1)))
         await held.wait()
         new = await client.post("/api/decide", json=budget(9999, turn=2))
@@ -406,7 +405,7 @@ async def test_only_one_edit_and_its_three_sizes_can_be_sent(worked_out: list[st
     report = dumped(sample_report())
     sent, sizes = primary(report["decision"]["inputs"]), report["sizes"]
     no_usage = [*sizes[:2], sizes[2] | {"usage": {"emails": sizes[2]["usage"]["vcpu"]}}]
-    async with acting_as(A) as client:
+    async with the_page() as client:
         for wrong in (
             {"hints": {"sizes": sizes[:2]}},
             {"hints": {"sizes": [*sizes, sizes[0]]}},
@@ -450,10 +449,10 @@ async def test_a_newer_edit_stops_a_batch_of_24_halfway(monkeypatch: pytest.Monk
     edited = primary(inputs | {"size": inputs["size"] | {"usage": dict(inputs["size"]["usage"])}})
     edited["size"]["usage"]["transfer_gb"] = {"value": 11, "low": 11, "high": 11}
     reached, done = slow_down(monkeypatch, at=12)
-    async with acting_as(A) as client:
+    async with the_page() as client:
         old = asyncio.create_task(client.post("/api/decide", json=primary(inputs) | wanted))
         await reached.wait()
-        # Neither the same person's other tab nor someone else's edit stops it.
+        # An edit in another tab does not stop it.
         other = await client.post("/api/decide", json=edited | {"tab": "tab-two-0002"})
         assert other.status_code == 200 and not old.done()
         before = len(done)
@@ -474,26 +473,26 @@ async def test_no_hint_is_worked_out_while_someone_waits_for_an_answer(
 ) -> None:
     report = dumped(sample_report())
     sent = primary(report["decision"]["inputs"]) | {"hints": {"sizes": report["sizes"]}}
-    async with acting_as(A) as client:
+    async with the_page() as client:
         with hints.first():
             batch = asyncio.create_task(client.post("/api/decide", json=sent))
-            await until(lambda: bool(hints._working))  # pyright: ignore[reportPrivateUsage]
+            await until(hints._working.locked)  # pyright: ignore[reportPrivateUsage]
             await asyncio.sleep(0.2)
             assert not worked_out
         assert (await batch).status_code == 200 and worked_out
 
 
-async def test_what_others_ask_does_not_stop_a_batch(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Each tab of each person counts by itself, also when two chose the same name."""
+async def test_what_another_tab_asks_does_not_stop_a_batch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each tab counts by itself, and so does each report in it."""
     report = dumped(sample_report())
     sent = primary(report["decision"]["inputs"]) | {"hints": {"sizes": report["sizes"]}}
     reached, _ = slow_down(monkeypatch, at=3)
-    async with acting_as(A) as client, acting_as(B) as other:
+    async with the_page() as client:
         mine = asyncio.create_task(client.post("/api/decide", json=sent))
         await reached.wait()
         plain = {k: v for k, v in sent.items() if k != "hints"}
-        for asks, body in ((other, plain), (client, plain | {"report_id": "demo"})):
-            assert (await asks.post("/api/decide", json=body)).status_code == 200
+        for body in (plain | {"tab": "tab-two-0002"}, plain | {"report_id": "demo"}):
+            assert (await client.post("/api/decide", json=body)).status_code == 200
         assert (
             await client.post("/api/decide", json=plain | {"tab": None, "turn": None})
         ).status_code == 200
@@ -507,7 +506,7 @@ async def test_hints_that_are_asked_too_late_do_no_work(worked_out: list[str]) -
     wanted = {"hints": {"sizes": report["sizes"]}}
     old = primary(report["decision"]["inputs"])
     new = old | {"needs": [{"id": "backups", "level": "must"}], "turn": 4}
-    async with acting_as(A) as client:
+    async with the_page() as client:
         for edit in (old, new):
             assert (await client.post("/api/decide", json=edit)).status_code == 200
         worked_out.clear()
@@ -524,7 +523,7 @@ async def test_hints_that_are_asked_too_late_do_no_work(worked_out: list[str]) -
         assert answer.status_code == 200
 
 
-async def test_one_batch_at_a_time_for_a_person(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_one_batch_at_a_time_in_all_tabs(monkeypatch: pytest.MonkeyPatch) -> None:
     report = dumped(sample_report())
     sent = primary(report["decision"]["inputs"]) | {"hints": {"sizes": report["sizes"]}}
     order, real = list[str](), hints.let_others_first
@@ -541,28 +540,25 @@ async def test_one_batch_at_a_time_for_a_person(monkeypatch: pytest.MonkeyPatch)
         sent_ = sent | {"tab": f"tab-{name}-0001"}
         return (await client.post("/api/decide", json=sent_)).status_code
 
-    async with acting_as(A) as a, acting_as(B) as b, acting_as(A) as again:
-        again.headers = headers(Principal(ISSUER, "user_b", "sess_b_2"))  # B, signed in twice
+    async with the_page() as client, the_page() as another:
         tasks = [
             asyncio.create_task(ask(c, name), name=name)
-            for c, name in ((b, "b1"), (again, "b2"), (b, "b3"), (a, "a1"))
+            for c, name in ((client, "one"), (another, "two"), (client, "three"), (another, "four"))
         ]
         assert await asyncio.gather(*tasks) == [200] * 4
     each = len(order) // 4
-    of_b = [name for name in order if name[0] == "b"]
-    assert [len(set(of_b[n : n + each])) for n in range(0, len(of_b), each)] == [1, 1, 1]
-    assert order.index("a1") < order.index("b1") + 2 * each  # A does not wait for all of B's
+    assert each and [len(set(order[n : n + each])) for n in range(0, len(order), each)] == [1] * 4
 
 
 async def test_waiting_for_another_batch_ends(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hints, "ANOTHER_MAY_TAKE_S", 0.01)
     report = dumped(sample_report())
     sent = primary(report["decision"]["inputs"]) | {"hints": {"sizes": report["sizes"]}}
-    async with hints.batch(A), acting_as(A) as client:
+    async with hints.batch(), the_page() as client:
         assert (await client.post("/api/decide", json=sent)).status_code == 503
         plain = {k: v for k, v in sent.items() if k != "hints"}
         assert (await client.post("/api/decide", json=plain)).status_code == 200
-    async with acting_as(A) as client:
+    async with the_page() as client:
         assert (await client.post("/api/decide", json=sent)).status_code == 200
 
 
@@ -591,7 +587,7 @@ async def test_the_41st_batch_in_a_minute(clock: Clock, quick: list[Any]) -> Non
     report = dumped(sample_report())
     plain = primary(report["decision"]["inputs"])
     sent = plain | {"hints": {"sizes": report["sizes"]}}
-    async with acting_as(A) as client, acting_as(B) as other:
+    async with the_page() as client:
         for n in range(40):
             clock.now += 0.5
             wrong = {"needs": [{"id": "nobody", "level": "must"}]} if n % 4 == 0 else {}
@@ -602,8 +598,7 @@ async def test_the_41st_batch_in_a_minute(clock: Clock, quick: list[Any]) -> Non
             refused = await client.post("/api/decide", json=sent | {"tab": tab})
             assert refused.status_code == 429 and not quick
         assert (await client.post("/api/decide", json=plain)).status_code == 200
-        assert (await other.post("/api/decide", json=sent)).status_code == 200
-        client.headers = headers(A) | {"x-stack-user-token": later(clock, 40.6)}
+        clock.now += 40.6
         assert (await client.post("/api/decide", json=sent)).status_code == 200
         assert (await client.post("/api/decide", json=sent)).status_code == 429
 
@@ -614,7 +609,7 @@ async def test_the_121st_request_also_when_some_were_batches(
     report = dumped(sample_report())
     plain = primary(report["decision"]["inputs"])
     sent = plain | {"hints": {"sizes": report["sizes"]}}
-    async with acting_as(A) as client:
+    async with the_page() as client:
         for n in range(120):
             clock.now += 0.25
             body = sent if n % 4 == 0 else plain
@@ -625,31 +620,19 @@ async def test_the_121st_request_also_when_some_were_batches(
         assert not quick
 
 
-def later(clock: Clock, seconds: float) -> str:
-    from .people import token
-
-    clock.now += seconds
-    return token(A, exp=int(clock.now) + 60)
-
-
-@pytest.mark.parametrize("how", ["revoked", "not a member"])
-async def test_nothing_is_said_when_access_ends_during_a_batch(
-    how: str, clerk: Any, db_url: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("active", [(), (A, B), (B,)], ids=["nobody", "two", "someone else"])
+async def test_nothing_is_said_when_the_owner_changes_during_a_batch(
+    active: tuple[Person, ...], db_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     report = dumped(sample_report())
     sent = primary(report["decision"]["inputs"]) | {"hints": {"sizes": report["sizes"]}}
     reached, _ = slow_down(monkeypatch, at=2)
-    async with acting_as(A) as client:
+    async with the_page() as client:
         asking = asyncio.create_task(client.post("/api/decide", json=sent))
         await reached.wait()
-        if how == "revoked":
-            clerk.status[A.session] = "revoked"
-            auth._yes.clear()  # pyright: ignore[reportPrivateUsage]
-        else:
-            with psycopg.connect(db_url) as conn:
-                conn.execute("update members set disabled_at = now() where subject = 'user_a'")
+        only(db_url, *active)
         refused = await asking
-        assert refused.status_code == (401 if how == "revoked" else 403)
+        assert refused.status_code == 503
         assert list(refused.json()) == ["detail"]
 
 
@@ -659,9 +642,7 @@ def test_tabs_that_were_closed_are_forgotten(monkeypatch: pytest.MonkeyPatch) ->
     tabs = hints._tabs  # pyright: ignore[reportPrivateUsage]
     size = demo_report().decision.inputs.size
     for n in range(3):
-        hints.newest(
-            A, api.DecideRequest(report_id="demo", size=size, tab=f"tab-{n}-00001", turn=1)
-        )
+        hints.newest(api.DecideRequest(report_id="demo", size=size, tab=f"tab-{n}-00001", turn=1))
         clock.now += 20
     assert len(tabs) == 3
     hints.forget_old()

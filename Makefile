@@ -14,6 +14,9 @@ export PYRIGHT_PYTHON_IGNORE_WARNINGS := 1
 # How many tests run at once. Each worker has its own databases.
 TEST_WORKERS ?= 4
 
+# Which data was deleted (see README, "The owner"). Belongs to this checkout's database.
+LEDGER := $(CURDIR)/.local/ledger.json
+
 APP := docker compose -f compose.yaml -f compose.app.yaml
 
 .PHONY: check setup migrate db preview api web cli types ports up down clean setup-api setup-web check-lint check-types check-tests check-web check-cloud check-layers bench
@@ -25,8 +28,11 @@ check: setup ## Set up and run every check. Start here
 setup: ## Everything except the checks
 	@$(MAKE) -j3 migrate setup-web
 
+migrate cli api: export DELETION_LEDGER := $(LEDGER)
+migrate: export DELETION_DATABASE_URL := $(DATABASE_URL)
 migrate: db setup-api
 	@cd api && uv run stack-finder migrate
+	@test -e "$(LEDGER)" || { mkdir -p -m 700 "$(CURDIR)/.local" && cd api && uv run stack-finder deletion new; }
 
 db:
 	docker compose up --wait --quiet-pull
@@ -49,15 +55,20 @@ check-cloud: ## The Worker alone, with stand-ins for Cloudflare
 check-layers: check-web ## The page, the Worker and the API together, offline
 	node cloud/test/run.mjs cloud/test/layers.test.mjs
 
-preview: db ## Look at the page by hand with made-up people, offline. Needs `make setup` once
+preview: db ## Look at the page by hand with made-up vendors, offline. Needs `make setup` once
 	cd web && pnpm build
 	node cloud/test/preview.mjs
+
+# Only for this machine: what the page proves itself with, and where it is.
+api: export API_INTERNAL_TOKEN := only-on-this-machine
+web: export API_TOKEN := only-on-this-machine
+api web: export APP_ORIGIN := http://localhost:$(WEB_PORT)
 
 api: ## Run the API
 	cd api && uv run uvicorn stack_finder.app:app --reload --port $(API_PORT)
 
 web: ## Run the page
-	cd web && pnpm dev --port $(WEB_PORT)
+	cd web && pnpm dev --port $(WEB_PORT) --hostname 127.0.0.1
 
 cli: ## make cli ARGS="migrate"
 	cd api && uv run stack-finder $(ARGS)
@@ -80,6 +91,7 @@ down: ## Stop those containers. The database keeps running
 
 clean: ## Delete this checkout's database, containers and images
 	$(APP) down --volumes --rmi local
+	rm -rf "$(CURDIR)/.local"
 
 bench: export READER_TOKEN := none
 bench: setup ## Time the containers against this Mac. See bench/run.py

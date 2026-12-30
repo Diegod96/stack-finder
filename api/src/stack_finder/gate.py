@@ -1,7 +1,6 @@
 """Everything a request must pass before a route sees it, and what every answer has in common.
 
-Only our own Worker gets in, with API_INTERNAL_TOKEN. For a person it also passes on their Clerk
-session token, which is verified here again. auth.py then asks whether they are a member.
+Only our own Worker gets in, with API_INTERNAL_TOKEN. auth.py then says whose data it is about.
 """
 
 import hmac
@@ -71,17 +70,10 @@ async def _checked(scope: Scope, receive: Receive) -> Receive:
         raise HTTPException(404, "Not Found")
     if len(scope["query_string"]) > MOST_QUERY:
         raise HTTPException(413, "The address is too long")
-    tokens = headers.getlist("x-stack-user-token")
     if path in INTERNAL:
-        if tokens:  # a person is never let in here, whoever passes them on
-            raise HTTPException(404, "Not Found")
         scope["stack_finder.internal"] = True
         return receive
-    who = auth.verify(tokens[0]) if len(tokens) == 1 else None
-    if who is None:
-        raise HTTPException(401, "Sign in first")
-    auth.count_request(who)
-    scope["stack_finder.who"] = who
+    auth.count_request()
     if scope["method"] != "POST":  # nothing else has a body that a route reads
         return receive
     if headers.getlist("origin") != [ours.origin]:

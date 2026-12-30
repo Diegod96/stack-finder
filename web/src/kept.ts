@@ -1,11 +1,10 @@
 // The report's choices, kept in this tab so that a reload does not lose them. Only confirmed choices
-// are written, under the sign-in's own key, which clearTab in session.ts removes.
+// are written.
 import type { DecisionInputs, Report, Size } from "./api";
 
 export type Choices = { inputs: DecisionInputs; sizes: Size[] };
 
-export const keptKey = (owner: string, report: Pick<Report, "id" | "created_at">) =>
-  `scenario:${owner}:${report.id}:${report.created_at}`;
+export const keptKey = (report: Pick<Report, "id" | "created_at">) => `scenario:${report.id}:${report.created_at}`;
 
 /** Null when nothing is kept, or when what is there does not fit this report. */
 export function readKept(storage: () => Storage, key: string, first: Choices): Choices | null {

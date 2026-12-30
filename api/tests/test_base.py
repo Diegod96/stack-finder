@@ -37,7 +37,7 @@ from stack_finder.shapes import (
     Size,
 )
 
-from .people import A_ID, B_ID, A, acting_as, settings
+from .people import A_ID, B_ID, settings, the_page
 
 SAMPLE_PROJECT = Path(__file__).parent / "fixtures" / "sample-project"
 QUOTE = Evidence(
@@ -413,7 +413,7 @@ def test_the_demo_shows_a_plan_ruled_out_by_the_lock_with_both_proofs() -> None:
 
 async def test_api_serves_the_sample(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", db_url)
-    async with acting_as(A) as client:
+    async with the_page() as client:
         report = (await client.get("/api/reports/sample")).json()
         body = {"report_id": "sample", "size": report["sizes"][2]}
         decision = await client.post("/api/decide", json=body)
@@ -457,7 +457,7 @@ async def test_a_category_with_no_tools_is_not_offered_and_breaks_nothing(
     listed = {i: x for i, x in vendors.listings().items() if x.product.category == "database"}
     for module in (vendors, store):
         monkeypatch.setattr(module, "listings", lambda: listed)
-    async with acting_as(A) as client:
+    async with the_page() as client:
         assert (await client.get("/api/categories")).json() == ["database"]
         for category in METRICS:
             products = await client.get("/api/products", params={"category": category})

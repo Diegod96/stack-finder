@@ -22,7 +22,7 @@ export function remainingOf(run: Run): number | undefined {
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
-/** What is kept of the run that was followed last, so that no answer, press or Resume forgets it. */
+/** What is kept of the run that was followed last, so that no answer or press forgets it. */
 export type Known = {
   runId: string;
   /** When it must have ended. Only ever gets earlier. */
@@ -41,8 +41,7 @@ export function isOlder(answer: Run, hasEnded: boolean, known: Known): boolean {
 
 /** It may say more, such as the step or the status. Nothing here looks at that. */
 export type Notice = { run: string; revision: number };
-/** Ends when the connection is over for good. In between it can be down and up again. It must go through
- *  the same guard as each other call, so that a pause ends it. */
+/** Ends when the connection is over for good. In between it can be down and up again. */
 export type Watch = (runId: string, tell: (said: "up" | "down" | Notice) => void, signal: AbortSignal) => Promise<void>;
 
 /** Listens until `signal` ends, `stop` is called, or it was not connected for too long. */

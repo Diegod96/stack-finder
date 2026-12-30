@@ -14,42 +14,27 @@ import { Amounts, Needs } from "./inputs";
 import { PlanTable, type OpenCell } from "./plan-table";
 import { SavePanel } from "./save";
 import { Stories } from "./stories";
-import { Icon, ProjectLine, useHeading } from "./ui";
+import { Icon, ProjectLine, useHeading, useStarting } from "./ui";
 
 type Change = { label: string; before: Decision };
-type Edits = {
-  first: Choices;
-  choices: Choices;
-  confirmed: { choices: Choices; past: Choices[] };
-  past: Choices[];
-  decision: Decision;
-  change?: Change;
-};
-/** What the person did with each report, for when it is shown again after a pause. It goes when the
- *  report does. */
-const EDITS = new WeakMap<Report, Edits>();
 
 export function ReportView(props: {
   report: Report;
   /** Every size with the edits made before the run. Missing after a reload. */
   sizes?: Size[];
   onBack?: (edits: { needs: Need[]; sizes: Size[]; size: Size["name"] }) => void;
-  /** Which sign-in this tab's storage is for. */
-  owner: string;
 }) {
   const { report, onBack } = props;
   const { products, project } = report;
-  const [before] = useState(() => EDITS.get(report));
-  const [decision, setDecision] = useState(before?.decision ?? report.decision);
+  const [decision, setDecision] = useState(report.decision);
   // Each size keeps its own edits while the person switches between them.
   const [first] = useState<Choices>(() => {
-    if (before) return before.first;
     const { inputs } = report.decision;
     return { inputs, sizes: (props.sizes ?? report.sizes).map((s) => (s.name === inputs.size.name ? inputs.size : s)) };
   });
-  const [choices, setChoices] = useState(before?.choices ?? first);
-  const [confirmed, setConfirmed] = useState(before?.confirmed ?? { choices: first, past: [] });
-  const storageKey = keptKey(props.owner, report);
+  const [choices, setChoices] = useState(first);
+  const [confirmed, setConfirmed] = useState<{ choices: Choices; past: Choices[] }>({ choices: first, past: [] });
+  const storageKey = keptKey(report);
   const [storageError, setStorageError] = useState(false);
   function remember(value: Choices) {
     try {
@@ -59,12 +44,9 @@ export function ReportView(props: {
       setStorageError(true);
     }
   }
-  const [past, setPast] = useState(before?.past ?? []);
-  const [change, setChange] = useState(before?.change);
-  // An edit that a pause cut off is not sent again by itself.
-  const [state, setState] = useState<"ready" | "working" | "failed">(
-    choices === confirmed.choices ? "ready" : "failed",
-  );
+  const [past, setPast] = useState<Choices[]>([]);
+  const [change, setChange] = useState<Change>();
+  const [state, setState] = useState<"ready" | "working" | "failed">("ready");
   const [asked, setAsked] = useState<{ decision: typeof decision; found: WhatIf }>();
   const [open, setOpen] = useState<OpenCell>();
   const [saving, setSaving] = useState(false);
@@ -73,6 +55,7 @@ export function ReportView(props: {
   // One drag of a slider: shown at once, sent when the hand rests, undone in one go.
   const drag = useRef<{ key: string; timer: ReturnType<typeof setTimeout> }>(undefined);
   const heading = useHeading();
+  const wait = useStarting();
   const { inputs, sizes } = choices;
 
   // The control last used stays where it is on the screen while the answer above it changes height.
@@ -104,10 +87,6 @@ export function ReportView(props: {
     },
     [],
   );
-
-  useEffect(() => {
-    EDITS.set(report, { first, choices, confirmed, past, decision, change });
-  }, [report, first, choices, confirmed, past, decision, change]);
 
   // The extra answers behind the sliders and questions. The page works without them.
   useEffect(() => {
@@ -217,7 +196,6 @@ export function ReportView(props: {
 
   // After a reload the kept changes are applied like any other change, so they can be undone.
   useEffect(() => {
-    if (before) return; // what the page already holds is newer
     const timer = setTimeout(() => {
       const kept = readKept(() => sessionStorage, storageKey, first);
       if (kept) commit("Your changes are back", kept);
@@ -296,7 +274,7 @@ export function ReportView(props: {
 
       <div className="stack" id="recalculate" tabIndex={-1}>
         <div role="status" className={state === "working" || (state === "ready" && change) ? "said change" : "said"}>
-          {state === "working" ? "Recalculating from saved facts…" : state === "ready" && change && (
+          {state === "working" ? wait ?? "Recalculating from saved facts…" : state === "ready" && change && (
             <p><strong>{change.label}.</strong> {changeFeedback(change.before, decision, products)}</p>
           )}
         </div>
@@ -359,7 +337,7 @@ export function ReportView(props: {
         </p>
       )}
       <div className="stack" aria-busy={state === "working"} inert={pending} style={pending ? { display: "none" } : undefined}>
-        <Chart storageKey={`chart:${props.owner}:${report.id}`} products={products} decision={decision} onProof={showProof} />
+        <Chart storageKey={`chart:${report.id}`} products={products} decision={decision} onProof={showProof} />
         <Growth report={report} decision={decision} sizes={confirmed.choices.sizes} whatIf={whatIf} onSize={switchSize} />
         <PlanTable report={report} decision={decision} open={open} onOpen={setOpen} />
       </div>

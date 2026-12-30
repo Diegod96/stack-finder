@@ -1,5 +1,8 @@
 """Adds a member, and gives one what was saved before anything had an owner.
 
+Only one member may be active, or the API is closed (`owner` in auth.py). `deletion new` adds that
+one to a new database.
+
 For an operator, at the command line only. Each command first asks whether this database may be used
 (suppression.py), and does all of its work or none of it. Whose something is, a person decides.
 """
@@ -34,7 +37,7 @@ class _Strict(BaseModel):
 
 
 class NewMember(_Strict):
-    """Both as a verified sign-in names them."""
+    """Both as `members` names them, from when people signed in or made up."""
 
     issuer: str = Field(pattern=r"^https://[a-z0-9-]+(\.[a-z0-9-]+)*(:[0-9]{1,5})?$")
     subject: str = Field(pattern=r"^user_[A-Za-z0-9_]+$")

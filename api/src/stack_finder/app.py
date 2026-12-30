@@ -19,17 +19,8 @@ from psycopg import DataError
 from psycopg.types.json import Jsonb
 from starlette.exceptions import HTTPException as RoutingError
 
-from . import auth, hints, prices, projects, rules, workflow
-from .auth import (
-    Principal,
-    SignedIn,
-    as_member,
-    check_member,
-    close_clerk,
-    count_import,
-    internal,
-    settings,
-)
+from . import hints, prices, projects, rules, workflow
+from .auth import NoOwner, as_owner, check_owner, count_import, internal, settings
 from .db import Conn, database_url
 from .gate import Gate
 from .sample import demo_report, sample_report
@@ -50,7 +41,6 @@ from .shapes import (
     Report,
     Run,
     RunRequest,
-    Session,
     Size,
     StartRequest,
 )
@@ -69,7 +59,6 @@ async def _forget() -> None:
     """Also when nobody asks for anything, so what is only kept here is gone within a minute."""
     while True:
         await asyncio.sleep(FORGET_EVERY_S)
-        auth.forget_old()
         hints.forget_old()
 
 
@@ -81,14 +70,13 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     # No run goes on yet. That waits for GET /api/unfinished-runs, which cloud/ only calls after
     # GET /api/health has shown that this is the right build.
     if settings() is None:
-        log.warning("Sign-in is not set up, so every request is refused")
+        log.warning("A setting is missing or malformed, so every request is refused")
     forgetting = asyncio.create_task(_forget())
     try:
         yield
     finally:
         forgetting.cancel()
         await workflow.stop_background_runs()
-        await close_clerk()
 
 
 app = FastAPI(
@@ -106,11 +94,10 @@ async def _not_that_way(_: Request, __: RoutingError) -> JSONResponse:
     return JSONResponse({"detail": "Not Found"}, 404)
 
 
-@app.exception_handler(403)
-async def _no_member(request: Request, no: RoutingError) -> Response:
-    """Whatever they asked for, no edit of theirs stays in memory until the next sweep."""
-    if isinstance(who := request.scope.get("stack_finder.who"), Principal):
-        hints.forget(who)
+@app.exception_handler(NoOwner)
+async def _no_owner(request: Request, no: NoOwner) -> Response:
+    """Whatever was asked for, no edit of theirs stays in memory until the next sweep."""
+    hints.forget()
     return await http_exception_handler(request, no)
 
 
@@ -137,56 +124,50 @@ async def get_health() -> dict[str, str | int]:
     return {"build": build, "ownership": 1}
 
 
-@app.get("/api/session")
-async def get_session(who: SignedIn) -> Session:
-    """Always asks Clerk again. For a page that shows something private, to know it still may."""
-    await check_member(who, fresh=True)
-    return Session(expires_at=int(who.expires_at))
-
-
 @app.get("/api/sizes")
-async def get_sizes(
-    who: SignedIn, project_id: str | None = None, category: Category | None = None
-) -> list[Size]:
+async def get_sizes(project_id: str | None = None, category: Category | None = None) -> list[Size]:
     """With the amounts of every category. A run or a decision needs only those of its own.
 
     Give the id from POST /api/projects and the category of the run to start from the memory that
     the project's own files ask for. Send one of these sizes to POST /api/runs.
     """
     if project_id is None or category is None:
-        await check_member(who)
+        await check_owner()
         if project_id is None and category is None:
             return SIZES
         raise HTTPException(422, "Give both project_id and category, or neither")
-    async with as_member(who) as (conn, owner_id):
+    async with as_owner() as (conn, owner_id):
         return starting_sizes(category, await _project(conn, project_id, owner_id))
 
 
 @app.get("/api/categories")
-async def get_categories(who: SignedIn) -> list[Category]:
+async def get_categories() -> list[Category]:
     """The kinds of tool there is something to choose from."""
-    await check_member(who)
+    await check_owner()
     return prices.offered()
 
 
 @app.get("/api/products")
-async def get_products(who: SignedIn, category: Category | None = None) -> list[Product]:
+async def get_products(category: Category | None = None) -> list[Product]:
     """The hand-kept list, for choosing what to compare."""
-    async with as_member(who) as (conn, _):
+    async with as_owner() as (conn, _):
         return await prices.list_products(conn, category=category)
 
 
 @app.post("/api/projects")
-async def create_project(who: SignedIn, source: ProjectSource) -> Project:
+async def create_project(source: ProjectSource) -> Project:
     """Read a project and save it. 422 with a plain reason when it cannot be read."""
-    async with as_member(who, writes=True) as (conn, owner_id):  # not held while reading
+    async with as_owner(writes=True) as (conn, owner_id):  # not held while reading
         await count_import(conn, owner_id)
     try:
         project = await projects.read_project(source)
     except projects.ProjectNotReadable as error:
-        await check_member(who)  # reading can take long, and this says what was found
+        # reading can take long, and this says what was found
+        await check_owner(owner_id)
         raise HTTPException(422, str(error)) from error
-    async with as_member(who, writes=True) as (conn, owner_id):
+    async with as_owner(writes=True) as (conn, same_owner):
+        if same_owner != owner_id:
+            raise NoOwner
         await conn.execute(
             "insert into projects (id, project, owner_id) values (%s, %s, %s)",
             [project.id, Jsonb(project.model_dump(mode="json")), owner_id],
@@ -221,10 +202,10 @@ Reservation = Annotated[tuple[bool, str, str], Depends(_reservation)]
 
 
 @app.post("/api/run-preflight", include_in_schema=False)
-async def check_start(who: SignedIn, key: StartKey, request: StartRequest) -> dict[str, str | bool]:
+async def check_start(key: StartKey, request: StartRequest) -> dict[str, str | bool]:
     """For cloud/, before it sets a run aside: whose start this is, what it asks for, and whether it
     began a run already. It saves nothing. No address outside leads here."""
-    async with as_member(who, fresh=True) as (conn, owner_id):
+    async with as_owner() as (conn, owner_id):
         _, digest = await _wanted(conn, request, owner_id)
         existing = await workflow.find_start(conn, owner_id, key, digest)
     return {"owner": owner_id.hex, "digest": digest, "existing": existing is not None}
@@ -240,7 +221,6 @@ async def check_start(who: SignedIn, key: StartKey, request: StartRequest) -> di
     },
 )
 async def create_run(
-    who: SignedIn,
     key: StartKey,
     reservation: Reservation,
     request: StartRequest,
@@ -248,7 +228,7 @@ async def create_run(
 ) -> Run:
     """Start a recommendation. Poll GET /api/runs/{id} for progress."""
     is_new, *for_whom_and_what = reservation
-    async with as_member(who, fresh=True, writes=True) as (conn, owner_id):
+    async with as_owner(writes=True) as (conn, owner_id):
         run, digest = await _wanted(conn, request, owner_id)
         if for_whom_and_what != [owner_id.hex, digest]:
             raise HTTPException(400, "This start was not checked first")
@@ -261,8 +241,8 @@ async def create_run(
             saved = await workflow.get_run(conn, id, owner_id)
         if saved is None:  # its first try may still be on its way, or was lost
             raise HTTPException(503, "This may have started already. Try again later.")
-    # Until this it cannot do any work. It checks them again, last before the answer.
-    if new is None or not await workflow.start_run(new.id, database_url(), who):
+    # Until this it cannot do any work. It looks for the owner again, last before the answer.
+    if new is None or not await workflow.start_run(new.id, database_url()):
         response.status_code = 200
     return saved
 
@@ -294,8 +274,8 @@ async def get_unfinished_runs() -> list[str]:
 
 
 @app.get("/api/runs/{run_id}")
-async def get_run(who: SignedIn, run_id: str) -> Run:
-    async with as_member(who) as (conn, owner_id):
+async def get_run(run_id: str) -> Run:
+    async with as_owner() as (conn, owner_id):
         run = await workflow.get_run(conn, run_id, owner_id)
     if run is None:
         raise HTTPException(404, "No such run")
@@ -303,43 +283,43 @@ async def get_run(who: SignedIn, run_id: str) -> Run:
 
 
 @app.get("/api/reports/{report_id}")
-async def get_report(who: SignedIn, report_id: str) -> Report:
-    """A finished report. `demo` and `sample` are always there, for every member."""
+async def get_report(report_id: str) -> Report:
+    """A finished report. `demo` and `sample` are always there."""
     if report_id in FIXED:
-        await check_member(who)
+        await check_owner()
         return FIXED[report_id]()
-    async with as_member(who) as (conn, owner_id):
+    async with as_owner() as (conn, owner_id):
         return await _report(conn, report_id, owner_id)
 
 
 @app.post("/api/decide")
-async def decide(who: SignedIn, request: DecideRequest) -> Decision | Hints:
+async def decide(request: DecideRequest) -> Decision | Hints:
     """Recalculate a report with edited needs or size. No AI calls.
 
     With `hints` it says what else would change that same answer. Ask for the answer first.
     """
-    number = hints.newest(who, request)
+    number = hints.newest(request)
     if request.hints:
-        return await _hints(who, request, request.hints, number)
+        return await _hints(request, request.hints, number)
     with hints.first():
         if request.report_id in FIXED:
-            await check_member(who)
+            await check_owner()
             answer = decided(FIXED[request.report_id](), request)
         else:
-            async with as_member(who) as (conn, owner_id):
+            async with as_owner() as (conn, owner_id):
                 answer = decided(await _report(conn, request.report_id, owner_id), request)
-    hints.remember(who, request, number, answer)
+    hints.remember(request, number, answer)
     return answer
 
 
-async def _hints(who: Principal, request: DecideRequest, wanted: HintRequest, number: int) -> Hints:
-    async with hints.batch(who):
-        hints.check_newest(who, request, number)
+async def _hints(request: DecideRequest, wanted: HintRequest, number: int) -> Hints:
+    async with hints.batch():
+        hints.check_newest(request, number)
         if request.report_id in FIXED:
-            await check_member(who)
+            owner_id = await check_owner()
             report = FIXED[request.report_id]()
         else:
-            async with as_member(who) as (conn, owner_id):
+            async with as_owner() as (conn, owner_id):
                 report = await _report(conn, request.report_id, owner_id)
         # No connection from here on, as others may need it while this takes its time.
         category, needs = report.decision.inputs.category, report.decision.inputs.needs
@@ -348,12 +328,12 @@ async def _hints(who: Principal, request: DecideRequest, wanted: HintRequest, nu
             raise HTTPException(422, "Send each size of the report once")
         sizes = [_size(size, category) for size in wanted.sizes]
         needs = _edited(needs, request.needs)
-        ends = hints.outcome(who, request)
+        ends = hints.outcome(request)
         request = request.model_copy(update={"size": _size(request.size, category)})
 
         async def answer(asks: DecideRequest) -> Decision:
             await hints.let_others_first()
-            hints.check_newest(who, request, number)
+            hints.check_newest(request, number)
             return decided(report, asks)
 
         every = hints.variants(report, request, needs, sizes)
@@ -370,7 +350,7 @@ async def _hints(who: Principal, request: DecideRequest, wanted: HintRequest, nu
                 found.append(Hint(kind=kind, about=about, flip=said.flip))
             else:
                 found.append(Hint(kind=kind, about=about, decision=said))
-    await check_member(who)  # that took a while
+    await check_owner(owner_id)  # that took a while, and it must still be the same one
     return Hints(hints=found, next_page=more)
 
 

@@ -1,6 +1,7 @@
 import asyncio
 import os
 import socket
+from collections import deque
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from importlib.resources import files
@@ -19,28 +20,25 @@ from stack_finder.shapes import Project, Run, RunRequest
 from stack_finder.suppression import IDENTITY, Ledger
 from stack_finder.workflow import runs
 
-from .people import A_ID, B_ID, C_ID, A, B, C, Clerk, settings
+from .people import A_ID, B_ID, C_ID, A, B, C, Person, settings
 
 
 @pytest.fixture(autouse=True)
-def clerk(monkeypatch: pytest.MonkeyPatch) -> Iterator[Clerk]:
-    """Signing in works, offline. Nothing is remembered from another test, and every turn that was
+def fresh(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The app has its settings and remembers nothing from another test, and every turn that was
     taken is given back once."""
     for name, value in settings().items():
         monkeypatch.setenv(name, value)
-    clerk = Clerk()
-    monkeypatch.setattr(auth, "transport", clerk.transport)
-    monkeypatch.setattr(auth, "_http", None)
-    for name in ("_yes", "_asking", "_recent"):
-        monkeypatch.setattr(auth, name, {})
-    for name in ("_tabs", "_batches"):
-        monkeypatch.setattr(hints, name, {})
+    monkeypatch.setattr(auth, "_recent", deque())
+    monkeypatch.setattr(hints, "_batches", deque())
+    monkeypatch.setattr(hints, "_tabs", {})
     # Each test has its own event loop, and these stay with the first one that waits.
     calls, works = asyncio.Semaphore(auth.CALLS_AT_ONCE), asyncio.Semaphore(runs.RUNS_AT_ONCE)
     monkeypatch.setattr(auth, "_turns", calls)
     monkeypatch.setattr(runs, "_turns", works)
     monkeypatch.setattr(runs, "_again", asyncio.Lock())
-    yield clerk
+    monkeypatch.setattr(hints, "_working", asyncio.Lock())
+    yield
     assert (calls._value, works._value) == (auth.CALLS_AT_ONCE, runs.RUNS_AT_ONCE)
 
 
@@ -93,12 +91,14 @@ def migrated() -> Iterator[str]:
 
 
 def add_people(url: str) -> None:
+    """A is the owner. B and C no longer are."""
+    people: list[tuple[UUID, Person]] = [(A_ID, A), (B_ID, B), (C_ID, C)]
     with psycopg.connect(url) as conn:
-        for id, who in ((A_ID, A), (B_ID, B), (C_ID, C)):
+        for id, who in people:
             conn.execute(
                 "insert into members (id, issuer, subject, disabled_at) "
                 "values (%s, %s, %s, case when %s then now() end)",
-                [id, who.issuer, who.subject, who == C],
+                [id, *who, who != A],
             )
 
 
@@ -168,5 +168,5 @@ async def start(conn: Conn, request: RunRequest, *, db_url: str) -> Run:
     await save_project(conn, request.project)
     run = await save_run(conn, request)
     await conn.commit()
-    await workflow.start_run(run.id, db_url, A)
+    await workflow.start_run(run.id, db_url)
     return run

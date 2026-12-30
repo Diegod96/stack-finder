@@ -210,6 +210,22 @@ test("a plan that is free up to an amount says so, with its quote", () => {
   assert.ok(decisionMarkdown(copy, copy.decision).includes(`"$5 of usage every month" (${words})`));
 });
 
+test("only the quote that states a price has its amount next to it", () => {
+  const { plan } = findPlan(structuredClone(report).products, "harbor-postgres/1gb");
+  const price = plan.prices[0].price!;
+  const own = price.evidence[0];
+  price.evidence = [own, { ...own, quote: "Custom domain | $99/mo" }];
+  const quotes = costCell(result(report.decision, plan.id), plan).quotes;
+  assert.equal(quotes.find((q) => q.evidence.quote === own.quote)?.price, priceWords(plan.prices[0]));
+  assert.equal(quotes.find((q) => q.evidence.quote.startsWith("Custom"))?.price, undefined);
+
+  // An amount of two parts, each with its own quote.
+  price.evidence = [own];
+  plan.prices[0].percent = { status: "verified", value: 3.49, evidence: [{ ...own, quote: "3.49% of each payment" }] };
+  const both = costCell(result(report.decision, plan.id), plan).quotes.filter((q) => q.price?.includes("3.49%"));
+  assert.deepEqual(both.map((q) => [q.evidence.quote, q.price]), [[own.quote, priceWords(plan.prices[0])]]);
+});
+
 test("a project that must never sleep is shown as busy all month", () => {
   const copy = structuredClone(report.decision);
   const need = copy.inputs.needs[0];

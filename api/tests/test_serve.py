@@ -39,14 +39,10 @@ async def test_a_run_through_a_real_server() -> None:
             started = json.loads(await process.stdout.readline())
             proof = {"authorization": f"Bearer {started['settings']['API_INTERNAL_TOKEN']}"}
 
-            async def person(name: str) -> dict[str, str]:
-                sent = {"x-stack-user-token": await tell(f"token {name}"), "origin": PAGE}
-                return proof | sent | {"content-type": "application/json"}
-
             async with httpx.AsyncClient(base_url=started["url"], trust_env=False) as http:
                 assert (await http.get("/api/health")).status_code == 401
                 assert (await http.get("/api/health", headers=proof)).json()["build"] == "build-1"
-                a, b = await person("a"), await person("b")
+                a = proof | {"origin": PAGE, "content-type": "application/json"}
                 too_much = await http.post("/api/projects", content=_chunks(), headers=a)
                 assert too_much.status_code == 413
 
@@ -55,30 +51,30 @@ async def test_a_run_through_a_real_server() -> None:
                 start = body(request()) | {"project_id": project["id"]}
                 key = {"idempotency-key": "0f8fad5b-d9cb-469f-a165-70867728950e"}
                 check = "/api/run-preflight"
-                assert (await http.post(check, json=start, headers=b | key)).status_code == 404
                 said = (await http.post(check, json=start, headers=a | key)).json()
                 assert said["existing"] is False
                 key["x-stack-reservation"] = f"new:{said['owner']}:{said['digest']}"
-                assert (
-                    await http.post("/api/runs", json=start, headers=b | key)
-                ).status_code == 404
+                assert await tell("refuse start") == "ok"
+                other = key | {"idempotency-key": "0f8fad5b-d9cb-469f-a165-70867728950f"}
+                refused = await http.post("/api/runs", json=start, headers=a | other)
+                assert refused.status_code == 503 and (await tell("rows"))["runs"] == 1
+                assert set((await tell("calls")).values()) == {0}
                 run = (await http.post("/api/runs", json=start, headers=a | key)).json()
                 where = f"/api/runs/{run['id']}"
                 while run["status"] == "running":
                     await asyncio.sleep(0.05)
                     run = (await http.get(where, headers=a)).json()
                 assert run["status"] == "done" and run["report"]["decision"]["pick"]
-                assert (await http.get(where, headers=b)).status_code == 404
 
                 used = await tell("calls")
                 assert used["facts"] == 3 and used["explain"] == 1
-                assert await tell("session a revoked") == "ok"
-                assert (await http.get("/api/session", headers=a)).status_code == 401
-                assert await tell("member b no") == "ok"
-                assert (await http.get("/api/session", headers=b)).status_code == 403
-                assert (await tell("calls")) | {"clerk": 0} == used | {"clerk": 0}
+                assert (await tell("delete a"))["did"] == "deleted"
+                assert (await http.get(where, headers=a)).status_code == 503
+                assert await tell("calls") == used
             out, err = await process.communicate()  # its input ends, so it stops
-            assert process.returncode == 0 and not out and not err, err.decode()
+            assert process.returncode == 0 and not out, err.decode()
+            shut = err.decode().splitlines()  # only from `refuse start`
+            assert len(shut) == 1 and shut[0].startswith("this database is shut: NoLedger")
     finally:
         if process.returncode is None:
             process.kill()

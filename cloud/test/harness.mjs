@@ -1,7 +1,7 @@
 // Runs the real Worker code in this process, with stand-ins for what Cloudflare provides.
 // No network, account or Docker. This is the only place that opens the gate, and it is not deployed.
 import { createServer } from "node:http";
-import { createHash, generateKeyPairSync, randomUUID, sign, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { scheduler as nodeScheduler } from "node:timers/promises";
 import { create } from "../src/worker.js";
 
@@ -16,43 +16,16 @@ export class DurableObject {
 }
 export class WorkerEntrypoint extends DurableObject {}
 
-const keys = generateKeyPairSync("rsa", { modulusLength: 2048 }); // made anew each time
-const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-
 export const settings = {
   API_TOKEN: "from-next",
   API_INTERNAL_TOKEN: "from-worker",
   READER_TOKEN: "for-reader",
   DATABASE_URL: "postgresql://test.invalid/none",
   ANTHROPIC_API_KEY: "model-key",
-  CLERK_SECRET_KEY: "clerk-key",
-  CLERK_JWT_KEY: keys.publicKey.export({ type: "spki", format: "pem" }),
-  CLERK_ISSUER: "https://clerk.test.invalid",
-  CLERK_AUDIENCE: "stack-finder",
   APP_ORIGIN: "http://localhost:44433",
   STACK_FINDER_BUILD_ID: "build-1",
   DELETION_LEDGER_JSON: '{"databases":[],"deletions":[],"charges":[]}',
 };
-
-// A session token as in the contract. Pass other claims, header fields or a key to spoil it.
-export function token(claims = {}, header = {}, key = keys.privateKey) {
-  const now = Math.floor(Date.now() / 1000);
-  const all = {
-    v: 2,
-    iss: settings.CLERK_ISSUER,
-    aud: settings.CLERK_AUDIENCE,
-    azp: settings.APP_ORIGIN,
-    sub: "user_a",
-    sid: "sess_a",
-    iat: now,
-    nbf: now,
-    exp: now + 60,
-    ...claims,
-  };
-  const head = { alg: "RS256", typ: "JWT", cat: "cl_B7d4PD111AAA", kid: "test", ...header };
-  const signed = `${encode(head)}.${encode(all)}`;
-  return `${signed}.${sign("sha256", Buffer.from(signed), key).toString("base64url")}`;
-}
 
 // One named object: its storage and container outlive the object itself, as on Cloudflare.
 class Place {

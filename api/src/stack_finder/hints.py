@@ -13,22 +13,19 @@ from dataclasses import dataclass
 from decimal import Decimal
 from itertools import count
 from typing import Literal, NamedTuple
-from weakref import WeakValueDictionary
 
 from fastapi import HTTPException
 
-from .auth import Principal
 from .categories import SLIDERS
 from .shapes import BudgetTest, DecideRequest, Decision, FeatureTest, Need, NeedEdit, Report, Size
 
 PER_PAGE = 24
 BATCHES_PER_MINUTE = 40
-ANOTHER_MAY_TAKE_S = 5  # of the same person, in another tab
+ANOTHER_MAY_TAKE_S = 5  # in another tab
 A_BATCH_MAY_TAKE_S = 15
 A_TAB_IS_KEPT_S = 45
 
 type Kind = Literal["below", "above", "yes", "no", "size", "no_budget"]
-type _Person = tuple[str, str]  # issuer, subject
 
 
 @dataclass
@@ -44,41 +41,40 @@ class _Tab:
 
 # ponytail: in memory, like the count in auth.py, so it holds for one process, which is all there is
 _generations = count(1)
-_tabs: dict[tuple[_Person, str, str], _Tab] = {}
-_batches: dict[_Person, deque[float]] = {}
-_working: WeakValueDictionary[_Person, asyncio.Lock] = WeakValueDictionary()
+_tabs: dict[tuple[str, str], _Tab] = {}
+_batches = deque[float]()
+_working = asyncio.Lock()
 _first = 0  # decisions that someone waits for now
 
 
-def _key(who: Principal, request: DecideRequest) -> tuple[_Person, str, str]:
+def _key(request: DecideRequest) -> tuple[str, str]:
     # Nothing has checked the report's id yet, and ours are shorter than this.
-    return (who.issuer, who.subject), request.report_id[:64], request.tab or ""
+    return request.report_id[:64], request.tab or ""
 
 
-def _tab_of(who: Principal, request: DecideRequest) -> _Tab | None:
-    return _tabs.get(_key(who, request))
+def _tab_of(request: DecideRequest) -> _Tab | None:
+    return _tabs.get(_key(request))
 
 
-def newest(who: Principal, request: DecideRequest) -> int:
+def newest(request: DecideRequest) -> int:
     """Gives this call the next number. What the same tab asked earlier about the report is old
     from now on, also what has yet to come: calls can pass each other on the way, and only the
     page knows their order. Call this before anything can wait."""
     if request.tab is None or request.turn is None:
         return 0
     now = time.monotonic()
-    tab = _tab_of(who, request)
+    tab = _tab_of(request)
     if tab and request.turn < tab.turn:
         raise _old()
     if tab is None:
-        tab = _tabs[_key(who, request)] = _Tab(0, 0, now)
+        tab = _tabs[_key(request)] = _Tab(0, 0, now)
     tab.generation, tab.turn, tab.used = next(_generations), request.turn, now
     return tab.generation
 
 
-def forget(who: Principal) -> None:
-    """Of someone who is no member. What is still being worked out for them is then old."""
-    for key in [key for key in _tabs if key[0] == (who.issuer, who.subject)]:
-        del _tabs[key]
+def forget() -> None:
+    """When there is no owner any more. What is still being worked out is then old."""
+    _tabs.clear()
 
 
 def forget_old() -> None:
@@ -90,8 +86,6 @@ def forget_old() -> None:
             del _tabs[key]
         elif now - tab.decided >= A_TAB_IS_KEPT_S:
             tab.edit = tab.outcome = None
-    for person in [person for person, times in _batches.items() if now - times[-1] >= 60]:
-        del _batches[person]
 
 
 def _old() -> HTTPException:
@@ -102,22 +96,22 @@ def _is_about(request: DecideRequest, edit: DecideRequest) -> bool:
     return edit == request.model_copy(update={"hints": None, "turn": edit.turn})
 
 
-def check_newest(who: Principal, request: DecideRequest, generation: int) -> None:
-    tab = _tab_of(who, request)
+def check_newest(request: DecideRequest, generation: int) -> None:
+    tab = _tab_of(request)
     if tab is None or tab.generation != generation:
         raise _old()
 
 
-def remember(who: Principal, request: DecideRequest, generation: int, decision: Decision) -> None:
+def remember(request: DecideRequest, generation: int, decision: Decision) -> None:
     """Unless a newer call came. Then this one is not what its hints will be about."""
-    tab = _tab_of(who, request)
+    tab = _tab_of(request)
     if tab and tab.generation == generation:
         tab.edit, tab.outcome, tab.decided = request, decision.outcome, time.monotonic()
 
 
-def outcome(who: Principal, request: DecideRequest) -> str | None:
+def outcome(request: DecideRequest) -> str | None:
     """Of the decision that these hints are about, when it was this tab's last one."""
-    tab = _tab_of(who, request)
+    tab = _tab_of(request)
     return tab.outcome if tab and tab.edit and _is_about(request, tab.edit) else None
 
 
@@ -139,19 +133,17 @@ async def let_others_first() -> None:
 
 
 @asynccontextmanager
-async def batch(who: Principal) -> AsyncIterator[None]:
-    """One at a time for each person. Counted before any work, and also when it is then stopped."""
-    person, now = (who.issuer, who.subject), time.monotonic()
-    times = _batches.setdefault(person, deque())
-    while times and now - times[0] >= 60:
-        times.popleft()
-    if len(times) >= BATCHES_PER_MINUTE:
+async def batch() -> AsyncIterator[None]:
+    """One at a time. Counted before any work, and also when it is then stopped."""
+    now = time.monotonic()
+    while _batches and now - _batches[0] >= 60:
+        _batches.popleft()
+    if len(_batches) >= BATCHES_PER_MINUTE:
         raise HTTPException(429, "Too many edits. Wait a minute and try again.")
-    times.append(now)
-    working = _working.setdefault(person, asyncio.Lock())
+    _batches.append(now)
     try:
         async with asyncio.timeout(ANOTHER_MAY_TAKE_S):
-            await working.acquire()
+            await _working.acquire()
     except TimeoutError:
         raise HTTPException(503, "Other hints are still being worked out.") from None
     try:
@@ -160,7 +152,7 @@ async def batch(who: Principal) -> AsyncIterator[None]:
     except TimeoutError:
         raise HTTPException(503, "That took too long. Try again.") from None
     finally:
-        working.release()
+        _working.release()
 
 
 class Variant(NamedTuple):

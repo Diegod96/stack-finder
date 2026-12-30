@@ -5,7 +5,7 @@ import type { Product, RunEvent } from "@/api";
 import { money } from "@/facts";
 import { chosen, type Flow } from "@/flow";
 import { firstToolCost, MAYBE_CHARGED, possibleCharge, stages, withoutResult } from "@/progress";
-import { Icon, Logo, useHeading } from "./ui";
+import { Icon, Logo, useHeading, useStarting } from "./ui";
 
 export function ProgressView(props: {
   flow: Extract<Flow, { step: "running" }>;
@@ -15,6 +15,7 @@ export function ProgressView(props: {
 }) {
   const { run, setup, offline, error } = props.flow;
   const heading = useHeading();
+  const wait = useStarting();
 
   const events = run?.events ?? [];
   // After a possible charge nothing is offered, also when a later look at the run fails.
@@ -44,7 +45,7 @@ export function ProgressView(props: {
             <p role="alert">{gone ? "Check that the link is complete." : `${error} Checking again only looks up this run.`}</p>
           ) : (
             <p role="status" className="sub">
-              {offline ? "We lost touch with the server. We’ll keep checking." : "Checking status. No new research will start."}
+              {wait ?? (offline ? "We lost touch with the server. We’ll keep checking." : "Checking status. No new research will start.")}
             </p>
           )}
         </header>
@@ -80,7 +81,10 @@ export function ProgressView(props: {
       <header className="intro">
         <h1 ref={heading} tabIndex={-1}>{title}</h1>
         {status === "running" ? (
-          back
+          <>
+            {wait && <p role="status" className="sub">{wait}</p>}
+            {back}
+          </>
         ) : (
           <p className="sub">
             {isUnsure
@@ -105,7 +109,7 @@ export function ProgressView(props: {
           <p>{isUnsure ? MAYBE_CHARGED : run.error ?? "Something went wrong."}</p>
         </div>
       )}
-      {offline && !isUnsure && (
+      {offline && !isUnsure && !wait && (
         <div role="status" className="change warn">
           <p>We lost touch with the server. The run may still be going, so we keep checking. Checking again only looks up this run.</p>
           {check}

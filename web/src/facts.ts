@@ -340,9 +340,12 @@ export function priceWords(price: Price): string | undefined {
 function priceQuotes(price: Price): Quote[] {
   const words = priceWords(price);
   return [
-    ...[price.price, price.percent].flatMap((fact) =>
-      (fact?.evidence ?? []).map((evidence) => ({ about: price.label, evidence, price: words })),
-    ),
+    // The amount is said once, next to the first quote. The others back a part of it or its note.
+    ...[price.price, price.percent]
+      .flatMap((fact) => fact?.evidence ?? [])
+      .map((evidence, i) =>
+        i ? { about: `${price.label}, more from the vendor`, evidence } : { about: price.label, evidence, price: words },
+      ),
     ...(price.above?.evidence ?? []).map((evidence) => ({ about: `${price.label}, where it starts`, evidence })),
     ...(price.up_to?.evidence ?? []).map((evidence) => ({ about: `${price.label}, where it ends`, evidence })),
     ...(price.sold_in?.evidence ?? []).map((evidence) => ({ about: `${price.label}, sold in steps`, evidence })),

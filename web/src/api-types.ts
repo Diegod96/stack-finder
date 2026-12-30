@@ -4,26 +4,6 @@
  */
 
 export interface paths {
-    "/api/session": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Session
-         * @description Always asks Clerk again. For a page that shows something private, to know it still may.
-         */
-        get: operations["get_session_api_session_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/sizes": {
         parameters: {
             query?: never;
@@ -153,7 +133,7 @@ export interface paths {
         };
         /**
          * Get Report
-         * @description A finished report. `demo` and `sample` are always there, for every member.
+         * @description A finished report. `demo` and `sample` are always there.
          */
         get: operations["get_report_api_reports__report_id__get"];
         put?: never;
@@ -1113,17 +1093,6 @@ export interface components {
             cost_usd: number;
         };
         /**
-         * Session
-         * @description How long the person's sign-in can still be used without a new token. Nothing about them.
-         */
-        Session: {
-            /**
-             * Expires At
-             * @description Seconds since 1970
-             */
-            expires_at: number;
-        };
-        /**
          * Size
          * @description How big the project is. Every amount is an assumption the person can edit.
          */
@@ -1267,26 +1236,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    get_session_api_session_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Session"];
-                };
-            };
-        };
-    };
     get_sizes_api_sizes_get: {
         parameters: {
             query?: {
