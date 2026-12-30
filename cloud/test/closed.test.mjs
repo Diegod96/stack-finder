@@ -1,7 +1,6 @@
 // The operator's command on a shut gate. Without a network, port or container.
 // node --test-reporter=tap cloud/test/closed.test.mjs
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { beforeEach, mock, test } from "node:test";
 import { close } from "../src/closed.js";
 import { create } from "../src/worker.js";
@@ -102,18 +101,6 @@ function byHand(t) {
   return () => all.splice(0).forEach((end) => end());
 }
 
-async function realIndex() {
-  const source = `export const DurableObject = globalThis.standIns.DurableObject;
-    export const WorkerEntrypoint = globalThis.standIns.WorkerEntrypoint;`;
-  globalThis.standIns = { DurableObject, WorkerEntrypoint };
-  const hook = `export const resolve = (name, context, next) => name === "cloudflare:workers"
-    ? { url: ${JSON.stringify(`data:text/javascript,${encodeURIComponent(source)}`)}, shortCircuit: true }
-    : next(name, context);`;
-  register(`data:text/javascript,${encodeURIComponent(hook)}`);
-  const { default: handlers, ...classes } = await import("../src/index.js");
-  return { handlers, ...classes };
-}
-
 // Users, the reader's gateway and the daily job, and the two objects behind them.
 async function allRefused(world) {
   for (const request of [
@@ -135,8 +122,8 @@ async function allRefused(world) {
 
 // --- Who may
 
-test("what Cloudflare runs has no operator, no queue and no way in, and refuses the command", async () => {
-  const real = await realIndex();
+test("a closed release has no operator, no queue and no way in, and refuses the command", async () => {
+  const real = create(DurableObject, WorkerEntrypoint, { open: false });
   assert.deepEqual(Object.keys(real.handlers).sort(), ["fetch", "scheduled"]);
   const world = shut(await funded(), real);
   for (const name of NAMES) {
@@ -443,7 +430,7 @@ test("a stop saves and cancels the alarm, and leaves every record of time and ru
 });
 
 test("an old alarm and its repeats do nothing after a stop, also for a new object and release", async () => {
-  const real = await realIndex();
+  const real = create(DurableObject, WorkerEntrypoint, { open: false });
   const world = shut(await funded());
   const due = Math.max(...NAMES.map((name) => world[name].alarmAt));
   for (const name of NAMES) assert.equal((await ask(world[name], "stop")).ok, true);

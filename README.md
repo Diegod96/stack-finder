@@ -134,7 +134,7 @@ The API's own role must be able to read `pg_control_system()` and `pg_control_ch
 
 ## Hosting
 
-**The Worker is shut.** `cloud/src/index.js` keeps it so: no visit, alarm or daily job starts a container, and only a change to that file opens it. It approves no container time either (`periods`), so opening it takes both.
+**The Worker is open**, for at most $3 of container time in a billing period. `cloud/src/approved.js` says so, with the period's first day and the use before opening from Cloudflare's own page. Deploy the commit before the one that opened it to shut it.
 
 The page is on Vercel, the API and page reader are on Cloudflare Containers, and the database is on Neon. All of it is private.
 

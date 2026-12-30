@@ -5,7 +5,6 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } fr
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { register } from "node:module";
 import { request as httpRequest } from "node:http";
 import { beforeEach, mock, test } from "node:test";
 import { create } from "../src/worker.js";
@@ -425,24 +424,6 @@ test("over real HTTP, a body sent in pieces has the same limit", async () => {
 // --- Shut
 
 const shut = {
-  "index.js, which is what Cloudflare runs": async () => {
-    const source = `export const DurableObject = globalThis.standIns.DurableObject;
-      export const WorkerEntrypoint = globalThis.standIns.WorkerEntrypoint;`;
-    globalThis.standIns = { DurableObject, WorkerEntrypoint };
-    const hook = `export const resolve = (name, context, next) => name === "cloudflare:workers"
-      ? { url: ${JSON.stringify(`data:text/javascript,${encodeURIComponent(source)}`)}, shortCircuit: true }
-      : next(name, context);`;
-    register(`data:text/javascript,${encodeURIComponent(hook)}`);
-    const real = await import("../src/index.js");
-    assert.deepEqual(Object.keys(real).sort(), ["Api", "Reader", "ReaderGateway", "default"]);
-    const world = offline();
-    world.api.Class = real.Api;
-    world.reader.Class = real.Reader;
-    world.fetch = (request) => real.default.fetch(request, world.env);
-    world.scheduled = () => real.default.scheduled({}, world.env);
-    world.gateway = (request) => new real.ReaderGateway({}, world.env).fetch(request);
-    return world;
-  },
   "a gate that is not open": async () => offline({ open: false }),
   "a gate opened with anything but true": async () => offline({ open: "true" }),
 };
@@ -1680,7 +1661,7 @@ test("without an approval, a fresh metering or room, no path starts, probes or p
   }
 });
 
-test("without a list of approvals, as in index.js, an open gate still starts nothing", async () => {
+test("without a list of approvals an open gate still starts nothing", async () => {
   const world = offline();
   const { Api } = create(DurableObject, WorkerEntrypoint, { open: true });
   world.api.Class = Api;
